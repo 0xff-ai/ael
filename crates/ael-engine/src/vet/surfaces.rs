@@ -90,13 +90,6 @@ pub struct SurfaceGroupRow {
     pub candidates: Vec<SurfaceCandidateRow>,
 }
 
-impl SurfaceGroupRow {
-    #[must_use]
-    pub const fn more_count(&self) -> usize {
-        self.candidate_count.saturating_sub(self.candidates.len())
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct ReceiverIdentity {
     language: String,
@@ -715,7 +708,7 @@ pub(super) fn build_surfaces_page<'a>(
             .take(max_groups)
             .map(|g| {
                 if compact && !dedicated {
-                    g.candidates.len().min(3)
+                    g.family_count().min(1)
                 } else {
                     g.candidates.len()
                 }

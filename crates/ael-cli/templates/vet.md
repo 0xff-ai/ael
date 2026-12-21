@@ -5,9 +5,16 @@
 _Continue: `{{ cmd }}`_
 {%- endif -%}
 {%- endmacro -%}
-{% macro edges(page, has_c, precision) -%}
+{% macro more(page, section, shown) -%}
+{%- if report.selected_section.is_some() %}
+{{- pages::continuation(page) }}
+{%- else if page.total > shown %}
+_Review all with `{{ self.section_command(section) }}`._
+{%- endif %}
+{%- endmacro -%}
+{% macro edges(page) -%}
 {%- for row in page.items %}
-- {{ row.from }} → {{ row.to }} ({{ self::edge_counts(row, *has_c, *precision) }}) — {{ row.samples.join(", ") }}
+- {{ row.from }} → {{ row.to }} ({{ self::edge_counts(row, *report.has_c_files, false) }}) — {{ row.samples.join(", ") }}
 {%- endfor %}
 {{- pages::continuation(page) }}
 {%- endmacro -%}
@@ -17,9 +24,8 @@ _Continue: `{{ cmd }}`_
 {% endif %}{% endif %}
 **Components:** {{ report.component_count }}{% if self.show("coverage") %} | **Files:** {{ report.owned_files }} owned, {{ report.unowned_files }} unowned, {{ report.multi_owned_files }} multi-owned, {{ report.ignored_files }} ignored{% endif %}{% if self.show("cochange") %} | **Git:** {{ super::git_status(report.git) }}{% endif %}{% if !report.focus_components.is_empty() %} | **Focus:** {{ report.focus_components.join(", ") }}{% endif %}
 {%- if report.selected_section.is_none() %}
-{%- for advisory in report.advisories %}
-{%- if let DepthAdvisory::CatchallComponent { .. } = advisory %}
-  [advisory] {{ advisory }}{% endif %}
+{%- for advisory in self.rows("advisories", report.advisories) %}
+  [advisory] {{ advisory }}
 {%- endfor %}
 {%- endif %}
 {%- let clean = self.clean_sections() %}
@@ -27,14 +33,14 @@ _Continue: `{{ cmd }}`_
 
 Clean: {{ clean.join(", ") }}
 {%- endif %}
-{%- if report.selected_section.as_deref() == Some("obligations") %}
+{%- if self.show("obligations") && (report.obligations.total > 0 || report.selected_section.is_some()) %}
 
 ## Obligations ledger ({{ report.obligations.total }})
 
 **Status**{% for (status, count) in report.status_counts %} {{ status }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
 **Precision**{% for (precision, count) in report.precision_counts %} {{ precision }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
-**Omitted**{% for (status, count) in report.omitted_status_counts %} {{ status }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
-{% for row in report.obligations.items %}
+**Omitted**{% for (status, count) in omitted %} {{ status }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
+{% for row in self.rows("obligations", report.obligations.items) %}
 {%- if full %}
 - `{{ row.entity }}` [{{ row.status }} | {{ row.evidence_precision }}] — {{ row.statement }}
   - Status note: {{ row.status_note }}
@@ -64,6 +70,10 @@ Clean: {{ clean.join(", ") }}
 {{ self::compact_obligation(row) }}
 {%- endif %}
 {%- endfor %}
+{%- if report.selected_section.is_none() %}
+
+_Review evidence with `{{ self.section_command("obligations") }}`._
+{%- else %}
 {%- if !full && report.obligations.total > 0 %}
 
 _Add `--full` to expand verifier and code anchors._
@@ -73,7 +83,8 @@ _Add `--full` to expand verifier and code anchors._
 _Continue: `{{ command }}{% if full %} --full{% endif %}`_
 {%- endif %}
 {%- endif %}
-{%- if self.show("questions") && report.questions.total > 0 %}
+{%- endif %}
+{%- if report.selected_section.as_deref() == Some("questions") && report.questions.total > 0 %}
 
 ## Engineering questions (informational)
 {% for row in report.questions.items %}
@@ -81,7 +92,7 @@ _Continue: `{{ command }}{% if full %} --full{% endif %}`_
 {%- endfor %}
 {{- brief_continuation(report.questions) }}
 {%- endif %}
-{%- if self.show("gaps") && report.gaps.total > 0 %}
+{%- if report.selected_section.as_deref() == Some("gaps") && report.gaps.total > 0 %}
 
 ## Declared unverified gaps ({{ report.gaps.total }})
 {% for gap in report.gaps.items %}
@@ -90,25 +101,20 @@ _Continue: `{{ command }}{% if full %} --full{% endif %}`_
 {{- brief_continuation(report.gaps) }}
 {%- endif %}
 {%- if self.show("surfaces") && (report.surfaces.total > 0 || report.surfaces_unbindable_count > 0) %}
-{%- if report.selected_section.as_deref() == Some("surfaces") %}
 
-## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} candidates)
+## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} {% if report.surfaces_candidate_count == 1 %}candidate{% else %}candidates{% endif %})
+{%- if report.selected_section.is_some() %}
 {{- self.surface_details() }}
-{%- if report.surfaces_unbindable_count > 0 %}
-
-{{ report.surfaces_unbindable_count }} unbindable declaration(s) omitted from paste-ready candidates.
-{%- endif %}
 {%- else %}
-
-## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} candidates)
-{%- for group in report.surfaces.items %}
-- `{{ group.component }}` / `{{ group.group }}` [{{ group.best_tier }}] — {% for cand in group.candidates %}`{{ cand.qualified }}`{% if let Some(recipe) = cand.recipe %} (`{{ recipe }}`){% endif %}{% if !loop.last %}, {% endif %}{% endfor %}{% if self::surface_more(group) > 0 %} +{{ self::surface_more(group) }} more{% endif %}
+{%- for group in self.rows("surfaces", report.surfaces.items) %}
+- `{{ group.component }}` / `{{ group.group }}` [api_family] — {{ self::family_preview(group, *full) }}
 {%- endfor %}
-_List ranked groups with paste-ready recipes: `ael vet --section surfaces`._
-{%- if report.surfaces_unbindable_count > 0 %}
-{{ report.surfaces_unbindable_count }} unbindable declaration(s) omitted from paste-ready candidates.
+
+_Review surfaces with `{{ self.section_command("surfaces") }}`._
 {%- endif %}
-{{- brief_continuation(report.surfaces) }}
+{%- if report.surfaces_unbindable_count > 0 %}
+
+{{ report.surfaces_unbindable_count }} unbindable declaration(s) omitted from paste-ready candidates.
 {%- endif %}
 {%- endif %}
 {%- if report.selected_section.as_deref() == Some("evidence") && report.evidence.total > 0 %}
@@ -160,69 +166,66 @@ _Workspace has no declared components yet. Add components and `code` globs in `.
 
 ### Unowned files ({{ report.unowned_files }} total)
 
-{%- for row in report.unowned_prefixes.items %}
+{%- for row in self.rows("coverage", report.unowned_prefixes.items) %}
 - `{{ row.prefix }}` ({{ row.file_count }} {% if row.file_count == 1 %}file{% else %}files{% endif %}) — {{ row.samples.join(", ") }}
 {%- endfor %}
-{{- pages::continuation(report.unowned_prefixes) }}
+{{- more(report.unowned_prefixes, "coverage", self.rows("coverage", report.unowned_prefixes.items).len()) }}
 {% endif %}
 {%- if !report.multi_owned.items.is_empty() %}
 ### Multi-owned files ({{ report.multi_owned.total }})
-{%- for row in report.multi_owned.items %}
+{%- for row in self.rows("multi-owned", report.multi_owned.items) %}
 - `{{ row.file }}` → {{ row.components.join(", ") }}
 {%- endfor %}
-{{- pages::continuation(report.multi_owned) }}
+{{- more(report.multi_owned, "multi-owned", self.rows("multi-owned", report.multi_owned.items).len()) }}
 {% endif %}
 {%- endif %}
 
 {%- if report.component_count > 0 %}
-{%- if self.show("agreements") && report.agreements.total > 0 %}
+{%- if report.selected_section.as_deref() == Some("agreements") && report.agreements.total > 0 %}
 
 ## Agreements ({{ report.agreements.total }})
-{%- if report.selected_section.is_none() %}
-List matching imports with `{{ self.section_command("agreements") }}`.
-{%- else %}
-{{- edges(report.agreements, report.has_c_files, false) }}
-{%- endif %}
+{{- edges(report.agreements) }}
 {%- endif %}
 
 {%- if self.show("divergences") && report.divergences.total > 0 %}
 
 ## Divergences ({{ report.divergences.total }})
-{{- edges(report.divergences, report.has_c_files, true) }}
+{%- let divergences = self.divergences() %}
+{%- for row in divergences.iter() %}
+- {{ row.from }} → {{ row.to }} ({{ self::edge_counts(row, *report.has_c_files, true) }}) — {{ row.samples.join(", ") }}
+{%- endfor %}
+{{- more(report.divergences, "divergences", divergences.len()) }}
 {%- endif %}
 
 {%- if self.show("absences") && report.absences.total > 0 %}
 
 ## Absences ({{ report.absences.total }})
-{%- for row in report.absences.items %}
+{%- for row in self.rows("absences", report.absences.items) %}
 - {{ row.from }} → {{ row.to }}{% if report.has_c_files %} — {{ self::absence_detail(*row.transitive) }}{% endif %}
 {%- if let Some(p) = row.purpose %} — {{ p }}{% endif %}
 {%- endfor %}
-{{- pages::continuation(report.absences) }}
+{{- more(report.absences, "absences", self.rows("absences", report.absences.items).len()) }}
 {%- endif %}
 
 {%- if self.show("failing-forbids") && report.failing_forbids.total > 0 %}
 
 ## Failing `forbids` ({{ report.failing_forbids.total }})
-{%- for row in report.failing_forbids.items %}
+{%- for row in self.rows("failing-forbids", report.failing_forbids.items) %}
 - {{ row.from }} → {{ row.to }} ({{ row.violation_count }} violations) — {{ row.samples.join(", ") }}
 {%- endfor %}
-{{- pages::continuation(report.failing_forbids) }}
+{{- more(report.failing_forbids, "failing-forbids", self.rows("failing-forbids", report.failing_forbids.items).len()) }}
 {%- endif %}
 
-{%- if self.show("one-way") && report.one_way_edges.total > 0 %}
+{%- if report.selected_section.as_deref() == Some("one-way") && report.one_way_edges.total > 0 %}
 
 ## Neutral one-way edges ({{ report.one_way_edges.total }})
-{{- edges(report.one_way_edges, report.has_c_files, false) }}
+{{- edges(report.one_way_edges) }}
 {%- endif %}
 
-{%- if self.show("cochange") && report.git.has_usable_history() %}
+{%- if report.selected_section.as_deref() == Some("cochange") && report.git.has_usable_history() %}
 {%- if report.cross_boundary_cochange.total > 0 %}
 
 ## Cross-boundary Git co-change ({{ report.cross_boundary_cochange.total }})
-{%- if report.selected_section.is_none() %}
-List file pairs with `{{ self.section_command("cochange") }}`.
-{%- else %}
 
 | File A (`comp`) | File B (`comp`) | Shared | Jaccard | Direct import |
 | --- | --- | ---: | ---: | --- |
@@ -231,8 +234,7 @@ List file pairs with `{{ self.section_command("cochange") }}`.
 {%- endfor %}
 {{- pages::continuation(report.cross_boundary_cochange, spaced = true) }}
 {%- endif %}
-{%- endif %}
-{%- if report.selected_section.is_some() && !report.prod_test_cochange.is_empty() %}
+{%- if !report.prod_test_cochange.is_empty() %}
 
 ### Co-changed tests per component
 {%- for row in report.prod_test_cochange %}
@@ -242,11 +244,13 @@ List file pairs with `{{ self.section_command("cochange") }}`.
 {%- endif %}
 
 {%- if self.show("cohesion") && report.cohesion.total > 0 %}
+{%- if report.selected_section.is_none() %}
+
+List metrics with `{{ self.section_command("cohesion") }}`.
+{%- else %}
 
 ## Component cohesion ({{ report.cohesion.total }})
-{%- if report.selected_section.is_none() %}
-List metrics with `{{ self.section_command("cohesion") }}`.
-{%- else if !report.cohesion.items.is_empty() %}
+{%- if !report.cohesion.items.is_empty() %}
 
 | Component | Files | In | Out | Cohesion | Fan-in | Fan-out | Instability | Cycle |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -261,6 +265,7 @@ List metrics with `{{ self.section_command("cohesion") }}`.
 {% for cycle in report.cycles %}
 - {{ cycle.components.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edges)
 {%- endfor %}
+{%- endif %}
 {%- endif %}
 {%- endif %}
 {%- endif %}

@@ -349,3 +349,45 @@ impl.Bind(ref.invariant("broken")) {
             .any(|line| line.contains("--offset 1") && line.contains("--full"))
     );
 }
+
+#[test]
+fn overview_shares_one_budget_and_surfaces_actionable_exceptions_once() {
+    let repo = review_repo();
+    let md = vet(&repo, &[]);
+    for finding in [
+        "**Files:**",
+        "**Precision**",
+        "missing 1",
+        "`invariant.missing`",
+        "Timeout path untested.",
+        "`serve_client`",
+        "## Divergences",
+        "## Failing `forbids`",
+    ] {
+        assert_eq!(md.matches(finding).count(), 1, "{finding}: {md}");
+    }
+    assert_eq!(md.matches("src/api.ts:1").count(), 1);
+    assert!(
+        !md.contains("## Engineering questions")
+            && !md.contains("## Neutral one-way")
+            && !md.contains("## Declared unverified gaps")
+    );
+    let crowded = crowded_api(21, 35);
+    let mut spec = String::new();
+    for i in 0..30 {
+        writeln!(spec, r#"ael.Invariant("gap_{i}") {{ title = "Gap", statement = "Untested.", scope = [ref.component("client")] }}"#).unwrap();
+    }
+    crowded.spec("gaps.k", &kcl(&spec));
+    for limit in [1, 5, 20, 100] {
+        let md = vet(&crowded, &["--limit", &limit.to_string()]);
+        let rows = md.lines().filter(|line| line.starts_with("- ")).count();
+        assert!((1..=limit.min(20)).contains(&rows), "{md}");
+        assert!(
+            md.contains("missing 31")
+                && md.contains("ael vet --section obligations")
+                && md.contains("ael vet --section surfaces"),
+            "{md}"
+        );
+        assert!(!md.contains("Peer::other_") && !md.contains("impl.symbol("));
+    }
+}

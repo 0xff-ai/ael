@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use ael_engine::{
@@ -16,24 +17,105 @@ pub fn vet<'a>(view: impl Into<VetTemplate<'a>>) -> String {
 pub struct VetTemplate<'a> {
     report: &'a VetReport,
     full: bool,
+    budget: BTreeMap<&'static str, usize>,
+    omitted: BTreeMap<ObligationStatus, usize>,
 }
 
 impl<'a> From<&'a VetReport> for VetTemplate<'a> {
     fn from(report: &'a VetReport) -> Self {
-        Self {
-            report,
-            full: false,
-        }
+        (report, false).into()
     }
 }
 
 impl<'a> From<(&'a VetReport, bool)> for VetTemplate<'a> {
     fn from((report, full): (&'a VetReport, bool)) -> Self {
-        Self { report, full }
+        let mut view = Self {
+            report,
+            full,
+            budget: BTreeMap::new(),
+            omitted: report.omitted_status_counts.clone(),
+        };
+        if report.selected_section.is_none() {
+            view.budget = overview_budget(report);
+            for row in report
+                .obligations
+                .items
+                .iter()
+                .skip(view.budget["obligations"])
+            {
+                *view.omitted.get_mut(&row.status).unwrap() += 1;
+            }
+        }
+        view
     }
 }
 
+// Reserve one finding per populated category per pass. The overview stays bounded
+// even when a caller requests unlimited detail pages.
+fn overview_budget(report: &VetReport) -> BTreeMap<&'static str, usize> {
+    let exceptions = report
+        .obligations
+        .items
+        .partition_point(|row| row.status <= ObligationStatus::Partial);
+    let families = report
+        .surfaces
+        .items
+        .partition_point(|group| group.best_tier == SurfaceTier::Tier1ApiFamily);
+    let categories = [
+        ("obligations", exceptions.min(6)),
+        ("failing-forbids", report.failing_forbids.items.len().min(4)),
+        ("surfaces", families.min(5)),
+        ("divergences", report.divergences.items.len().min(4)),
+        ("coverage", report.unowned_prefixes.items.len().min(2)),
+        ("multi-owned", report.multi_owned.items.len().min(2)),
+        ("advisories", report.advisories.len().min(3)),
+        ("absences", report.absences.items.len().min(1)),
+    ];
+    let mut budget: BTreeMap<_, _> = categories.iter().map(|(key, _)| (*key, 0)).collect();
+    let mut remaining = match report.obligations.limit {
+        0 => ael_engine::DEFAULT_VET_LIMIT,
+        n => n.min(ael_engine::DEFAULT_VET_LIMIT),
+    };
+    for pass in 0..categories.iter().map(|(_, n)| *n).max().unwrap() {
+        for (key, available) in categories {
+            if remaining == 0 {
+                return budget;
+            }
+            if pass < available {
+                *budget.get_mut(key).unwrap() += 1;
+                remaining -= 1;
+            }
+        }
+    }
+    budget
+}
+
 impl VetTemplate<'_> {
+    fn rows<'a, T>(&self, section: &str, rows: &'a [T]) -> &'a [T] {
+        if self.report.selected_section.is_none() {
+            &rows[..self.budget[section]]
+        } else {
+            rows
+        }
+    }
+
+    fn divergences(&self) -> Vec<&ael_engine::VetEdgeRow> {
+        let edges = &self.report.divergences.items;
+        if self.report.selected_section.is_some() {
+            return edges.iter().collect();
+        }
+        let forbids = self.rows("failing-forbids", &self.report.failing_forbids.items);
+        edges
+            .iter()
+            .filter(|edge| {
+                !forbids
+                    .iter()
+                    .any(|f| f.from == edge.from && f.to == edge.to)
+            })
+            .take(self.budget["divergences"])
+            .collect()
+    }
+
     fn surface_details(&self) -> String {
         use SurfaceTier::*;
         let page = &self.report.surfaces;
@@ -113,11 +195,15 @@ impl VetTemplate<'_> {
                 ("one-way", r.one_way_edges.total, "0 neutral one-way edges"),
                 ("cohesion", r.cohesion.total, "0 cohesion rows"),
             ] {
-                if self.show(section) && total == 0 {
+                if self.show(section)
+                    && total == 0
+                    && (r.selected_section.is_some()
+                        || matches!(section, "divergences" | "failing-forbids"))
+                {
                     clean.push(summary);
                 }
             }
-            if self.show("cochange")
+            if r.selected_section.as_deref() == Some("cochange")
                 && r.git.has_usable_history()
                 && r.cross_boundary_cochange.total == 0
             {
@@ -182,6 +268,7 @@ fn compact_obligation(row: &ObligationRow) -> String {
     }
     if let Some(summary) = &row.realizer_summary
         && row.status != ObligationStatus::Indirect
+        && row.realizer_evidence.iter().any(|r| r.entity != row.entity)
     {
         for (total, issue) in [
             (summary.unverified_operational_realizers, "unverified"),
@@ -255,8 +342,22 @@ fn edge_counts(row: &ael_engine::VetEdgeRow, has_c: bool, precision: bool) -> St
     counts
 }
 
-fn surface_more(group: &ael_engine::SurfaceGroupRow) -> usize {
-    group.more_count()
+fn family_preview(group: &ael_engine::SurfaceGroupRow, full: bool) -> String {
+    let mut out = String::new();
+    let shown = if full { group.best_tier_count } else { 1 };
+    for candidate in group.candidates.iter().take(shown) {
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        let _ = write!(out, "`{}`", candidate.qualified);
+        if full && let Some(recipe) = &candidate.recipe {
+            let _ = write!(out, " (`{recipe}`)");
+        }
+    }
+    if shown < group.best_tier_count {
+        let _ = write!(out, " +{} more", group.best_tier_count - shown);
+    }
+    out
 }
 
 fn absence_detail(transitive: usize) -> String {
