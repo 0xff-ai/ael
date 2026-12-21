@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use ael_ast::signature_compat::{Param, ParamKind, SignatureShape};
 use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind};
 use rstest::rstest;
 
@@ -597,4 +598,130 @@ mod suite {
         );
         assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
     }
+}
+
+fn signature_shape_of(source: &str, symbol: &str) -> Option<SignatureShape> {
+    let mut index = SymbolIndex::new(&REGISTRY);
+    index.insert("pkg/mod.py", source);
+    let span = index.resolve(symbol).next().expect("symbol is indexed");
+    index.signature_shape(span)
+}
+
+fn param(name: &str, kind: ParamKind) -> Param {
+    Param::new(name, kind)
+}
+
+fn callable(params: Vec<Param>) -> SignatureShape {
+    SignatureShape {
+        params,
+        ..SignatureShape::default()
+    }
+}
+
+#[rstest]
+#[case::plain_parameters(
+    "def f(a, b):
+    pass
+",
+    "f",
+    callable(vec![
+        param("a", ParamKind::PositionalOrKeyword),
+        param("b", ParamKind::PositionalOrKeyword),
+    ]),
+)]
+#[case::annotations_defaults_variadics_and_return(
+    "def f(a: int, b: str = 'x', *args: int, c, d: float = 1.5, **kw) -> list[int]:
+    pass
+",
+    "f",
+    SignatureShape {
+        is_async: false,
+        params: vec![
+            param("a", ParamKind::PositionalOrKeyword).with_annotation("int"),
+            param("b", ParamKind::PositionalOrKeyword)
+                .with_annotation("str")
+                .with_default("'x'"),
+            param("args", ParamKind::VarPositional).with_annotation("int"),
+            param("c", ParamKind::KeywordOnly),
+            param("d", ParamKind::KeywordOnly)
+                .with_annotation("float")
+                .with_default("1.5"),
+            param("kw", ParamKind::VarKeyword),
+        ],
+        returns: Some("list[int]".to_owned()),
+    },
+)]
+#[case::positional_only_and_keyword_only_separators(
+    "def f(a, /, b, *, c=1):
+    pass
+",
+    "f",
+    callable(vec![
+        param("a", ParamKind::PositionalOnly),
+        param("b", ParamKind::PositionalOrKeyword),
+        param("c", ParamKind::KeywordOnly).with_default("1"),
+    ]),
+)]
+#[case::defaults_holding_commas_strings_and_brackets(
+    "def f(a={'k': [1, 2]}, b=(1, 2), c='x, y'):
+    pass
+",
+    "f",
+    callable(vec![
+        param("a", ParamKind::PositionalOrKeyword).with_default("{'k': [1, 2]}"),
+        param("b", ParamKind::PositionalOrKeyword).with_default("(1, 2)"),
+        param("c", ParamKind::PositionalOrKeyword).with_default("'x, y'"),
+    ]),
+)]
+#[case::async_function(
+    "async def f(a):
+    pass
+",
+    "f",
+    SignatureShape {
+        is_async: true,
+        params: vec![param("a", ParamKind::PositionalOrKeyword)],
+        returns: None,
+    },
+)]
+#[case::method_receiver_is_not_part_of_the_call(
+    "class C:
+    def m(self, x):
+        pass
+",
+    "C.m",
+    callable(vec![param("x", ParamKind::PositionalOrKeyword)]),
+)]
+#[case::classmethod_receiver_is_not_part_of_the_call(
+    "class C:
+    @classmethod
+    def m(cls, x):
+        pass
+",
+    "C.m",
+    callable(vec![param("x", ParamKind::PositionalOrKeyword)]),
+)]
+#[case::receiver_with_no_other_parameter(
+    "class C:
+    def m(self):
+        pass
+",
+    "C.m",
+    callable(vec![]),
+)]
+fn python_signature_shape_reads_the_call_contract(
+    #[case] source: &str,
+    #[case] symbol: &str,
+    #[case] expected: SignatureShape,
+) {
+    assert_eq!(signature_shape_of(source, symbol), Some(expected));
+}
+
+#[test]
+fn python_class_header_has_no_signature_shape() {
+    let source = "class C(Base):
+    pass
+";
+
+    assert_eq!(signature_shape_of(source, "C"), None);
 }

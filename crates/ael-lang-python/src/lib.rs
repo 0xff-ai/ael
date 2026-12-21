@@ -15,8 +15,10 @@ use ael_ast::paths::{dir_of, enclosing_dirs, nearest_ancestor};
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts};
 
 use ael_ast::resolve::{ResolutionOutcome, Role};
+use ael_ast::signature_compat::SignatureShape;
 
 mod pyproject;
+mod signature;
 pub(crate) use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel};
 
 pub const ID: core::LanguageId = core::LanguageId::new("python");
@@ -113,6 +115,10 @@ impl core::Language for PythonLang {
             format!("{prefix}test_{name}"),
             format!("{prefix}{stem}_test.py"),
         ]
+    }
+
+    fn signature_shape(&self, signature: &str) -> Option<SignatureShape> {
+        signature::parse_signature_shape(signature)
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
