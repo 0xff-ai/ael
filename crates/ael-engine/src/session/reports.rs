@@ -67,17 +67,40 @@ pub struct CheckOptions {
     /// Accept a `.ael/` change against the base: skip `spec/readonly` and nothing else.
     #[serde(default)]
     pub allow_spec_edit: bool,
-    /// Report and evaluate only diagnostics absent from the base.
+    /// Compare findings with the base. Strict checks retain every diagnostic.
     #[serde(default)]
     pub incremental: bool,
+}
+
+/// Counts describe current findings only. A clean check can skip loading the baseline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BaselineDelta {
+    pub new_errors: usize,
+    pub new_warnings: usize,
+    pub known_errors: usize,
+    pub known_warnings: usize,
+}
+
+/// Keep the delta and the immutable revision it describes together.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BaselineComparison {
+    pub incremental_base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_delta: Option<BaselineDelta>,
+}
+
+impl std::fmt::Display for BaselineComparison {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.incremental_base)
+    }
 }
 
 /// Workspace evaluation with phase state independent of incremental filtering.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EvaluatedCheck {
     pub phases: ael_model::CheckPhases,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub incremental_base: Option<String>,
+    #[serde(flatten)]
+    pub incremental_base: Option<BaselineComparison>,
     pub entities: usize,
     pub active_changes: Vec<Change>,
     #[serde(flatten)]
@@ -228,11 +251,19 @@ impl CheckReport {
 
     /// Leave out the diagnostics `baseline` also has, and count them in [`Self::known`].
     pub fn retain_new_diagnostics(&mut self, baseline: &[AgentDiagnostic]) {
+        self.compare_diagnostics(baseline, true);
+    }
+
+    pub(super) fn compare_diagnostics(
+        &mut self,
+        baseline: &[AgentDiagnostic],
+        filter: bool,
+    ) -> KnownFindings {
         let diagnostics = match &mut self.outcome {
             CheckOutcome::ReadonlySpecBlocked { diagnostics } => diagnostics,
             CheckOutcome::Evaluated(eval) => &mut eval.diagnostics,
         };
-        let known = self.known.get_or_insert_default();
+        let mut known = KnownFindings::default();
         let mut remaining = BTreeMap::new();
         for diag in baseline {
             *remaining.entry(FindingId::of(diag)).or_insert(0usize) += 1;
@@ -250,10 +281,14 @@ impl CheckReport {
                 {
                     known.spec_errors += 1;
                 }
-                false
+                !filter
             }
             _ => true,
         });
+        if filter {
+            self.known = Some(known);
+        }
+        known
     }
 
     /// Earlier errors prevented verification, even if the baseline also had those errors.

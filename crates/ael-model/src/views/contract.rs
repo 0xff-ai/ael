@@ -122,6 +122,11 @@ pub enum OwnershipOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EditContract {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<ScopedRuleDto>,
+    pub canonical: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_note: Option<String>,
     pub kind: FileKind,
     pub ownership: OwnershipOutcome,
     pub exists: bool,

@@ -21,7 +21,7 @@ unused waivers: {{ unused_waivers.len() }} (may be ready to expire)
 {%- endfor %}
 {%- endif %}
 {%- if run.phases.blocked() %}
-Code verification blocked by spec errors.{% if run.incremental_base.is_some() %} Run `ael check` without `--incremental` to see all findings.{% endif %}
+Code verification blocked by spec errors.{% if has_suppressed_known %} Run `ael check` without `--incremental` to see all findings.{% endif %}
 {%- else %}
 {%- if run.phases.code_boundaries == PhaseState::Inapplicable %}
 No indexed source obligations. Import boundary checks do not apply.

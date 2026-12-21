@@ -24,7 +24,7 @@ use ael_engine::{
     CheckOptions, ContextScope, DEFAULT_GIT_WINDOW, DEFAULT_HISTORY_COMMIT_LIMIT,
     DEFAULT_SCAN_LIMIT, DEFAULT_VET_LIMIT, EditContractItem, Engine, EngineConfig, EngineError,
     GitRepo, GitRev, HistoryBatch, HistoryBatchItem, KclError, MapReport, ScanGroupBy, ScanOptions,
-    VetOptions, init_workspace_with_auto_ignores,
+    TargetSpec, VetOptions, init_workspace_with_auto_ignores,
 };
 use ael_model::diff::render_change_rules_help;
 use ael_model::{EntityKey, EntityKind, ItemErrorCode, PackId, Rule};
@@ -129,7 +129,7 @@ struct ContractArgs {
     /// Expand the Markdown contract with titles, rationale and navigation.
     #[arg(long)]
     full: bool,
-    /// Repository files, directories, or `FILE#SYMBOL` targets, existing or not yet created.
+    /// Repository paths, `FILE#SYMBOL`, qualified or bare symbols. Paths may be prospective.
     /// `-` reads a list from stdin, such as the output of `ael check --ndjson`. A JSON object names
     /// its file in `file`, `path` or `loc.file`.
     #[arg(required_unless_present = "symbols", value_name = "FILE")]
@@ -402,13 +402,13 @@ enum Commands {
         /// Accept a `.ael/` change against the base. Without it, a terminal asks [y/N]; without a terminal, the check exits 3.
         #[arg(short = 'y', long, hide = true)]
         allow_spec_edit: bool,
-        /// Report and fail only on diagnostics absent from the base.
+        /// Show only new findings. With `--strict`, show the delta and enforce all findings.
         #[arg(long)]
         incremental: bool,
         /// Fail on warnings as well as errors.
         #[arg(long)]
         strict: bool,
-        /// Base revision. `.ael/` is read-only when the base contains it [default: HEAD].
+        /// Base revision. An explicit base also reports new findings. `.ael/` stays read-only when present at the base [default: HEAD].
         #[arg(long, env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
     },
@@ -482,7 +482,7 @@ enum Commands {
         /// With `--refs`, select direction (`in`, `out`, or `both`; default: `in`).
         #[arg(long, value_enum, requires = "refs", default_value_t = CliRefsDirection::In)]
         direction: CliRefsDirection,
-        /// Restrict output to one section for paging (`units`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`, `fidelity`).
+        /// Restrict output to one section for paging (`units`, `files`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`, `fidelity`).
         #[arg(long, value_name = "NAME")]
         section: Option<String>,
         /// Starting row offset within `--section`, `--anchors`, or `--refs`.
@@ -491,13 +491,13 @@ enum Commands {
         /// Max rows per ranked table (`0` = unlimited).
         #[arg(long, default_value_t = DEFAULT_SCAN_LIMIT, value_name = "N")]
         limit: usize,
-        /// Include ranked/paged public declarations (respects `--limit` / `--offset`).
+        /// Shortcut for `--section symbols`. Combine with `--tests` for the overview with both tables.
         #[arg(long)]
         symbols: bool,
         /// With `--symbols` or `--anchors`, include visibility-labeled internal declarations.
         #[arg(long)]
         internal: bool,
-        /// Include detected tests and AST test-to-prod import links.
+        /// Shortcut for `--section tests` (detected tests and test-to-production imports).
         #[arg(long)]
         tests: bool,
         /// With `--path`, include incoming and outgoing group edges crossing the scoped path boundary.
@@ -653,20 +653,27 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
             std::env::current_dir()?
         };
         for target in &mut path.targets {
-            let (file, symbol) = split_existing_target(Some(&cwd), target);
-            if file.is_empty() || file.contains("::") {
-                continue;
-            }
-            let candidate = cwd.join(&file);
-            if (symbol.is_some() || file.contains('/') || candidate.is_file())
-                && let Some(key) = candidate
-                    .to_str()
-                    .and_then(|p| ael_engine::lexical_path_key(Some(&base), p))
-            {
-                *target = match symbol {
-                    Some(name) => format!("{key}#{name}"),
-                    None => key,
-                };
+            match TargetSpec::in_workspace(&cwd, target) {
+                TargetSpec::Symbol(_) => {}
+                TargetSpec::File(file) => {
+                    let candidate = cwd.join(&file);
+                    if (file.contains('/') || candidate.is_file())
+                        && let Some(key) = candidate
+                            .to_str()
+                            .and_then(|p| ael_engine::lexical_path_key(Some(&base), p))
+                    {
+                        *target = key;
+                    }
+                }
+                TargetSpec::FileSymbol { file, symbol } => {
+                    let candidate = cwd.join(&file);
+                    if let Some(key) = candidate
+                        .to_str()
+                        .and_then(|p| ael_engine::lexical_path_key(Some(&base), p))
+                    {
+                        *target = format!("{key}#{symbol}");
+                    }
+                }
             }
         }
     }
@@ -717,6 +724,17 @@ fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                     .map_err(|_| anyhow::anyhow!("file path is not UTF-8"))?;
                 Ok(())
             };
+            let rebase_target = |raw: &mut String| -> Result<()> {
+                match TargetSpec::in_workspace(Path::new("."), raw) {
+                    TargetSpec::Symbol(_) => {}
+                    TargetSpec::File(_) => rebase(raw)?,
+                    TargetSpec::FileSymbol { mut file, symbol } => {
+                        rebase(&mut file)?;
+                        *raw = format!("{file}#{symbol}");
+                    }
+                }
+                Ok(())
+            };
             // Only command-line paths are cwd-relative. Piped findings are workspace-relative.
             match &mut cli.command {
                 Commands::Init { .. } => anyhow::bail!(
@@ -728,16 +746,13 @@ fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                         if file == "-" {
                             continue;
                         }
-                        let (path, symbol) = split_existing_target(None, file);
-                        let mut path = path;
-                        rebase(&mut path)?;
-                        *file = match symbol {
-                            Some(symbol) => format!("{path}#{symbol}"),
-                            None => path,
-                        };
+                        rebase_target(file)?;
                     }
                 }
-                Commands::Scan { path, .. } => {
+                Commands::Scan { path, refs, .. } => {
+                    if let Some(target) = refs {
+                        rebase_target(target)?;
+                    }
                     if let Some(file) = &mut path.path {
                         rebase(file)?;
                         *file = ael_engine::lexical_path_key(Some(dir), file)
@@ -1271,9 +1286,9 @@ fn dispatch(
                 })?;
                 return Ok(ExitCode::SUCCESS);
             }
-            if offset > 0 && section.is_none() {
+            if offset > 0 && section.is_none() && (symbols == tests || jsonl) {
                 return Err(EngineError::InvalidInput(
-                    "`--offset` requires `--section`, `--anchors`, or `--refs`".to_owned(),
+                    "`--offset` requires `--section`, `--symbols`, `--tests`, `--anchors`, or `--refs`".to_owned(),
                 )
                 .into());
             }
@@ -1374,39 +1389,12 @@ fn contract(
 }
 
 fn contract_target_key(root: Option<&Path>, raw: &str) -> String {
-    let (path, symbol) = split_existing_target(root, raw);
-    let path = ael_engine::lexical_path_key(root, &path).unwrap_or(path);
-    match symbol {
-        Some(symbol) => format!("S:{path}#{}", symbol.trim()),
-        None => format!("P:{path}"),
+    let key = |path: String| ael_engine::lexical_path_key(root, &path).unwrap_or(path);
+    match TargetSpec::in_workspace(root.unwrap_or(Path::new(".")), raw) {
+        TargetSpec::File(path) => format!("P:{}", key(path)),
+        TargetSpec::FileSymbol { file, symbol } => format!("S:{}#{symbol}", key(file)),
+        TargetSpec::Symbol(symbol) => format!("S:{symbol}"),
     }
-}
-
-fn split_existing_target(root: Option<&Path>, raw: &str) -> (String, Option<String>) {
-    let exists = |candidate: &str| {
-        let path = Path::new(candidate);
-        let candidate = match root {
-            Some(root) if !path.is_absolute() => root.join(path),
-            _ => path.to_path_buf(),
-        };
-        candidate.symlink_metadata().is_ok()
-    };
-    if exists(raw) || !raw.contains('#') {
-        return (raw.to_owned(), None);
-    }
-    let mut hashes: Vec<usize> = raw.match_indices('#').map(|(idx, _)| idx).collect();
-    hashes.reverse();
-    for idx in hashes {
-        let prefix = &raw[..idx];
-        let suffix = &raw[idx + 1..];
-        if !prefix.is_empty() && !suffix.is_empty() && exists(prefix) {
-            return (prefix.to_owned(), Some(suffix.to_owned()));
-        }
-    }
-    raw.split_once('#').map_or_else(
-        || (raw.to_owned(), None),
-        |(path, symbol)| (path.to_owned(), Some(symbol.to_owned())),
-    )
 }
 
 fn inspect(
@@ -1447,11 +1435,7 @@ fn inspect(
         targets,
         snippets,
         compact,
-        scope: if compact {
-            ContextScope::Essential
-        } else {
-            scope.unwrap_or_default()
-        },
+        scope: scope.unwrap_or_default(),
     };
     let RenderedContext { envelope, markdown } = call_or_local(root, use_daemon, &request)?;
     if envelope.roots.is_empty() {

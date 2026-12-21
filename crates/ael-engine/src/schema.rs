@@ -401,7 +401,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< HEAD
     fn vet_schema_accepts_full_and_selected_reports() {
         use crate::{Engine, EngineConfig, VetOptions};
         use ael_testkit::{TestRepo, kcl};

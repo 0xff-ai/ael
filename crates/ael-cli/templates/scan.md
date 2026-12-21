@@ -3,12 +3,23 @@
 {% if let Some(fidelity) = report.fidelity %}{% if let Some(banner) = fidelity.warning_banner() %}
 {{ banner }}
 {% endif %}{% endif %}
-**Languages:** {% if report.languages.is_empty() %}none{% else %}{{ report.languages.join(", ") }}{% endif %} | **Public:** {{ report.public_type_count }} types, {{ report.public_fn_count }} fns | **Git:** {{ super::git_status(report.git) }}
+**Languages:** {% if report.languages.is_empty() %}none{% else %}{{ report.languages.join(", ") }}{% endif %} {% if self.show("groups") %}| **Public:** {{ report.public_type_count }} types, {{ report.public_fn_count }} fns{% endif %}{% if report.uses_history() || !report.git.disabled %} | **Git:** {% if report.uses_history() %}{{ super::git_status(report.git) }}{% else %}history skipped{% endif %}{% endif %}
 {% if report.selected_section.is_none() && let Some(fidelity) = report.fidelity -%}
 {{ super::features::scan_fidelity(fidelity) }}
 {% endif -%}
 {% if let Some(summary) = report.ignore_summary %}
 **Ignores:** {{ summary }}
+{% endif %}
+
+{%- if let Some(files) = report.files %}
+## Files ({{ files.total }})
+
+| File | Role | Language | Indexed | Primary owners |
+| --- | --- | --- | --- | --- |
+{%- for row in files.items %}
+| `{{ row.file }}` | {{ row.role }} | {{ row.language.as_deref().unwrap_or("—") }} | {{ row.indexed }} | {% if row.components.is_empty() %}—{% else %}{{ row.components.join(", ") }}{% endif %} |
+{%- endfor %}
+{{- pages::continuation(files, spaced = true) }}
 {% endif %}
 
 {%- if self.show_manifests() %}

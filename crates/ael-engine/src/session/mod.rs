@@ -34,7 +34,9 @@ use tempfile::TempDir;
 
 use crate::bound::BoundWorkspace;
 use crate::change;
-use crate::context::{ContextBuilder, ContextEnvelope, ContextOptions};
+use crate::context::{
+    ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions,
+};
 use crate::diff::DiffReport;
 use crate::drift::{CodeDriftComparer, DriftBase, PrecedentCache};
 use crate::error::{EngineError, EngineResult};
@@ -50,9 +52,9 @@ use crate::spec_fs::{SpecDir, UnsupportedPinScheme};
 use crate::vet::{VetOptions, VetReport};
 
 pub use self::reports::{
-    CheckOptions, CheckOutcome, CheckReport, EngineConfig, EvaluatedCheck, FindingId,
-    KnownFindings, PinDelta, PinReport, RefreshStatus, ShowEntityDetail, ShowQuery, ShowReport,
-    SourceSlice, binding_guidance, split_reexport_location,
+    BaselineComparison, BaselineDelta, CheckOptions, CheckOutcome, CheckReport, EngineConfig,
+    EvaluatedCheck, FindingId, KnownFindings, PinDelta, PinReport, RefreshStatus, ShowEntityDetail,
+    ShowQuery, ShowReport, SourceSlice, binding_guidance, split_reexport_location,
 };
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
@@ -269,9 +271,24 @@ impl Engine {
                 None
             };
         let mut report = self.evaluate_check(opts, &base, pinned_base.as_ref(), None)?;
-        if opts.incremental {
+        if opts.incremental && report.evaluated().is_some() {
             let baseline = self.check_baseline(opts, pinned_base.as_ref(), &report)?;
-            report.retain_new_diagnostics(&baseline);
+            let errors = report.error_count();
+            let warnings = report.warning_count();
+            let known = report.compare_diagnostics(&baseline, !opts.strict);
+            if let CheckOutcome::Evaluated(eval) = &mut report.outcome {
+                eval.incremental_base = Some(BaselineComparison {
+                    incremental_base: pinned_base
+                        .as_ref()
+                        .map_or_else(|| "none".to_owned(), |oid| format!("{base} ({oid})")),
+                    baseline_delta: Some(BaselineDelta {
+                        new_errors: errors - known.errors,
+                        new_warnings: warnings - known.warnings,
+                        known_errors: known.errors,
+                        known_warnings: known.warnings,
+                    }),
+                });
+            }
         }
         Ok(report)
     }
@@ -572,9 +589,7 @@ impl Engine {
             strict: opts.strict,
             outcome: CheckOutcome::Evaluated(Box::new(EvaluatedCheck {
                 phases,
-                incremental_base: opts.incremental.then(|| {
-                    pinned_base.map_or_else(|| "none".to_owned(), |oid| format!("{base} ({oid})"))
-                }),
+                incremental_base: None,
                 entities: ws.graph.entities.len(),
                 active_changes: ws.active_changes.clone(),
                 change_report,
@@ -752,19 +767,46 @@ impl Engine {
         queries: &[String],
         opts: &ContextOptions,
     ) -> EngineResult<ContextEnvelope> {
+        self.context_for_display(queries, opts.snippets, Some(opts.scope))
+    }
+
+    /// Compact displays (no explicit scope) need the full neighborhood for shared claims.
+    ///
+    /// # Errors
+    /// Returns an error if the workspace or its pins cannot be loaded.
+    pub fn context_for_display(
+        &mut self,
+        queries: &[String],
+        snippets: Option<SnippetOptions>,
+        scope: Option<ContextScope>,
+    ) -> EngineResult<ContextEnvelope> {
         self.live
             .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
         let ws = self.live.workspace().unwrap();
+        let scope = scope.unwrap_or_else(|| {
+            let root_keys: BTreeSet<_> = queries
+                .iter()
+                .flat_map(|q| ws.graph.search(q))
+                .map(|hit| &hit.key)
+                .collect();
+            if root_keys.len() == 1 {
+                ContextScope::Essential
+            } else {
+                ContextScope::Full
+            }
+        });
         let bound = self
             .bound_live()
             .with_path_ignore(&self.live.workspace_config().unwrap().exclude);
         let pin = SpecDir::new(&self.config.repo_root)
             .read_pins()
             .map_err(|e| EngineError::InvalidInput(format!("{e:#}")))?;
-        Ok(ContextBuilder::new(&bound, *opts)
-            .with_pinfile(pin.as_ref())
-            .with_compile_errors(ws.compile_error_messages())
-            .build(queries))
+        Ok(
+            ContextBuilder::new(&bound, ContextOptions { snippets, scope })
+                .with_pinfile(pin.as_ref())
+                .with_compile_errors(ws.compile_error_messages())
+                .build(queries),
+        )
     }
 
     /// Compute a rename-aware semantic diff and code-drift report between `base` and `head`.
@@ -1377,20 +1419,52 @@ impl Engine {
     /// # Errors
     /// Returns an error if `.ael/kcl.mod` exists and cannot be parsed, or `--section` is invalid.
     pub fn scan_report(&mut self, opts: &ScanOptions) -> EngineResult<RepoScan> {
-        self.with_scan_inputs(
-            opts.git_window,
-            |root, index, repo_files, git, bound, ignores| {
-                let manifests = ManifestFacts::from_index(root, index);
-                let mut report =
-                    RepoScan::build(index, &manifests, git, bound, ignores.patterns(), opts)?;
+        let section = opts.selected_section()?;
+        let git_window = if crate::scan::uses_history(section) {
+            opts.git_window
+        } else {
+            0
+        };
+        self.with_scan_inputs(git_window, |root, index, repo_files, git, bound, config| {
+            let manifests = ManifestFacts::from_index(root, index);
+            let assets = if section == Some("files") && !config.track_assets.is_empty() {
+                let tracked = crate::features::asset_matcher(&config.track_assets)?;
+                repo_files
+                    .paths()
+                    .filter(|file| {
+                        !index.contains_file(file)
+                            && !config.exclude.is_ignored(file)
+                            && tracked.is_match(file)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut report = RepoScan::build_with_assets(
+                index,
+                &manifests,
+                git,
+                bound,
+                config.exclude.patterns(),
+                opts,
+                &assets,
+            )?;
+            if !report.uses_history() && opts.git_window != 0 {
+                // Report availability without walking commits or collecting co-changes.
+                let repo = GitRepo::new(root).open_repo().ok();
+                report.git.disabled = false;
+                report.git.git_available = repo.is_some();
+                report.git.shallow = repo.is_some_and(|r| r.is_shallow().unwrap_or(false));
+            }
+            if matches!(section, None | Some("fidelity" | "symbols" | "tests")) {
                 report.fidelity = Some(crate::fidelity::IndexFidelity::compute(
                     index,
                     Some(repo_files),
-                    ignores,
+                    &config.exclude,
                 ));
-                Ok(report)
-            },
-        )
+            }
+            Ok(report)
+        })
     }
 
     /// Stream normalized relational rows (`--jsonl`) for ad-hoc agent slicing.
@@ -1435,12 +1509,16 @@ impl Engine {
             &ael_ast::RepoFiles,
             &GitBehaviorReport,
             Option<&BoundWorkspace<'_>>,
-            &IgnoreFilter,
+            &IndexConfig,
         ) -> EngineResult<R>,
     ) -> EngineResult<R> {
         let (config, loaded) = self.load_scan_index()?;
-        let all_files = self.git_behavior_files(&config.exclude);
-        let git = self.cached_git_behavior(&all_files, git_window);
+        let git = if git_window == 0 {
+            GitBehaviorReport::disabled()
+        } else {
+            let all_files = self.git_behavior_files(&config.exclude);
+            self.cached_git_behavior(&all_files, git_window)
+        };
         let index = self.live.index().expect("live index loaded");
         let repo_files = &self.live.snapshot().files;
         let bound = loaded.then(|| self.bound_live());
@@ -1450,7 +1528,7 @@ impl Engine {
             repo_files,
             &git,
             bound.as_ref(),
-            &config.exclude,
+            &config,
         )
     }
 
@@ -1463,8 +1541,8 @@ impl Engine {
         &mut self,
         opts: &crate::refs::RefsScanOptions,
     ) -> EngineResult<crate::refs::RefsScanReport> {
-        self.with_scan_inputs(0, |_, index, _, _, bound, ignore| {
-            crate::refs::build_refs_report(index, bound, ignore, opts)
+        self.with_scan_inputs(0, |root, index, _, _, bound, config| {
+            crate::refs::build_refs_report(root, index, bound, &config.exclude, opts)
         })
     }
 

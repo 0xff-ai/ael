@@ -26,6 +26,7 @@ const single = (patch: Partial<EditContract> = {}): EditContractBatch => ({
       status: 'ok',
       file: 'crates/ael-engine/src/lib.rs',
       contract: {
+        canonical: 'crates/ael-engine/src/lib.rs',
         kind: 'source',
         ownership: 'owned',
         exists: true,

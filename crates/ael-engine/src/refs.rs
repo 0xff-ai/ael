@@ -10,7 +10,7 @@ use std::path::Path;
 
 use ael_ast::resolve::ResolutionIssue;
 use ael_ast::{
-    AnchorTarget, IgnoreFilter, ImportMention, ImportRoute, Role, SymbolIndex, SymbolSpan,
+    IgnoreFilter, ImportMention, ImportRoute, Role, SymbolIndex, SymbolKind, SymbolSpan,
     TypeOnlyOrigin, normalize_repo_path,
 };
 use ael_model::ImportPrecisionKind;
@@ -24,6 +24,7 @@ use crate::fidelity::ResolutionIssueCounts;
 use crate::scan::DEFAULT_SCAN_LIMIT;
 use crate::shell::quote;
 use crate::vet::PagedSection;
+use crate::{ResolvedTarget, TargetSpec};
 
 /// Traversal direction for `ael scan --refs`.
 #[derive(
@@ -75,6 +76,9 @@ pub enum RefTargetKind {
 /// Resolved target metadata for `ael scan --refs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RefTargetInfo {
+    pub canonical: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_note: Option<String>,
     pub kind: RefTargetKind,
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,6 +127,7 @@ impl From<ImportRoute> for RefRouteKind {
 #[serde(rename_all = "snake_case")]
 pub enum RefPrecision {
     Symbol,
+    EnclosingType,
     FileFallback,
     DirectInclude,
     TransitiveInclude,
@@ -182,84 +187,12 @@ pub struct RefsScanReport {
     pub direction: RefsDirection,
     pub incoming_production: PagedSection<RefSiteRow>,
     pub incoming_tests: PagedSection<RefSiteRow>,
+    #[serde(default)]
+    pub file_leads: PagedSection<RefSiteRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub same_file_tests: Vec<RefSiteRow>,
     pub outgoing: PagedSection<RefSiteRow>,
     pub honesty: RefsHonesty,
-}
-
-enum ResolvedTarget<'a> {
-    File(String),
-    Symbol(&'a SymbolSpan),
-}
-
-fn resolve_target<'a>(index: &'a SymbolIndex, raw: &str) -> EngineResult<ResolvedTarget<'a>> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(EngineError::InvalidInput(
-            "expected a file path or symbol target for `--refs`".to_owned(),
-        ));
-    }
-
-    // Exact file path takes precedence over `#` splitting in case a path exists directly.
-    let norm = normalize_repo_path(trimmed);
-    if index.contains_file(norm.as_ref())
-        || index
-            .role(norm.as_ref())
-            .is_some_and(|r| r != Role::Irrelevant)
-    {
-        return Ok(ResolvedTarget::File(norm.into_owned()));
-    }
-
-    let matches: Vec<&SymbolSpan> = match AnchorTarget::parse(trimmed) {
-        AnchorTarget::FileScoped { file, name } => {
-            let norm_file = normalize_repo_path(file);
-            let mut found = index.resolve_scoped_in(&BTreeSet::new(), Some(&norm_file), name);
-            if found.is_empty() {
-                found = index.resolve_verification_target_in(Some(&norm_file), name);
-            }
-            found
-        }
-        AnchorTarget::Unscoped(sym) => {
-            let mut found: Vec<&SymbolSpan> = index.resolve(sym).collect();
-            if found.is_empty() {
-                found = index.resolve_verification_target_in(None, sym);
-            }
-            found
-        }
-    };
-
-    // Deduplicate identical spans (e.g. a symbol appearing in both prod and verification views).
-    let mut seen = BTreeSet::new();
-    let mut unique: Vec<&SymbolSpan> = Vec::new();
-    for span in matches {
-        if seen.insert((
-            span.file.as_str().to_owned(),
-            span.bytes.start,
-            span.bytes.end,
-        )) {
-            unique.push(span);
-        }
-    }
-
-    match unique.as_slice() {
-        [] => Err(EngineError::InvalidInput(format!(
-            "target not found in indexed files: `{trimmed}`"
-        ))),
-        [single] => Ok(ResolvedTarget::Symbol(single)),
-        many => {
-            let mut candidates: Vec<String> = many
-                .iter()
-                .map(|s| format!("{}#{}", s.file, s.qualified))
-                .collect();
-            candidates.sort();
-            candidates.dedup();
-            Err(EngineError::InvalidInput(format!(
-                "ambiguous target `{trimmed}`; qualify as one of:\n  - {}",
-                candidates.join("\n  - ")
-            )))
-        }
-    }
 }
 
 fn owners_for_file(bound: Option<&BoundWorkspace<'_>>, file: &str) -> Vec<String> {
@@ -374,117 +307,32 @@ fn match_symbol_precision(
         });
     }
     let names = resolution.names.get(target_file);
-    let exact = names.map_or_else(
-        || imp.import_mentions(&decl.name),
-        |names| ImportMention {
-            matches: names.contains(&decl.qualified),
-            precise: true,
-        },
-    );
-    if exact.matches {
-        return Some(if exact.precise {
-            RefPrecision::Symbol
-        } else {
-            RefPrecision::FileFallback
-        });
-    }
-    // For methods like `Config::reload`, a caller importing the enclosing type `Config`
-    // is a file/type-level lead rather than a direct method import.
-    if let Some((parent, _)) = decl.qualified.rsplit_once("::") {
-        let parent_leaf = parent.rsplit("::").next().unwrap_or(parent);
-        let parent_match = names.map_or_else(
-            || imp.import_mentions(parent_leaf),
+    let (mention, precise) = if decl.kind() == SymbolKind::Method {
+        let (parent, _) = decl.qualified.rsplit_once("::")?;
+        let leaf = parent.rsplit("::").next().unwrap();
+        let mention = names.map_or_else(
+            || imp.import_mentions(leaf),
             |names| ImportMention {
-                matches: names.contains(parent) || names.contains(parent_leaf),
-                precise: false,
+                matches: names.contains(parent) || names.contains(leaf),
+                precise: true,
             },
         );
-        if parent_match.matches {
-            return Some(RefPrecision::FileFallback);
-        }
-    }
-    None
-}
-
-/// Resolve a contract symbol query across production and verification spans.
-///
-/// Exact qualified names win over suffix matches (`::name`, `.name`, or bare name).
-/// Returns deterministic, deduplicated spans for ambiguity reporting.
-pub(crate) fn resolve_contract_symbol<'a>(
-    index: &'a SymbolIndex,
-    file: Option<&str>,
-    name: &str,
-) -> Vec<&'a SymbolSpan> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Vec::new();
-    }
-    let exact_pred =
-        |span: &SymbolSpan| span.qualified == name || span.canonical_name().as_ref() == name;
-    let suffix_pred = |span: &SymbolSpan| {
-        let qualified = span.qualified.as_str();
-        let canonical = span.canonical_name();
-        let suffix = |text: &str| {
-            text == name
-                || text
-                    .strip_suffix(name)
-                    .is_some_and(|prefix| prefix.ends_with("::") || prefix.ends_with('.'))
-        };
-        span.name == name || suffix(qualified) || suffix(canonical.as_ref())
-    };
-    let mut exact: Vec<&SymbolSpan> = Vec::new();
-    let mut suffix: Vec<&SymbolSpan> = Vec::new();
-    let mut seen_exact: BTreeSet<(String, usize, usize)> = BTreeSet::new();
-    let mut seen_suffix: BTreeSet<(String, usize, usize)> = BTreeSet::new();
-    let mut visit = |span: &'a SymbolSpan| {
-        if span.as_decl().is_none() {
-            return;
-        }
-        let key = (
-            span.file.as_str().to_owned(),
-            span.bytes.start,
-            span.bytes.end,
-        );
-        if exact_pred(span) {
-            if seen_exact.insert(key.clone()) {
-                exact.push(span);
-            }
-        } else if suffix_pred(span) && seen_suffix.insert(key) {
-            suffix.push(span);
-        }
-    };
-    if let Some(file) = file {
-        for span in index
-            .file_all_spans(file)
-            .iter()
-            .chain(index.file_verification_spans(file))
-        {
-            visit(span);
-        }
+        (mention, RefPrecision::EnclosingType)
     } else {
-        let mut files: Vec<&str> = index.parsed_files().collect();
-        files.extend(index.verification_files());
-        files.sort_unstable();
-        files.dedup();
-        for file in files {
-            for span in index
-                .file_all_spans(file)
-                .iter()
-                .chain(index.file_verification_spans(file))
-            {
-                visit(span);
-            }
-        }
-    }
-    let mut matches = if !exact.is_empty() { exact } else { suffix };
-    matches.sort_by(|a, b| {
-        (a.file.as_str(), a.qualified.as_str(), a.start_line()).cmp(&(
-            b.file.as_str(),
-            b.qualified.as_str(),
-            b.start_line(),
-        ))
-    });
-    matches
+        let mention = names.map_or_else(
+            || imp.import_mentions(&decl.name),
+            |names| ImportMention {
+                matches: names.contains(&decl.qualified),
+                precise: true,
+            },
+        );
+        (mention, RefPrecision::Symbol)
+    };
+    mention.matches.then_some(if mention.precise {
+        precise
+    } else {
+        RefPrecision::FileFallback
+    })
 }
 
 #[derive(Clone)]
@@ -706,25 +554,37 @@ impl ImporterIndex {
     }
 }
 
-/// Import-level consumer summary for one resolved symbol (or file when `span` is `None`).
-pub(crate) fn observed_importers_summary(
-    index: &SymbolIndex,
-    _bound: Option<&BoundWorkspace<'_>>,
-    _ignore: &IgnoreFilter,
-    file: &str,
-    span: Option<&SymbolSpan>,
-) -> ObservedImportersSummaryDto {
-    ImporterIndex::build(index).summary(index, file, span)
-}
-
 /// Build an honest import-level reference report for `opts.target`.
 pub(crate) fn build_refs_report(
+    root: &Path,
     index: &SymbolIndex,
     bound: Option<&BoundWorkspace<'_>>,
     ignore: &IgnoreFilter,
     opts: &RefsScanOptions,
 ) -> EngineResult<RefsScanReport> {
-    let resolved = resolve_target(index, &opts.target)?;
+    let mut spec = TargetSpec::parse_with_index(
+        &opts.target,
+        |path| root.join(path).symlink_metadata().is_ok(),
+        Some(index),
+    );
+    if let TargetSpec::File(file) | TargetSpec::FileSymbol { file, .. } = &mut spec {
+        *file = crate::target::resolve_workspace_path(root, None, file)
+            .map_err(|error| EngineError::InvalidInput(error.message))?
+            .0;
+    }
+    let resolved = spec
+        .resolve(index)
+        .map_err(|error| EngineError::InvalidInput(error.message))?;
+    if !index.contains_file(&resolved.file)
+        && index
+            .role(&resolved.file)
+            .is_none_or(|r| r == Role::Irrelevant)
+    {
+        return Err(EngineError::InvalidInput(format!(
+            "File `{}` is not indexed. Check `ael scan --section fidelity`.",
+            resolved.file
+        )));
+    }
     build_refs_report_resolved(index, bound, ignore, opts, resolved)
 }
 
@@ -735,10 +595,13 @@ fn build_refs_report_resolved(
     opts: &RefsScanOptions,
     resolved: ResolvedTarget<'_>,
 ) -> EngineResult<RefsScanReport> {
-    let (target_file, target_decl) = match resolved {
-        ResolvedTarget::File(ref f) => (f.clone(), None),
-        ResolvedTarget::Symbol(span) => (span.file.to_string(), Some(span)),
-    };
+    let ResolvedTarget {
+        file: target_file,
+        symbol: target_decl,
+        canonical,
+        resolution_note,
+    } = resolved;
+    let is_method = target_decl.is_some_and(|s| s.kind() == SymbolKind::Method);
 
     let lang_meta = index
         .language_for_file(&target_file)
@@ -765,6 +628,8 @@ fn build_refs_report_resolved(
             .to_owned();
             RefTargetInfo {
                 kind: RefTargetKind::Symbol,
+                canonical,
+                resolution_note,
                 file: target_file.clone(),
                 qualified: Some(span.qualified.clone()),
                 symbol_kind: Some(format!("{:?}", span.kind()).to_ascii_lowercase()),
@@ -778,6 +643,8 @@ fn build_refs_report_resolved(
         }
         None => RefTargetInfo {
             kind: RefTargetKind::File,
+            canonical,
+            resolution_note,
             file: target_file.clone(),
             qualified: None,
             symbol_kind: None,
@@ -792,17 +659,22 @@ fn build_refs_report_resolved(
 
     let mut counts = ResolutionIssueCounts::default();
     let mut counted_imports = BTreeSet::new();
+    let mut file_leads = Vec::new();
     let mut incoming_prod = Vec::new();
     let mut incoming_tests = Vec::new();
     let mut same_file_tests = Vec::new();
     let mut outgoing = Vec::new();
 
     if matches!(opts.direction, RefsDirection::In | RefsDirection::Both) && !unsupported_language {
-        let mut prod_files: Vec<&str> = index.parsed_files().collect();
-        prod_files.sort_unstable();
-
-        // Collect production imports and inline test imports from production files.
-        for file in &prod_files {
+        // Standalone test files (including ignored test-role files, labeled explicitly).
+        let test_files: BTreeSet<&str> = index
+            .verification_files()
+            .chain(index.test_role_files())
+            .filter(|f| !index.contains_file(f))
+            .collect();
+        let sources = index.parsed_files().map(|file| (file, false));
+        let tests = test_files.into_iter().map(|file| (file, true));
+        for (file, standalone_test) in sources.chain(tests) {
             let file_meta = index
                 .language_for_file(file)
                 .map(|id| ael_langs::builtins().meta_expect(id));
@@ -810,72 +682,75 @@ fn build_refs_report_resolved(
                 file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
             let file_has_transitive =
                 file_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
-            let file_owners = owners_for_file(bound, file);
-
-            let prod_imps: Vec<&SymbolSpan> = index.file_imports(file).collect();
-            let inline_test_imps: Vec<&SymbolSpan> = index.file_inline_test_imports(file).collect();
-
-            for (imps, is_test_import) in [(prod_imps, false), (inline_test_imps, true)] {
-                for imp in imps {
-                    let outcome = index.resolve_import_for_scan_outcome(imp);
-                    if counted_imports.insert((
-                        (*file).to_owned(),
-                        imp.start_line(),
-                        imp.bytes.start,
-                    )) {
-                        record_issues(&mut counts, &outcome.issues, &outcome.resolution, imp);
+            let (spans, file_owners) = if standalone_test {
+                (index.file_verification_imports(file), Vec::new())
+            } else {
+                (index.file(file), owners_for_file(bound, file))
+            };
+            let is_ignored_test = standalone_test && ignore.is_ignored(file);
+            for imp in spans.iter().filter(|span| span.is_import()) {
+                let is_test_import = standalone_test || imp.is_test();
+                let outcome = index.resolve_import_for_scan_outcome(imp);
+                if counted_imports.insert((file.to_owned(), imp.start_line(), imp.bytes.start)) {
+                    record_issues(&mut counts, &outcome.issues, &outcome.resolution, imp);
+                }
+                for (dest, route) in outcome.resolution.reachable_files(imp) {
+                    if normalize_repo_path(&dest.file) != target_file {
+                        continue;
                     }
-                    for (dest, route) in outcome.resolution.reachable_files(imp) {
-                        if normalize_repo_path(&dest.file) != target_file {
-                            continue;
-                        }
-                        if *file == target_file && !is_test_import {
-                            continue;
-                        }
-                        let precision = match target_decl {
-                            Some(decl) => match match_symbol_precision(
-                                imp,
-                                &outcome.resolution,
-                                &dest.file,
-                                decl,
-                                target_supports_symbol && file_supports_symbol,
-                                file_has_transitive,
-                                route,
-                            ) {
-                                Some(p) => p,
-                                None => continue,
-                            },
-                            None => {
-                                file_precision(imp, &outcome.resolution, route, file_has_transitive)
-                            }
-                        };
-                        let imported_name = imp
-                            .import_ref()
-                            .map(|r| r.specifier.to_string())
-                            .unwrap_or_else(|| imp.name.clone());
-                        let row = RefSiteRow {
-                            file: (*file).to_owned(),
-                            line: imp.start_line(),
-                            is_test: is_test_import,
-                            is_ignored_test: false,
-                            local_alias: alias_for_import(imp, &imported_name),
-                            imported_name,
-                            first_hop: dest.via_reexport.as_ref().map(|h| RefFirstHop {
-                                file: h.file.clone(),
-                                line: h.line,
-                            }),
-                            type_only: type_only_flag(index, imp),
-                            route_kind: route.into(),
+                    if file == target_file && !is_test_import {
+                        continue;
+                    }
+                    let matched = match target_decl {
+                        Some(decl) => match_symbol_precision(
+                            imp,
+                            &outcome.resolution,
+                            &dest.file,
+                            decl,
+                            target_supports_symbol && file_supports_symbol,
+                            file_has_transitive,
+                            route,
+                        ),
+                        None => Some(file_precision(
+                            imp,
+                            &outcome.resolution,
+                            route,
+                            file_has_transitive,
+                        )),
+                    };
+                    let (precision, rows) = match matched {
+                        Some(precision) => (
                             precision,
-                            owners: file_owners.clone(),
-                            file_scoped: false,
-                        };
-                        if is_test_import {
-                            incoming_tests.push(row);
-                        } else {
-                            incoming_prod.push(row);
-                        }
-                    }
+                            if is_test_import {
+                                &mut incoming_tests
+                            } else {
+                                &mut incoming_prod
+                            },
+                        ),
+                        None if is_method => (RefPrecision::FileFallback, &mut file_leads),
+                        None => continue,
+                    };
+                    let imported_name = imp
+                        .import_ref()
+                        .map(|r| r.specifier.to_string())
+                        .unwrap_or_else(|| imp.name.clone());
+                    rows.push(RefSiteRow {
+                        file: file.to_owned(),
+                        line: imp.start_line(),
+                        is_test: is_test_import,
+                        is_ignored_test,
+                        local_alias: alias_for_import(imp, &imported_name),
+                        imported_name,
+                        first_hop: dest.via_reexport.as_ref().map(|h| RefFirstHop {
+                            file: h.file.clone(),
+                            line: h.line,
+                        }),
+                        type_only: type_only_flag(index, imp),
+                        route_kind: route.into(),
+                        precision,
+                        owners: file_owners.clone(),
+                        file_scoped: false,
+                    });
                 }
             }
         }
@@ -901,73 +776,6 @@ fn build_refs_report_resolved(
                     owners: owners_for_file(bound, &target_file),
                     file_scoped: false,
                 });
-            }
-        }
-
-        // Standalone test files (including ignored test-role files, labeled explicitly).
-        let test_files: BTreeSet<&str> = index
-            .verification_files()
-            .chain(index.test_role_files())
-            .filter(|f| !index.contains_file(f))
-            .collect();
-        for test_file in test_files {
-            let is_ignored_test = ignore.is_ignored(test_file);
-            let file_meta = index
-                .language_for_file(test_file)
-                .map(|id| ael_langs::builtins().meta_expect(id));
-            let file_supports_symbol =
-                file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
-            let file_has_transitive =
-                file_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
-            for imp in index.file_verification_imports(test_file) {
-                let outcome = index.resolve_import_for_scan_outcome(imp);
-                if counted_imports.insert((test_file.to_owned(), imp.start_line(), imp.bytes.start))
-                {
-                    record_issues(&mut counts, &outcome.issues, &outcome.resolution, imp);
-                }
-                for (dest, route) in outcome.resolution.reachable_files(imp) {
-                    if normalize_repo_path(&dest.file) != target_file {
-                        continue;
-                    }
-                    let precision = match target_decl {
-                        Some(decl) => match match_symbol_precision(
-                            imp,
-                            &outcome.resolution,
-                            &dest.file,
-                            decl,
-                            target_supports_symbol && file_supports_symbol,
-                            file_has_transitive,
-                            route,
-                        ) {
-                            Some(p) => p,
-                            None => continue,
-                        },
-                        None => {
-                            file_precision(imp, &outcome.resolution, route, file_has_transitive)
-                        }
-                    };
-                    let imported_name = imp
-                        .import_ref()
-                        .map(|r| r.specifier.to_string())
-                        .unwrap_or_else(|| imp.name.clone());
-                    incoming_tests.push(RefSiteRow {
-                        file: test_file.to_owned(),
-                        line: imp.start_line(),
-                        is_test: true,
-                        is_ignored_test,
-                        local_alias: alias_for_import(imp, &imported_name),
-                        imported_name,
-                        first_hop: dest.via_reexport.as_ref().map(|h| RefFirstHop {
-                            file: h.file.clone(),
-                            line: h.line,
-                        }),
-                        type_only: type_only_flag(index, imp),
-                        route_kind: route.into(),
-                        precision,
-                        owners: Vec::new(),
-                        file_scoped: false,
-                    });
-                }
             }
         }
     }
@@ -1036,13 +844,14 @@ fn build_refs_report_resolved(
         });
         rows.dedup();
     };
+    sort_rows(&mut file_leads);
     sort_rows(&mut incoming_prod);
     sort_rows(&mut incoming_tests);
     sort_rows(&mut same_file_tests);
     sort_rows(&mut outgoing);
 
     let build_next = |next_offset: usize, limit: usize| {
-        let mut cmd = format!("ael scan --refs {}", quote(&opts.target));
+        let mut cmd = format!("ael scan --refs {}", quote(&target_info.canonical));
         if opts.direction != RefsDirection::In {
             let _ = write!(cmd, " --direction {}", opts.direction);
         }
@@ -1050,6 +859,8 @@ fn build_refs_report_resolved(
         cmd
     };
 
+    let file_leads =
+        PagedSection::paginate_with_command(file_leads, opts.offset, opts.limit, build_next);
     let incoming_production =
         PagedSection::paginate_with_command(incoming_prod, opts.offset, opts.limit, build_next);
     let incoming_tests =
@@ -1071,6 +882,7 @@ fn build_refs_report_resolved(
         target: target_info,
         direction: opts.direction,
         incoming_production,
+        file_leads,
         incoming_tests,
         same_file_tests,
         outgoing,
@@ -1105,6 +917,14 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
             let _ = writeln!(out, "Target: {} (file)", report.target.file);
         }
     }
+    let _ = writeln!(
+        out,
+        "Contract: `ael contract {}`",
+        quote(&report.target.canonical)
+    );
+    if let Some(note) = &report.target.resolution_note {
+        let _ = writeln!(out, "{note}");
+    }
     if !report.target.owners.is_empty() {
         let _ = writeln!(out, "Owner: {}", report.target.owners.join(", "));
     }
@@ -1123,7 +943,11 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
             return;
         }
         for row in &page.items {
-            let mut tags = vec![format!("{:?}", row.precision).to_ascii_lowercase()];
+            let mut tags = vec![match row.precision {
+                RefPrecision::EnclosingType => "enclosing type".to_owned(),
+                RefPrecision::FileFallback => "file only".to_owned(),
+                other => format!("{other:?}").to_ascii_lowercase(),
+            }];
             if row.route_kind != RefRouteKind::Direct {
                 tags.push(format!("{:?}", row.route_kind).to_ascii_lowercase());
             }
@@ -1170,6 +994,13 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
             &report.incoming_production,
         );
         write_section(&mut out, "Test importers", &report.incoming_tests);
+        if report.file_leads.total > 0 {
+            write_section(
+                &mut out,
+                "Other imports of this file (leads only)",
+                &report.file_leads,
+            );
+        }
         if !report.same_file_tests.is_empty() {
             let _ = writeln!(
                 out,

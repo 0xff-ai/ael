@@ -3,19 +3,45 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::join_items;
 use ael_engine::{EditContract, EditContractBatch, EditContractItem};
 use ael_model::views::CorpusStatus;
-use ael_model::views::contract::OwnershipOutcome;
+use ael_model::views::contract::{OwnershipOutcome, UnverifiedGap};
+use ael_model::views::{DecisionRefDto, OperationContractDto};
 use ael_model::views::{OwnerRef, ScopeLevel, ScopedRuleDto};
 use askama::Template;
 use itertools::Itertools as _;
 
 #[must_use]
 pub fn contract(batch: &EditContractBatch, full: bool) -> String {
-    let body = join_items(batch.items.iter().map(|entry| match entry {
-        EditContractItem::Ok { file, contract } => item(contract, file, full),
+    let contracts: Vec<_> = batch
+        .items
+        .iter()
+        .filter_map(|entry| match entry {
+            EditContractItem::Ok { contract, .. } => Some(contract.as_ref()),
+            EditContractItem::Error { .. } => None,
+        })
+        .collect();
+    let batched = contracts.len() > 1;
+    let mut shared = batched.then(|| sections(&contracts, true).0);
+    let mut body = join_items(batch.items.iter().map(|entry| match entry {
+        EditContractItem::Ok { file, contract } => {
+            item(contract, file, full, batched, shared.take())
+        }
         EditContractItem::Error { file, error } => {
             format!("# Edit contract: {file}\n\n> {}", error.message)
         }
     }));
+    let ids = contracts
+        .iter()
+        .flat_map(|contract| governing_ids(contract))
+        .collect::<BTreeSet<_>>();
+    if !ids.is_empty() {
+        body.push_str(&format!(
+            "\nExpand with `ael inspect --full {}`.\n",
+            ids.iter().join(" ")
+        ));
+    }
+    if !contracts.is_empty() {
+        body.push_str("\nRun bound tests separately, then `ael check`.\n");
+    }
     if batch.corpus_status == CorpusStatus::Partial {
         format!(
             "> Warning: partial spec compilation; rules from unhealthy directories may be missing.\n\n{body}"
@@ -25,33 +51,77 @@ pub fn contract(batch: &EditContractBatch, full: bool) -> String {
     }
 }
 
-#[must_use]
-fn item(contract: &EditContract, file: &str, full: bool) -> String {
-    let owners: Vec<_> = contract
-        .owners
-        .iter()
-        .filter(|owner| owner.primary)
-        .collect();
-    let (mut local, mut component) = (Section::default(), Section::default());
-    for rule in contract.invariants.iter().chain(&contract.constraints) {
-        match rule.scope {
-            ScopeLevel::Binding | ScopeLevel::Symbol => local.rules.push(rule),
-            ScopeLevel::Component | ScopeLevel::Ancestor => component.rules.push(rule),
-        }
-    }
+fn governing_ids(c: &EditContract) -> BTreeSet<&str> {
+    c.operations
+        .keys()
+        .map(String::as_str)
+        .chain(
+            c.requirements
+                .iter()
+                .chain(&c.invariants)
+                .chain(&c.constraints)
+                .map(|r| r.entity.as_str()),
+        )
+        .chain(c.decisions.iter().map(|d| d.entity.as_str()))
+        .chain(c.unverified_gaps.iter().map(|g| g.entity.as_str()))
+        .chain(
+            c.verifiers
+                .iter()
+                .chain(&c.component_verifiers)
+                .map(|v| v.entity.as_str()),
+        )
+        .collect()
+}
 
-    // A shared test belongs in the more specific section, with all claims and purposes intact.
+fn sections<'a>(contracts: &[&'a EditContract], combined: bool) -> (Section<'a>, Section<'a>) {
+    let (mut local, mut component) = (Section::default(), Section::default());
     let mut tests = BTreeMap::new();
-    for (direct, entries) in [
-        (true, &contract.verifiers),
-        (false, &contract.component_verifiers),
-    ] {
-        for v in entries {
-            let key = (&v.kind, &v.target, v.file.as_deref(), v.line);
-            let test = tests.entry(key).or_insert_with(Evidence::default);
-            test.direct |= direct;
-            test.claims.insert(&v.entity);
-            test.purposes.extend(v.purpose.as_deref());
+    for contract in contracts {
+        local.operations.extend(contract.operations.iter());
+        for rule in contract
+            .requirements
+            .iter()
+            .chain(&contract.invariants)
+            .chain(&contract.constraints)
+        {
+            let section =
+                if combined || matches!(rule.scope, ScopeLevel::Binding | ScopeLevel::Symbol) {
+                    &mut local
+                } else {
+                    &mut component
+                };
+            section
+                .rules
+                .entry(&rule.entity)
+                .or_insert_with(|| (rule, BTreeSet::new()))
+                .1
+                .insert(&rule.via);
+        }
+        let governing = if combined { &mut local } else { &mut component };
+        for decision in &contract.decisions {
+            governing
+                .decisions
+                .entry(&decision.entity)
+                .or_insert_with(|| (decision, BTreeSet::new()))
+                .1
+                .insert(&decision.via);
+        }
+        for gap in &contract.unverified_gaps {
+            governing.gaps.insert((&gap.entity, &gap.reason), gap);
+            governing.evidence.insert(&gap.entity);
+        }
+        for (direct, entries) in [
+            (true, &contract.verifiers),
+            (false, &contract.component_verifiers),
+        ] {
+            for v in entries {
+                let key = (&v.kind, &v.target, v.file.as_deref(), v.line);
+                let test = tests.entry(key).or_insert_with(Evidence::default);
+                test.direct |= direct || combined;
+                test.claims.insert(&v.entity);
+                local.evidence.insert(&v.entity);
+                test.purposes.extend(v.purpose.as_deref());
+            }
         }
     }
     for ((_, target, path, line), test) in tests {
@@ -78,6 +148,31 @@ fn item(contract: &EditContract, file: &str, full: bool) -> String {
             .or_default()
             .push(label);
     }
+    (local, component)
+}
+
+fn item<'a>(
+    contract: &'a EditContract,
+    file: &'a str,
+    full: bool,
+    batched: bool,
+    shared: Option<Section<'a>>,
+) -> String {
+    let owners: Vec<_> = contract
+        .owners
+        .iter()
+        .filter(|owner| owner.primary)
+        .collect();
+    let (local, component) = if batched {
+        Default::default()
+    } else {
+        sections(&[contract], false)
+    };
+    let references = if batched {
+        governing_ids(contract)
+    } else {
+        BTreeSet::new()
+    };
     let mut forbids = BTreeMap::new();
     for rule in &contract.forbids {
         let mut label = format!("`{}`", rule.target);
@@ -94,6 +189,8 @@ fn item(contract: &EditContract, file: &str, full: bool) -> String {
     }
     ContractTemplate {
         file,
+        shared,
+        references,
         full,
         contract,
         owners,
@@ -109,6 +206,8 @@ fn item(contract: &EditContract, file: &str, full: bool) -> String {
 #[template(path = "contract.md", escape = "none")]
 struct ContractTemplate<'a> {
     file: &'a str,
+    shared: Option<Section<'a>>,
+    references: BTreeSet<&'a str>,
     full: bool,
     contract: &'a EditContract,
     owners: Vec<&'a OwnerRef>,
@@ -119,8 +218,12 @@ struct ContractTemplate<'a> {
 
 #[derive(Default)]
 struct Section<'a> {
-    rules: Vec<&'a ScopedRuleDto>,
+    rules: BTreeMap<&'a str, (&'a ScopedRuleDto, BTreeSet<&'a str>)>,
+    operations: BTreeMap<&'a String, &'a OperationContractDto>,
+    decisions: BTreeMap<&'a str, (&'a DecisionRefDto, BTreeSet<&'a str>)>,
+    gaps: BTreeMap<(&'a str, &'a str), &'a UnverifiedGap>,
     tests: BTreeMap<String, Vec<String>>,
+    evidence: BTreeSet<&'a str>,
 }
 
 #[derive(Default)]
@@ -144,37 +247,17 @@ impl ContractTemplate<'_> {
         }
     }
 
-    fn cue(&self, id: &str) -> String {
-        let gaps = self
-            .contract
-            .unverified_gaps
+    fn cue(&self, id: &str) -> &'static str {
+        if self
+            .shared
             .iter()
-            .filter(|gap| gap.entity == id)
-            .map(|gap| gap.reason.as_str())
-            .join("; ");
-        if !gaps.is_empty() {
-            format!(" [gap: {gaps}]")
-        } else if self
-            .contract
-            .verifiers
-            .iter()
-            .chain(&self.contract.component_verifiers)
-            .any(|v| v.entity == id)
+            .chain([&self.local, &self.component])
+            .any(|section| section.evidence.contains(id))
         {
-            String::new()
+            ""
         } else {
-            " [no bound verifier]".to_owned()
+            " [no bound verifier]"
         }
-    }
-
-    fn listed(&self, id: &str) -> bool {
-        self.contract.operations.contains_key(id)
-            || self
-                .local
-                .rules
-                .iter()
-                .chain(&self.component.rules)
-                .any(|r| r.entity == id)
     }
 }
 

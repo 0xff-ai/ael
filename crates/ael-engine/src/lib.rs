@@ -67,6 +67,8 @@ pub mod schema;
 pub(crate) mod session;
 pub(crate) mod shell;
 pub mod spec_fs;
+mod target;
+pub use target::{ResolvedTarget, TargetSpec, lexical_path_key};
 pub(crate) mod vet;
 
 pub use crate::anchor_recipe::{
@@ -80,7 +82,7 @@ pub use crate::context::{
     AnchorPinKind, ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions,
     UnresolvedAnchor,
 };
-pub use crate::contract::{EditContract, EditContractBatch, EditContractItem, lexical_path_key};
+pub use crate::contract::{EditContract, EditContractBatch, EditContractItem};
 pub use crate::diff::{
     BreakingChange, ContractTextChange, DiffReport, EntityChange, FieldChange, GraphDiff,
 };
@@ -99,9 +101,10 @@ pub use crate::history::{
 pub use crate::ignore::{collect_auto_ignores, init_workspace_with_auto_ignores};
 pub use crate::impact::{
     DiffImpactReport, ImpactChangeStatus, ImpactEdgeOrigin, ImpactEvidenceChain,
-    ImpactEvidenceEdge, ImpactFileClass, ImpactFileRow, ImpactHonesty, ImpactSpecState,
-    ImpactSymbolChange, ImpactSymbolChangeKind, ImportEdgeChangeKind, ImportEdgeDeclaredStatus,
-    ImportEdgeDelta, UnmodeledChangeKind, UnmodeledChangeRow, render_diff_impact_markdown,
+    ImpactEvidenceEdge, ImpactFileClass, ImpactFileRow, ImpactHonesty, ImpactObligation,
+    ImpactObligationsSummary, ImpactSpecState, ImpactSymbolChange, ImpactSymbolChangeKind,
+    ImportEdgeChangeKind, ImportEdgeDeclaredStatus, ImportEdgeDelta, UnmodeledChangeKind,
+    UnmodeledChangeRow, render_diff_impact_markdown,
 };
 pub use crate::manifests::{BuildUnit, CodeOwnerRule, ManifestFacts};
 pub use crate::map::MapReport;
@@ -115,13 +118,14 @@ pub use crate::refs::{
     RefsDirection, RefsHonesty, RefsScanOptions, RefsScanReport, render_refs_markdown,
 };
 pub use crate::scan::{
-    DEFAULT_SCAN_LIMIT, RepoScan, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl,
-    scan_summary,
+    DEFAULT_SCAN_LIMIT, RepoScan, ScanFileRow, ScanGroupBy, ScanOptions, ScanSummary,
+    render_scan_jsonl, scan_summary,
 };
 pub use crate::session::{
-    CheckOptions, CheckOutcome, CheckReport, Engine, EngineConfig, EvaluatedCheck, FindingId,
-    KnownFindings, PinReport, SharedEngineCache, ShowEntityDetail, ShowQuery, ShowReport,
-    SourceSlice, binding_guidance, split_reexport_location,
+    BaselineComparison, BaselineDelta, CheckOptions, CheckOutcome, CheckReport, Engine,
+    EngineConfig, EvaluatedCheck, FindingId, KnownFindings, PinReport, SharedEngineCache,
+    ShowEntityDetail, ShowQuery, ShowReport, SourceSlice, binding_guidance,
+    split_reexport_location,
 };
 pub use crate::spec_fs::{PINS_REL_PATH, SpecDir, SpecPath};
 pub use crate::vet::{

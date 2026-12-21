@@ -19,6 +19,19 @@ pub fn check(report: &CheckReport) -> String {
         ),
         None => format!("{errors} {err_noun}, {warnings} {warn_noun}"),
     };
+    let counts = if report.known.is_none()
+        && let Some(base) = report
+            .evaluated()
+            .and_then(|eval| eval.incremental_base.as_ref())
+        && let Some(delta) = base.baseline_delta
+    {
+        format!(
+            "{counts} | new: {} errors, {} warnings | known: {} errors, {} warnings",
+            delta.new_errors, delta.new_warnings, delta.known_errors, delta.known_warnings
+        )
+    } else {
+        counts
+    };
     let heading = match report.evaluated() {
         Some(eval) => format!(
             "{} entities | {} active changes | {counts}",
@@ -30,6 +43,7 @@ pub fn check(report: &CheckReport) -> String {
     render_findings(
         heading,
         report.evaluated(),
+        report.known.is_some(),
         report
             .fidelity
             .as_ref()
@@ -39,12 +53,13 @@ pub fn check(report: &CheckReport) -> String {
 }
 
 pub(crate) fn error_reason(heading: String, errors: Vec<&AgentDiagnostic>) -> String {
-    render_findings(format!("{heading}."), None, None, &errors)
+    render_findings(format!("{heading}."), None, false, None, &errors)
 }
 
 fn render_findings(
     heading: String,
     eval: Option<&EvaluatedCheck>,
+    has_suppressed_known: bool,
     fidelity_banner: Option<String>,
     findings: &[&AgentDiagnostic],
 ) -> String {
@@ -58,6 +73,7 @@ fn render_findings(
     super::render_with_newline(CheckTemplate {
         heading,
         eval,
+        has_suppressed_known,
         fidelity_banner,
         decisions,
         diagnostics: diagnostic_text_views(findings),
@@ -69,6 +85,7 @@ fn render_findings(
 struct CheckTemplate<'a> {
     heading: String,
     eval: Option<&'a EvaluatedCheck>,
+    has_suppressed_known: bool,
     fidelity_banner: Option<String>,
     diagnostics: Vec<DiagnosticTextView<'a>>,
     decisions: BTreeMap<&'a EntityKey, &'a GoverningDecision>,

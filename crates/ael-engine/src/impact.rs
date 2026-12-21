@@ -24,12 +24,14 @@ use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::error::{EngineError, EngineResult};
 use crate::features::build_base_index_config;
 use crate::fidelity::IndexFidelity;
+use crate::git::{ChangedLines, GitBehaviorReport, diff_text_lines};
 use crate::git::{
     DiffTarget, GitRepo, GitRev, SourceSnapshot, join_repo_prefix, lookup_subtree,
     read_tree_blob_bytes, resolve_commit_tree,
 };
 use crate::refs::ImporterIndex;
 use crate::spec_fs::SpecDir;
+use crate::vet::{EvidencePrecision, ObligationStatus, VetOptions, VetReport};
 
 /// Spec compilation state observed across the two compared snapshots.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -263,9 +265,79 @@ pub struct ImpactHonesty {
     pub degraded_notes: Vec<String>,
 }
 
+/// Head evidence for a claim touched on either side of the diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ImpactObligation {
+    pub entity: EntityKey,
+    pub status: ObligationStatus,
+    pub evidence_precision: EvidencePrecision,
+    pub verifier_count: usize,
+    pub gap_count: usize,
+}
+
+/// Advisory evidence only. None of these counts participate in the breaking-change verdict.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ImpactObligationsSummary {
+    pub touched: Vec<ImpactObligation>,
+    pub status_counts: BTreeMap<ObligationStatus, usize>,
+    pub precision_counts: BTreeMap<EvidencePrecision, usize>,
+    /// Changed production files without owners or paths with a changed, unanchored symbol.
+    pub uncovered_paths: BTreeSet<String>,
+}
+
+impl ImpactObligationsSummary {
+    fn build(
+        head: &ImpactSide<'_, '_, '_>,
+        touched: &BTreeSet<EntityKey>,
+        unmodeled: &[UnmodeledChangeRow],
+    ) -> EngineResult<Self> {
+        let mut summary = Self {
+            uncovered_paths: unmodeled.iter().map(|row| row.file.clone()).collect(),
+            ..Self::default()
+        };
+        if touched.is_empty() {
+            return Ok(summary);
+        }
+        let options = VetOptions {
+            section: Some("obligations".into()),
+            limit: 0,
+            git_window: 0,
+            ..VetOptions::default()
+        };
+        let report = VetReport::build_with_pin_and_touched(
+            head.workspace,
+            head.bound,
+            head.index,
+            &head.config.exclude,
+            0,
+            &GitBehaviorReport::disabled(),
+            head.pin,
+            &options,
+            Some(touched),
+        )?;
+        for row in report.obligations.items {
+            *summary.status_counts.entry(row.status).or_default() += 1;
+            *summary
+                .precision_counts
+                .entry(row.evidence_precision)
+                .or_default() += 1;
+            summary.touched.push(ImpactObligation {
+                entity: row.entity,
+                status: row.status,
+                evidence_precision: row.evidence_precision,
+                verifier_count: row.verifiers.len(),
+                gap_count: row.gaps.len(),
+            });
+        }
+        Ok(summary)
+    }
+}
+
 /// Structured `ael diff --impact` report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DiffImpactReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_obligations: Option<ImpactObligationsSummary>,
     pub base: GitRev,
     pub head: DiffTarget,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -295,6 +367,33 @@ pub(crate) struct RawFileChange {
     pub path: String,
     pub old_path: Option<String>,
     pub status: ImpactChangeStatus,
+}
+
+impl RawFileChange {
+    fn paths(&self) -> (Option<&str>, Option<&str>) {
+        let path = self.path.as_str();
+        match self.status {
+            ImpactChangeStatus::Added => (None, Some(path)),
+            ImpactChangeStatus::Deleted => (Some(path), None),
+            ImpactChangeStatus::Modified | ImpactChangeStatus::Renamed => {
+                (Some(self.old_path.as_deref().unwrap_or(path)), Some(path))
+            }
+        }
+    }
+
+    fn changed_lines(
+        &self,
+        before: &BTreeMap<String, Vec<u8>>,
+        after: &BTreeMap<String, Vec<u8>>,
+    ) -> ChangedLines {
+        let (old, new) = self.paths();
+        diff_text_lines(
+            old.and_then(|path| before.get(path))
+                .map_or(&[], Vec::as_slice),
+            new.and_then(|path| after.get(path))
+                .map_or(&[], Vec::as_slice),
+        )
+    }
 }
 
 /// One side (`before` or `after`) of the dual-snapshot impact analysis.
@@ -1237,14 +1336,7 @@ fn analyze_changed_symbols(
     ) {
         return Vec::new();
     }
-    let old_file = match change.status {
-        ImpactChangeStatus::Added => None,
-        _ => Some(change.old_path.as_deref().unwrap_or(change.path.as_str())),
-    };
-    let new_file = match change.status {
-        ImpactChangeStatus::Deleted => None,
-        _ => Some(change.path.as_str()),
-    };
+    let (old_file, new_file) = change.paths();
     let before_groups = old_file
         .map(|file| declaration_groups(before.index, file))
         .unwrap_or_default();
@@ -1887,7 +1979,7 @@ pub(crate) fn build_diff_impact_report(
     before: &ImpactSide<'_, '_, '_>,
     after: &ImpactSide<'_, '_, '_>,
     fidelity: Option<IndexFidelity>,
-    degraded_notes: Vec<String>,
+    mut degraded_notes: Vec<String>,
 ) -> DiffImpactReport {
     let state = spec_state(before, after);
     let partial = matches!(state, ImpactSpecState::PartialCompile { .. });
@@ -1920,23 +2012,9 @@ pub(crate) fn build_diff_impact_report(
     let mut before_paths = BTreeSet::new();
     let mut after_paths = BTreeSet::new();
     for change in &changes {
-        match change.status {
-            ImpactChangeStatus::Added => {
-                after_paths.insert(change.path.clone());
-            }
-            ImpactChangeStatus::Deleted => {
-                before_paths.insert(change.path.clone());
-            }
-            ImpactChangeStatus::Modified | ImpactChangeStatus::Renamed => {
-                before_paths.insert(
-                    change
-                        .old_path
-                        .clone()
-                        .unwrap_or_else(|| change.path.clone()),
-                );
-                after_paths.insert(change.path.clone());
-            }
-        }
+        let (old, new) = change.paths();
+        before_paths.extend(old.map(str::to_owned));
+        after_paths.extend(new.map(str::to_owned));
     }
     let before_bytes = preload_side_bytes(before, &before_paths);
     let after_bytes = preload_side_bytes(after, &after_paths);
@@ -1959,14 +2037,7 @@ pub(crate) fn build_diff_impact_report(
             &before_importers,
             &after_importers,
         );
-        let old_file = match change.status {
-            ImpactChangeStatus::Added => None,
-            _ => Some(change.old_path.as_deref().unwrap_or(change.path.as_str())),
-        };
-        let new_file = match change.status {
-            ImpactChangeStatus::Deleted => None,
-            _ => Some(change.path.as_str()),
-        };
+        let (old_file, new_file) = change.paths();
         // Label verifier edits surface even when comments do not change declaration hashes.
         let changed_tags = changed_label_tags(before.index, old_file, after.index, new_file);
         for tag in changed_tags {
@@ -2151,7 +2222,29 @@ pub(crate) fn build_diff_impact_report(
         }
     }
 
+    // Use the same path filter, pinned snapshots and verifier indexes as symbol impact.
+    let changed_obligations = if after.has_spec && !partial {
+        let touched = collect_touched_entities(
+            &changes,
+            before,
+            after,
+            &before_verifiers,
+            &after_verifiers,
+            |change| change.changed_lines(&before_bytes, &after_bytes),
+        );
+        match ImpactObligationsSummary::build(after, &touched, &unmodeled) {
+            Ok(summary) => Some(summary),
+            Err(error) => {
+                degraded_notes.push(format!("Changed obligations unavailable: {error}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     DiffImpactReport {
+        changed_obligations,
         base: base.clone(),
         head: head.clone(),
         paths: paths.to_vec(),
@@ -2183,34 +2276,14 @@ fn span_intersects_lines(span: &SymbolSpan, lines: &BTreeSet<usize>) -> bool {
 }
 
 fn collect_touched_entities(
-    git: &GitRepo<'_>,
-    base: &GitRev,
     raw_changes: &[RawFileChange],
     before: &ImpactSide<'_, '_, '_>,
     after: &ImpactSide<'_, '_, '_>,
-    after_snapshot: &SourceSnapshot,
-) -> EngineResult<BTreeSet<EntityKey>> {
+    before_verifiers: &VerifierIndex,
+    after_verifiers: &VerifierIndex,
+    mut changed_lines: impl FnMut(&RawFileChange) -> ChangedLines,
+) -> BTreeSet<EntityKey> {
     let mut seeds: BTreeSet<EntityKey> = BTreeSet::new();
-    let mut changed_line_files: Vec<String> = Vec::new();
-    for change in raw_changes {
-        changed_line_files.push(change.path.clone());
-        if let Some(old) = &change.old_path
-            && old != &change.path
-        {
-            changed_line_files.push(old.clone());
-        }
-    }
-    changed_line_files.sort();
-    changed_line_files.dedup();
-    let changed_lines = git
-        .changed_lines_in(
-            base,
-            &DiffTarget::Worktree,
-            &changed_line_files,
-            after_snapshot,
-        )
-        .map_err(EngineError::Git)?;
-
     let spec_changed = raw_changes.iter().any(|change| {
         change.path.starts_with(".ael/")
             || change
@@ -2230,7 +2303,16 @@ fn collect_touched_entities(
         for key in keys {
             let before_entity = before_graph.entities.get(&key);
             let after_entity = after_graph.entities.get(&key);
-            if before_entity != after_entity {
+            // Source coordinates can move when a different declaration is edited.
+            let changed = match (before_entity, after_entity) {
+                (Some(old), Some(new)) if old.loc != new.loc => {
+                    let mut comparable = old.clone();
+                    comparable.loc.clone_from(&new.loc);
+                    comparable != *new
+                }
+                _ => before_entity != after_entity,
+            };
+            if changed {
                 seeds.insert(key.clone());
                 continue;
             }
@@ -2246,9 +2328,6 @@ fn collect_touched_entities(
         }
     }
 
-    let before_verifiers = VerifierIndex::build(before);
-    let after_verifiers = VerifierIndex::build(after);
-
     for change in raw_changes {
         if change.path.starts_with(".ael/")
             || change
@@ -2258,104 +2337,47 @@ fn collect_touched_entities(
         {
             continue;
         }
-        let before_file = match change.status {
-            ImpactChangeStatus::Added => None,
-            _ => Some(change.old_path.as_deref().unwrap_or(change.path.as_str())),
-        };
-        let after_file = match change.status {
-            ImpactChangeStatus::Deleted => None,
-            _ => Some(change.path.as_str()),
-        };
-        if let Some(file) = before_file
-            && let Some(lines) = changed_lines.get(file)
-        {
-            for span in decl_spans(before.index, file) {
-                if !span_intersects_lines(span, &lines.old) {
+        let (before_file, after_file) = change.paths();
+        let lines = changed_lines(change);
+        let tags = changed_label_tags(before.index, before_file, after.index, after_file);
+        for (side, file, verifiers, edited) in [
+            (before, before_file, before_verifiers, &lines.old),
+            (after, after_file, after_verifiers, &lines.new),
+        ] {
+            let Some(file) = file else { continue };
+            for span in decl_spans(side.index, file) {
+                if !span_intersects_lines(span, edited) {
                     continue;
                 }
-                if let Some(bindings) = before.bound.concrete_bindings(span) {
+                if let Some(bindings) = side.bound.concrete_bindings(span) {
                     seeds.extend(bindings.owners().cloned());
                 }
-                seeds.extend(before.bound.symbol_owners(span).into_iter().cloned());
-                if let Some(found) = before_verifiers.symbol.get(&(
-                    file.to_owned(),
-                    span.bytes.start,
-                    span.bytes.end,
-                )) {
-                    seeds.extend(found.iter().cloned());
-                }
-            }
-            if let Some(bindings) = before.bound.file_bindings(file) {
-                seeds.extend(bindings.entities.iter().map(|key| (*key).clone()));
-            }
-            if let Some(found) = before_verifiers.file.get(file) {
-                seeds.extend(found.iter().cloned());
-            }
-            for label in before.index.file_labels(file) {
-                if !lines.old.contains(&label.line) {
-                    continue;
-                }
-                for (key, binding) in &before.workspace.graph.impl_bindings {
-                    if binding
-                        .code
-                        .iter()
-                        .any(|code| matches!(code, CodeRef::Label(lbl) if lbl.tag == label.tag))
-                    {
-                        seeds.insert(key.clone());
-                    }
-                }
-            }
-        }
-        if let Some(file) = after_file
-            && let Some(lines) = changed_lines.get(file)
-        {
-            for span in decl_spans(after.index, file) {
-                if !span_intersects_lines(span, &lines.new) {
-                    continue;
-                }
-                if let Some(bindings) = after.bound.concrete_bindings(span) {
-                    seeds.extend(bindings.owners().cloned());
-                }
-                seeds.extend(after.bound.symbol_owners(span).into_iter().cloned());
+                seeds.extend(side.bound.symbol_owners(span).into_iter().cloned());
                 if let Some(found) =
-                    after_verifiers
+                    verifiers
                         .symbol
                         .get(&(file.to_owned(), span.bytes.start, span.bytes.end))
                 {
                     seeds.extend(found.iter().cloned());
                 }
             }
-            if let Some(bindings) = after.bound.file_bindings(file) {
-                seeds.extend(bindings.entities.iter().map(|key| (*key).clone()));
-            }
-            if let Some(found) = after_verifiers.file.get(file) {
-                seeds.extend(found.iter().cloned());
-            }
-            for label in after.index.file_labels(file) {
-                if !lines.new.contains(&label.line) {
-                    continue;
-                }
-                for (key, binding) in &after.workspace.graph.impl_bindings {
-                    if binding
-                        .code
-                        .iter()
-                        .any(|code| matches!(code, CodeRef::Label(lbl) if lbl.tag == label.tag))
-                    {
-                        seeds.insert(key.clone());
+            // Resolved sites constrain repeated label names to the binding's ownership scope.
+            if let Some(bindings) = side.bound.file_bindings(file) {
+                for site in &bindings.sites {
+                    if site.label.as_ref().is_none_or(|label| {
+                        edited.contains(&label.line) || tags.contains(&label.tag)
+                    }) {
+                        seeds.insert(site.entity.parse().expect("binding site has an entity key"));
                     }
                 }
             }
-        }
-        for tag in changed_label_tags(before.index, before_file, after.index, after_file) {
-            if let Some(file) = after_file
-                && let Some(found) = after_verifiers.label.get(&(file.to_owned(), tag.clone()))
-            {
+            if let Some(found) = verifiers.file.get(file) {
                 seeds.extend(found.iter().cloned());
             }
-            if let Some(file) = before_file
-                && let Some(found) = before_verifiers.label.get(&(file.to_owned(), tag))
-            {
-                seeds.extend(found.iter().cloned());
+            for tag in &tags {
+                if let Some(found) = verifiers.label.get(&(file.to_owned(), tag.clone())) {
+                    seeds.extend(found.iter().cloned());
+                }
             }
         }
     }
@@ -2393,7 +2415,7 @@ fn collect_touched_entities(
             }
         }
     }
-    Ok(touched)
+    touched
 }
 
 /// Detect entities touched by the working-tree edit relative to `base` for
@@ -2466,14 +2488,45 @@ pub(crate) fn touched_entities_for_vet(
         revision_oid: None,
         repo_root,
     };
-    collect_touched_entities(
-        &git,
-        &pinned_base,
+    let (renamed, files): (Vec<_>, Vec<_>) = raw_changes
+        .iter()
+        .partition(|change| change.status == ImpactChangeStatus::Renamed);
+    let mut lines = git
+        .changed_lines_in(
+            &pinned_base,
+            &DiffTarget::Worktree,
+            &files
+                .into_iter()
+                .map(|change| change.path.clone())
+                .collect::<Vec<_>>(),
+            head_snapshot,
+        )
+        .map_err(EngineError::Git)?;
+    if !renamed.is_empty() {
+        let old_paths = renamed
+            .iter()
+            .filter_map(|change| change.old_path.clone())
+            .collect();
+        let old_bytes = preload_side_bytes(&before, &old_paths);
+        for change in renamed {
+            lines.insert(
+                change.path.clone(),
+                change.changed_lines(&old_bytes, &head_snapshot.bytes),
+            );
+        }
+    }
+    Ok(collect_touched_entities(
         &raw_changes,
         &before,
         &after,
-        head_snapshot,
-    )
+        &VerifierIndex::build(&before),
+        &VerifierIndex::build(&after),
+        |change| {
+            lines
+                .remove(&change.path)
+                .expect("line diff for each change")
+        },
+    ))
 }
 
 /// Load manifest-only `[ael]` settings from a revision's `.ael/kcl.mod`, when present.
@@ -2585,6 +2638,38 @@ pub fn render_diff_impact_markdown(report: &DiffImpactReport) -> String {
             row.status,
             format!("{:?}", row.class).to_ascii_lowercase()
         );
+    }
+
+    if let Some(summary) = &report.changed_obligations {
+        let _ = writeln!(
+            out,
+            "\n## Changed obligations ({} at head, advisory)",
+            summary.touched.len()
+        );
+        for (status, count) in &summary.status_counts {
+            let _ = write!(out, " {status} {count}");
+        }
+        if !summary.touched.is_empty() {
+            out.push_str(" | precision");
+            for (precision, count) in &summary.precision_counts {
+                let _ = write!(out, " {precision} {count}");
+            }
+            out.push('\n');
+        }
+        for row in &summary.touched {
+            let _ = writeln!(
+                out,
+                "- `{}` — {}, {} ({} verifiers, {} gaps)",
+                row.entity, row.status, row.evidence_precision, row.verifier_count, row.gap_count
+            );
+        }
+        if !summary.uncovered_paths.is_empty() {
+            let _ = writeln!(
+                out,
+                "Uncovered paths: {}",
+                crate::render::code_list(summary.uncovered_paths.iter())
+            );
+        }
     }
 
     let _ = writeln!(out, "\n## Changed symbols ({})", report.symbols.len());
