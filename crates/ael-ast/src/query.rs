@@ -467,10 +467,10 @@ impl<'a> DeclSpec<'a> {
         self
     }
 
-    /// Convenience marker for recognized test entry points (sets both `Role::Test` and `is_test_entry`).
+    /// Set the declaration role for test code without implying it is a runnable test entry.
+    /// Packs must call [`Self::test_entry`] separately when they recognize an entry point.
     pub const fn test(self, test: bool) -> Self {
         self.role(if test { Role::Test } else { Role::Production })
-            .test_entry(test)
     }
 
     declaration_flags! {

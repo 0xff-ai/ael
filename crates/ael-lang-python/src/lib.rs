@@ -309,6 +309,7 @@ fn extract(
                             .qualified(qualified.clone())
                             .public(scope_public && !path_is_test && !name.starts_with('_'))
                             .test(test)
+                            .test_entry(test)
                             .signature(sig),
                     );
                     variants.push(Variant::new(

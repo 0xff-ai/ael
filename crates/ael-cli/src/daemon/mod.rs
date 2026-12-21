@@ -212,6 +212,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         root: canonical_root.clone(),
         socket: socket_path.clone(),
         http_url: advertised_url.clone(),
+        rpc_count: 0,
     };
     let info_path = paths.info();
     let mut pending = tempfile::NamedTempFile::new_in(run_dir)?;

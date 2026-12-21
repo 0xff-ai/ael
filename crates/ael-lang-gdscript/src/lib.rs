@@ -155,14 +155,13 @@ fn extract(
         names.reverse();
         names.push(name);
         let signature = node.header_before_trim(source, node.body(), &[':']);
+        let test_named = name.starts_with("test_") || name.starts_with("bench_");
         out.push_decl(
             DeclSpec::new(node, kind, name)
                 .qualified(names.join("::"))
                 .public(!name.starts_with('_'))
-                .test(
-                    tag == "function"
-                        && (test_file || name.starts_with("test_") || name.starts_with("bench_")),
-                )
+                .test(tag == "function" && (test_file || test_named))
+                .test_entry(tag == "function" && test_named)
                 .signature(signature),
         );
     });

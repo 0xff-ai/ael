@@ -34,6 +34,9 @@ pub(crate) struct DaemonInfo {
     pub(crate) socket: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) http_url: Option<String>,
+    /// Number of CLI RPC requests handled by this daemon (health probes excluded).
+    #[serde(default)]
+    pub(crate) rpc_count: u64,
 }
 
 /// Closed set of machine-readable error codes returned by daemon HTTP endpoints.

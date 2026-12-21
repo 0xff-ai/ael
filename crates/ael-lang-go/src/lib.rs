@@ -376,6 +376,7 @@ fn extract(
                     let mut spec = DeclSpec::new(node, kind, name)
                         .public(go_is_exported(name) && !is_test_file)
                         .test(test)
+                        .test_entry(test)
                         .signature(sig);
                     if let Some(receiver) = node
                         .child_by_field_name("receiver")
@@ -572,7 +573,8 @@ impl GoSpanExt for SpanBuilder<'_> {
                 self.push_decl(
                     DeclSpec::new(node, DeclKind::Function, &name)
                         .qualified(qualified.clone())
-                        .test(true),
+                        .test(true)
+                        .test_entry(true),
                 );
                 if let Some(inner) = func.body() {
                     stack.push((inner, qualified.into()));

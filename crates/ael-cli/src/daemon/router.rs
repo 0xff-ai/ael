@@ -64,6 +64,7 @@ pub(crate) struct DaemonState {
     ui_dir: Option<PathBuf>,
     api_only: bool,
     last_activity: AtomicU64,
+    rpc_count: AtomicU64,
     shutdown: Arc<Notify>,
 }
 
@@ -87,6 +88,7 @@ impl DaemonState {
             ui_dir,
             api_only,
             last_activity: AtomicU64::new(now_epoch_secs()),
+            rpc_count: AtomicU64::new(0),
             shutdown,
         }
     }
@@ -105,6 +107,14 @@ impl DaemonState {
     pub(crate) fn touch(&self) {
         self.last_activity
             .store(now_epoch_secs(), Ordering::Relaxed);
+    }
+
+    fn record_rpc(&self) {
+        self.rpc_count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn rpc_count(&self) -> u64 {
+        self.rpc_count.load(Ordering::Relaxed)
     }
 
     pub(crate) fn idle_secs(&self) -> u64 {
@@ -373,6 +383,7 @@ async fn daemon_health(State(state): State<Arc<DaemonState>>) -> impl IntoRespon
         root: state.root.clone(),
         socket: state.socket.clone(),
         http_url: state.http_url.clone(),
+        rpc_count: state.rpc_count(),
     })
 }
 
@@ -390,6 +401,7 @@ async fn cli_rpc<R: CliRpc>(
     State(state): State<Arc<DaemonState>>,
     Json(req): Json<R>,
 ) -> Result<Response, ApiRejection> {
+    state.record_rpc();
     let (_, response) = state
         .run_engine("self", move |engine| req.evaluate(engine))
         .await?;

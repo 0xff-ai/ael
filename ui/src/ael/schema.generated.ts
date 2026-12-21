@@ -360,11 +360,41 @@ export type MacroTestSuiteRow = z.infer<typeof MacroTestSuiteRow>;
 
 export const AnchorTestCandidates = z.strictObject({
   bound_verifiers: z.array(TestCandidateEntry).optional(),
+  bound_verifiers_total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   cochanged_tests: z.array(TestCandidateEntry).optional(),
+  cochanged_tests_total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   importing_tests: z.array(TestCandidateEntry).optional(),
+  importing_tests_total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   inline_tests: z.array(TestCandidateEntry).optional(),
+  inline_tests_total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   macro_suites: z.array(MacroTestSuiteRow).optional(),
+  macro_suites_total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   sibling_tests: z.array(TestCandidateEntry).optional(),
+  sibling_tests_total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
 });
 export type AnchorTestCandidates = z.infer<typeof AnchorTestCandidates>;
 
@@ -377,6 +407,11 @@ export const AnchorScanReport = z.strictObject({
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
   labels: z.array(AnchorLabelRow).optional(),
+  labels_total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   non_ast_recipes: z.array(z.string()).optional(),
   owners: z.array(z.string()).optional(),
   scope: z.string(),
@@ -2176,7 +2211,14 @@ export const ObligationStatus = z.enum([
 ]);
 export type ObligationStatus = z.infer<typeof ObligationStatus>;
 
-export const ObligationVerifierKind = z.enum(['test_entry', 'helper', 'label', 'file', 'proof']);
+export const ObligationVerifierKind = z.enum([
+  'test_entry',
+  'helper',
+  'label',
+  'file',
+  'proof',
+  'unknown',
+]);
 export type ObligationVerifierKind = z.infer<typeof ObligationVerifierKind>;
 
 export const ObligationVerifierRow = z.strictObject({
@@ -2518,7 +2560,13 @@ export const RefFirstHop = z.strictObject({
 });
 export type RefFirstHop = z.infer<typeof RefFirstHop>;
 
-export const RefPrecision = z.enum(['symbol', 'file_fallback', 'direct_include', 'same_file']);
+export const RefPrecision = z.enum([
+  'symbol',
+  'file_fallback',
+  'direct_include',
+  'transitive_include',
+  'same_file',
+]);
 export type RefPrecision = z.infer<typeof RefPrecision>;
 
 export const RefRouteKind = z.enum(['direct', 'reexport', 'transitive_include']);
@@ -2823,6 +2871,7 @@ export const RefsScanReport = z.strictObject({
   incoming_production: PagedSection_RefSiteRow,
   incoming_tests: PagedSection_RefSiteRow,
   outgoing: PagedSection_RefSiteRow,
+  same_file_tests: z.array(RefSiteRow).optional(),
   target: RefTargetInfo,
 });
 export type RefsScanReport = z.infer<typeof RefsScanReport>;

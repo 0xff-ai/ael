@@ -126,11 +126,18 @@ fn extract(
             return;
         };
         let mut declare = |item, name: &str, signature| {
+            let is_test = kind == DeclKind::Method && has_test_annotation(item, source);
             out.push_decl(
                 DeclSpec::new(item, kind, name)
                     .qualified(qualify(&prefix, name))
                     .public(visibility == Visibility::Public)
                     .restricted(visibility == Visibility::Restricted)
+                    .role(if is_test {
+                        Role::Test
+                    } else {
+                        Role::Production
+                    })
+                    .test_entry(is_test)
                     .signature(signature),
             );
         };
@@ -152,6 +159,30 @@ fn extract(
 
 fn canonical(name: &str) -> String {
     name.replace('.', "::")
+}
+
+fn has_test_annotation(node: Node<'_>, source: &str) -> bool {
+    let Some(modifiers) = node
+        .named_child_iter()
+        .find(|child| child.kind() == "modifiers")
+    else {
+        return false;
+    };
+    modifiers.named_child_iter().any(|child| {
+        if !matches!(child.kind(), "marker_annotation" | "annotation") {
+            return false;
+        }
+        let raw = child
+            .field_str("name", source)
+            .unwrap_or_else(|| child.text(source));
+        let raw = raw.trim_start_matches('@');
+        let name = raw.split('(').next().unwrap_or(raw);
+        let leaf = name.rsplit('.').next().unwrap_or(name);
+        matches!(
+            leaf,
+            "Test" | "ParameterizedTest" | "RepeatedTest" | "TestFactory"
+        )
+    })
 }
 
 fn modifier(node: Node<'_>, kind: &str) -> bool {

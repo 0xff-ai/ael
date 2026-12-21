@@ -389,7 +389,8 @@ impl<'a> TsExtractor<'a> {
         self.out.push_decl(
             DeclSpec::new(call, DeclKind::Function, &leaf)
                 .qualified(qualified)
-                .test(true),
+                .test(true)
+                .test_entry(true),
         );
     }
 }
@@ -506,7 +507,7 @@ impl<'a> ImportResolveCtx<'a> {
                 return TsResolveOutcome {
                     resolution,
                     type_only_proven: false,
-                    issue: None,
+                    issue: Some(ResolutionIssue::ClaimedLocalMiss { mapping: None }),
                 };
             };
             file

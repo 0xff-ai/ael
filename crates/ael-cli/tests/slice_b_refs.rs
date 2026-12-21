@@ -25,6 +25,43 @@ fn run_json(cwd: &Path, args: &[&str], daemon: bool) -> Value {
     serde_json::from_slice(&out.stdout).expect("valid JSON stdout")
 }
 
+fn daemon_socket(cwd: &Path) -> std::path::PathBuf {
+    let status = run_json(cwd, &["serve", "--status", "--json"], true);
+    assert_eq!(status["running"], true, "{status}");
+    let socket = std::path::PathBuf::from(status["socket"].as_str().expect("daemon socket"));
+    assert!(
+        socket.exists(),
+        "daemon socket should exist at {}",
+        socket.display()
+    );
+    let daemon_json = socket.parent().expect("socket parent").join("daemon.json");
+    assert!(
+        daemon_json.is_file(),
+        "daemon.json should exist beside socket"
+    );
+    socket
+}
+
+#[cfg(unix)]
+fn uds_health(socket: &Path) -> Value {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+    let mut stream = UnixStream::connect(socket).expect("connect to daemon UDS socket");
+    let timeout = Some(Duration::from_secs(5));
+    stream.set_read_timeout(timeout).unwrap();
+    stream.set_write_timeout(timeout).unwrap();
+    stream
+        .write_all(b"GET /_daemon/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (_, body) = raw
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("malformed daemon health response: {raw}"));
+    serde_json::from_str(body).expect("valid daemon health JSON")
+}
+
 #[test]
 fn rust_refs_follows_pub_use_aliases_inline_and_external_tests_and_outgoing() {
     let repo = TestRepo::new();
@@ -107,8 +144,15 @@ mod inline_tests {
     assert!(
         tests
             .iter()
+            .all(|r| !(r["file"] == "src/config/inner.rs" && r["precision"] == "same_file")),
+        "same-file tests must not be mixed into incoming import references: {tests:?}"
+    );
+    let same_file = report["same_file_tests"].as_array().unwrap();
+    assert!(
+        same_file
+            .iter()
             .any(|r| r["file"] == "src/config/inner.rs" && r["precision"] == "same_file"),
-        "expected same-file inline test note in {tests:?}"
+        "expected same-file proximity hint in {same_file:?}"
     );
 
     // Outgoing refs for `src/admin.rs#handle` are marked `file_scoped: true`.
@@ -149,11 +193,27 @@ impl.Bind(ref.component("admin")) { code = [impl.file("src/admin.rs"), impl.file
         &["scan", "--refs", "src/config/inner.rs#reload", "--json"],
         false,
     );
+    let _warm = run_json(repo.root(), &["map", "--json"], true);
+    let socket = daemon_socket(repo.root());
+    #[cfg(unix)]
+    let before = uds_health(&socket)["rpc_count"]
+        .as_u64()
+        .expect("rpc_count");
     let daemon = run_json(
         repo.root(),
         &["scan", "--refs", "src/config/inner.rs#reload", "--json"],
         true,
     );
+    #[cfg(unix)]
+    {
+        let after = uds_health(&socket)["rpc_count"]
+            .as_u64()
+            .expect("rpc_count");
+        assert!(
+            after > before,
+            "refs CLI call must dispatch over UDS RPC (before={before}, after={after})"
+        );
+    }
     let _ = run(repo.root(), &["serve", "--stop"], true);
     assert_eq!(local, daemon);
     assert_eq!(
@@ -255,4 +315,120 @@ fn typescript_go_c_cuda_honesty_limits_and_exit_2_ambiguity() {
     );
     assert_eq!(cuda_rep["honesty"]["unsupported_language"], true);
     assert_eq!(cuda_rep["honesty"]["target_language_precision"], "none");
+}
+
+#[test]
+fn refs_rejects_go_leaf_name_collisions_and_labels_c_include_precision() {
+    let go = TestRepo::new();
+    go.write("go.mod", "module example.com/app\n\ngo 1.22\n");
+    go.write(
+        "pkg/store/client.go",
+        "package store\n\ntype Client struct{}\n\nfunc (c Client) Get() int { return 1 }\n",
+    );
+    go.write(
+        "pkg/app/app.go",
+        "package app\n\nimport \"example.com/app/store\"\n\nfunc Use() int { return store.Get() }\n",
+    );
+    let go_rep = run_json(
+        go.root(),
+        &[
+            "scan",
+            "--refs",
+            "pkg/store/client.go#Client::Get",
+            "--json",
+        ],
+        false,
+    );
+    assert_eq!(
+        go_rep["incoming_production"]["total"], 0,
+        "store.Get must not match Client::Get: {go_rep:#}"
+    );
+
+    let c = TestRepo::new();
+    c.write("src/leaf.h", "int leaf_fn(void);\n");
+    c.write("src/mid.h", "#include \"leaf.h\"\n");
+    c.write(
+        "src/main.c",
+        "#include \"mid.h\"\nint main(void) { return leaf_fn(); }\n",
+    );
+    let mid_rep = run_json(c.root(), &["scan", "--refs", "src/mid.h", "--json"], false);
+    let mid_rows = mid_rep["incoming_production"]["items"].as_array().unwrap();
+    let direct = mid_rows
+        .iter()
+        .find(|row| row["file"] == "src/main.c")
+        .expect("direct include of mid.h");
+    assert_eq!(direct["precision"], "direct_include", "{direct:?}");
+    assert_eq!(direct["route_kind"], "direct", "{direct:?}");
+
+    let leaf_rep = run_json(c.root(), &["scan", "--refs", "src/leaf.h", "--json"], false);
+    let leaf_rows = leaf_rep["incoming_production"]["items"].as_array().unwrap();
+    let transitive = leaf_rows
+        .iter()
+        .find(|row| row["file"] == "src/main.c")
+        .expect("transitive include of leaf.h");
+    assert_eq!(
+        transitive["precision"], "transitive_include",
+        "{transitive:?}"
+    );
+    assert_eq!(
+        transitive["route_kind"], "transitive_include",
+        "{transitive:?}"
+    );
+}
+
+#[test]
+fn refs_keeps_unrelated_same_file_tests_out_of_incoming_imports() {
+    let repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"isolated\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        "pub fn target() -> i32 { 1 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn unrelated() { assert_eq!(2 + 2, 4); }\n}\n",
+    );
+    let report = run_json(
+        repo.root(),
+        &["scan", "--refs", "src/lib.rs#target", "--json"],
+        false,
+    );
+    let tests = report["incoming_tests"]["items"].as_array().unwrap();
+    assert!(
+        tests.iter().all(|row| row["file"] != "src/lib.rs"),
+        "unrelated inline test must not be an incoming import consumer: {tests:?}"
+    );
+    assert_eq!(report["incoming_tests"]["total"], 0);
+}
+
+#[test]
+fn refs_direction_both_does_not_double_count_target_imports() {
+    let repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"dedup\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write("src/lib.rs", "pub mod config;\npub mod admin;\n");
+    repo.write("src/config/mod.rs", "pub fn reload() -> bool { true }\n");
+    repo.write(
+        "src/admin.rs",
+        "use crate::config::reload;\n\npub fn handle() -> bool { reload() }\n",
+    );
+    let report = run_json(
+        repo.root(),
+        &[
+            "scan",
+            "--refs",
+            "src/admin.rs",
+            "--direction",
+            "both",
+            "--json",
+        ],
+        false,
+    );
+    let counts = &report["honesty"]["resolution_counts"];
+    assert_eq!(
+        counts["resolved_symbol"], 1,
+        "target file imports must be counted once under --direction both: {counts:?}"
+    );
+    assert_eq!(counts["resolved_file"], 0, "{counts:?}");
 }

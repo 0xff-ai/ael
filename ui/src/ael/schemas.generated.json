@@ -347,11 +347,25 @@
             },
             "type": "array"
           },
+          "bound_verifiers_total": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
           "cochanged_tests": {
             "items": {
               "$ref": "#/$defs/TestCandidateEntry"
             },
             "type": "array"
+          },
+          "cochanged_tests_total": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
           },
           "importing_tests": {
             "items": {
@@ -359,11 +373,25 @@
             },
             "type": "array"
           },
+          "importing_tests_total": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
           "inline_tests": {
             "items": {
               "$ref": "#/$defs/TestCandidateEntry"
             },
             "type": "array"
+          },
+          "inline_tests_total": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
           },
           "macro_suites": {
             "items": {
@@ -371,13 +399,35 @@
             },
             "type": "array"
           },
+          "macro_suites_total": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
           "sibling_tests": {
             "items": {
               "$ref": "#/$defs/TestCandidateEntry"
             },
             "type": "array"
+          },
+          "sibling_tests_total": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
           }
         },
+        "required": [
+          "inline_tests_total",
+          "importing_tests_total",
+          "cochanged_tests_total",
+          "sibling_tests_total",
+          "bound_verifiers_total",
+          "macro_suites_total"
+        ],
         "type": "object"
       },
       "BoundByEntry": {
@@ -753,6 +803,13 @@
         },
         "type": "array"
       },
+      "labels_total": {
+        "default": 0,
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
+      },
       "non_ast_recipes": {
         "items": {
           "type": "string"
@@ -778,7 +835,7 @@
         "type": "array"
       }
     },
-    "required": ["scope", "files_scanned", "declarations", "test_candidates"],
+    "required": ["scope", "files_scanned", "declarations", "labels_total", "test_candidates"],
     "title": "AnchorScanReport",
     "type": "object"
   },
@@ -7922,7 +7979,7 @@
       },
       "RefPrecision": {
         "description": "Precision at which an import site matched the queried target.",
-        "enum": ["symbol", "file_fallback", "direct_include", "same_file"],
+        "enum": ["symbol", "file_fallback", "direct_include", "transitive_include", "same_file"],
         "type": "string"
       },
       "RefRouteKind": {
@@ -8167,6 +8224,12 @@
       },
       "outgoing": {
         "$ref": "#/$defs/PagedSection_RefSiteRow"
+      },
+      "same_file_tests": {
+        "items": {
+          "$ref": "#/$defs/RefSiteRow"
+        },
+        "type": "array"
       },
       "target": {
         "$ref": "#/$defs/RefTargetInfo"
@@ -14517,7 +14580,7 @@
       },
       "ObligationVerifierKind": {
         "description": "Classification of one bound verifier anchor.",
-        "enum": ["test_entry", "helper", "label", "file", "proof"],
+        "enum": ["test_entry", "helper", "label", "file", "proof", "unknown"],
         "type": "string"
       },
       "ObligationVerifierRow": {

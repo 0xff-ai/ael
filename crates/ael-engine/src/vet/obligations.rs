@@ -77,6 +77,7 @@ pub enum ObligationVerifierKind {
     Label,
     File,
     Proof,
+    Unknown,
 }
 
 /// Resolved or unresolved code realization anchor backing an obligation.
@@ -213,117 +214,16 @@ fn code_anchor_pin(
     if owner.kind == EntityKind::Component {
         return None;
     }
-    let Some(pin) = pin else {
-        return Some(AnchorPinStatus::Unavailable);
-    };
     match code {
-        CodeRef::Symbol(sym_ref) => {
+        CodeRef::Symbol(_) => {
             let span = span?;
-            let Some(entry) = pin
-                .entities
-                .get(owner)
-                .and_then(|e| e.signatures.get(&sym_ref.name))
-            else {
-                return Some(AnchorPinStatus::Unpinned);
-            };
-            let hash = crate::drift::signature_hash(span, pin.scheme);
-            Some(if entry.file != span.file.as_str() {
-                AnchorPinStatus::Unpinned
-            } else if entry.signature_hash != hash {
-                AnchorPinStatus::Drifted
-            } else {
-                AnchorPinStatus::Match
-            })
+            crate::drift::pin::compare_code_symbol_pin(pin, owner, span)
         }
         CodeRef::Label(lbl) => {
             let span = label_span?;
-            let Some(entry) = pin.entities.get(owner).and_then(|e| e.labels.get(&lbl.tag)) else {
-                return Some(AnchorPinStatus::Unpinned);
-            };
-            Some(
-                if span
-                    .scope_hash
-                    .as_deref()
-                    .is_some_and(|h| entry.scope_hashes.iter().any(|p| p == h))
-                {
-                    AnchorPinStatus::Match
-                } else {
-                    AnchorPinStatus::Drifted
-                },
-            )
+            crate::drift::pin::compare_label_pin(pin, owner, &lbl.tag, &[span])
         }
         CodeRef::File(_) | CodeRef::Glob(_) | CodeRef::Package(_) => None,
-    }
-}
-
-fn verifier_pin(
-    bound: &BoundWorkspace<'_>,
-    pin: Option<&Pinfile>,
-    entity: &EntityKey,
-    verifier: &VerifierRef,
-    span: Option<&ael_ast::SymbolSpan>,
-    label_span: Option<&ael_ast::LabelSpan>,
-) -> Option<AnchorPinStatus> {
-    let Some(pin) = pin else {
-        return Some(AnchorPinStatus::Unavailable);
-    };
-    match verifier {
-        VerifierRef::Symbol(sym_ref) => {
-            let span = span?;
-            let Some(entry) = pin
-                .entities
-                .get(entity)
-                .and_then(|e| e.verifier_symbols.get(&sym_ref.name))
-            else {
-                return Some(AnchorPinStatus::Unpinned);
-            };
-            let sig_hash = crate::drift::signature_hash(span, pin.scheme);
-            let body_hash = span.body_hash().map(str::to_owned);
-            Some(if entry.file != span.file.as_str() {
-                AnchorPinStatus::Unpinned
-            } else if entry.signature_hash != sig_hash || entry.body_hash != body_hash {
-                AnchorPinStatus::Drifted
-            } else {
-                AnchorPinStatus::Match
-            })
-        }
-        VerifierRef::Label(lbl) => {
-            let span = label_span?;
-            let Some(entry) = pin
-                .entities
-                .get(entity)
-                .and_then(|e| e.labels.get(&lbl.tag))
-            else {
-                return Some(AnchorPinStatus::Unpinned);
-            };
-            Some(
-                if span
-                    .scope_hash
-                    .as_deref()
-                    .is_some_and(|h| entry.scope_hashes.iter().any(|p| p == h))
-                {
-                    AnchorPinStatus::Match
-                } else {
-                    AnchorPinStatus::Drifted
-                },
-            )
-        }
-        VerifierRef::File(file_ref) => {
-            let path = normalize_repo_path(&file_ref.path);
-            let Some(entry) = pin
-                .entities
-                .get(entity)
-                .and_then(|e| e.verifier_files.get(path.as_ref()))
-            else {
-                return Some(AnchorPinStatus::Unpinned);
-            };
-            let live_hash = bound.file_content_hash(path.as_ref());
-            Some(match live_hash {
-                Some(h) if h == entry.content_hash => AnchorPinStatus::Match,
-                Some(_) => AnchorPinStatus::Drifted,
-                None => AnchorPinStatus::Unpinned,
-            })
-        }
     }
 }
 
@@ -444,7 +344,7 @@ fn collect_verifiers(
 ) -> Vec<ObligationVerifierRow> {
     let graph = bound.graph();
     let index = bound.index();
-    let scoped_files = bound.owned_files_for_entity(entity);
+    let scoped_files = bound.verifier_scoped_files(entity);
     let mut rows = Vec::new();
     for verifier in graph.verifier_refs(entity) {
         match verifier {
@@ -458,7 +358,7 @@ fn collect_verifiers(
                             ObligationVerifierKind::Helper
                         };
                         let pin_state =
-                            verifier_pin(bound, pin, entity, verifier, Some(span), None);
+                            crate::drift::pin::compare_verifier_symbol_pin(pin, entity, span);
                         rows.push(ObligationVerifierRow {
                             anchor: format_verifier_ref(verifier),
                             file: Some(span.file.to_string()),
@@ -474,16 +374,17 @@ fn collect_verifiers(
                         file: sym_ref.file.clone(),
                         line_start: None,
                         purpose: sym_ref.purpose.clone(),
-                        verifier_kind: ObligationVerifierKind::TestEntry,
+                        verifier_kind: ObligationVerifierKind::Unknown,
                         resolved: false,
                         pin_state: None,
                     }),
                 }
             }
             VerifierRef::Label(lbl) => {
-                let matches = index.resolve_label(scoped_files, &lbl.tag);
-                if let Some(span) = matches.first().filter(|_| matches.len() == 1) {
-                    let pin_state = verifier_pin(bound, pin, entity, verifier, None, Some(span));
+                let matches = index.resolve_label(&scoped_files, &lbl.tag);
+                if let Some(span) = matches.first() {
+                    let pin_state =
+                        crate::drift::pin::compare_label_pin(pin, entity, &lbl.tag, &matches);
                     rows.push(ObligationVerifierRow {
                         anchor: format_verifier_ref(verifier),
                         file: Some(span.file.to_string()),
@@ -514,7 +415,14 @@ fn collect_verifiers(
                     ObligationVerifierKind::File
                 };
                 let pin_state = resolved
-                    .then(|| verifier_pin(bound, pin, entity, verifier, None, None))
+                    .then(|| {
+                        crate::drift::pin::compare_verifier_file_pin(
+                            bound,
+                            pin,
+                            entity,
+                            path.as_ref(),
+                        )
+                    })
                     .flatten();
                 rows.push(ObligationVerifierRow {
                     anchor: format_verifier_ref(verifier),
@@ -640,8 +548,14 @@ pub(crate) fn collect_obligations(
     };
 
     let mut rows = Vec::new();
+    const LEDGER_KINDS: [EntityKind; 4] = [
+        EntityKind::Requirement,
+        EntityKind::Constraint,
+        EntityKind::Invariant,
+        EntityKind::Operation,
+    ];
     for key in subjects {
-        if !EntityKind::OBLIGATIONS.contains(&key.kind) {
+        if !LEDGER_KINDS.contains(&key.kind) {
             continue;
         }
         if let Some(touched) = touched

@@ -582,7 +582,14 @@ impl SectionPages {
         }
         for status in &opts.statuses {
             extra_flags.push_str(" --status ");
-            extra_flags.push_str(status.as_ref());
+            extra_flags.push_str(match status {
+                ObligationStatus::Broken => "broken",
+                ObligationStatus::Missing => "missing",
+                ObligationStatus::GapDeclared => "gap-declared",
+                ObligationStatus::Partial => "partial",
+                ObligationStatus::BroadOnly => "broad-only",
+                ObligationStatus::Linked => "linked",
+            });
         }
         if opts.git_window != DEFAULT_GIT_WINDOW {
             extra_flags.push_str(&format!(" --git-window {}", opts.git_window));

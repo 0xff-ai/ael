@@ -125,6 +125,7 @@ pub enum RefPrecision {
     Symbol,
     FileFallback,
     DirectInclude,
+    TransitiveInclude,
     SameFile,
 }
 
@@ -181,6 +182,8 @@ pub struct RefsScanReport {
     pub direction: RefsDirection,
     pub incoming_production: PagedSection<RefSiteRow>,
     pub incoming_tests: PagedSection<RefSiteRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same_file_tests: Vec<RefSiteRow>,
     pub outgoing: PagedSection<RefSiteRow>,
     pub honesty: RefsHonesty,
 }
@@ -227,12 +230,14 @@ fn resolve_target<'a>(index: &'a SymbolIndex, raw: &str) -> EngineResult<Resolve
     };
 
     // Deduplicate identical spans (e.g. a symbol appearing in both prod and verification views).
+    let mut seen = BTreeSet::new();
     let mut unique: Vec<&SymbolSpan> = Vec::new();
     for span in matches {
-        if !unique
-            .iter()
-            .any(|u| u.file == span.file && u.bytes == span.bytes)
-        {
+        if seen.insert((
+            span.file.as_str().to_owned(),
+            span.bytes.start,
+            span.bytes.end,
+        )) {
             unique.push(span);
         }
     }
@@ -283,15 +288,23 @@ fn owners_for_span(bound: Option<&BoundWorkspace<'_>>, span: &SymbolSpan) -> Vec
     owners
 }
 
+fn import_selects_symbols(imp: &SymbolSpan, resolution: &ael_ast::ImportResolution) -> bool {
+    if resolution.names.values().any(|names| !names.is_empty()) {
+        return true;
+    }
+    imp.import_ref()
+        .is_some_and(|import| !import.named_symbols.is_empty())
+}
+
 fn record_issues(
     counts: &mut ResolutionIssueCounts,
     issues: &[ResolutionIssue],
-    resolved_files_nonempty: bool,
-    supports_symbol: bool,
+    resolution: &ael_ast::ImportResolution,
+    imp: &SymbolSpan,
 ) {
     if issues.is_empty() {
-        if resolved_files_nonempty {
-            if supports_symbol {
+        if !resolution.files.is_empty() {
+            if import_selects_symbols(imp, resolution) {
                 counts.resolved_symbol += 1;
             } else {
                 counts.resolved_file += 1;
@@ -308,6 +321,20 @@ fn record_issues(
             }
             ResolutionIssue::Unsupported => counts.unsupported += 1,
         }
+    }
+}
+
+fn file_precision(
+    imp: &SymbolSpan,
+    resolution: &ael_ast::ImportResolution,
+    route: ImportRoute,
+    has_transitive_includes: bool,
+) -> RefPrecision {
+    match route {
+        ImportRoute::TransitiveInclude => RefPrecision::TransitiveInclude,
+        _ if has_transitive_includes => RefPrecision::DirectInclude,
+        _ if import_selects_symbols(imp, resolution) => RefPrecision::Symbol,
+        _ => RefPrecision::FileFallback,
     }
 }
 
@@ -333,19 +360,24 @@ fn match_symbol_precision(
     target_file: &str,
     decl: &SymbolSpan,
     supports_symbol_imports: bool,
+    has_transitive_includes: bool,
     route: ImportRoute,
 ) -> Option<RefPrecision> {
     if route == ImportRoute::TransitiveInclude {
-        return Some(RefPrecision::DirectInclude);
+        return Some(RefPrecision::TransitiveInclude);
     }
     if !supports_symbol_imports {
-        return Some(RefPrecision::FileFallback);
+        return Some(if has_transitive_includes {
+            RefPrecision::DirectInclude
+        } else {
+            RefPrecision::FileFallback
+        });
     }
     let names = resolution.names.get(target_file);
     let exact = names.map_or_else(
         || imp.import_mentions(&decl.name),
         |names| ImportMention {
-            matches: names.contains(&decl.qualified) || names.contains(&decl.name),
+            matches: names.contains(&decl.qualified),
             precise: true,
         },
     );
@@ -719,6 +751,7 @@ fn build_refs_report_resolved(
         .as_ref()
         .is_some_and(|c| c.import_precision == ImportPrecisionKind::None);
     let target_supports_symbol = lang_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
+    let target_has_transitive = lang_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
 
     let target_info = match target_decl {
         Some(span) => {
@@ -760,8 +793,10 @@ fn build_refs_report_resolved(
     };
 
     let mut counts = ResolutionIssueCounts::default();
+    let mut counted_imports = BTreeSet::new();
     let mut incoming_prod = Vec::new();
     let mut incoming_tests = Vec::new();
+    let mut same_file_tests = Vec::new();
     let mut outgoing = Vec::new();
 
     if matches!(opts.direction, RefsDirection::In | RefsDirection::Both) && !unsupported_language {
@@ -775,6 +810,8 @@ fn build_refs_report_resolved(
                 .map(|id| ael_langs::builtins().meta_expect(id));
             let file_supports_symbol =
                 file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
+            let file_has_transitive =
+                file_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
             let file_owners = owners_for_file(bound, file);
 
             let prod_imps: Vec<&SymbolSpan> = index.file_imports(file).collect();
@@ -783,12 +820,13 @@ fn build_refs_report_resolved(
             for (imps, is_test_import) in [(prod_imps, false), (inline_test_imps, true)] {
                 for imp in imps {
                     let outcome = index.resolve_import_for_scan_outcome(imp);
-                    record_issues(
-                        &mut counts,
-                        &outcome.issues,
-                        !outcome.resolution.files.is_empty(),
-                        file_supports_symbol,
-                    );
+                    if counted_imports.insert((
+                        (*file).to_owned(),
+                        imp.start_line(),
+                        imp.bytes.start,
+                    )) {
+                        record_issues(&mut counts, &outcome.issues, &outcome.resolution, imp);
+                    }
                     for (dest, route) in outcome.resolution.reachable_files(imp) {
                         if normalize_repo_path(&dest.file) != target_file {
                             continue;
@@ -803,16 +841,15 @@ fn build_refs_report_resolved(
                                 &dest.file,
                                 decl,
                                 target_supports_symbol && file_supports_symbol,
+                                file_has_transitive,
                                 route,
                             ) {
                                 Some(p) => p,
                                 None => continue,
                             },
-                            None => match route {
-                                ImportRoute::TransitiveInclude => RefPrecision::DirectInclude,
-                                _ if file_supports_symbol => RefPrecision::Symbol,
-                                _ => RefPrecision::FileFallback,
-                            },
+                            None => {
+                                file_precision(imp, &outcome.resolution, route, file_has_transitive)
+                            }
                         };
                         let imported_name = imp
                             .import_ref()
@@ -845,11 +882,11 @@ fn build_refs_report_resolved(
             }
         }
 
-        // Same-file inline tests (e.g. Rust `#[cfg(test)] mod tests`) when querying a prod target.
+        // Same-file inline tests are a proximity hint, never mixed into incoming import rows.
         if index.contains_file(&target_file) {
             let inline_entries = index.file_test_entries(&target_file);
             if let Some(first_test) = inline_entries.first() {
-                incoming_tests.push(RefSiteRow {
+                same_file_tests.push(RefSiteRow {
                     file: target_file.clone(),
                     line: first_test.start_line(),
                     is_test: true,
@@ -882,14 +919,14 @@ fn build_refs_report_resolved(
                 .map(|id| ael_langs::builtins().meta_expect(id));
             let file_supports_symbol =
                 file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
+            let file_has_transitive =
+                file_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
             for imp in index.file_verification_imports(test_file) {
                 let outcome = index.resolve_import_for_scan_outcome(imp);
-                record_issues(
-                    &mut counts,
-                    &outcome.issues,
-                    !outcome.resolution.files.is_empty(),
-                    file_supports_symbol,
-                );
+                if counted_imports.insert((test_file.to_owned(), imp.start_line(), imp.bytes.start))
+                {
+                    record_issues(&mut counts, &outcome.issues, &outcome.resolution, imp);
+                }
                 for (dest, route) in outcome.resolution.reachable_files(imp) {
                     if normalize_repo_path(&dest.file) != target_file {
                         continue;
@@ -901,16 +938,15 @@ fn build_refs_report_resolved(
                             &dest.file,
                             decl,
                             target_supports_symbol && file_supports_symbol,
+                            file_has_transitive,
                             route,
                         ) {
                             Some(p) => p,
                             None => continue,
                         },
-                        None => match route {
-                            ImportRoute::TransitiveInclude => RefPrecision::DirectInclude,
-                            _ if file_supports_symbol => RefPrecision::Symbol,
-                            _ => RefPrecision::FileFallback,
-                        },
+                        None => {
+                            file_precision(imp, &outcome.resolution, route, file_has_transitive)
+                        }
                     };
                     let imported_name = imp
                         .import_ref()
@@ -959,22 +995,16 @@ fn build_refs_report_resolved(
         };
         for (imp, is_test_import) in file_imps {
             let outcome = index.resolve_import_for_scan_outcome(imp);
-            record_issues(
-                &mut counts,
-                &outcome.issues,
-                !outcome.resolution.files.is_empty(),
-                target_supports_symbol,
-            );
+            if counted_imports.insert((target_file.clone(), imp.start_line(), imp.bytes.start)) {
+                record_issues(&mut counts, &outcome.issues, &outcome.resolution, imp);
+            }
             let imported_name = imp
                 .import_ref()
                 .map(|r| r.specifier.to_string())
                 .unwrap_or_else(|| imp.name.clone());
             for (dest, route) in outcome.resolution.reachable_files(imp) {
-                let precision = match route {
-                    ImportRoute::TransitiveInclude => RefPrecision::DirectInclude,
-                    _ if target_supports_symbol => RefPrecision::Symbol,
-                    _ => RefPrecision::FileFallback,
-                };
+                let precision =
+                    file_precision(imp, &outcome.resolution, route, target_has_transitive);
                 outgoing.push(RefSiteRow {
                     file: dest.file.clone(),
                     line: imp.start_line(),
@@ -1010,6 +1040,7 @@ fn build_refs_report_resolved(
     };
     sort_rows(&mut incoming_prod);
     sort_rows(&mut incoming_tests);
+    sort_rows(&mut same_file_tests);
     sort_rows(&mut outgoing);
 
     let build_next = |next_offset: usize, limit: usize| {
@@ -1043,6 +1074,7 @@ fn build_refs_report_resolved(
         direction: opts.direction,
         incoming_production,
         incoming_tests,
+        same_file_tests,
         outgoing,
         honesty: RefsHonesty {
             scope_note,
@@ -1140,6 +1172,20 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
             &report.incoming_production,
         );
         write_section(&mut out, "Test importers", &report.incoming_tests);
+        if !report.same_file_tests.is_empty() {
+            let _ = writeln!(
+                out,
+                "\nSame-file test proximity (not import evidence) ({})",
+                report.same_file_tests.len()
+            );
+            for row in &report.same_file_tests {
+                let _ = writeln!(
+                    out,
+                    "- {}:{} {} [same_file]",
+                    row.file, row.line, row.imported_name
+                );
+            }
+        }
     }
     if matches!(report.direction, RefsDirection::Out | RefsDirection::Both) {
         write_section(&mut out, "Outgoing imports", &report.outgoing);

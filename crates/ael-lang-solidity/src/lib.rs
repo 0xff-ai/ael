@@ -161,6 +161,7 @@ fn extract_symbols(
                         decl.public(api && !path_is_test)
                             .restricted(visibility("internal"))
                             .test(test)
+                            .test_entry(test)
                     }
                     "constructor" => {
                         let internal = keyword("internal");

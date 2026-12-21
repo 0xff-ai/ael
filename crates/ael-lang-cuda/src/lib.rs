@@ -175,11 +175,13 @@ fn extract(
                     let first = node.child_by_field_name("declarator").unwrap();
                     Some(declarator_signature(source, header, first, d))
                 };
+                let test_named = name.starts_with("test_") || name.starts_with("bench_");
                 out.push_decl(
                     DeclSpec::new(node, DeclKind::Function, name)
                         .qualified(qualify(&scope.prefix, name))
                         .public(scope.public)
-                        .test(is_test || name.starts_with("test_") || name.starts_with("bench_"))
+                        .test(is_test || test_named)
+                        .test_entry(test_named)
                         .definition(node.kind() == "function_definition")
                         .signature(signature),
                 );

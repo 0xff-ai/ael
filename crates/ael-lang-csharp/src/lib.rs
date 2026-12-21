@@ -196,6 +196,7 @@ fn extract(
                 .public(scope.visibility == Visibility::Public)
                 .restricted(scope.visibility == Visibility::Restricted)
                 .test(test)
+                .test_entry(test)
                 .signature(signature);
             if !scope.namespace.is_empty() {
                 decl = decl.module_path(scope.namespace);

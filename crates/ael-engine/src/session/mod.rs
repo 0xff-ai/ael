@@ -1534,6 +1534,23 @@ impl Engine {
                     }
                 }
 
+                let mut cochanged_tests_by_prod: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+                if git.status.has_usable_history() {
+                    for pair in &git.cochanges {
+                        for (prod, test) in [
+                            (pair.file_a.as_str(), pair.file_b.as_str()),
+                            (pair.file_b.as_str(), pair.file_a.as_str()),
+                        ] {
+                            if index.contains_file(prod)
+                                && !index.contains_file(test)
+                                && is_cochanged_test_candidate(test, custom_ignore_filter, index)
+                            {
+                                cochanged_tests_by_prod.entry(prod).or_default().push(test);
+                            }
+                        }
+                    }
+                }
+
                 let mut owners_set = BTreeSet::new();
                 let mut unbound_set = BTreeSet::new();
                 let mut test_links_by_file = BTreeMap::new();
@@ -1558,30 +1575,10 @@ impl Engine {
                         .cloned()
                         .unwrap_or_default();
                     let sibling_tests = sibling_test_files(index, file);
-                    let mut cochanged_tests = Vec::new();
-                    if git.status.has_usable_history() {
-                        for pair in &git.cochanges {
-                            if &pair.file_a == file
-                                && !index.contains_file(&pair.file_b)
-                                && is_cochanged_test_candidate(
-                                    &pair.file_b,
-                                    custom_ignore_filter,
-                                    index,
-                                )
-                            {
-                                cochanged_tests.push(pair.file_b.clone());
-                            } else if &pair.file_b == file
-                                && !index.contains_file(&pair.file_a)
-                                && is_cochanged_test_candidate(
-                                    &pair.file_a,
-                                    custom_ignore_filter,
-                                    index,
-                                )
-                            {
-                                cochanged_tests.push(pair.file_a.clone());
-                            }
-                        }
-                    }
+                    let cochanged_tests = cochanged_tests_by_prod
+                        .get(file.as_str())
+                        .map(|tests| tests.iter().map(|test| (*test).to_owned()).collect())
+                        .unwrap_or_default();
                     test_links_by_file.insert(
                         file.clone(),
                         crate::anchor_recipe::AnchorTestLinks {

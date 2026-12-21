@@ -196,10 +196,12 @@ impl<'a> CExtractor<'a> {
         is_definition: bool,
     ) {
         let is_public = !node.has_child_eq(self.source, "storage_class_specifier", "static");
+        let test_named = name.starts_with("test_") || name.starts_with("bench_");
         self.out.push_decl(
             DeclSpec::new(node, DeclKind::Function, name)
                 .public(is_public)
-                .test(name.starts_with("test_") || name.starts_with("bench_") || self.path_is_test)
+                .test(test_named || self.path_is_test)
+                .test_entry(test_named)
                 .definition(is_definition)
                 .signature(signature),
         );

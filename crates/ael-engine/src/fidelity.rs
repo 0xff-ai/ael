@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ael_ast::resolve::ResolutionIssue;
-use ael_ast::{IgnoreFilter, RepoFiles, Role, SymbolIndex};
+use ael_ast::{IgnoreFilter, RepoFiles, Role, SymbolIndex, SymbolSpan};
 use ael_model::ImportPrecisionKind;
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +70,13 @@ pub struct IndexFidelity {
     pub coverage_denominator_note: String,
 }
 
+fn import_selects_symbols(span: &SymbolSpan, resolution: &ael_ast::ImportResolution) -> bool {
+    resolution.names.values().any(|names| !names.is_empty())
+        || span
+            .import_ref()
+            .is_some_and(|import| !import.named_symbols.is_empty())
+}
+
 impl IndexFidelity {
     /// Compute deterministic repo-wide fidelity directly from the indexed snapshot.
     #[must_use]
@@ -132,16 +139,11 @@ impl IndexFidelity {
         prod_files.sort_unstable();
 
         for file in prod_files {
-            let lang_meta = index
-                .language_for_file(file)
-                .map(|id| ael_langs::builtins().meta_expect(id));
-            let supports_symbol = lang_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
-
             for span in index.file_imports(file) {
                 let outcome = index.resolve_import_for_scan_outcome(span);
                 if outcome.issues.is_empty() {
                     if !outcome.resolution.files.is_empty() {
-                        if supports_symbol {
+                        if import_selects_symbols(span, &outcome.resolution) {
                             import_resolution.resolved_symbol += 1;
                         } else {
                             import_resolution.resolved_file += 1;

@@ -244,11 +244,13 @@ fn function<'a>(node: Node<'a>, source: &'a str, test_file: bool) -> Option<Decl
     let body = node
         .body()
         .or_else(|| node.child_iter().find(|n| n.kind() == "end"));
+    let test_named = name.starts_with("test_") || name.starts_with("bench_");
     Some(
         DeclSpec::new(node, kind, name)
             .qualified(parts.join("::"))
             .public(!starts_with(node, "local") && !name.starts_with('_'))
-            .test(test_file || name.starts_with("test_") || name.starts_with("bench_"))
+            .test(test_file || test_named)
+            .test_entry(test_named)
             .signature(node.header_before(source, body)),
     )
 }

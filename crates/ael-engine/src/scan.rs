@@ -795,10 +795,17 @@ impl RepoScan {
                 .then_with(|| a.group.cmp(&b.group))
         });
 
-        // Neutral one-way edges.
+        // Neutral one-way edges. When boundary-crossing edges are requested under `--path`,
+        // report every cross-boundary direction even when the pair is reciprocal (the reverse
+        // endpoint may live outside the scoped group set).
+        let boundary_scope = scope.path_prefix.is_some() && opts.include_boundary_edges;
+        let scope_groups: BTreeSet<&str> = group_files.keys().map(String::as_str).collect();
         let mut one_way = Vec::new();
         for ((from, to), (files, samples)) in &group_edges {
-            if !group_edges.contains_key(&(to.clone(), from.clone())) {
+            let reciprocal = group_edges.contains_key(&(to.clone(), from.clone()));
+            let crosses_boundary = boundary_scope
+                && (!scope_groups.contains(from.as_str()) || !scope_groups.contains(to.as_str()));
+            if !reciprocal || crosses_boundary {
                 one_way.push(NeutralOneWayEdge {
                     from: from.clone(),
                     to: to.clone(),
@@ -979,7 +986,8 @@ impl RepoScan {
                     .filter(|s| s.is_test())
                     .collect();
                 let test_entries = index.file_test_entries(test_file).len();
-                let is_macro_or_unindexed = is_test_role && test_entries == 0;
+                let is_macro_or_unindexed =
+                    is_test_role && test_entries == 0 && test_spans.is_empty();
                 if test_spans.is_empty() && !is_macro_or_unindexed {
                     continue;
                 }

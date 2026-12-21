@@ -258,7 +258,9 @@ impl HookEvent {
 enum CliObligationStatus {
     Broken,
     Missing,
+    #[value(alias = "broad_only")]
     BroadOnly,
+    #[value(alias = "gap_declared")]
     GapDeclared,
     Partial,
     Linked,
