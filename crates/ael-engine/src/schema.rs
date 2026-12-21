@@ -401,6 +401,36 @@ mod tests {
     }
 
     #[test]
+    fn vet_schema_accepts_full_and_selected_reports() {
+        use crate::{Engine, EngineConfig, VetOptions};
+        use ael_testkit::{TestRepo, kcl};
+
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("store", &[])
+            .write("src/lib.rs", "pub fn store() {}\npub fn store_batch() {}\n")
+            .spec(
+                "system.k",
+                &kcl(r#"
+ael.Component("store") { title = "Store", statement = "Stores records." }
+ael.Operation(ref.component("store"), "write") { title = "Write", statement = "Writes a record." }
+impl.Bind(ref.component("store")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("store").operation("write")) {
+    code = [impl.symbol("store", "src/lib.rs")]
+}
+"#),
+            );
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        assert_report_schema("VetReport", engine.vet(&VetOptions::default()).unwrap());
+        for section in ["obligations", "surfaces"] {
+            let opts = VetOptions {
+                section: Some(section.into()),
+                ..Default::default()
+            };
+            assert_report_schema("VetReport", engine.vet(&opts).unwrap());
+        }
+    }
+
+    #[test]
     fn schemas_match_live_workbench_reports() {
         use ael_model::EntityKind;
         use ael_testkit::TestRepo;

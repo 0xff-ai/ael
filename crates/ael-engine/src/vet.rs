@@ -474,6 +474,7 @@ impl VetOptions {
 macro_rules! vet_report {
     ($($section:literal => { $($field:ident: $ty:ty),+ $(,)? }),+ $(,)?) => {
         #[derive(Debug, Clone, Default, PartialEq, Deserialize, schemars::JsonSchema)]
+        #[schemars(with = "VetReportWire<'static>")]
         pub struct VetReport {
             pub empty_spec: bool,
             pub has_c_files: bool,
@@ -486,24 +487,26 @@ macro_rules! vet_report {
             $($(#[serde(default)] pub $field: $ty,)+)+
         }
 
+        #[derive(Serialize, schemars::JsonSchema)]
+        #[schemars(rename = "VetReport")]
+        struct VetReportWire<'a> {
+            empty_spec: bool,
+            has_c_files: bool,
+            component_count: usize,
+            ignored_files: usize,
+            #[serde(skip_serializing_if = "<[String]>::is_empty")]
+            focus_components: &'a [String],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            selected_section: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            fidelity: Option<&'a IndexFidelity>,
+            $($(#[serde(skip_serializing_if = "Option::is_none")] $field: Option<&'a $ty>,)+)+
+        }
+
         impl Serialize for VetReport {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                #[derive(Serialize)]
-                struct Report<'a> {
-                    empty_spec: bool,
-                    has_c_files: bool,
-                    component_count: usize,
-                    ignored_files: usize,
-                    #[serde(skip_serializing_if = "<[String]>::is_empty")]
-                    focus_components: &'a [String],
-                    #[serde(skip_serializing_if = "Option::is_none")]
-                    selected_section: Option<&'a str>,
-                    #[serde(skip_serializing_if = "Option::is_none")]
-                    fidelity: Option<&'a IndexFidelity>,
-                    $($(#[serde(skip_serializing_if = "Option::is_none")] $field: Option<&'a $ty>,)+)+
-                }
                 let plan = VetPlan { selected: self.selected_section.as_deref() };
-                Report {
+                VetReportWire {
                     empty_spec: self.empty_spec,
                     has_c_files: self.has_c_files,
                     component_count: self.component_count,
