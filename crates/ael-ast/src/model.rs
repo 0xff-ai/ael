@@ -7,7 +7,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use derive_more::{AsRef, Deref, Display};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tree_sitter::Node;
 
 use crate::paths::{dir_of, normalize_repo_path};
@@ -190,10 +190,57 @@ impl PartialEq<String> for RepoPath {
 }
 
 /// Validated 1-based inclusive line span (`1 <= start <= end`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct LineSpan {
     pub start: NonZeroUsize,
     pub end: NonZeroUsize,
+}
+
+/// Half-open byte range `[start, end)` within a source file (`start <= end`).
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct ByteSpan {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl ByteSpan {
+    #[must_use]
+    pub const fn new(start: usize, end: usize) -> Self {
+        let end = if end < start { start } else { end };
+        Self { start, end }
+    }
+
+    #[must_use]
+    pub fn from_node(node: Node<'_>) -> Self {
+        Self::new(node.start_byte(), node.end_byte())
+    }
+
+    #[must_use]
+    pub const fn len(self) -> usize {
+        self.end - self.start
+    }
+
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.start == self.end
+    }
+
+    #[must_use]
+    pub const fn contains(self, offset: usize) -> bool {
+        offset >= self.start && offset < self.end
+    }
+
+    #[must_use]
+    pub const fn contains_span(self, other: Self) -> bool {
+        other.start >= self.start && other.end <= self.end
+    }
+
+    #[must_use]
+    pub const fn overlaps(self, other: Self) -> bool {
+        self.start < other.end && other.start < self.end
+    }
 }
 
 impl LineSpan {
@@ -527,6 +574,9 @@ pub struct DeclDetails {
     /// Source identity before any project or search-root mapping.
     pub canonical: String,
     pub verifier_eligible: bool,
+    /// True only for pack-recognized runnable test entry points (e.g. `#[test]`, `#[tokio::test]`,
+    /// `it("...")`), distinct from `Role::Test` helper functions inside test files or `#[cfg(test)]`.
+    pub is_test_entry: bool,
     /// Discontiguous declaration ranges. Empty when the enclosing span suffices.
     pub parts: Vec<LineSpan>,
 }
@@ -745,6 +795,7 @@ pub struct SymbolSpan {
     pub name: String,
     pub qualified: String,
     pub span: LineSpan,
+    pub bytes: ByteSpan,
     pub details: SymbolDetails,
     pub(crate) lang: Option<SpanLanguage>,
 }
@@ -855,6 +906,15 @@ impl SymbolSpan {
 
     pub const fn is_test(&self) -> bool {
         matches!(self.role(), Role::Test)
+    }
+
+    /// True iff this span is a pack-recognized runnable test entry point (distinct from helpers
+    /// that merely share `Role::Test`).
+    pub const fn is_test_entry(&self) -> bool {
+        match &self.details {
+            SymbolDetails::Decl(decl) => decl.is_test_entry,
+            SymbolDetails::Module { .. } | SymbolDetails::Import(_) => false,
+        }
     }
 
     /// True iff this span is a concrete definition (`false` for forward declarations/prototypes

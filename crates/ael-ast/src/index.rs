@@ -1350,6 +1350,36 @@ impl SymbolIndex {
         self.verification.by_file.keys().map(String::as_str)
     }
 
+    /// All indexed files stored with `Role::Test`, including files with zero recognized test entries.
+    pub fn test_role_files(&self) -> impl Iterator<Item = &str> {
+        self.sources
+            .iter()
+            .filter(|(_, source)| source.role == Role::Test)
+            .map(|(file, _)| file.as_str())
+    }
+
+    /// Pack-recognized runnable test entry points inside `path` (distinct from `Role::Test` helpers).
+    pub fn file_test_entries(&self, path: &str) -> Vec<&SymbolSpan> {
+        self.file_verification_spans(path)
+            .iter()
+            .filter(|span| span.is_test_entry())
+            .collect()
+    }
+
+    /// All lowered spans (declarations, modules, and imports) for any indexed non-irrelevant file.
+    pub fn file_all_spans(&self, path: &str) -> &[SymbolSpan] {
+        let norm = normalize_repo_path(path);
+        self.sources
+            .get(norm.as_ref())
+            .filter(|source| source.role != Role::Irrelevant)
+            .map_or(&[], |source| source.lowered.spans.as_ref())
+    }
+
+    /// Enabled language registered for `path`, if any.
+    pub fn language_for_file(&self, path: &str) -> Option<LanguageId> {
+        self.resolver_for(normalize_repo_path(path).as_ref())
+    }
+
     pub fn labels(&self) -> &[LabelSpan] {
         self.labels.all()
     }

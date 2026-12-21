@@ -10,7 +10,7 @@ use tree_sitter::{
 };
 
 use crate::model::{
-    DeclDetails, DeclKind, ImportBinding, ImportDetails, ImportRef, LabelSpan, LineSpan,
+    ByteSpan, DeclDetails, DeclKind, ImportBinding, ImportDetails, ImportRef, LabelSpan, LineSpan,
     NormalizedSignature, RepoPath, Signature, SymbolDetails, SymbolSpan,
 };
 use crate::resolve::Role;
@@ -412,6 +412,7 @@ pub struct DeclSpec<'a> {
     pub is_public: bool,
     pub restricted_visibility: bool,
     pub role: Role,
+    pub is_test_entry: bool,
     pub is_definition: bool,
     pub signature: Option<NormalizedSignature>,
 }
@@ -437,6 +438,7 @@ impl<'a> DeclSpec<'a> {
             is_public: false,
             restricted_visibility: false,
             role: Role::Production,
+            is_test_entry: false,
             is_definition: true,
             signature: None,
         }
@@ -459,9 +461,16 @@ impl<'a> DeclSpec<'a> {
         self
     }
 
-    /// Convenience marker for test symbols.
+    /// Mark whether this declaration is a recognized runnable test entry point.
+    pub const fn test_entry(mut self, is_test_entry: bool) -> Self {
+        self.is_test_entry = is_test_entry;
+        self
+    }
+
+    /// Convenience marker for recognized test entry points (sets both `Role::Test` and `is_test_entry`).
     pub const fn test(self, test: bool) -> Self {
         self.role(if test { Role::Test } else { Role::Production })
+            .test_entry(test)
     }
 
     declaration_flags! {
@@ -556,6 +565,7 @@ impl<'a> SpanBuilder<'a> {
                     .to_string(),
                 qualified: module_path.clone(),
                 span: LineSpan::new(1, source.lines().count().max(1)),
+                bytes: ByteSpan::new(0, source.len()),
                 details: SymbolDetails::Module {
                     is_public: false,
                     role: Role::Production,
@@ -602,6 +612,7 @@ impl<'a> SpanBuilder<'a> {
             name: name.to_string(),
             qualified,
             span: LineSpan::from_node(node),
+            bytes: ByteSpan::from_node(node),
             details: SymbolDetails::Module { is_public, role },
             lang: None,
         });
@@ -632,10 +643,12 @@ impl<'a> SpanBuilder<'a> {
             name: spec.name.to_string(),
             qualified: spec.qualified,
             span: LineSpan::from_node(node),
+            bytes: ByteSpan::from_node(node),
             details: SymbolDetails::Decl(DeclDetails {
                 canonical,
                 verifier_eligible: kind.as_symbol_kind().is_callable()
                     && (spec.role == Role::Test || !self.test_verifiers_only),
+                is_test_entry: spec.is_test_entry,
                 parts: Vec::new(),
                 kind,
                 is_public: spec.is_public,
@@ -694,6 +707,7 @@ impl<'a> SpanBuilder<'a> {
             name: display.clone(),
             qualified: display,
             span: LineSpan::from_node(node),
+            bytes: ByteSpan::from_node(node),
             details: SymbolDetails::Import(ImportDetails {
                 import_ref,
                 binding,

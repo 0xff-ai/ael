@@ -195,19 +195,25 @@ impl PendingAttrs {
 }
 
 fn is_test_attr_node(path: Node<'_>, source: &str) -> bool {
-    // Fast path for plain `#[test]` / `#[rstest]` / `#[wasm_bindgen_test]` identifiers.
+    // Fast path for plain `#[test]` / `#[bench]` / `#[rstest]` / `#[test_case]` / `#[wasm_bindgen_test]` identifiers.
     if path.child_count() == 0 {
-        return matches!(path.text(source), "test" | "rstest" | "wasm_bindgen_test");
+        return matches!(
+            path.text(source),
+            "test" | "bench" | "rstest" | "test_case" | "wasm_bindgen_test"
+        );
     }
     let text = use_path(path, source);
     let trimmed = text.trim_start_matches("::");
     matches!(
         trimmed,
         "test"
+            | "bench"
             | "tokio::test"
             | "async_std::test"
             | "rstest"
             | "rstest::rstest"
+            | "test_case"
+            | "test_case::test_case"
             | "actix_rt::test"
             | "actix_web::test"
             | "wasm_bindgen_test"
@@ -425,6 +431,7 @@ fn extract(
                 .public(!item_cfg_test && vis.is_plain_pub)
                 .restricted(vis.is_restricted)
                 .role(role)
+                .test_entry(is_test)
                 .signature(rust_signature(node, source)),
         );
     }
