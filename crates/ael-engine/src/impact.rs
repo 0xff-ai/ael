@@ -886,40 +886,16 @@ fn pin_edge_state(
     span: &SymbolSpan,
     verifier: bool,
 ) -> PinState {
-    let Some(pin) = pin else {
-        return PinState::Unavailable;
-    };
-    let canonical = span.canonical_name();
-    if verifier {
-        let Some((_, entry)) = pin.entities.get(entity).and_then(|entry| {
-            crate::drift::find_pinned_symbol(&entry.verifier_symbols, canonical.as_ref(), span)
-        }) else {
-            return PinState::Unpinned;
-        };
-        let signature = crate::drift::signature_hash(span, pin.scheme);
-        let body = span.body_hash().map(str::to_owned);
-        if entry.file != span.file.as_str()
-            || entry.signature_hash != signature
-            || entry.body_hash != body
-        {
-            PinState::SignatureChanged
-        } else {
-            PinState::Match
-        }
+    let status = if verifier {
+        crate::drift::pin::compare_verifier_symbol_pin(pin, entity, span)
     } else {
-        let Some((_, entry)) = pin.entities.get(entity).and_then(|entry| {
-            crate::drift::find_pinned_symbol(&entry.signatures, canonical.as_ref(), span)
-        }) else {
-            return PinState::Unpinned;
-        };
-        let signature = crate::drift::signature_hash(span, pin.scheme);
-        if entry.signature_hash != signature {
-            PinState::SignatureChanged
-        } else if entry.file != span.file.as_str() {
-            PinState::Unpinned
-        } else {
-            PinState::Match
-        }
+        crate::drift::pin::compare_code_symbol_pin(pin, entity, span)
+    };
+    match status {
+        Some(crate::anchor_recipe::AnchorPinStatus::Match) => PinState::Match,
+        Some(crate::anchor_recipe::AnchorPinStatus::Drifted) => PinState::SignatureChanged,
+        Some(crate::anchor_recipe::AnchorPinStatus::Unpinned) => PinState::Unpinned,
+        Some(crate::anchor_recipe::AnchorPinStatus::Unavailable) | None => PinState::Unavailable,
     }
 }
 

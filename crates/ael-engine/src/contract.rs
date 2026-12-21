@@ -1124,6 +1124,15 @@ pub(crate) fn unbound_symbols(bound: &BoundWorkspace<'_>, file: &str) -> Vec<Str
         .unwrap_or_default()
 }
 
+fn anchor_pin_to_contract_pin(status: crate::anchor_recipe::AnchorPinStatus) -> PinState {
+    match status {
+        crate::anchor_recipe::AnchorPinStatus::Unavailable => PinState::Unavailable,
+        crate::anchor_recipe::AnchorPinStatus::Unpinned => PinState::Unpinned,
+        crate::anchor_recipe::AnchorPinStatus::Match => PinState::Match,
+        crate::anchor_recipe::AnchorPinStatus::Drifted => PinState::SignatureChanged,
+    }
+}
+
 fn verifier_pin_state(
     bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
@@ -1131,47 +1140,21 @@ fn verifier_pin_state(
     verifier: &VerifierRef,
     span: Option<&SymbolSpan>,
 ) -> Option<PinState> {
-    let Some(pin) = pin else {
+    if pin.is_none() {
         return Some(PinState::Unavailable);
-    };
+    }
     match verifier {
         VerifierRef::Symbol(_) => {
             let Some(span) = span else {
                 return Some(PinState::Unpinned);
             };
-            let canonical = span.canonical_name();
-            let Some((_, entry)) = pin.entities.get(owner).and_then(|entity| {
-                crate::drift::find_pinned_symbol(&entity.verifier_symbols, canonical.as_ref(), span)
-            }) else {
-                return Some(PinState::Unpinned);
-            };
-            let signature = crate::drift::signature_hash(span, pin.scheme);
-            let body = span.body_hash().map(str::to_owned);
-            Some(
-                if entry.file != span.file.as_str()
-                    || entry.signature_hash != signature
-                    || entry.body_hash != body
-                {
-                    PinState::SignatureChanged
-                } else {
-                    PinState::Match
-                },
-            )
+            crate::drift::pin::compare_verifier_symbol_pin(pin, owner, span)
+                .map(anchor_pin_to_contract_pin)
         }
         VerifierRef::File(file_ref) => {
             let path = normalize_repo_path(&file_ref.path);
-            let Some(entry) = pin
-                .entities
-                .get(owner)
-                .and_then(|entity| entity.verifier_files.get(path.as_ref()))
-            else {
-                return Some(PinState::Unpinned);
-            };
-            Some(match bound.file_content_hash(path.as_ref()) {
-                Some(hash) if hash == entry.content_hash => PinState::Match,
-                Some(_) => PinState::SignatureChanged,
-                None => PinState::Unpinned,
-            })
+            crate::drift::pin::compare_verifier_file_pin(bound, pin, owner, path.as_ref())
+                .map(anchor_pin_to_contract_pin)
         }
         VerifierRef::Label(_) => Some(PinState::Unavailable),
     }

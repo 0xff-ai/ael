@@ -496,6 +496,7 @@ struct ImporterSite {
     resolution: ael_ast::ImportResolution,
     route: ImportRoute,
     file_supports_symbol: bool,
+    file_has_transitive_includes: bool,
 }
 
 /// Reverse import-site map built once per snapshot for bounded importer summaries.
@@ -529,17 +530,14 @@ impl ImporterIndex {
                 .map(|id| ael_langs::builtins().meta_expect(id));
             let file_supports_symbol =
                 file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
+            let file_has_transitive_includes =
+                file_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
             let prod_imps: Vec<&SymbolSpan> = index.file_imports(file).collect();
             let inline_test_imps: Vec<&SymbolSpan> = index.file_inline_test_imports(file).collect();
             for (imps, is_test_import) in [(prod_imps, false), (inline_test_imps, true)] {
                 for imp in imps {
                     let outcome = index.resolve_import_for_scan_outcome(imp);
-                    record_issues(
-                        &mut issues,
-                        &outcome.issues,
-                        !outcome.resolution.files.is_empty(),
-                        file_supports_symbol,
-                    );
+                    record_issues(&mut issues, &outcome.issues, &outcome.resolution, imp);
                     let resolution = outcome.resolution.clone();
                     for (dest, route) in resolution.reachable_files(imp) {
                         sites
@@ -553,6 +551,7 @@ impl ImporterIndex {
                                 resolution: resolution.clone(),
                                 route,
                                 file_supports_symbol,
+                                file_has_transitive_includes,
                             });
                     }
                 }
@@ -576,14 +575,11 @@ impl ImporterIndex {
                 .map(|id| ael_langs::builtins().meta_expect(id));
             let file_supports_symbol =
                 file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
+            let file_has_transitive_includes =
+                file_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
             for imp in index.file_verification_imports(test_file) {
                 let outcome = index.resolve_import_for_scan_outcome(imp);
-                record_issues(
-                    &mut issues,
-                    &outcome.issues,
-                    !outcome.resolution.files.is_empty(),
-                    file_supports_symbol,
-                );
+                record_issues(&mut issues, &outcome.issues, &outcome.resolution, imp);
                 let resolution = outcome.resolution.clone();
                 for (dest, route) in resolution.reachable_files(imp) {
                     sites
@@ -597,6 +593,7 @@ impl ImporterIndex {
                             resolution: resolution.clone(),
                             route,
                             file_supports_symbol,
+                            file_has_transitive_includes,
                         });
                 }
             }
@@ -661,6 +658,7 @@ impl ImporterIndex {
                         target_file,
                         decl,
                         target_supports_symbol && site.file_supports_symbol,
+                        site.file_has_transitive_includes,
                         site.route,
                     )
                     .is_none()
