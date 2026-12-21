@@ -21,7 +21,10 @@ mod resolve;
 use ael_ast::{
     RepoPath,
     core::{self, LanguageMeta, ResolveCx},
-    model::{LanguageCapabilities, LanguageMaturity, SignatureMode},
+    model::{
+        ImportSupport, LanguageCapabilities, LanguageLimit, LanguageMaturity, SignatureMode,
+        TestDetection,
+    },
     paths::enclosing_dirs,
     resolve::{ResolutionIssue, ResolutionOutcome, Role},
 };
@@ -47,8 +50,13 @@ pub static META: LanguageMeta = LanguageMeta {
         "Imports inside `#[cfg(test)]` code do not count for `arch/forbidden-dep`.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: true,
-        has_transitive_includes: false,
+        imports: ImportSupport::SymbolReexport,
+        test_detection: TestDetection::Attribute,
+        known_limits: &[
+            LanguageLimit::TraitDispatch,
+            LanguageLimit::MacroGeneratedTests,
+            LanguageLimit::ConditionalModules,
+        ],
         flat_namespace: false,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: false,

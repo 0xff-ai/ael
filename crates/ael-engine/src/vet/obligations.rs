@@ -5,7 +5,6 @@
 //! strict exhaustive precedence status that never claims semantic proof.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
 
 use ael_ast::normalize_repo_path;
 use ael_model::{
@@ -54,8 +53,8 @@ pub enum ObligationStatus {
     /// Resolved verifiers with zero gaps, where all verifiers are whole-file/helper-only
     /// or an operation's code anchors point only to non-callable types.
     BroadOnly,
-    /// Structurally linked to resolved code realization and at least one runnable test,
-    /// label, or proof verifier with zero gaps (structural linkage only, not semantic proof).
+    /// Structurally linked to resolved code realization and at least one runnable test
+    /// or label verifier with zero gaps (structural linkage only, not semantic proof).
     Linked,
 }
 
@@ -86,7 +85,7 @@ pub enum EvidencePrecision {
     /// Direct verifiers are only whole-file/helper anchors (or an operation's code anchors are
     /// solely non-callable type symbols).
     BroadOnly,
-    /// Direct verifiers are all runnable test entries, labels, or proofs (and an operation's code
+    /// Direct verifiers are all runnable test entries or labels (and an operation's code
     /// anchors are callable).
     Targeted,
     /// Direct evidence mixes broad and targeted verifier kinds.
@@ -139,7 +138,6 @@ pub enum ObligationVerifierKind {
     Helper,
     Label,
     File,
-    Proof,
     Unknown,
 }
 
@@ -290,17 +288,6 @@ fn format_verifier_ref(verifier: &VerifierRef) -> String {
     }
 }
 
-fn is_proof_file(path: &str) -> bool {
-    matches!(
-        Path::new(path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("tla" | "lean" | "coq" | "v" | "dfy" | "als" | "smt2")
-    )
-}
-
 fn collect_code_anchors(
     bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
@@ -419,17 +406,18 @@ fn collect_verifiers(
             VerifierRef::File(file_ref) => {
                 let path = normalize_repo_path(&file_ref.path);
                 let resolved = bound.repo_files().contains(path.as_ref());
-                let kind = if is_proof_file(path.as_ref()) {
-                    ObligationVerifierKind::Proof
-                } else {
-                    ObligationVerifierKind::File
-                };
                 let pin_state = if resolved {
                     crate::drift::pin::compare_verifier_file_pin(bound, pin, entity, &path)
                 } else {
                     None
                 };
-                (Some(path.into_owned()), None, kind, resolved, pin_state)
+                (
+                    Some(path.into_owned()),
+                    None,
+                    ObligationVerifierKind::File,
+                    resolved,
+                    pin_state,
+                )
             }
         };
         rows.push(ObligationVerifierRow {
@@ -456,9 +444,7 @@ fn compute_evidence_precision(
     let targeted = |v: &ObligationVerifierRow| {
         matches!(
             v.verifier_kind,
-            ObligationVerifierKind::TestEntry
-                | ObligationVerifierKind::Label
-                | ObligationVerifierKind::Proof
+            ObligationVerifierKind::TestEntry | ObligationVerifierKind::Label
         )
     };
     let has_targeted_verifier = verifiers.iter().any(targeted);
@@ -621,7 +607,7 @@ fn classify_obligation(
         return (ObligationStatus::BroadOnly, note.to_owned());
     }
 
-    // Linked: structurally bound to resolved code realization and runnable/label/proof verifier.
+    // Linked: structurally bound to resolved code realization and runnable test or label verifier.
     (
         ObligationStatus::Linked,
         "structurally linked to code and verifier (tests not executed; not semantic proof)"

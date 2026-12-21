@@ -313,7 +313,7 @@ impl IndexFidelity {
             .iter()
             .map(|&id| {
                 let meta = ael_langs::builtins().meta_expect(id);
-                let caps = language_capabilities(meta.id.as_str(), meta.capabilities);
+                let caps = language_capabilities(meta.capabilities);
                 ActiveLanguageLimit {
                     language: meta.id.to_string(),
                     import_precision: caps.import_precision,

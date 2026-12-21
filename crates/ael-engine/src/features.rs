@@ -164,142 +164,25 @@ pub fn workspace_features(root: &Path) -> EngineResult<Vec<FeatureSpec>> {
 
 /// Static capability summary and known blind spots for one language adapter.
 #[must_use]
-pub fn language_capabilities(
-    lang_id: &str,
-    caps: ael_ast::LanguageCapabilities,
-) -> LanguageCapabilitySummary {
-    let (import_precision, reexport_forwarding, test_entry_detection, known_limits): (
-        ImportPrecisionKind,
-        bool,
-        TestEntryDetectionKind,
-        &[&str],
-    ) = match lang_id {
-        "rust" => (
-            ImportPrecisionKind::SymbolReexport,
-            true,
-            TestEntryDetectionKind::Attribute,
-            &[
-                "trait dispatch",
-                "macros and macro-generated tests",
-                "cfg-gated modules",
-            ],
-        ),
-        "typescript" => (
-            ImportPrecisionKind::SymbolReexport,
-            true,
-            TestEntryDetectionKind::BlockOrNaming,
-            &[
-                "dynamic imports and require()",
-                "callbacks and framework/middleware dispatch",
-                "mixed type-only barrel nuances",
-            ],
-        ),
-        "python" => (
-            ImportPrecisionKind::SymbolReexport,
-            true,
-            TestEntryDetectionKind::BlockOrNaming,
-            &[
-                "dynamic attribute access and monkey-patching",
-                "wildcard or runtime imports",
-            ],
-        ),
-        "go" => (
-            ImportPrecisionKind::Symbol,
-            false,
-            TestEntryDetectionKind::BlockOrNaming,
-            &[
-                "same-package references (no import statement)",
-                "interface dispatch",
-            ],
-        ),
-        "java" => (
-            ImportPrecisionKind::Symbol,
-            false,
-            TestEntryDetectionKind::Attribute,
-            &[
-                "same-package references (no import statement)",
-                "interface/virtual dispatch and reflection",
-            ],
-        ),
-        "c" => (
-            ImportPrecisionKind::TransitiveInclude,
-            false,
-            TestEntryDetectionKind::PathOrNaming,
-            &[
-                "flat header/link namespace (no symbol-level imports)",
-                "preprocessor macros and conditional #ifdef",
-                "heuristic test-path entries",
-            ],
-        ),
-        "csharp" => (
-            ImportPrecisionKind::File,
-            false,
-            TestEntryDetectionKind::Attribute,
-            &[
-                "namespace-wide `using` directives (file-level)",
-                "same-namespace references and interface dispatch",
-            ],
-        ),
-        "solidity" => (
-            ImportPrecisionKind::File,
-            false,
-            TestEntryDetectionKind::PathOrNaming,
-            &[
-                "file-level import routing",
-                "overloaded functions share one qualified symbol",
-            ],
-        ),
-        "gdscript" => (
-            ImportPrecisionKind::File,
-            false,
-            TestEntryDetectionKind::PathOrNaming,
-            &[
-                "dynamic load()/preload() paths",
-                "signal and scene-tree dispatch",
-            ],
-        ),
-        "luau" => (
-            ImportPrecisionKind::File,
-            false,
-            TestEntryDetectionKind::PathOrNaming,
-            &[
-                "dynamic require() expressions",
-                "metatable/dynamic dispatch",
-            ],
-        ),
-        "cuda" => (
-            ImportPrecisionKind::None,
-            false,
-            TestEntryDetectionKind::PathOrNaming,
-            &[
-                "#include resolution unsupported",
-                "preprocessor macros",
-                "heuristic test-path entries",
-            ],
-        ),
-        _ => {
-            let precision = if caps.has_transitive_includes {
-                ImportPrecisionKind::TransitiveInclude
-            } else if caps.symbol_level_imports {
-                ImportPrecisionKind::Symbol
-            } else {
-                ImportPrecisionKind::File
-            };
-            (
-                precision,
-                false,
-                TestEntryDetectionKind::PathOrNaming,
-                &["dynamic dispatch and metaprogramming"],
-            )
-        }
-    };
+pub fn language_capabilities(caps: ael_ast::LanguageCapabilities) -> LanguageCapabilitySummary {
+    use ael_ast::{ImportSupport, TestDetection};
 
     LanguageCapabilitySummary {
-        import_precision,
-        reexport_forwarding,
+        import_precision: match caps.imports {
+            ImportSupport::None => ImportPrecisionKind::None,
+            ImportSupport::File => ImportPrecisionKind::File,
+            ImportSupport::Symbol => ImportPrecisionKind::Symbol,
+            ImportSupport::SymbolReexport => ImportPrecisionKind::SymbolReexport,
+            ImportSupport::TransitiveInclude => ImportPrecisionKind::TransitiveInclude,
+        },
+        reexport_forwarding: caps.imports == ImportSupport::SymbolReexport,
         flat_namespace: caps.flat_namespace,
-        test_entry_detection,
-        known_limits: known_limits.iter().map(|s| (*s).to_owned()).collect(),
+        test_entry_detection: match caps.test_detection {
+            TestDetection::Attribute => TestEntryDetectionKind::Attribute,
+            TestDetection::BlockOrNaming => TestEntryDetectionKind::BlockOrNaming,
+            TestDetection::PathOrNaming => TestEntryDetectionKind::PathOrNaming,
+        },
+        known_limits: caps.known_limits.iter().map(ToString::to_string).collect(),
     }
 }
 
@@ -324,7 +207,7 @@ pub fn list_features(
             },
             default_enabled,
             enabled: enabled.contains(lang),
-            capabilities: Some(language_capabilities(lang.as_str(), meta.capabilities)),
+            capabilities: Some(language_capabilities(meta.capabilities)),
         }
     });
     let packs = PackId::VARIANTS.iter().map(|pack| FeatureSpec {

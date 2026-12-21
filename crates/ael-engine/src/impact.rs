@@ -725,40 +725,9 @@ fn excluded_worktree_file_exists(repo_root: Option<&Path>, rel: &str) -> bool {
         .is_some_and(|parent| parent.starts_with(&canon_root))
 }
 
-fn body_after_header(text: &str) -> &str {
-    if let Some(idx) = text.find('{') {
-        return &text[idx..];
-    }
-    if let Some(idx) = text.find("=>") {
-        return &text[idx..];
-    }
-    if let Some(idx) = text.find(':') {
-        return &text[idx..];
-    }
-    text
-}
-
 fn declaration_body_bytes<'a>(span: &SymbolSpan, bytes: &'a [u8]) -> Option<&'a [u8]> {
-    let start = span.bytes.start;
-    let end = span.bytes.end.min(bytes.len());
-    if start >= end || end > bytes.len() {
-        return None;
-    }
-    let slice = &bytes[start..end];
-    if let Ok(text) = std::str::from_utf8(slice) {
-        let remainder = match span.signature() {
-            Some(signature) => text.find(signature).map_or_else(
-                || body_after_header(text),
-                |idx| &text[idx + signature.len()..],
-            ),
-            None => body_after_header(text),
-        };
-        // Preserve internal literal and significant (e.g. Python indentation) whitespace;
-        // only trim outer leading/trailing line breaks around the body block.
-        Some(remainder.trim_matches(['\r', '\n']).as_bytes())
-    } else {
-        Some(slice)
-    }
+    let body = span.as_decl()?.body?;
+    bytes.get(body.start..body.end)
 }
 
 fn compare_declaration_bodies(

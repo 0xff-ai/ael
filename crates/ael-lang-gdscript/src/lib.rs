@@ -9,7 +9,8 @@ use std::sync::LazyLock;
 use tree_sitter::{Query, Tree};
 
 use ael_ast::model::{
-    DeclKind, ImportRef, ImportResolution, LanguageCapabilities, LanguageMaturity, SymbolSpan,
+    DeclKind, ImportRef, ImportResolution, ImportSupport, LanguageCapabilities, LanguageLimit,
+    LanguageMaturity, SymbolSpan, TestDetection,
 };
 use ael_ast::paths::{dir_of, enclosing_dirs, normalize_rel_path};
 use ael_ast::query::{
@@ -44,8 +45,9 @@ pub static META: LanguageMeta = LanguageMeta {
         "Named bases resolve through `class_name`. Literal paths in `extends`, `preload` and `load` resolve relative to the script or via a matching `res://` project suffix.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: false,
-        has_transitive_includes: false,
+        imports: ImportSupport::File,
+        test_detection: TestDetection::PathOrNaming,
+        known_limits: &[LanguageLimit::DynamicLoads, LanguageLimit::SceneDispatch],
         flat_namespace: false,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: true,

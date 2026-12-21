@@ -7,6 +7,7 @@ use ael_model::{EntityKey, Pinfile, SymbolRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::TargetSpec;
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::fidelity::IndexFidelity;
 use crate::scan::DEFAULT_SCAN_LIMIT;
@@ -806,10 +807,7 @@ fn rank_declarations(decls: &mut [&SymbolSpan], name: Option<&str>) {
     });
 }
 
-fn exact_matches<'a>(
-    index: &'a SymbolIndex,
-    name: &'a str,
-) -> impl Iterator<Item = &'a SymbolSpan> {
+fn exact_matches<'a>(index: &'a SymbolIndex, name: &str) -> impl Iterator<Item = &'a SymbolSpan> {
     index
         .exact_name_candidates(name)
         .filter(move |s| s.as_decl().is_some() && is_exact(s, name))
@@ -820,20 +818,6 @@ pub(crate) struct Target<'a> {
     non_ast: Option<String>,
     status: AnchorTargetStatus,
     decls: Vec<&'a SymbolSpan>,
-}
-
-// A hash can be part of a filename or a private method. Prefer an
-// existing file boundary over a path-like prefix on a scoped miss.
-fn target_file_prefix<'a>(files: &ael_ast::RepoFiles, spec: &'a str) -> Option<&'a str> {
-    let mut prefixes = spec
-        .rmatch_indices('#')
-        .map(|(i, _)| &spec[..i])
-        .filter(|p| !p.is_empty() && !p.contains("::"));
-    prefixes
-        .clone()
-        .find(|p| files.contains(p))
-        .or_else(|| prefixes.clone().find(|p| p.contains(['/', '.'])))
-        .or_else(|| prefixes.next_back())
 }
 
 impl<'a> Target<'a> {
@@ -852,18 +836,16 @@ impl<'a> Target<'a> {
         if spec.trim().is_empty() {
             return invalid;
         }
-        let (file, name) = if files.contains(spec) {
-            (Some(spec), None)
-        } else if let Some(file) = target_file_prefix(files, spec) {
-            let name = &spec[file.len() + 1..];
-            if name.trim().is_empty() {
-                return invalid;
+        let target = TargetSpec::parse_with_index(spec, |path| files.contains(path), Some(index));
+        let (file, name) = match &target {
+            TargetSpec::File(file) => (Some(file.as_str()), None),
+            TargetSpec::FileSymbol { file, symbol } => {
+                if symbol.is_empty() {
+                    return invalid;
+                }
+                (Some(file.as_str()), Some(symbol.as_str()))
             }
-            (Some(file), Some(name))
-        } else if spec.contains(['/', '\\']) {
-            (Some(spec), None)
-        } else {
-            (None, Some(spec))
+            TargetSpec::Symbol(name) => (None, Some(name.as_str())),
         };
         let Ok(file) = file.map(ael_ast::RepoPath::parse_normalized).transpose() else {
             return invalid;

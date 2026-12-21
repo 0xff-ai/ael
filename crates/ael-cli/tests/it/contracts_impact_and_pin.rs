@@ -179,6 +179,45 @@ fn contract_symbol_targets_shared_claims_compact_markdown_and_exit_codes() {
 }
 
 #[test]
+fn diff_impact_distinguishes_annotations_from_function_bodies() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "price.py",
+        "def price(x: int,   count: int) -> int:\n    return count\n",
+    );
+    repo.commit("baseline");
+    for (body, changed) in [("count", false), ("count + 1", true)] {
+        repo.write(
+            "price.py",
+            &format!("def price(x: str,   count: int) -> int:\n    return {body}\n"),
+        );
+        let report = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+        let price = symbol_row(&report, "::price");
+        assert_eq!(price["signature_changed"], true);
+        assert_eq!(price["body_changed"], changed);
+    }
+}
+
+#[test]
+fn diff_impact_detects_changes_to_the_setter_of_a_merged_property() {
+    let mut repo = TestRepo::new();
+    let source = r#"class Foo:
+    @property
+    def val(self):
+        return self._v
+
+    @val.setter
+    def val(self, v):
+        self._v = v
+"#;
+    repo.write("foo.py", source);
+    repo.commit("baseline");
+    repo.write("foo.py", &source.replace(" = v", " = v + 1"));
+    let report = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    assert_eq!(symbol_row(&report, "::Foo::val")["body_changed"], true);
+}
+
+#[test]
 fn diff_impact_classifies_edits_edges_renames_vet_changed_and_daemon_parity() {
     let repo = impact_repo();
 

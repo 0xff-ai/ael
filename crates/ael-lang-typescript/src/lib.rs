@@ -17,8 +17,8 @@ use ael_ast::core::{
 };
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportMention, ImportRef, ImportResolution,
-    LanguageCapabilities, LanguageMaturity, ReexportHop, RepoPath, SignatureMode, SymbolSpan,
-    TypeOnlyOrigin,
+    ImportSupport, LanguageCapabilities, LanguageLimit, LanguageMaturity, ReexportHop, RepoPath,
+    SignatureMode, SymbolSpan, TestDetection, TypeOnlyOrigin,
 };
 use ael_ast::paths::{
     dir_of, enclosing_dirs, nearest_ancestor, normalize_rel_path, normalize_repo_path,
@@ -370,6 +370,7 @@ impl<'a> TsExtractor<'a> {
             self.out.push_decl(
                 DeclSpec::new(child, kind, name)
                     .public(exported)
+                    .body(body)
                     .signature(child.header_before(self.src, body)),
             );
         }
@@ -1687,6 +1688,7 @@ fn class_member<'a>(
         DeclSpec::new(member, kind, name)
             .qualified(format!("{class_name}::{prefix}{name}"))
             .public(exported && !private)
+            .body(body)
             .signature(member.header_before(src, body)),
     )
 }
@@ -2052,8 +2054,13 @@ pub static META: LanguageMeta = LanguageMeta {
         "`test`, `it` and `Deno.test` blocks are test symbols that `verifiers` can bind. The name is the title in lowercase with `_` between words, after each enclosing `describe` title: `ledger::posts_entries`.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: true,
-        has_transitive_includes: false,
+        imports: ImportSupport::SymbolReexport,
+        test_detection: TestDetection::BlockOrNaming,
+        known_limits: &[
+            LanguageLimit::DynamicImports,
+            LanguageLimit::MiddlewareDispatch,
+            LanguageLimit::TypeOnlyBarrels,
+        ],
         flat_namespace: false,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: false,

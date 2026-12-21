@@ -131,7 +131,6 @@ pub enum RefPrecision {
     FileFallback,
     DirectInclude,
     TransitiveInclude,
-    SameFile,
 }
 
 /// First forwarding hop traversed by a re-export or transitive include.
@@ -189,8 +188,6 @@ pub struct RefsScanReport {
     pub incoming_tests: PagedSection<RefSiteRow>,
     #[serde(default)]
     pub file_leads: PagedSection<RefSiteRow>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub same_file_tests: Vec<RefSiteRow>,
     pub outgoing: PagedSection<RefSiteRow>,
     pub honesty: RefsHonesty,
 }
@@ -230,8 +227,8 @@ fn lang_meta_for_file(index: &SymbolIndex, file: &str) -> Option<&'static ael_as
 fn file_import_caps(index: &SymbolIndex, file: &str) -> (bool, bool) {
     lang_meta_for_file(index, file).map_or((false, false), |m| {
         (
-            m.capabilities.symbol_level_imports,
-            m.capabilities.has_transitive_includes,
+            m.capabilities.symbol_level_imports(),
+            m.capabilities.has_transitive_includes(),
         )
     })
 }
@@ -388,14 +385,11 @@ impl<'a> ImporterIndex<'a> {
     ) -> ObservedImportersSummaryDto {
         let lang_meta = lang_meta_for_file(index, target_file)
             .or_else(|| ael_langs::builtins().language_for_path(Path::new(target_file)));
-        let caps = lang_meta.map(|m| language_capabilities(m.id.as_str(), m.capabilities));
+        let caps = lang_meta.map(|m| language_capabilities(m.capabilities));
         let unsupported = caps
             .as_ref()
             .is_some_and(|c| c.import_precision == ImportPrecisionKind::None);
-        let known_limits = caps
-            .as_ref()
-            .map(|c| c.known_limits.clone())
-            .unwrap_or_default();
+        let known_limits = caps.map(|c| c.known_limits).unwrap_or_default();
         let limits_note = if known_limits.is_empty() {
             String::new()
         } else {
@@ -412,7 +406,8 @@ impl<'a> ImporterIndex<'a> {
                 availability: Some("unsupported".to_owned()),
             };
         }
-        let target_supports_symbol = lang_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
+        let target_supports_symbol =
+            lang_meta.is_some_and(|m| m.capabilities.symbol_level_imports());
         let mut production_count = 0usize;
         let mut test_count = 0usize;
         let mut samples = Vec::new();
@@ -528,12 +523,12 @@ fn build_refs_report_resolved(
 
     let lang_meta = lang_meta_for_file(index, &target_file)
         .or_else(|| ael_langs::builtins().language_for_path(Path::new(&target_file)));
-    let caps = lang_meta.map(|m| language_capabilities(m.id.as_str(), m.capabilities));
+    let caps = lang_meta.map(|m| language_capabilities(m.capabilities));
     let unsupported_language = caps
         .as_ref()
         .is_some_and(|c| c.import_precision == ImportPrecisionKind::None);
-    let target_supports_symbol = lang_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
-    let target_has_transitive = lang_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
+    let target_supports_symbol = lang_meta.is_some_and(|m| m.capabilities.symbol_level_imports());
+    let target_has_transitive = lang_meta.is_some_and(|m| m.capabilities.has_transitive_includes());
 
     let target_info = RefTargetInfo {
         kind: if target_decl.is_some() {
@@ -562,7 +557,6 @@ fn build_refs_report_resolved(
     let mut file_leads = Vec::new();
     let mut incoming_prod = Vec::new();
     let mut incoming_tests = Vec::new();
-    let mut same_file_tests = Vec::new();
     let mut outgoing = Vec::new();
 
     if matches!(opts.direction, RefsDirection::In | RefsDirection::Both) && !unsupported_language {
@@ -639,30 +633,6 @@ fn build_refs_report_resolved(
                 }
             }
         }
-
-        // Same-file inline tests are a proximity hint, never mixed into incoming import rows.
-        if index.contains_file(&target_file) {
-            let inline_entries = index.file_test_entries(&target_file);
-            if let Some(first_test) = inline_entries.first() {
-                same_file_tests.push(RefSiteRow {
-                    file: target_file.clone(),
-                    line: first_test.start_line(),
-                    is_test: true,
-                    is_ignored_test: false,
-                    imported_name: format!(
-                        "{} inline test entry/entries (same file)",
-                        inline_entries.len()
-                    ),
-                    local_alias: None,
-                    first_hop: None,
-                    type_only: None,
-                    route_kind: RefRouteKind::Direct,
-                    precision: RefPrecision::SameFile,
-                    owners: owners_for_file(bound, &target_file),
-                    file_scoped: false,
-                });
-            }
-        }
     }
 
     if matches!(opts.direction, RefsDirection::Out | RefsDirection::Both) && !unsupported_language {
@@ -732,7 +702,6 @@ fn build_refs_report_resolved(
     sort_rows(&mut file_leads);
     sort_rows(&mut incoming_prod);
     sort_rows(&mut incoming_tests);
-    sort_rows(&mut same_file_tests);
     sort_rows(&mut outgoing);
 
     let build_next = |next_offset: usize, limit: usize| {
@@ -753,10 +722,8 @@ fn build_refs_report_resolved(
     let outgoing =
         PagedSection::paginate_with_command(outgoing, opts.offset, opts.limit, build_next);
 
-    let known_limits = caps
-        .as_ref()
-        .map(|c| c.known_limits.clone())
-        .unwrap_or_default();
+    let import_precision = target_info.import_precision;
+    let known_limits = caps.map(|c| c.known_limits).unwrap_or_default();
     let scope_note = if unsupported_language {
         "Import resolution is unsupported for this language pack; results are empty because imports are not resolved, not because no references exist.".to_owned()
     } else {
@@ -769,11 +736,10 @@ fn build_refs_report_resolved(
         incoming_production,
         file_leads,
         incoming_tests,
-        same_file_tests,
         outgoing,
         honesty: RefsHonesty {
             scope_note,
-            target_language_precision: caps.map(|c| c.import_precision),
+            target_language_precision: import_precision,
             known_limits,
             resolution_counts: counts,
             unsupported_language,
@@ -885,20 +851,6 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
                 "Other imports of this file (leads only)",
                 &report.file_leads,
             );
-        }
-        if !report.same_file_tests.is_empty() {
-            let _ = writeln!(
-                out,
-                "\nSame-file test proximity (not import evidence) ({})",
-                report.same_file_tests.len()
-            );
-            for row in &report.same_file_tests {
-                let _ = writeln!(
-                    out,
-                    "- {}:{} {} [same_file]",
-                    row.file, row.line, row.imported_name
-                );
-            }
         }
     }
     if matches!(report.direction, RefsDirection::Out | RefsDirection::Both) {

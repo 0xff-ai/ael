@@ -2340,14 +2340,7 @@ export const ObligationCodeAnchor = z.strictObject({
 });
 export type ObligationCodeAnchor = z.infer<typeof ObligationCodeAnchor>;
 
-export const ObligationVerifierKind = z.enum([
-  'test_entry',
-  'helper',
-  'label',
-  'file',
-  'proof',
-  'unknown',
-]);
+export const ObligationVerifierKind = z.enum(['test_entry', 'helper', 'label', 'file', 'unknown']);
 export type ObligationVerifierKind = z.infer<typeof ObligationVerifierKind>;
 
 export const ObligationVerifierRow = z.strictObject({
@@ -2765,7 +2758,6 @@ export const RefPrecision = z.enum([
   'file_fallback',
   'direct_include',
   'transitive_include',
-  'same_file',
 ]);
 export type RefPrecision = z.infer<typeof RefPrecision>;
 
@@ -3177,7 +3169,6 @@ export const RefsScanReport = z.strictObject({
   incoming_production: PagedSection_RefSiteRow,
   incoming_tests: PagedSection_RefSiteRow,
   outgoing: PagedSection_RefSiteRow,
-  same_file_tests: z.array(RefSiteRow).optional(),
   target: RefTargetInfo,
 });
 export type RefsScanReport = z.infer<typeof RefsScanReport>;

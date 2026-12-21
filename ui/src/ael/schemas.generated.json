@@ -3894,7 +3894,7 @@
           },
           {
             "const": "targeted",
-            "description": "Direct verifiers are all runnable test entries, labels, or proofs (and an operation's code\nanchors are callable).",
+            "description": "Direct verifiers are all runnable test entries or labels (and an operation's code\nanchors are callable).",
             "type": "string"
           },
           {
@@ -4511,7 +4511,7 @@
           },
           {
             "const": "linked",
-            "description": "Structurally linked to resolved code realization and at least one runnable test,\nlabel, or proof verifier with zero gaps (structural linkage only, not semantic proof).",
+            "description": "Structurally linked to resolved code realization and at least one runnable test\nor label verifier with zero gaps (structural linkage only, not semantic proof).",
             "type": "string"
           }
         ]
@@ -8515,8 +8515,7 @@
           "enclosing_type",
           "file_fallback",
           "direct_include",
-          "transitive_include",
-          "same_file"
+          "transitive_include"
         ],
         "type": "string"
       },
@@ -8777,12 +8776,6 @@
       },
       "outgoing": {
         "$ref": "#/$defs/PagedSection_RefSiteRow"
-      },
-      "same_file_tests": {
-        "items": {
-          "$ref": "#/$defs/RefSiteRow"
-        },
-        "type": "array"
       },
       "target": {
         "$ref": "#/$defs/RefTargetInfo"
@@ -14855,7 +14848,7 @@
           },
           {
             "const": "targeted",
-            "description": "Direct verifiers are all runnable test entries, labels, or proofs (and an operation's code\nanchors are callable).",
+            "description": "Direct verifiers are all runnable test entries or labels (and an operation's code\nanchors are callable).",
             "type": "string"
           },
           {
@@ -15385,14 +15378,14 @@
           },
           {
             "const": "linked",
-            "description": "Structurally linked to resolved code realization and at least one runnable test,\nlabel, or proof verifier with zero gaps (structural linkage only, not semantic proof).",
+            "description": "Structurally linked to resolved code realization and at least one runnable test\nor label verifier with zero gaps (structural linkage only, not semantic proof).",
             "type": "string"
           }
         ]
       },
       "ObligationVerifierKind": {
         "description": "Classification of one bound verifier anchor.",
-        "enum": ["test_entry", "helper", "label", "file", "proof", "unknown"],
+        "enum": ["test_entry", "helper", "label", "file", "unknown"],
         "type": "string"
       },
       "ObligationVerifierRow": {

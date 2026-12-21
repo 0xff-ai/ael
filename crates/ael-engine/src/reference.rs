@@ -175,7 +175,7 @@ fn render_language_section(out: &mut String, meta: &'static ael_ast::LanguageMet
     } else {
         "`::`"
     };
-    let caps = crate::features::language_capabilities(meta.id.as_str(), meta.capabilities);
+    let caps = crate::features::language_capabilities(meta.capabilities);
     let _ = writeln!(out, "\n## {}\n", meta.display_name);
     let _ = writeln!(out, "- Feature id: `lang:{}`", meta.id);
     let _ = writeln!(out, "- Extensions: {extensions}");

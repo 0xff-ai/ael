@@ -8,8 +8,9 @@ use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelViews, ResolveCx};
 use ael_ast::model::{
-    DeclKind, ExternalImport, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
-    LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolSpan,
+    DeclKind, ExternalImport, ImportDestination, ImportRef, ImportResolution, ImportSupport,
+    LanguageCapabilities, LanguageLimit, LanguageMaturity, LineSpan, MappingProvenance, RepoPath,
+    SymbolSpan, TestDetection,
 };
 use ael_ast::paths::{dir_of, normalize_rel_path};
 use ael_ast::query::{
@@ -48,8 +49,13 @@ pub static META: LanguageMeta = LanguageMeta {
         "Do not list a component inside an umbrella header's include closure in `forbids`: every file that includes the header triggers `arch/forbidden-dep`. State those boundaries with a `Decision`, `effects.forbids` or `visibility = \"internal\"`, and keep `forbids` for isolated leaves, tools and external headers.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: false,
-        has_transitive_includes: true,
+        imports: ImportSupport::TransitiveInclude,
+        test_detection: TestDetection::PathOrNaming,
+        known_limits: &[
+            LanguageLimit::FlatHeaderNamespace,
+            LanguageLimit::ConditionalMacros,
+            LanguageLimit::HeuristicTestPaths,
+        ],
         flat_namespace: true,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: false,

@@ -405,6 +405,7 @@ pub enum Visibility {
 #[must_use]
 pub struct DeclSpec<'a> {
     pub node: Node<'a>,
+    pub body: Option<ByteSpan>,
     pub kind: DeclKind,
     pub name: &'a str,
     pub qualified: String,
@@ -431,6 +432,7 @@ impl<'a> DeclSpec<'a> {
     pub fn new(node: Node<'a>, kind: DeclKind, name: &'a str) -> Self {
         Self {
             node,
+            body: node.body().map(ByteSpan::from_node),
             kind,
             name,
             qualified: name.to_string(),
@@ -477,6 +479,12 @@ impl<'a> DeclSpec<'a> {
         public => is_public,
         restricted => restricted_visibility,
         definition => is_definition,
+    }
+
+    /// Use the nested callable's body when the declaration wraps an initializer.
+    pub fn body(mut self, body: Option<Node<'_>>) -> Self {
+        self.body = body.map(ByteSpan::from_node);
+        self
     }
 
     pub fn signature(mut self, signature: Option<String>) -> Self {
@@ -658,6 +666,7 @@ impl<'a> SpanBuilder<'a> {
                 signature: Signature::new(spec.signature, signature_mode, || {
                     self.syntax.hash_contract.expect("contract hashing rule")(node, src_bytes)
                 }),
+                body: spec.body,
                 body_hash: Some(hash_ast_tokens_with_ids(node, self.source, &hash_kinds)),
                 package_paths: self.package_paths.clone(),
             }),

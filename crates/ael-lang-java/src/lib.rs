@@ -9,7 +9,8 @@ use std::sync::LazyLock;
 use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::model::{
-    DeclKind, ImportRef, ImportResolution, LanguageCapabilities, LanguageMaturity, SymbolSpan,
+    DeclKind, ImportRef, ImportResolution, ImportSupport, LanguageCapabilities, LanguageLimit,
+    LanguageMaturity, SymbolSpan, TestDetection,
 };
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, Visibility, compile_query, qualify};
 use std::collections::BTreeSet;
@@ -48,8 +49,12 @@ pub static META: LanguageMeta = LanguageMeta {
         "AEL does not infer implicit same-package references, fully qualified expressions or generated members.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: true,
-        has_transitive_includes: false,
+        imports: ImportSupport::Symbol,
+        test_detection: TestDetection::Attribute,
+        known_limits: &[
+            LanguageLimit::SamePackageReferences,
+            LanguageLimit::VirtualDispatchAndReflection,
+        ],
         flat_namespace: false,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: false,

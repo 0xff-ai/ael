@@ -985,8 +985,9 @@ mod suite {
             label_comment_forms: &[],
             notes: &[],
             capabilities: LanguageCapabilities {
-                symbol_level_imports: false,
-                has_transitive_includes: false,
+                imports: ael_ast::ImportSupport::File,
+                test_detection: ael_ast::TestDetection::PathOrNaming,
+                known_limits: &[],
                 flat_namespace: false,
                 precedent_requires_all_names: false,
                 recheck_direct_callers_on_provider_edit: false,

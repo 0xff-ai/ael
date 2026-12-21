@@ -3,7 +3,7 @@
 use ael_ast::{
     RepoPath,
     core::{self, LanguageMeta, ModelViews},
-    model::{LanguageCapabilities, LanguageMaturity},
+    model::{ImportSupport, LanguageCapabilities, LanguageLimit, LanguageMaturity, TestDetection},
     resolve::Role,
 };
 
@@ -45,8 +45,13 @@ pub static META: LanguageMeta = LanguageMeta {
         "Anchor explicit `__global__` and `__device__` functions and comment labels. AEL does not expand macros or resolve CUDA includes.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: false,
-        has_transitive_includes: false,
+        imports: ImportSupport::None,
+        test_detection: TestDetection::PathOrNaming,
+        known_limits: &[
+            LanguageLimit::UnsupportedIncludes,
+            LanguageLimit::PreprocessorMacros,
+            LanguageLimit::HeuristicTestPaths,
+        ],
         flat_namespace: false,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: false,

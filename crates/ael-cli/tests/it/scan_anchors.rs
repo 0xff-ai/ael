@@ -257,6 +257,8 @@ fn anchors_batch_targets_stdin_private_names_and_compact_pagination() {
             "#dispatch",
             "--target",
             "src/hono.ts#Hono::#dispatch",
+            "--target",
+            "Hono.#dispatch",
         ],
     );
     for row in priv_batch["targets"].as_array().unwrap() {

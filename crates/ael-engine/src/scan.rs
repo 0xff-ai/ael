@@ -697,7 +697,7 @@ impl RepoScan {
         let mut has_c_files = false;
         for &file in &scope.files {
             if let Some(meta) = ael_langs::builtins().language_for_path(Path::new(file)) {
-                has_c_files |= meta.capabilities.has_transitive_includes;
+                has_c_files |= meta.capabilities.has_transitive_includes();
                 languages_set.insert(meta.display_name.to_owned());
             }
             total_lines += line_counts.get(file).copied().unwrap_or(0);
@@ -1027,7 +1027,7 @@ impl RepoScan {
             for (file, spans) in decls {
                 let supports_symbol_level = ael_langs::builtins()
                     .language_for_path(Path::new(file))
-                    .is_some_and(|meta| meta.capabilities.symbol_level_imports);
+                    .is_some_and(|meta| meta.capabilities.symbol_level_imports());
                 for span in spans {
                     let (count, all_precise) = importers
                         .get(&(file, span.qualified.as_str()))

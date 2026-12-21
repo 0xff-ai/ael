@@ -27,10 +27,11 @@ pub use crate::index::{FileUpdate, FileUpdateMode, SymbolIndex};
 pub use crate::model::{
     AnchorTarget, ByteSpan, DeclDetails, DeclKind, EnabledLanguages, ImportBinding,
     ImportDestination, ImportDetails, ImportMention, ImportRef, ImportResolution, ImportRoute,
-    InvalidRepoPath, LabelSpan, LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta,
-    LineSpan, MappingProvenance, NamedImport, NormalizedSignature, PinScheme, ReexportHop,
-    RepoPath, ResolvedExternalImport, ResolvedImportTarget, SchemeHashes, SignatureMode,
-    SourceRootHint, SymbolDetails, SymbolKind, SymbolSpan, TypeOnlyOrigin,
+    ImportSupport, InvalidRepoPath, LabelSpan, LanguageCapabilities, LanguageId, LanguageLimit,
+    LanguageMaturity, LanguageMeta, LineSpan, MappingProvenance, NamedImport, NormalizedSignature,
+    PinScheme, ReexportHop, RepoPath, ResolvedExternalImport, ResolvedImportTarget, SchemeHashes,
+    SignatureMode, SourceRootHint, SymbolDetails, SymbolKind, SymbolSpan, TestDetection,
+    TypeOnlyOrigin,
 };
 pub use crate::paths::{
     CompiledGlobSet, EXCLUDED_DIRS, IgnoreFilter, dir_of, escape_glob_path, glob_matches,

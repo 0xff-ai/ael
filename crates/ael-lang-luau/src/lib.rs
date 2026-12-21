@@ -9,7 +9,8 @@ use std::sync::LazyLock;
 use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::model::{
-    DeclKind, ImportRef, ImportResolution, LanguageCapabilities, LanguageMaturity, SymbolSpan,
+    DeclKind, ImportRef, ImportResolution, ImportSupport, LanguageCapabilities, LanguageLimit,
+    LanguageMaturity, SymbolSpan, TestDetection,
 };
 use ael_ast::paths::{dir_of, normalize_rel_path};
 use ael_ast::query::{
@@ -46,8 +47,12 @@ pub static META: LanguageMeta = LanguageMeta {
         "Only this opt-in claims `.lua` files. Relative string-literal `require` calls try `.luau`, `.lua`, `init.luau` and `init.lua` in order. Instance paths are unsupported.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: false,
-        has_transitive_includes: false,
+        imports: ImportSupport::File,
+        test_detection: TestDetection::PathOrNaming,
+        known_limits: &[
+            LanguageLimit::DynamicRequire,
+            LanguageLimit::MetatableDispatch,
+        ],
         flat_namespace: false,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: true,

@@ -9,7 +9,8 @@ use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelViews, ResolveCx};
 use ael_ast::model::{
-    DeclKind, ImportResolution, LanguageCapabilities, LanguageMaturity, RepoPath, SymbolSpan,
+    DeclKind, ImportResolution, ImportSupport, LanguageCapabilities, LanguageLimit,
+    LanguageMaturity, RepoPath, SymbolSpan, TestDetection,
 };
 use ael_ast::paths::{nearest_ancestor, normalize_rel_path};
 use ael_ast::query::{
@@ -46,8 +47,12 @@ pub static META: LanguageMeta = LanguageMeta {
         "Files with a `// Code generated ... DO NOT EDIT.` header are owned, checked and anchorable, but `ael scan` leaves their symbols out of its counts and lists.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: true,
-        has_transitive_includes: false,
+        imports: ImportSupport::Symbol,
+        test_detection: TestDetection::BlockOrNaming,
+        known_limits: &[
+            LanguageLimit::SamePackageReferences,
+            LanguageLimit::InterfaceDispatch,
+        ],
         flat_namespace: false,
         precedent_requires_all_names: true,
         recheck_direct_callers_on_provider_edit: false,

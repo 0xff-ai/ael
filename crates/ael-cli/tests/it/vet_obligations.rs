@@ -32,6 +32,7 @@ mod tests {
 "#,
     )
     .write("tests/integration.rs", "#[test] fn whole_file_case() {}\n")
+    .write("design.v", "module demo; endmodule\n")
     .with_kcl_mod("ledger", &[])
     .spec(
         "system.k",
@@ -56,7 +57,7 @@ impl.Bind(ref.component("config")) { code = [impl.glob("src/**")] }
 impl.Bind(ref.requirement("req_linked")) { verifiers = [impl.symbol("test_reload_ok")] }
 impl.Bind(ref.invariant("inv_gap_only")) { gaps = [impl.Gap { reason = "No read-back assertion." }] }
 impl.Bind(ref.invariant("inv_partial_broad")) {
-    verifiers = [impl.file("tests/integration.rs", purpose = "Checks happy path.")]
+    verifiers = [impl.file("tests/integration.rs", purpose = "Checks happy path."), impl.file("design.v")]
     gaps = [impl.Gap { reason = "Concurrent readers untested." }]
 }
 impl.Bind(ref.component("config").operation("reload")) {

@@ -9,7 +9,8 @@ use std::sync::LazyLock;
 use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::model::{
-    DeclKind, ImportRef, ImportResolution, LanguageCapabilities, LanguageMaturity, SymbolSpan,
+    DeclKind, ImportRef, ImportResolution, ImportSupport, LanguageCapabilities, LanguageLimit,
+    LanguageMaturity, SymbolSpan, TestDetection,
 };
 use ael_ast::query::{
     DeclSpec, NodeExt, SpanBuilder, Visibility, compile_query, declarator_signature,
@@ -47,8 +48,12 @@ pub static META: LanguageMeta = LanguageMeta {
         "Explicit `using` directives, including aliases and static imports, follow declared namespaces and types. Duplicate providers can produce multiple targets.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: false,
-        has_transitive_includes: false,
+        imports: ImportSupport::File,
+        test_detection: TestDetection::Attribute,
+        known_limits: &[
+            LanguageLimit::NamespaceImports,
+            LanguageLimit::NamespaceDispatch,
+        ],
         flat_namespace: false,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: true,

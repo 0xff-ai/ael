@@ -52,13 +52,8 @@ fn refs_follows_rust_reexports_aliases_tests_directions_and_daemon_parity() {
             .iter()
             .any(|r| r["file"] == "src/admin.rs" && r["is_test"] == true)
     );
-    assert!(
-        report["same_file_tests"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["file"] == "src/config/inner.rs" && r["precision"] == "same_file")
-    );
+    assert!(report.get("same_file_tests").is_none());
+    assert!(tests.iter().all(|r| r["file"] != "src/config/inner.rs"));
 
     // Outgoing refs are file-scoped, and `--direction both` counts target imports once.
     let out = run_json(
