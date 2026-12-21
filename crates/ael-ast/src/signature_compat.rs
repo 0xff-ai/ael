@@ -1,7 +1,4 @@
 //! Language-neutral classification of a callable's signature change.
-//!
-//! A language pack parses a stored signature into a [`SignatureShape`]; [`classify`] then says
-//! whether the new shape still accepts every call the old one accepted.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -9,18 +6,12 @@ use std::fmt;
 #[cfg(test)]
 mod tests;
 
-/// How a parameter may be supplied by a caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParamKind {
-    /// Only by position.
     PositionalOnly,
-    /// By position or by name.
     PositionalOrKeyword,
-    /// Only by name.
     KeywordOnly,
-    /// `*args`: collects extra positional arguments.
     VarPositional,
-    /// `**kwargs`: collects extra named arguments.
     VarKeyword,
 }
 
@@ -34,14 +25,11 @@ impl ParamKind {
     }
 }
 
-/// One parameter of a [`SignatureShape`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Param {
     pub name: String,
     pub kind: ParamKind,
-    /// Source text of the default value, if the parameter has one.
     pub default: Option<String>,
-    /// Source text of the annotation, if the parameter has one.
     pub annotation: Option<String>,
 }
 
@@ -69,26 +57,19 @@ impl Param {
     }
 }
 
-/// The call contract of one callable: what a caller may pass and whether it must be awaited.
-///
-/// Receiver parameters such as `self` are not part of the call contract; the parsing pack omits
-/// them.
+/// Receiver parameters such as `self` are omitted by the language pack.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SignatureShape {
     pub is_async: bool,
     pub params: Vec<Param>,
-    /// Source text of the return annotation, if any.
     pub returns: Option<String>,
 }
 
-/// How a signature change affects existing callers. Ordered from least to most severe.
+/// Ordered from least to most severe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Compatibility {
-    /// Every call accepted before is still accepted.
     Compatible,
-    /// Callers may be affected in a way a person has to judge.
     Review,
-    /// Some call accepted before now fails.
     Breaking,
 }
 
@@ -102,14 +83,12 @@ impl fmt::Display for Compatibility {
     }
 }
 
-/// One difference between two shapes, with the effect it has on callers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reason {
     pub class: Compatibility,
     pub kind: ReasonKind,
 }
 
-/// What changed. Each variant names the parameter it concerns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReasonKind {
     AsyncChanged {
@@ -121,12 +100,9 @@ pub enum ReasonKind {
     OptionalParameterAdded {
         name: String,
     },
-    /// A new optional positional parameter on a function with `*args` takes over arguments that
-    /// used to be collected there.
     OptionalPositionalShiftsVarArgs {
         name: String,
     },
-    /// A new optional positional parameter placed before an existing one shifts it.
     OptionalPositionalInserted {
         name: String,
     },
@@ -142,7 +118,6 @@ pub enum ReasonKind {
         from: String,
         to: String,
     },
-    /// A renamed parameter whose old name is now collected by `**kwargs`.
     ParameterRenamedIntoVarKeyword {
         from: String,
         to: String,
@@ -152,6 +127,7 @@ pub enum ReasonKind {
     },
     KindNarrowed {
         name: String,
+        to: ParamKind,
     },
     DefaultAdded {
         name: String,
@@ -224,7 +200,21 @@ impl fmt::Display for ReasonKind {
                     "parameter `{name}` now accepts more ways of being passed"
                 )
             }
-            Self::KindNarrowed { name } => write!(
+            Self::KindNarrowed {
+                name,
+                to: ParamKind::KeywordOnly,
+            } => write!(
+                f,
+                "parameter `{name}` is now keyword-only; positional callers fail"
+            ),
+            Self::KindNarrowed {
+                name,
+                to: ParamKind::PositionalOnly,
+            } => write!(
+                f,
+                "parameter `{name}` is now positional-only; keyword callers using `{name}=` fail"
+            ),
+            Self::KindNarrowed { name, .. } => write!(
                 f,
                 "parameter `{name}` no longer accepts every way it was passed"
             ),
@@ -252,7 +242,6 @@ impl fmt::Display for ReasonKind {
     }
 }
 
-/// The verdict for a pair of shapes: the most severe class and every reason behind it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignatureCompat {
     pub class: Compatibility,
@@ -260,7 +249,6 @@ pub struct SignatureCompat {
 }
 
 impl SignatureCompat {
-    /// One line: the class, then every reason behind it.
     #[must_use]
     pub fn summary(&self) -> String {
         if self.reasons.is_empty() {
@@ -271,7 +259,6 @@ impl SignatureCompat {
     }
 }
 
-/// Classify the change from `before` to `after`.
 #[must_use]
 pub fn classify(before: &SignatureShape, after: &SignatureShape) -> SignatureCompat {
     let mut reasons = Vec::new();
@@ -291,42 +278,80 @@ pub fn classify(before: &SignatureShape, after: &SignatureShape) -> SignatureCom
     let after_var_positional = find_kind(after, ParamKind::VarPositional);
     let after_var_keyword = find_kind(after, ParamKind::VarKeyword);
 
-    match (before_var_positional, after_var_positional) {
-        (None, Some(_)) => push(Compatibility::Compatible, ReasonKind::VarPositionalAdded),
-        (Some(_), None) => push(Compatibility::Breaking, ReasonKind::VarPositionalRemoved),
-        (Some(old), Some(new)) if old.annotation != new.annotation => push(
-            Compatibility::Review,
-            ReasonKind::AnnotationChanged {
-                name: new.name.clone(),
-            },
-        ),
-        _ => {}
-    }
-    match (before_var_keyword, after_var_keyword) {
-        (None, Some(_)) => push(Compatibility::Compatible, ReasonKind::VarKeywordAdded),
-        (Some(_), None) => push(Compatibility::Breaking, ReasonKind::VarKeywordRemoved),
-        (Some(old), Some(new)) if old.annotation != new.annotation => push(
-            Compatibility::Review,
-            ReasonKind::AnnotationChanged {
-                name: new.name.clone(),
-            },
-        ),
-        _ => {}
-    }
+    compare_variadic(
+        before_var_positional,
+        after_var_positional,
+        ReasonKind::VarPositionalAdded,
+        ReasonKind::VarPositionalRemoved,
+        &mut push,
+    );
+    compare_variadic(
+        before_var_keyword,
+        after_var_keyword,
+        ReasonKind::VarKeywordAdded,
+        ReasonKind::VarKeywordRemoved,
+        &mut push,
+    );
 
     let named_before: Vec<&Param> = named_params(before).collect();
     let named_after: Vec<&Param> = named_params(after).collect();
+    compare_named_params(
+        &named_before,
+        &named_after,
+        before_var_positional.is_some(),
+        after_var_keyword.is_some(),
+        &mut push,
+    );
+    check_positional_order(&named_before, &named_after, &mut push);
+
+    if before.returns != after.returns {
+        push(Compatibility::Review, ReasonKind::ReturnAnnotationChanged);
+    }
+
+    let class = reasons
+        .iter()
+        .map(|reason| reason.class)
+        .max()
+        .unwrap_or(Compatibility::Compatible);
+    SignatureCompat { class, reasons }
+}
+
+fn compare_variadic(
+    before: Option<&Param>,
+    after: Option<&Param>,
+    added: ReasonKind,
+    removed: ReasonKind,
+    push: &mut impl FnMut(Compatibility, ReasonKind),
+) {
+    match (before, after) {
+        (None, Some(_)) => push(Compatibility::Compatible, added),
+        (Some(_), None) => push(Compatibility::Breaking, removed),
+        (Some(old), Some(new)) if old.annotation != new.annotation => push(
+            Compatibility::Review,
+            ReasonKind::AnnotationChanged {
+                name: new.name.clone(),
+            },
+        ),
+        _ => {}
+    }
+}
+
+fn compare_named_params(
+    named_before: &[&Param],
+    named_after: &[&Param],
+    before_has_var_positional: bool,
+    after_has_var_keyword: bool,
+    push: &mut impl FnMut(Compatibility, ReasonKind),
+) {
     let after_names: BTreeSet<&str> = named_after.iter().map(|p| p.name.as_str()).collect();
     let before_names: BTreeSet<&str> = named_before.iter().map(|p| p.name.as_str()).collect();
 
-    // Parameters present on both sides under the same name.
-    for old in &named_before {
+    for old in named_before {
         if let Some(new) = named_after.iter().find(|p| p.name == old.name) {
-            compare_param(old, new, &mut push);
+            compare_param(old, new, push);
         }
     }
 
-    // Parameters that exist on one side only: pair renames, then report the rest.
     let lost: Vec<&Param> = named_before
         .iter()
         .copied()
@@ -337,10 +362,10 @@ pub fn classify(before: &SignatureShape, after: &SignatureShape) -> SignatureCom
         .copied()
         .filter(|p| !before_names.contains(p.name.as_str()))
         .collect();
-    let renames = pair_renames(&named_before, &named_after, &lost, &gained);
-    let after_has_var_keyword = after_var_keyword.is_some();
+    let renames = pair_renames(named_before, named_after, &lost, &gained);
+
     for (old, new) in &renames {
-        compare_param(old, new, &mut push);
+        compare_param(old, new, push);
         let (from, to) = (old.name.clone(), new.name.clone());
         if old.kind == ParamKind::PositionalOnly {
             push(
@@ -359,6 +384,7 @@ pub fn classify(before: &SignatureShape, after: &SignatureShape) -> SignatureCom
             );
         }
     }
+
     let is_renamed_from = |p: &Param| renames.iter().any(|(old, _)| std::ptr::eq(*old, p));
     let is_renamed_to = |p: &Param| renames.iter().any(|(_, new)| std::ptr::eq(*new, p));
 
@@ -374,53 +400,46 @@ pub fn classify(before: &SignatureShape, after: &SignatureShape) -> SignatureCom
     for new in gained.iter().copied().filter(|p| !is_renamed_to(p)) {
         classify_added(
             new,
-            &named_after,
-            before_var_positional.is_some(),
+            named_after,
+            before_has_var_positional,
             &before_names,
-            &mut push,
+            push,
         );
     }
+}
 
-    // Parameters a caller could pass by position both before and after must keep their order.
-    let positional_in = |params: &[&Param]| -> BTreeSet<String> {
+fn check_positional_order(
+    named_before: &[&Param],
+    named_after: &[&Param],
+    push: &mut impl FnMut(Compatibility, ReasonKind),
+) {
+    let positional_in = |params: &[&Param]| -> BTreeSet<&str> {
         params
             .iter()
             .filter(|p| p.kind.accepts_position())
-            .map(|p| p.name.clone())
+            .map(|p| p.name.as_str())
             .collect()
     };
-    let common: BTreeSet<String> = positional_in(&named_before)
-        .intersection(&positional_in(&named_after))
-        .cloned()
+    let common: BTreeSet<&str> = positional_in(named_before)
+        .intersection(&positional_in(named_after))
+        .copied()
         .collect();
-    let order = |params: &[&Param]| -> Vec<String> {
+    let order = |params: &[&Param]| -> Vec<&str> {
         params
             .iter()
-            .filter(|p| p.kind.accepts_position() && common.contains(&p.name))
-            .map(|p| p.name.clone())
+            .filter(|p| p.kind.accepts_position() && common.contains(p.name.as_str()))
+            .map(|p| p.name.as_str())
             .collect()
     };
-    if order(&named_before) != order(&named_after) {
+    if order(named_before) != order(named_after) {
         push(Compatibility::Breaking, ReasonKind::PositionalOrderChanged);
     }
-
-    if before.returns != after.returns {
-        push(Compatibility::Review, ReasonKind::ReturnAnnotationChanged);
-    }
-
-    let class = reasons
-        .iter()
-        .map(|reason| reason.class)
-        .max()
-        .unwrap_or(Compatibility::Compatible);
-    SignatureCompat { class, reasons }
 }
 
 fn find_kind(shape: &SignatureShape, kind: ParamKind) -> Option<&Param> {
     shape.params.iter().find(|p| p.kind == kind)
 }
 
-/// Parameters a caller can address individually, in declaration order.
 fn named_params(shape: &SignatureShape) -> impl Iterator<Item = &Param> {
     shape
         .params
@@ -441,7 +460,10 @@ fn compare_param(old: &Param, new: &Param, push: &mut impl FnMut(Compatibility, 
         } else {
             push(
                 Compatibility::Breaking,
-                ReasonKind::KindNarrowed { name: name() },
+                ReasonKind::KindNarrowed {
+                    name: name(),
+                    to: new.kind,
+                },
             );
         }
     }
@@ -470,10 +492,6 @@ fn compare_param(old: &Param, new: &Param, push: &mut impl FnMut(Compatibility, 
     }
 }
 
-/// Pair each lost parameter with the gained one that took its place.
-///
-/// Positional parameters pair when they sit at the same position with the same kind. Keyword-only
-/// parameters pair when exactly one was lost and one gained.
 fn pair_renames<'a>(
     before: &[&'a Param],
     after: &[&'a Param],

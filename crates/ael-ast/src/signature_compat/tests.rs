@@ -140,13 +140,13 @@ fn name(value: &str) -> String {
     vec![positional("a")],
     vec![keyword_only("a")],
     Compatibility::Breaking,
-    ReasonKind::KindNarrowed { name: name("a") },
+    ReasonKind::KindNarrowed { name: name("a"), to: ParamKind::KeywordOnly },
 )]
 #[case::positional_or_keyword_made_positional_only(
     vec![positional("a")],
     vec![positional_only("a")],
     Compatibility::Breaking,
-    ReasonKind::KindNarrowed { name: name("a") },
+    ReasonKind::KindNarrowed { name: name("a"), to: ParamKind::PositionalOnly },
 )]
 #[case::keyword_only_made_positional_or_keyword(
     vec![positional("a"), keyword_only("b")],
@@ -285,4 +285,21 @@ fn most_severe_reason_sets_the_class_and_every_reason_is_kept() {
 fn compatibility_orders_from_compatible_to_breaking() {
     assert!(Compatibility::Compatible < Compatibility::Review);
     assert!(Compatibility::Review < Compatibility::Breaking);
+}
+
+#[test]
+fn kind_narrowed_message_names_the_broken_call_form() {
+    let to_kw = ReasonKind::KindNarrowed {
+        name: name("a"),
+        to: ParamKind::KeywordOnly,
+    }
+    .to_string();
+    let to_pos = ReasonKind::KindNarrowed {
+        name: name("a"),
+        to: ParamKind::PositionalOnly,
+    }
+    .to_string();
+
+    assert!(to_kw.contains("positional callers fail"), "{to_kw}");
+    assert!(to_pos.contains("keyword callers using `a=` fail"), "{to_pos}");
 }

@@ -8,9 +8,7 @@ use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 
 use crate::render::code_list;
-use ael_engine::{
-    CompatClass, DiffReport, DiffTarget, GitRev, PinnedChangeKind, PinnedChangeStatus,
-};
+use ael_engine::{DiffReport, DiffTarget, GitRev, PinnedChangeKind, PinnedChangeStatus};
 
 /// Keep authored text inside a single Markdown item, including multiline statements.
 fn escape(value: impl Display) -> String {
@@ -384,7 +382,7 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
         .map(|d| PinnedChangeView {
             badge: match (d.status, &d.compat) {
                 (PinnedChangeStatus::Repinned, Some(compat)) => {
-                    format!("repinned: {}", compat_label(compat.class))
+                    format!("repinned: {}", compat.class)
                 }
                 (PinnedChangeStatus::Repinned, None) => "repinned".to_owned(),
                 (PinnedChangeStatus::RemovedOrRepointed, _) => "removed/repointed".to_owned(),
@@ -399,6 +397,11 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
             entity: &d.entity,
             file: d.file.as_deref(),
             detail: &d.detail,
+            compat_reasons: d
+                .compat
+                .as_ref()
+                .filter(|c| !c.reasons.is_empty())
+                .map(|c| c.reasons.join("; ")),
         })
         .collect();
 
@@ -477,14 +480,6 @@ impl DiffTemplate<'_> {
     }
 }
 
-fn compat_label(class: CompatClass) -> &'static str {
-    match class {
-        CompatClass::Compatible => "compatible",
-        CompatClass::Review => "needs review",
-        CompatClass::Breaking => "breaking",
-    }
-}
-
 struct PinnedChangeView<'a> {
     badge: String,
     kind: &'static str,
@@ -492,6 +487,7 @@ struct PinnedChangeView<'a> {
     entity: &'a EntityKey,
     file: Option<&'a str>,
     detail: &'a str,
+    compat_reasons: Option<String>,
 }
 
 struct SemanticEntryView {

@@ -1,13 +1,7 @@
-//! Reads the stored header of a Python `def` into the call contract of the function.
-
 use ael_ast::signature_compat::{Param, ParamKind, SignatureShape};
 use tree_sitter::Node;
 
-/// Parse `signature`, the stored header of a function without its trailing colon.
-///
-/// Returns `None` for anything that is not a plain `def` or `async def` header, such as a class
-/// header or text the grammar rejects. A leading `self` or `cls` is left out because it is not
-/// part of what a caller passes.
+/// Returns `None` for non-`def` headers or invalid syntax; omits leading `self`/`cls`.
 pub(crate) fn parse_signature_shape(signature: &str) -> Option<SignatureShape> {
     let source = format!("{signature}:\n    pass\n");
     let tree = ael_ast::parse_tree(&tree_sitter_python::LANGUAGE.into(), &source)?;
