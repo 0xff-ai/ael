@@ -46,25 +46,22 @@ impl AnchorScope<'_> {
                 .capabilities
                 .flat_namespace
         });
-        let bare = SymbolRef::new(&span.name);
-        (!flat_namespace)
-            .then(|| self.resolve(index, &bare))
-            .and_then(|(res, matches)| match res {
-                AnchorResolution::Unique(found)
-                    if matches.len() == 1 && same_declaration(found, span) =>
-                {
-                    Some(format!("impl.symbol({})", quoted(&span.name)))
-                }
-                _ => None,
-            })
+        if flat_namespace {
+            return None;
+        }
+        let (_, matches) = self.resolve(index, &SymbolRef::new(&span.name));
+        match matches.as_slice() {
+            [found] if same_declaration(found, span) => {
+                Some(format!("impl.symbol({})", quoted(&span.name)))
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
-        self.bare_recipe(index, span)
-            .or_else(|| self.file_symbol_recipe(index, span))
-    }
-
-    fn file_symbol_recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
+        if let Some(recipe) = self.bare_recipe(index, span) {
+            return Some(recipe);
+        }
         for name in [&span.name, &span.qualified] {
             let scoped = SymbolRef::in_file(name, span.file.as_str());
             if let (AnchorResolution::Unique(found), _) = self.resolve(index, &scoped)
@@ -809,14 +806,13 @@ fn rank_declarations(decls: &mut [&SymbolSpan], name: Option<&str>) {
     });
 }
 
-fn exact_matches<'a>(index: &'a SymbolIndex, name: &str) -> Vec<&'a SymbolSpan> {
-    let mut hits: Vec<_> = index
+fn exact_matches<'a>(
+    index: &'a SymbolIndex,
+    name: &'a str,
+) -> impl Iterator<Item = &'a SymbolSpan> {
+    index
         .exact_name_candidates(name)
-        .filter(|s| s.as_decl().is_some() && is_exact(s, name))
-        .collect();
-    rank_declarations(&mut hits, Some(name));
-    hits.dedup_by(|a, b| same_declaration(a, b));
-    hits
+        .filter(move |s| s.as_decl().is_some() && is_exact(s, name))
 }
 
 pub(crate) struct Target<'a> {
@@ -885,23 +881,25 @@ impl<'a> Target<'a> {
                 ..invalid
             };
         }
-        let decls = match (&file, name) {
+        let mut decls: Vec<_> = match (&file, name) {
             (Some(path), name) => {
                 let production = index.contains_file(path.as_str());
-                let mut hits: Vec<_> = file_spans(index, path.as_str())
+                file_spans(index, path.as_str())
                     .iter()
                     .filter(|s| s.as_decl().is_some())
                     .filter(|s| match name {
                         Some(n) => is_exact(s, n),
                         None => !production || !s.is_test(),
                     })
-                    .collect();
-                rank_declarations(&mut hits, name);
-                hits
+                    .collect()
             }
-            (None, Some(name)) => exact_matches(index, name),
+            (None, Some(name)) => exact_matches(index, name).collect(),
             (None, None) => unreachable!(),
         };
+        rank_declarations(&mut decls, name);
+        if file.is_none() {
+            decls.dedup_by(|a, b| same_declaration(a, b));
+        }
         let status = match decls.len() {
             0 => NotFound,
             1 => Resolved,
@@ -1025,7 +1023,6 @@ impl<'a> AnchorSelection<'a> {
             .filter(|_| opts.exact && !single_file)
             .map(|name| {
                 exact_matches(index, name)
-                    .into_iter()
                     .map(|s| s.file.as_str())
                     .chain(
                         index
