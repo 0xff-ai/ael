@@ -33,6 +33,7 @@ typed-path.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+rstest.workspace = true
 tempfile.workspace = true
 
 [lints]

@@ -18,6 +18,7 @@ use crate::model::{
 };
 use crate::query::{extract_comment_labels_from_tree, parse_tree};
 use crate::resolve::{FileFlags, LowerIssue, ResolutionOutcome, Role};
+use crate::signature_compat::SignatureShape;
 
 /// Static descriptor for a language pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +130,7 @@ pub(crate) trait LangSlot: Send + Sync {
     fn same(&self, other: &dyn LangSlot) -> bool;
     fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role;
     fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String>;
+    fn signature_shape(&self, signature: &str) -> Option<SignatureShape>;
     fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String>;
     fn impact_since(
         &self,
@@ -244,6 +246,10 @@ impl<L: Language> LangSlot for TypedSlot<L> {
 
     fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
         self.lang.sibling_test_paths(path)
+    }
+
+    fn signature_shape(&self, signature: &str) -> Option<SignatureShape> {
+        self.lang.signature_shape(signature)
     }
 
     fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String> {

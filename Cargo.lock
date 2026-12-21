@@ -22,6 +22,7 @@ dependencies = [
  "memchr",
  "parking_lot 0.12.5",
  "rayon",
+ "rstest",
  "rustc-hash 2.1.4",
  "rustix",
  "serde",

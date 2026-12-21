@@ -13,6 +13,7 @@ use crate::core::project_model::{ModelLoad, ModelStore, ProjectModel};
 use crate::core::registry::LanguageMeta;
 use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin};
 use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Role};
+use crate::signature_compat::SignatureShape;
 
 /// Read-only view of loaded project models exposed to path classification and advisory hooks.
 #[derive(Clone, Copy)]
@@ -196,6 +197,13 @@ pub trait Language: Send + Sync + 'static {
     /// Optional advisory hook for `ael scan`: candidate sibling test paths for a production file.
     fn sibling_test_paths(&self, _path: &RepoPath) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Parse the stored header of a callable declaration into its call contract so a signature
+    /// change can be classified. Return `None` when the pack cannot read the text or the
+    /// declaration is not callable; the change is then reported without a classification.
+    fn signature_shape(&self, _signature: &str) -> Option<SignatureShape> {
+        None
     }
 
     /// Optional advisory hook for `ael init` / `ael scan`: suggest an explicit `[ael] ignore`

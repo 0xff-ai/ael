@@ -16,6 +16,7 @@ use crate::model::{
     SourceRootHint, SymbolSpan, TypeOnlyOrigin,
 };
 use crate::paths::{IgnoreFilter, in_repo_scope, normalize_repo_path};
+use crate::signature_compat::SignatureShape;
 use crate::{CoreFileView, DirSource, LoweringCache, Registry, SourceEntry, SourceSet};
 use crate::{EnabledLanguages, IndexConfig, RepoPath};
 use crate::{
@@ -333,6 +334,14 @@ impl SymbolIndex {
             return Vec::new();
         };
         slot.sibling_test_paths(&RepoPath::new(&norm))
+    }
+
+    /// The call contract of a callable declaration, parsed from its stored signature by the
+    /// declaring language's pack. `None` when the pack cannot read it or `span` is not callable.
+    #[must_use]
+    pub fn signature_shape(&self, span: &SymbolSpan) -> Option<SignatureShape> {
+        let slot = self.slots.get(&span.language()?)?;
+        slot.signature_shape(span.signature()?)
     }
 
     /// Optional `[ael] ignore` suggestion from `file`'s owning pack or another enabled ecosystem pack.
