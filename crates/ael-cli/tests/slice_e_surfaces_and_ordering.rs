@@ -473,7 +473,7 @@ impl.Bind(ref.component("gamma").operation("entry")) {
     let md = String::from_utf8_lossy(&summary.stdout);
     assert!(md.contains("## Public surfaces for review"), "{md}");
     assert!(md.contains("ael vet --section surfaces"), "{md}");
-    assert!(md.contains("+1 more"), "{md}");
+    assert!(md.contains("+3 more"), "{md}");
 
     // Genuine UDS daemon parity on `vet --section surfaces --json`.
     let _warm = run_json(repo.root(), &["map", "--json"], true);

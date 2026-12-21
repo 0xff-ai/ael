@@ -354,8 +354,8 @@ fn family_preview(group: &ael_engine::SurfaceGroupRow, full: bool) -> String {
             let _ = write!(out, " (`{recipe}`)");
         }
     }
-    if shown < group.best_tier_count {
-        let _ = write!(out, " +{} more", group.best_tier_count - shown);
+    if shown < group.candidate_count {
+        let _ = write!(out, " +{} more in group", group.candidate_count - shown);
     }
     out
 }
