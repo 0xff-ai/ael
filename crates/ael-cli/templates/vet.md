@@ -74,6 +74,32 @@ Clean: {{ clean.join(", ") }}
 {%- endfor %}
 {{- brief_continuation(report.gaps) }}
 {%- endif %}
+{%- if self.show("surfaces") && report.surfaces.total > 0 %}
+{%- if report.selected_section.as_deref() == Some("surfaces") %}
+
+## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} candidates)
+{% for group in report.surfaces.items %}
+### `{{ group.component }}` / `{{ group.group }}` — {{ group.best_tier }}
+{%- for cand in group.candidates %}
+- `{{ cand.qualified }}` (`{{ cand.file }}:{{ cand.line_start }}`, `{{ cand.tier }}`){% if let Some(recipe) = cand.recipe %} → `{{ recipe }}`{% endif %}
+  - {{ cand.reason }}
+{%- endfor %}
+{%- endfor %}
+{%- if report.surfaces_unbindable_count > 0 %}
+
+{{ report.surfaces_unbindable_count }} unbindable declaration(s) omitted from paste-ready candidates.
+{%- endif %}
+{{- pages::continuation(report.surfaces, spaced = true) }}
+{%- else %}
+
+## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} candidates)
+{%- for group in report.surfaces.items %}
+- `{{ group.component }}` / `{{ group.group }}` [{{ group.best_tier }}] — {% for cand in group.candidates %}`{{ cand.qualified }}`{% if let Some(recipe) = cand.recipe %} (`{{ recipe }}`){% endif %}{% if !loop.last %}, {% endif %}{% endfor %}{% if self::surface_more(group) > 0 %} +{{ self::surface_more(group) }} more{% endif %}
+{%- endfor %}
+_List ranked groups with paste-ready recipes: `ael vet --section surfaces`._
+{{- brief_continuation(report.surfaces) }}
+{%- endif %}
+{%- endif %}
 {%- if report.selected_section.as_deref() == Some("evidence") && report.evidence.total > 0 %}
 
 ## Sole whole-file evidence ({{ report.evidence.total }} {% if report.evidence.total == 1 %}file{% else %}files{% endif %})

@@ -518,7 +518,7 @@ enum Commands {
         /// Focus edges, cohesion, and co-change on the named component(s) and immediate neighbors (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
-        /// Page into one truncated section (`obligations`, `coverage`, `multi-owned`, `agreements`, `divergences`, `absences`, `failing-forbids`, `one-way`, `cochange`, `cohesion`, `gaps`, `questions`, `evidence`). Select `questions` to include unconditioned configs.
+        /// Page into one truncated section (`obligations`, `surfaces`, `coverage`, `multi-owned`, `agreements`, `divergences`, `absences`, `failing-forbids`, `one-way`, `cochange`, `cohesion`, `gaps`, `questions`, `evidence`). Select `questions` to include unconditioned configs.
         #[arg(long, value_name = "NAME")]
         section: Option<String>,
         /// Filter `--section obligations` rows by evidence status (repeatable).

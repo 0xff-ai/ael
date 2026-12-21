@@ -57,7 +57,7 @@ impl AnchorScope<'_> {
         }
     }
 
-    fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
+    pub(crate) fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
         let flat_namespace = span.language().is_some_and(|lang| {
             ael_langs::builtins()
                 .meta_expect(lang)
@@ -138,6 +138,30 @@ impl AnchorScope<'_> {
             },
         )
     }
+}
+
+/// Compute the paste-ready anchor recipe for one declaration across the repository.
+pub(crate) fn code_recipe_for_span(index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
+    let all_files = BTreeSet::new();
+    AnchorScope::Code(&all_files).recipe(index, span)
+}
+
+/// Whether `span` has a usable file-qualified `impl.symbol(name, file=...)` recipe.
+///
+/// This avoids the repository-wide collision scan used by [`code_recipe_for_span`] and is
+/// therefore cheap enough to evaluate for every surface candidate.
+pub(crate) fn has_file_qualified_recipe(index: &SymbolIndex, span: &SymbolSpan) -> bool {
+    let all_files = BTreeSet::new();
+    let scope = AnchorScope::Code(&all_files);
+    for name in [&span.name, &span.qualified] {
+        let scoped = SymbolRef::in_file(name, span.file.as_str());
+        if let (AnchorResolution::Unique(found), _) = scope.resolve(index, &scoped)
+            && same_declaration(found, span)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
@@ -494,6 +518,18 @@ pub(crate) fn label_bound_by_map(
         .collect()
 }
 
+/// Callable-first declaration ordering tier for `ael scan --anchors`.
+fn anchor_decl_sort_tier(row: &AnchorDeclRow) -> u8 {
+    let callable = matches!(row.kind.as_str(), "function" | "method");
+    let public = row.visibility == "pub";
+    match (callable, public) {
+        (true, true) => 0,
+        (true, false) => 1,
+        (false, true) => 2,
+        (false, false) => 3,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_anchor_scan_report(
     index: &SymbolIndex,
@@ -667,12 +703,14 @@ pub(crate) fn build_anchor_scan_report(
     pending_decls.sort_by(|a, b| {
         (
             &a.row.file,
+            anchor_decl_sort_tier(&a.row),
             a.row.line_start,
             a.row.byte_start,
             &a.row.qualified,
         )
             .cmp(&(
                 &b.row.file,
+                anchor_decl_sort_tier(&b.row),
                 b.row.line_start,
                 b.row.byte_start,
                 &b.row.qualified,

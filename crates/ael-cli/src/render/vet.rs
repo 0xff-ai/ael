@@ -22,6 +22,7 @@ impl VetTemplate<'_> {
         }
         match r.selected_section.as_deref() {
             Some("obligations") if r.obligations.total == 0 => clean.push("0 matching obligations"),
+            Some("surfaces") if r.surfaces.total == 0 => clean.push("0 public surfaces"),
             Some("questions") if r.questions.total == 0 => clean.push("0 engineering questions"),
             Some("gaps") if r.gaps.total == 0 => clean.push("0 declared gaps"),
             Some("evidence") if r.evidence.total == 0 => clean.push("0 sole whole-file verifiers"),
@@ -141,6 +142,10 @@ fn edge_counts(row: &ael_engine::VetEdgeRow, has_c: bool, precision: bool) -> St
         let _ = write!(counts, ", {}", row.precision);
     }
     counts
+}
+
+fn surface_more(group: &ael_engine::SurfaceGroupRow) -> usize {
+    group.more_count()
 }
 
 fn absence_detail(transitive: usize) -> String {

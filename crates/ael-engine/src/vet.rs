@@ -2,12 +2,14 @@
 
 mod evidence;
 mod obligations;
+mod surfaces;
 use ael_model::views::contract::UnverifiedGap;
 pub use evidence::{FileEvidence, Question};
 pub use obligations::{
     EvidencePrecision, ObligationCodeAnchor, ObligationRow, ObligationStatus,
     ObligationVerifierKind, ObligationVerifierRow, RealizerCoverageSummary, RealizerEvidenceRow,
 };
+pub use surfaces::{SurfaceCandidateRow, SurfaceGroupRow, SurfaceTier};
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +47,7 @@ pub const VET_SECTIONS: &[&str] = &[
     "one-way",
     "cochange",
     "cohesion",
+    "surfaces",
 ];
 
 /// Options controlling `Engine::vet`.
@@ -429,6 +432,12 @@ pub struct VetReport {
     pub empty_spec: bool,
     #[serde(default)]
     pub obligations: PagedSection<ObligationRow>,
+    #[serde(default)]
+    pub surfaces: PagedSection<SurfaceGroupRow>,
+    #[serde(default)]
+    pub surfaces_candidate_count: usize,
+    #[serde(default)]
+    pub surfaces_unbindable_count: usize,
     pub gaps: PagedSection<UnverifiedGap>,
     pub questions: PagedSection<Question>,
     pub evidence: PagedSection<FileEvidence>,
@@ -691,6 +700,9 @@ impl VetReport {
         Ok(Self {
             empty_spec: true,
             obligations: PagedSection::default(),
+            surfaces: PagedSection::default(),
+            surfaces_candidate_count: 0,
+            surfaces_unbindable_count: 0,
             gaps: PagedSection::default(),
             questions: PagedSection::default(),
             evidence: PagedSection::default(),
@@ -1211,9 +1223,22 @@ impl VetReport {
             evidence::Review::collect(bound, &focus_set, pages.selected == Some("questions"));
         let obligation_rows =
             obligations::collect_obligations(bound, pin, &focus_set, &opts.statuses, touched);
+        let surface_collection = surfaces::collect_surfaces(bound, custom_ignore, &focus_set);
+        let (surfaces_page, surfaces_unbindable_count, surfaces_candidate_count) =
+            surfaces::build_surfaces_page(
+                bound.index(),
+                surface_collection,
+                pages.selected,
+                pages.offset,
+                pages.limit,
+                &pages.extra_flags,
+            );
         Ok(Self {
             empty_spec: false,
             obligations: pages.page("obligations", obligation_rows),
+            surfaces: surfaces_page,
+            surfaces_candidate_count,
+            surfaces_unbindable_count,
             gaps: pages.page("gaps", review.gaps),
             questions: pages.page("questions", review.questions),
             evidence: pages.page("evidence", review.evidence),
