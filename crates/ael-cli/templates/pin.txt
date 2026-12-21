@@ -5,7 +5,10 @@ delta:     no changes
   {%- else %}
 delta:     {{ delta.items.len() }} changed (review each one)
   {%- endif %}
-{%- for item in delta.items %}
+{%- for item in delta.items.iter().take(self.limit()) %}
   - {{ item }}
 {%- endfor %}
+  {%- if delta.items.len() > self.limit() %}
+  ... and {{ delta.items.len() - self.limit() }} more (use `ael pin {% if preview %}--dry-run {% endif %}--json` for full delta)
+  {%- endif %}
 {%- endif %}

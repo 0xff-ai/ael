@@ -120,7 +120,11 @@ fn lower_tiers_share_the_remaining_budget_and_expand_on_demand() {
     let repo = crowded_api(0, 35);
     let md = vet(&repo, &["--section", "surfaces"]);
     assert_eq!(md.matches("`Peer::other_").count(), 3);
-    assert!(!md.contains("impl.symbol(") && md.contains("--full"));
+    assert!(
+        md.contains("impl.symbol(\"serve_client\"")
+            && !md.contains("impl.symbol(\"Peer::other_0\"")
+            && md.contains("--full")
+    );
     assert!(md.find("`serve_client`").unwrap() < md.find("`Peer::other_0`").unwrap());
     assert_eq!(md.matches("same identifier family").count(), 2);
     assert!(md.contains("32 omitted"));

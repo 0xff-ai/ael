@@ -114,6 +114,7 @@ impl VetTemplate<'_> {
         let page = &self.report.surfaces;
         let mut out = String::new();
         let mut shown = 0;
+        let mut omitted_recipes = false;
         for tier in [
             Tier1ApiFamily,
             Tier2ModeledReceiver,
@@ -140,6 +141,8 @@ impl VetTemplate<'_> {
                     );
                     if let Some(recipe) = &candidate.recipe {
                         let _ = write!(out, " → `{recipe}`");
+                    } else {
+                        omitted_recipes = true;
                     }
                     shown += 1;
                 }
@@ -161,8 +164,8 @@ impl VetTemplate<'_> {
                     "\n\n{omitted} omitted. Continue with `{command} --full`."
                 );
             }
-        } else if !self.full && shown > 0 {
-            out.push_str("\n\n_Add `--full` for paste-ready recipes._");
+        } else if !self.full && omitted_recipes {
+            out.push_str("\n\n_Add `--full` for lower-tier recipes and full groups._");
         }
         out
     }

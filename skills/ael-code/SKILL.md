@@ -13,7 +13,7 @@ If the request leaves a consequential promise open, describe the choice against 
 
 ## Know what the edit must preserve
 
-Start at the named target. Batch known paths and symbols in one `ael contract <file> <file#symbol>`, including tests and planned files. Use `ael map` for unfamiliar boundaries. Record the baseline with `ael check </dev/null`. On exit 3, identify pending protected changes. Stay read-only until the user resolves them or confirms work can proceed alongside them. That confirmation does not accept a spec change. Never pin pre-existing drift.
+Start at the named target. Batch known targets in one `ael contract <file#symbol> ...` (pass a bare `<file>` only for whole-file or new-file edits, not alongside `<file#symbol>` for the same file). Use `ael map` for unfamiliar boundaries. Record the baseline with `ael check </dev/null`. On exit 3, identify pending protected changes. Stay read-only until the user resolves them or confirms work can proceed alongside them. That confirmation does not accept a spec change. Never pin pre-existing drift.
 
 Check the contract for every path before editing. Exit 2 means a missing or ambiguous single target. On exit 4, inspect failed batch items individually. Check ownership, inherited prohibitions, forbidden effects, decisions, pins and verifiers. Flag unowned production code.
 
@@ -33,7 +33,7 @@ During routine coding, preserve `.ael/`, pinned signatures, protected `@ael-labe
 
 If a protected change is necessary, identify the affected IDs and smallest revision. With explicit authority to revise it, finish through `ael skill show edit`. Otherwise stop before that change.
 
-Run affected project tests separately. Compare `ael diff --impact` with the Git diff, including unmodeled or omitted paths. Use `ael vet --section obligations --changed` for unresolved evidence. Compare `ael check </dev/null` with the baseline. Add `--incremental` only to isolate new findings on a noisy base. Interpret findings with `ael doc <rule>`, correct the cause and recheck. On exit 3, preserve pre-existing work, report pending human review and stop.
+Run affected project tests separately. Compare `ael diff --impact` (which includes touched obligations, verifiers, gaps and unmodeled paths) with the Git diff; use `ael vet --section obligations --changed` only when you need the full filtered ledger. Compare `ael check </dev/null` with the baseline. Add `--incremental` only to isolate new findings on a noisy base. Interpret findings with `ael doc <rule>`, correct the cause and recheck. On exit 3, preserve pre-existing work, report pending human review and stop.
 
 Report what changed for callers, tests actually run, baseline versus new findings and remaining uncertainty. AEL checks structure and bindings without executing tests.
 

@@ -171,3 +171,55 @@ fn scan_shows_compact_human_readable_fidelity_line() {
     // Keep default scan overview concise — adapter known_limits belong in `--section fidelity` / `features`.
     assert!(!partial_md.contains("- rust limits:"));
 }
+
+#[test]
+fn pin_caps_plain_text_delta_while_keeping_json_complete() {
+    let repo = TestRepo::new();
+    assert!(run(repo.root(), &["init"], false).status.success());
+    let mut src = String::new();
+    let mut spec = String::from(
+        "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"core\") {\n    title = \"Core\"\n    statement = \"Core.\"\n}\nimpl.Bind(ref.component(\"core\")) { code = [impl.glob(\"src/**\")] }\n",
+    );
+    for i in 0..30 {
+        src.push_str(&format!("pub fn op_{i}(x: i32) -> i32 {{ x + {i} }}\n"));
+        spec.push_str(&format!(
+            "ael.Operation(ref.component(\"core\"), \"op_{i}\") {{ title = \"Op {i}\", statement = \"Op {i}.\" }}\nimpl.Bind(ref.component(\"core\").operation(\"op_{i}\")) {{ code = [impl.symbol(\"op_{i}\", \"src/lib.rs\")] }}\n"
+        ));
+    }
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .write("src/lib.rs", &src)
+    .write(".ael/system.k", &spec);
+
+    let dry_text = run(repo.root(), &["pin", "--dry-run"], false);
+    assert!(dry_text.status.success());
+    let dry_out = String::from_utf8_lossy(&dry_text.stdout);
+    assert_eq!(
+        dry_out.lines().filter(|l| l.starts_with("  - ")).count(),
+        25
+    );
+    assert!(
+        dry_out.contains("... and 5 more (use `ael pin --dry-run --json` for full delta)"),
+        "{dry_out}"
+    );
+
+    let dry_json = run_json(repo.root(), &["pin", "--dry-run", "--json"], false);
+    assert_eq!(dry_json["delta"]["items"].as_array().unwrap().len(), 30);
+
+    let applied = run(repo.root(), &["pin"], false);
+    assert!(applied.status.success());
+    let applied_out = String::from_utf8_lossy(&applied.stdout);
+    assert_eq!(
+        applied_out
+            .lines()
+            .filter(|l| l.starts_with("  - "))
+            .count(),
+        25
+    );
+    assert!(
+        applied_out.contains("... and 5 more (use `ael pin --json` for full delta)"),
+        "{applied_out}"
+    );
+}
