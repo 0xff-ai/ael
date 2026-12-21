@@ -1,4 +1,6 @@
-use ael_engine::{DepthAdvisory, Question, VetReport};
+use std::fmt::Write as _;
+
+use ael_engine::{DepthAdvisory, Question, SurfaceTier, VetReport};
 use askama::Template;
 
 /// Render the vet report as compact Markdown.
@@ -14,6 +16,49 @@ struct VetTemplate<'a> {
 }
 
 impl VetTemplate<'_> {
+    fn surface_details(&self) -> String {
+        use SurfaceTier::*;
+        let page = &self.report.surfaces;
+        let mut out = String::new();
+        let mut shown = 0;
+        for tier in [
+            Tier1ApiFamily,
+            Tier2ModeledReceiver,
+            Tier3AnchoredFileReceiver,
+            Tier4AnchoredFileFree,
+        ] {
+            for group in &page.items {
+                let mut reasons = std::collections::BTreeSet::new();
+                for candidate in group.candidates.iter().filter(|c| c.tier == tier) {
+                    if reasons.is_empty() {
+                        let _ = write!(
+                            out,
+                            "\n\n### `{}` / `{}` — {tier}",
+                            group.component, group.group
+                        );
+                    }
+                    if reasons.insert(&candidate.reason) {
+                        let _ = write!(out, "\n{}", candidate.reason);
+                    }
+                    let _ = write!(
+                        out,
+                        "\n- `{}` (`{}:{}`)",
+                        candidate.qualified, candidate.file, candidate.line_start
+                    );
+                    if let Some(recipe) = &candidate.recipe {
+                        let _ = write!(out, " → `{recipe}`");
+                    }
+                    shown += 1;
+                }
+            }
+        }
+        if let Some(command) = &page.next_command {
+            let omitted = self.report.surfaces_candidate_count - shown;
+            let _ = write!(out, "\n\n{omitted} omitted. Expand with `{command}`.");
+        }
+        out
+    }
+
     fn clean_sections(&self) -> Vec<&'static str> {
         let r = self.report;
         let mut clean = Vec::new();
@@ -133,7 +178,6 @@ fn question(row: &Question) -> String {
 }
 
 fn edge_counts(row: &ael_engine::VetEdgeRow, has_c: bool, precision: bool) -> String {
-    use std::fmt::Write as _;
     let files = row.importing_files;
     let noun = if files == 1 { "file" } else { "files" };
     let mut counts = format!("{files} {noun}");

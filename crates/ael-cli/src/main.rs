@@ -530,7 +530,7 @@ enum Commands {
         /// Starting row offset within `--section`.
         #[arg(long, default_value_t = 0, requires = "section", value_name = "N")]
         offset: usize,
-        /// Max rows per ranked section (`0` = unlimited).
+        /// Rows per section (0 = unlimited). Surfaces JSON pages groups. Markdown always includes API families, then previews up to this candidate budget.
         #[arg(long, default_value_t = DEFAULT_VET_LIMIT, value_name = "N")]
         limit: usize,
         /// Max recent first-parent commits for cross-boundary co-change (`0` disables Git signals).
@@ -1162,6 +1162,7 @@ fn dispatch(
             output,
         } => {
             let request = VetOptions {
+                compact: !output.json,
                 components,
                 section,
                 statuses: statuses.into_iter().map(Into::into).collect(),

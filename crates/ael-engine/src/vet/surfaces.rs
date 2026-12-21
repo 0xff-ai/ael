@@ -15,7 +15,7 @@ use ael_model::{CodeRef, EntityKey, EntityKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::PagedSection;
+use super::{PagedSection, SectionPages};
 use crate::anchor_recipe::{
     AnchorBindingKind, code_recipe_for_span_with_file_fallback, symbol_bound_by_map,
 };
@@ -78,12 +78,12 @@ pub struct SurfaceCandidateRow {
 pub struct SurfaceGroupRow {
     pub component: String,
     pub group: String,
-    pub receiver_or_file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receiver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     pub best_tier: SurfaceTier,
+    pub best_tier_count: usize,
     pub candidate_count: usize,
     #[serde(default)]
     pub unbindable_count: usize,
@@ -125,10 +125,19 @@ struct SurfaceGroup<'a> {
     group: String,
     receiver: Option<String>,
     file: Option<String>,
-    best_tier: Option<SurfaceTier>,
-    candidate_count: usize,
+    best_tier_count: usize,
     unbindable_count: usize,
     candidates: Vec<SurfaceCandidate<'a>>,
+}
+
+impl SurfaceGroup<'_> {
+    fn family_count(&self) -> usize {
+        if self.candidates[0].tier == SurfaceTier::Tier1ApiFamily {
+            self.best_tier_count
+        } else {
+            0
+        }
+    }
 }
 
 struct FileAnchorIndex<'a> {
@@ -591,8 +600,7 @@ pub(crate) fn collect_surfaces<'a>(
             } else {
                 Some(file.clone())
             },
-            best_tier: None,
-            candidate_count: 0,
+            best_tier_count: 0,
             unbindable_count: 0,
             candidates: Vec::new(),
         });
@@ -606,8 +614,6 @@ pub(crate) fn collect_surfaces<'a>(
             continue;
         };
 
-        group.best_tier = Some(group.best_tier.map_or(tier, |prev| prev.min(tier)));
-        group.candidate_count += 1;
         candidate_count += 1;
         group.candidates.push(SurfaceCandidate {
             span,
@@ -638,20 +644,14 @@ pub(crate) fn collect_surfaces<'a>(
                     b.span.qualified.as_str(),
                 ))
         });
+        let best = group.candidates[0].tier;
+        group.best_tier_count = group.candidates.partition_point(|c| c.tier == best);
     }
     groups.sort_by(|a, b| {
-        (
-            a.best_tier.unwrap_or(SurfaceTier::Tier4AnchoredFileFree),
-            Reverse(a.candidate_count),
-            &a.component,
-            &a.group,
-        )
-            .cmp(&(
-                b.best_tier.unwrap_or(SurfaceTier::Tier4AnchoredFileFree),
-                Reverse(b.candidate_count),
-                &b.component,
-                &b.group,
-            ))
+        let rank = |g: &SurfaceGroup<'_>| (g.candidates[0].tier, Reverse(g.best_tier_count));
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| (&a.component, &a.group).cmp(&(&b.component, &b.group)))
     });
 
     SurfaceCollection {
@@ -661,29 +661,75 @@ pub(crate) fn collect_surfaces<'a>(
     }
 }
 
-/// Build the paginated surfaces section, computing recipes only for rendered candidates.
-pub(crate) fn build_surfaces_page<'a>(
+/// Reserve every API family before allocating lower tiers, one candidate per group
+/// per pass. Candidates in each group are already in tier order.
+fn preview_counts(groups: &[SurfaceGroup<'_>], limit: usize) -> Vec<usize> {
+    use SurfaceTier::*;
+    let mut counts: Vec<_> = groups.iter().map(SurfaceGroup::family_count).collect();
+    let mut remaining = limit.saturating_sub(counts.iter().sum());
+    for tier in [
+        Tier2ModeledReceiver,
+        Tier3AnchoredFileReceiver,
+        Tier4AnchoredFileFree,
+    ] {
+        for pass in 0..3 {
+            for (group, count) in groups.iter().zip(&mut counts) {
+                if remaining == 0 {
+                    return counts;
+                }
+                if *count == group.family_count() + pass
+                    && group.candidates.get(*count).is_some_and(|c| c.tier == tier)
+                {
+                    *count += 1;
+                    remaining -= 1;
+                }
+            }
+        }
+    }
+    counts
+}
+
+pub(super) fn build_surfaces_page<'a>(
     index: &'a SymbolIndex,
     collection: SurfaceCollection<'a>,
-    selected: Option<&str>,
-    offset: usize,
-    limit: usize,
-    extra_flags: &str,
+    pages: &SectionPages,
+    compact: bool,
 ) -> (PagedSection<SurfaceGroupRow>, usize, usize) {
     let total = collection.groups.len();
-    let selected_surfaces = selected == Some("surfaces");
-    let effective_offset = if selected_surfaces { offset } else { 0 };
-    let start = effective_offset.min(total);
-    let count = if limit == 0 { total } else { limit };
-    let end = (start + count).min(total);
-
-    let mut items = Vec::with_capacity(end.saturating_sub(start));
-    for group in collection.groups.into_iter().skip(start).take(end - start) {
-        let take = if selected_surfaces {
-            group.candidates.len()
-        } else {
-            group.candidates.len().min(3)
-        };
+    let dedicated = pages.selected == Some("surfaces");
+    let start = if dedicated {
+        pages.offset.min(total)
+    } else {
+        0
+    };
+    let limit = pages.limit;
+    let preview = compact && dedicated && limit != 0;
+    let counts = if preview {
+        preview_counts(&collection.groups[start..], limit)
+    } else {
+        let max_groups = if limit == 0 { total } else { limit };
+        collection
+            .groups
+            .iter()
+            .skip(start)
+            .take(max_groups)
+            .map(|g| {
+                if compact && !dedicated {
+                    g.candidates.len().min(3)
+                } else {
+                    g.candidates.len()
+                }
+            })
+            .collect()
+    };
+    let shown = counts.iter().sum::<usize>();
+    let mut items = Vec::new();
+    for (group, take) in collection.groups.into_iter().skip(start).zip(counts) {
+        if take == 0 {
+            continue;
+        }
+        let best_tier = group.candidates[0].tier;
+        let candidate_count = group.candidates.len();
         let candidates = group
             .candidates
             .into_iter()
@@ -719,23 +765,29 @@ pub(crate) fn build_surfaces_page<'a>(
             .collect();
         items.push(SurfaceGroupRow {
             component: group.component,
-            receiver_or_file: group.group.clone(),
             group: group.group,
             receiver: group.receiver,
             file: group.file,
-            best_tier: group
-                .best_tier
-                .unwrap_or(SurfaceTier::Tier4AnchoredFileFree),
-            candidate_count: group.candidate_count,
+            best_tier,
+            best_tier_count: group.best_tier_count,
+            candidate_count,
             unbindable_count: group.unbindable_count,
             candidates,
         });
     }
 
     let next_offset = start + items.len();
-    let next_command = (next_offset < total).then(|| {
-        format!("ael vet --section surfaces --offset {next_offset} --limit {limit}{extra_flags}")
-    });
+    let extra_flags = &pages.extra_flags;
+    let next_command = if preview {
+        (shown < collection.candidate_count)
+            .then(|| format!("ael vet --section surfaces --limit 0{extra_flags}"))
+    } else {
+        (next_offset < total).then(|| {
+            format!(
+                "ael vet --section surfaces --offset {next_offset} --limit {limit}{extra_flags}"
+            )
+        })
+    };
     let page = PagedSection {
         total,
         offset: start,

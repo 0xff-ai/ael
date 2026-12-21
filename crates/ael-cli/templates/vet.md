@@ -78,18 +78,11 @@ Clean: {{ clean.join(", ") }}
 {%- if report.selected_section.as_deref() == Some("surfaces") %}
 
 ## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} candidates)
-{% for group in report.surfaces.items %}
-### `{{ group.component }}` / `{{ group.group }}` — {{ group.best_tier }}
-{%- for cand in group.candidates %}
-- `{{ cand.qualified }}` (`{{ cand.file }}:{{ cand.line_start }}`, `{{ cand.tier }}`){% if let Some(recipe) = cand.recipe %} → `{{ recipe }}`{% endif %}
-  - {{ cand.reason }}
-{%- endfor %}
-{%- endfor %}
+{{- self.surface_details() }}
 {%- if report.surfaces_unbindable_count > 0 %}
 
 {{ report.surfaces_unbindable_count }} unbindable declaration(s) omitted from paste-ready candidates.
 {%- endif %}
-{{- pages::continuation(report.surfaces, spaced = true) }}
 {%- else %}
 
 ## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} candidates)

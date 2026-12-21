@@ -54,6 +54,8 @@ pub const VET_SECTIONS: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VetOptions {
+    /// Select compact Markdown previews. Structured reports retain complete groups.
+    pub compact: bool,
     pub components: Vec<String>,
     pub section: Option<String>,
     #[serde(default)]
@@ -70,6 +72,7 @@ pub struct VetOptions {
 impl Default for VetOptions {
     fn default() -> Self {
         Self {
+            compact: false,
             components: Vec::new(),
             section: None,
             statuses: Vec::new(),
@@ -1225,14 +1228,7 @@ impl VetReport {
             obligations::collect_obligations(bound, pin, &focus_set, &opts.statuses, touched);
         let surface_collection = surfaces::collect_surfaces(bound, custom_ignore, &focus_set);
         let (surfaces_page, surfaces_unbindable_count, surfaces_candidate_count) =
-            surfaces::build_surfaces_page(
-                bound.index(),
-                surface_collection,
-                pages.selected,
-                pages.offset,
-                pages.limit,
-                &pages.extra_flags,
-            );
+            surfaces::build_surfaces_page(bound.index(), surface_collection, &pages, opts.compact);
         Ok(Self {
             empty_spec: false,
             obligations: pages.page("obligations", obligation_rows),
