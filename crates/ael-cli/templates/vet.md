@@ -31,7 +31,7 @@ Clean: {{ clean.join(", ") }}
 
 ## Obligations ledger ({{ report.obligations.total }})
 {% for row in report.obligations.items %}
-- `{{ row.entity }}` [`{{ row.status }}`] — {{ row.statement }}
+- `{{ row.entity }}` {% if let Some(label) = self::obligation_combined_status_label(row) %}[{{ label }}]{% else %}[`{{ row.status }}`]{% endif %} — {{ row.statement }}
   - Status note: {{ row.status_note }}
   {%- if !row.code_anchors.is_empty() %}
   - Code: {% for c in row.code_anchors %}`{{ c.anchor }}` ({% if !c.resolved %}unresolved{% else if c.non_callable_type %}non-callable type{% else %}resolved{% endif %}{% if let Some(pin) = c.pin_state %}, pin: {{ pin|fmt("{:?}") }}{% endif %}){% if !loop.last %}, {% endif %}{% endfor %}
@@ -45,6 +45,15 @@ Clean: {{ clean.join(", ") }}
   {%- endif %}
   {%- if !row.gaps.is_empty() %}
   - Gaps: {{ row.gaps.join("; ") }}
+  {%- endif %}
+  {%- if let Some(summary) = row.realizer_summary %}
+  - Realizer coverage: {{ summary.covered_operational_realizers }}/{{ summary.total_operational_realizers }} operational realizers covered ({{ summary.unverified_operational_realizers }} unverified, {{ summary.realizers_with_gaps }} with gaps, {{ summary.realizers_with_broken_verifiers }} with broken verifiers{% if summary.component_only_realizers > 0 %}, {{ summary.component_only_realizers }} component-only{% endif %})
+  {%- endif %}
+  {%- if !row.realizer_evidence.is_empty() %}
+  - Realizer evidence:
+  {%- for realizer in row.realizer_evidence %}
+    - `{{ realizer.entity }}` (`{{ realizer.kind }}`): {% if let Some(status) = realizer.status %}`{{ status }}`{% else %}component-only{% endif %} | precision `{{ realizer.evidence_precision }}` | {{ realizer.verifier_count }} verifier(s), {{ realizer.gap_count }} gap(s), {{ realizer.code_anchors_count }} code anchor(s){% if realizer.has_broken_code %}, broken code{% endif %}{% if realizer.has_broken_verifier %}, broken verifier{% endif %}{% if realizer.is_component_only %}, component-only{% endif %}
+  {%- endfor %}
   {%- endif %}
 {%- endfor %}
 {{- pages::continuation(report.obligations, spaced = true) }}

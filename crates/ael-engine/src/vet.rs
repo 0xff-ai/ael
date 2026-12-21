@@ -5,8 +5,8 @@ mod obligations;
 use ael_model::views::contract::UnverifiedGap;
 pub use evidence::{FileEvidence, Question};
 pub use obligations::{
-    ObligationCodeAnchor, ObligationRow, ObligationStatus, ObligationVerifierKind,
-    ObligationVerifierRow,
+    EvidencePrecision, ObligationCodeAnchor, ObligationRow, ObligationStatus,
+    ObligationVerifierKind, ObligationVerifierRow, RealizerCoverageSummary, RealizerEvidenceRow,
 };
 
 use std::cmp::Reverse;
@@ -587,6 +587,7 @@ impl SectionPages {
                 ObligationStatus::Missing => "missing",
                 ObligationStatus::GapDeclared => "gap-declared",
                 ObligationStatus::Partial => "partial",
+                ObligationStatus::Indirect => "indirect",
                 ObligationStatus::BroadOnly => "broad-only",
                 ObligationStatus::Linked => "linked",
             });

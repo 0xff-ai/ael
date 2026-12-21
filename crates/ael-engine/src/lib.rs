@@ -123,9 +123,9 @@ pub use crate::session::{
 };
 pub use crate::spec_fs::{PINS_REL_PATH, SpecDir, SpecPath};
 pub use crate::vet::{
-    DEFAULT_VET_LIMIT, DepthAdvisory, EdgePrecision, ObligationCodeAnchor, ObligationRow,
-    ObligationStatus, ObligationVerifierKind, ObligationVerifierRow, PagedSection, Question,
-    VetEdgeRow, VetOptions, VetReport,
+    DEFAULT_VET_LIMIT, DepthAdvisory, EdgePrecision, EvidencePrecision, ObligationCodeAnchor,
+    ObligationRow, ObligationStatus, ObligationVerifierKind, ObligationVerifierRow, PagedSection,
+    Question, RealizerCoverageSummary, RealizerEvidenceRow, VetEdgeRow, VetOptions, VetReport,
 };
 pub use ael_ast::{IgnoreFilter, RepoPath};
 pub use ael_kcl::{InitReport, KclError, has_authored_files, init_workspace_with_ignores};

@@ -263,6 +263,8 @@ enum CliObligationStatus {
     #[value(alias = "gap_declared")]
     GapDeclared,
     Partial,
+    #[value(alias = "indirect")]
+    Indirect,
     Linked,
 }
 
@@ -274,6 +276,7 @@ impl From<CliObligationStatus> for ael_engine::ObligationStatus {
             CliObligationStatus::BroadOnly => Self::BroadOnly,
             CliObligationStatus::GapDeclared => Self::GapDeclared,
             CliObligationStatus::Partial => Self::Partial,
+            CliObligationStatus::Indirect => Self::Indirect,
             CliObligationStatus::Linked => Self::Linked,
         }
     }

@@ -75,6 +75,17 @@ impl VetTemplate<'_> {
     }
 }
 
+fn obligation_combined_status_label(row: &ael_engine::ObligationRow) -> Option<&'static str> {
+    matches!(
+        (row.status, row.evidence_precision),
+        (
+            ael_engine::ObligationStatus::Partial,
+            ael_engine::EvidencePrecision::BroadOnly
+        )
+    )
+    .then_some("partial | broad_only")
+}
+
 fn question(row: &Question) -> String {
     match row {
         Question::NoTransitions { entity } => format!(

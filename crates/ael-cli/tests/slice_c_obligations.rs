@@ -31,6 +31,30 @@ fn run_json(cwd: &Path, args: &[&str], daemon: bool) -> Value {
     })
 }
 
+fn run_daemon_required(cwd: &Path, args: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ael"));
+    cmd.env_remove("AEL_NO_DAEMON");
+    cmd.env("AEL_REQUIRE_DAEMON", "1");
+    cmd.current_dir(cwd).args(args).output().unwrap()
+}
+
+fn parse_json_output(out: Output, args: &[&str]) -> Value {
+    assert!(
+        out.status.success(),
+        "command {args:?} failed ({:?}):\nstdout: {}\nstderr: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|err| {
+        panic!(
+            "invalid JSON stdout for {args:?}: {err}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
+
 fn daemon_socket(cwd: &Path) -> std::path::PathBuf {
     let status = run_json(cwd, &["serve", "--status", "--json"], true);
     assert_eq!(status["running"], true, "{status}");
@@ -774,4 +798,587 @@ mod tests {
         "mutating one repeated code label must drift pin to broken: {row:#}"
     );
     assert_eq!(row["code_anchors"][0]["pin_state"], "drifted");
+}
+
+#[test]
+fn obligations_requirement_indirect_tracks_realizer_provenance() {
+    let repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"indirect\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub fn first() -> bool { true }
+pub fn second() -> bool { true }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_first_ok() {
+        assert!(super::first());
+    }
+}
+"#,
+    );
+    repo.with_kcl_mod("indirect", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core behavior."
+}
+ael.Requirement("req_indirect") {
+    title = "Indirect requirement"
+    statement = "Behavior is realized across multiple operations."
+}
+ael.Operation(ref.component("core"), "first") {
+    title = "First"
+    statement = "First operation."
+    satisfies = [ref.requirement("req_indirect")]
+}
+ael.Operation(ref.component("core"), "second") {
+    title = "Second"
+    statement = "Second operation."
+    satisfies = [ref.requirement("req_indirect")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core").operation("first")) {
+    code = [impl.symbol("first", "src/lib.rs")]
+    verifiers = [impl.symbol("test_first_ok")]
+}
+impl.Bind(ref.component("core").operation("second")) {
+    code = [impl.symbol("second", "src/lib.rs")]
+}
+"#,
+    );
+
+    let report = run_json(
+        repo.root(),
+        &["vet", "--section", "obligations", "--json"],
+        false,
+    );
+    let items = report["obligations"]["items"].as_array().unwrap();
+    let row = items
+        .iter()
+        .find(|r| r["entity"]["id"] == "req_indirect")
+        .expect("req_indirect row");
+    assert_eq!(row["status"], "indirect", "{row:#}");
+    let note = row["status_note"].as_str().unwrap();
+    assert!(
+        note.contains("Evidence through 1/2 operational realizers"),
+        "unexpected indirect note: {note}"
+    );
+    assert!(
+        row.get("verifiers")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty),
+        "requirement direct verifiers must stay empty: {row:#}"
+    );
+    assert_eq!(row["realizer_evidence"].as_array().unwrap().len(), 2);
+    let first = row["realizer_evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["entity"]["id"] == "core::first")
+        .expect("first realizer");
+    assert_eq!(first["kind"], "operation");
+    assert_eq!(first["status"], "linked");
+    assert_eq!(first["verifier_count"], 1);
+    assert_eq!(first["has_broken_verifier"], false);
+    assert_eq!(first["is_component_only"], false);
+    let second = row["realizer_evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["entity"]["id"] == "core::second")
+        .expect("second realizer");
+    assert_eq!(second["status"], "missing");
+    assert_eq!(second["verifier_count"], 0);
+    assert_eq!(row["realizer_summary"]["total_operational_realizers"], 2);
+    assert_eq!(row["realizer_summary"]["covered_operational_realizers"], 1);
+    assert_eq!(
+        row["realizer_summary"]["unverified_operational_realizers"],
+        1
+    );
+}
+
+#[test]
+fn obligations_component_only_requirement_stays_missing_unless_directly_verified() {
+    let repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"component_only\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub fn work() -> bool { true }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_comp_ok() {
+        assert!(super::work());
+    }
+}
+"#,
+    );
+    repo.with_kcl_mod("component_only", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core component."
+    satisfies = [ref.requirement("req_comp_missing"), ref.requirement("req_comp_verified")]
+}
+ael.Requirement("req_comp_missing") {
+    title = "Component only"
+    statement = "Realized only by a component glob."
+}
+ael.Requirement("req_comp_verified") {
+    title = "Component verified"
+    statement = "Component realized with a direct end-to-end verifier."
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("req_comp_verified")) {
+    verifiers = [impl.symbol("test_comp_ok")]
+}
+"#,
+    );
+
+    let report = run_json(
+        repo.root(),
+        &["vet", "--section", "obligations", "--json"],
+        false,
+    );
+    let items = report["obligations"]["items"].as_array().unwrap();
+    let missing = items
+        .iter()
+        .find(|r| r["entity"]["id"] == "req_comp_missing")
+        .expect("req_comp_missing row");
+    assert_eq!(missing["status"], "missing", "{missing:#}");
+    assert_eq!(
+        missing["status_note"],
+        "realized only by component glob(s); no operation or verifier evidence"
+    );
+    assert_eq!(missing["realizer_summary"]["component_only_realizers"], 1);
+    assert_eq!(
+        missing["realizer_summary"]["total_operational_realizers"],
+        0
+    );
+    assert_eq!(missing["realizer_evidence"][0]["is_component_only"], true);
+    assert!(missing["realizer_evidence"][0]["status"].is_null());
+
+    let verified = items
+        .iter()
+        .find(|r| r["entity"]["id"] == "req_comp_verified")
+        .expect("req_comp_verified row");
+    assert_eq!(verified["status"], "linked", "{verified:#}");
+}
+
+#[test]
+fn obligations_flow_realizer_contributes_indirect_evidence() {
+    let repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"flow_indirect\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub fn step() -> bool { true }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_flow_ok() {
+        assert!(super::step());
+    }
+}
+"#,
+    );
+    repo.with_kcl_mod("flow_indirect", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core behavior."
+}
+ael.Requirement("req_via_flow") {
+    title = "Flow requirement"
+    statement = "Realized through a flow."
+}
+ael.Operation(ref.component("core"), "step") {
+    title = "Step"
+    statement = "Performs a step."
+}
+ael.Flow("req_flow") {
+    mode = "pipeline"
+    title = "Flow"
+    statement = "Runs the step pipeline."
+    steps = [ref.component("core").operation("step")]
+    satisfies = [ref.requirement("req_via_flow")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.flow("req_flow")) {
+    code = [impl.symbol("step", "src/lib.rs")]
+    verifiers = [impl.symbol("test_flow_ok")]
+}
+"#,
+    );
+
+    let report = run_json(
+        repo.root(),
+        &["vet", "--section", "obligations", "--json"],
+        false,
+    );
+    let items = report["obligations"]["items"].as_array().unwrap();
+    let row = items
+        .iter()
+        .find(|r| r["entity"]["id"] == "req_via_flow")
+        .expect("req_via_flow row");
+    assert_eq!(row["status"], "indirect", "{row:#}");
+    assert!(
+        row["status_note"]
+            .as_str()
+            .unwrap()
+            .contains("Evidence through 1/1 operational realizers"),
+        "{row:#}"
+    );
+    let realizer = &row["realizer_evidence"][0];
+    assert_eq!(realizer["kind"], "flow");
+    assert_eq!(realizer["entity"]["id"], "req_flow");
+    assert_eq!(realizer["status"], "linked");
+    assert_eq!(realizer["verifier_count"], 1);
+    assert_eq!(row["realizer_summary"]["covered_operational_realizers"], 1);
+}
+
+#[test]
+fn obligations_partial_file_verifier_exposes_orthogonal_broad_only_precision() {
+    let repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"precision\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write("src/lib.rs", "pub fn work() -> bool { true }\n");
+    repo.write("tests/integration.rs", "#[test] fn whole_file_case() {}\n");
+    repo.with_kcl_mod("precision", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core behavior."
+}
+ael.Operation(ref.component("core"), "work") {
+    title = "Work"
+    statement = "Performs work."
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core").operation("work")) {
+    code = [impl.symbol("work", "src/lib.rs")]
+    verifiers = [impl.file("tests/integration.rs", purpose = "Covers the happy path.")]
+    gaps = [impl.Gap { reason = "Concurrent readers are untested." }]
+}
+"#,
+    );
+
+    let report = run_json(
+        repo.root(),
+        &["vet", "--section", "obligations", "--json"],
+        false,
+    );
+    let items = report["obligations"]["items"].as_array().unwrap();
+    let row = items
+        .iter()
+        .find(|r| r["entity"]["id"] == "core::work")
+        .expect("core::work row");
+    assert_eq!(row["status"], "partial", "{row:#}");
+    assert_eq!(row["evidence_precision"], "broad_only", "{row:#}");
+
+    let markdown = run(repo.root(), &["vet", "--section", "obligations"], false);
+    assert!(
+        markdown.status.success(),
+        "markdown vet failed: {}",
+        String::from_utf8_lossy(&markdown.stderr)
+    );
+    let markdown = String::from_utf8_lossy(&markdown.stdout);
+    assert!(
+        markdown.contains("[partial | broad_only]"),
+        "partial broad_only markdown must surface both axes:\n{markdown}"
+    );
+}
+
+#[test]
+fn obligations_directly_verified_requirement_survives_broken_realizer_verifier() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"broken_realizer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub fn work() -> bool { true }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_req_ok() {
+        assert!(super::work());
+    }
+
+    #[test]
+    fn test_op_ok() {
+        assert!(super::work());
+    }
+}
+"#,
+    );
+    repo.with_kcl_mod("broken_realizer", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core behavior."
+}
+ael.Requirement("req_direct") {
+    title = "Direct requirement"
+    statement = "Directly verified requirement."
+}
+ael.Operation(ref.component("core"), "work") {
+    title = "Work"
+    statement = "Performs work."
+    satisfies = [ref.requirement("req_direct")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("req_direct")) {
+    verifiers = [impl.symbol("test_req_ok")]
+}
+impl.Bind(ref.component("core").operation("work")) {
+    code = [impl.symbol("work", "src/lib.rs")]
+    verifiers = [impl.symbol("test_op_ok")]
+}
+"#,
+    );
+    repo.commit("init");
+    let pin = run(repo.root(), &["pin"], false);
+    assert!(
+        pin.status.success(),
+        "pin failed: {}",
+        String::from_utf8_lossy(&pin.stderr)
+    );
+
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub fn work() -> bool { true }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_req_ok() {
+        assert!(super::work());
+    }
+
+    #[test]
+    fn test_op_ok() {
+        assert!(!super::work());
+    }
+}
+"#,
+    );
+
+    let report = run_json(
+        repo.root(),
+        &["vet", "--section", "obligations", "--json"],
+        false,
+    );
+    let items = report["obligations"]["items"].as_array().unwrap();
+    let row = items
+        .iter()
+        .find(|r| r["entity"]["id"] == "req_direct")
+        .expect("req_direct row");
+    assert_eq!(row["status"], "linked", "{row:#}");
+    assert_eq!(
+        row["realizer_summary"]["realizers_with_broken_verifiers"],
+        1
+    );
+    let realizer = &row["realizer_evidence"][0];
+    assert_eq!(realizer["entity"]["id"], "core::work");
+    assert_eq!(realizer["has_broken_verifier"], true, "{realizer:#}");
+    assert_eq!(realizer["status"], "broken", "{realizer:#}");
+
+    let markdown = run(repo.root(), &["vet", "--section", "obligations"], false);
+    assert!(markdown.status.success());
+    let markdown = String::from_utf8_lossy(&markdown.stdout);
+    assert!(
+        markdown.contains("1 with broken verifiers"),
+        "markdown must surface broken realizer verifier warning:\n{markdown}"
+    );
+}
+
+#[test]
+fn obligations_cli_status_indirect_continuation_and_daemon_parity() {
+    let repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"indirect_cli\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub fn alpha() -> bool { true }
+pub fn beta() -> bool { true }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_alpha_ok() {
+        assert!(super::alpha());
+    }
+
+    #[test]
+    fn test_beta_ok() {
+        assert!(super::beta());
+    }
+}
+"#,
+    );
+    repo.with_kcl_mod("indirect_cli", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core behavior."
+}
+ael.Requirement("req_alpha") {
+    title = "Alpha requirement"
+    statement = "Alpha is verified through its operation."
+}
+ael.Requirement("req_beta") {
+    title = "Beta requirement"
+    statement = "Beta is verified through its operation."
+}
+ael.Operation(ref.component("core"), "alpha") {
+    title = "Alpha"
+    statement = "Alpha operation."
+    satisfies = [ref.requirement("req_alpha")]
+}
+ael.Operation(ref.component("core"), "beta") {
+    title = "Beta"
+    statement = "Beta operation."
+    satisfies = [ref.requirement("req_beta")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core").operation("alpha")) {
+    code = [impl.symbol("alpha", "src/lib.rs")]
+    verifiers = [impl.symbol("test_alpha_ok")]
+}
+impl.Bind(ref.component("core").operation("beta")) {
+    code = [impl.symbol("beta", "src/lib.rs")]
+    verifiers = [impl.symbol("test_beta_ok")]
+}
+"#,
+    );
+
+    let first_page = run_json(
+        repo.root(),
+        &[
+            "vet",
+            "--section",
+            "obligations",
+            "--status",
+            "indirect",
+            "--limit",
+            "1",
+            "--json",
+        ],
+        false,
+    );
+    let items = first_page["obligations"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["status"], "indirect", "{items:#?}");
+    assert_eq!(first_page["obligations"]["total"], 2);
+    let next = first_page["obligations"]["next_command"]
+        .as_str()
+        .expect("expected continuation command");
+    assert!(
+        next.contains("--status indirect"),
+        "continuation must replay --status indirect: {next}"
+    );
+    let mut parts = next.split_whitespace();
+    assert_eq!(parts.next(), Some("ael"));
+    let mut args: Vec<&str> = parts.collect();
+    let out = run(repo.root(), &args, false);
+    assert!(
+        out.status.success(),
+        "replayed continuation failed: {next}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    args.push("--json");
+    let replayed = run_json(repo.root(), &args, false);
+    assert_eq!(
+        replayed["obligations"]["items"].as_array().unwrap().len(),
+        1
+    );
+
+    let local = run_json(
+        repo.root(),
+        &[
+            "vet",
+            "--section",
+            "obligations",
+            "--status",
+            "indirect",
+            "--json",
+        ],
+        false,
+    );
+    let _warm = run_json(repo.root(), &["map", "--json"], true);
+    let socket = daemon_socket(repo.root());
+    #[cfg(unix)]
+    let before = uds_health(&socket)["rpc_count"]
+        .as_u64()
+        .expect("rpc_count");
+    let args = [
+        "vet",
+        "--section",
+        "obligations",
+        "--status",
+        "indirect",
+        "--json",
+    ];
+    let daemon = parse_json_output(run_daemon_required(repo.root(), &args), &args);
+    #[cfg(unix)]
+    {
+        let after = uds_health(&socket)["rpc_count"]
+            .as_u64()
+            .expect("rpc_count");
+        assert!(
+            after > before,
+            "indirect status query must dispatch over UDS RPC (before={before}, after={after})"
+        );
+    }
+    let _ = run(repo.root(), &["serve", "--stop"], true);
+    assert_eq!(local, daemon, "AEL_REQUIRE_DAEMON=1 parity mismatch");
 }
