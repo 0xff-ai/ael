@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use ael_engine::{
@@ -17,6 +17,7 @@ pub fn vet<'a>(view: impl Into<VetTemplate<'a>>) -> String {
 pub struct VetTemplate<'a> {
     report: &'a VetReport,
     full: bool,
+    divergences: Vec<&'a ael_engine::VetEdgeRow>,
     budget: BTreeMap<&'static str, usize>,
     omitted: BTreeMap<ObligationStatus, usize>,
 }
@@ -32,18 +33,27 @@ impl<'a> From<(&'a VetReport, bool)> for VetTemplate<'a> {
         let mut view = Self {
             report,
             full,
+            divergences: report.divergences.items.iter().collect(),
             budget: BTreeMap::new(),
             omitted: report.omitted_status_counts.clone(),
         };
         if report.selected_section.is_none() {
-            view.budget = overview_budget(report);
+            let forbidden: BTreeSet<_> = report
+                .failing_forbids
+                .items
+                .iter()
+                .map(|row| (&row.from, &row.to))
+                .collect();
+            view.divergences
+                .retain(|row| !forbidden.contains(&(&row.from, &row.to)));
+            view.budget = overview_budget(report, view.divergences.len());
             for row in report
                 .obligations
                 .items
                 .iter()
                 .skip(view.budget["obligations"])
             {
-                *view.omitted.get_mut(&row.status).unwrap() += 1;
+                *view.omitted.entry(row.status).or_insert(0) += 1;
             }
         }
         view
@@ -52,7 +62,7 @@ impl<'a> From<(&'a VetReport, bool)> for VetTemplate<'a> {
 
 // Reserve one finding per populated category per pass. The overview stays bounded
 // even when a caller requests unlimited detail pages.
-fn overview_budget(report: &VetReport) -> BTreeMap<&'static str, usize> {
+fn overview_budget(report: &VetReport, divergences: usize) -> BTreeMap<&'static str, usize> {
     let exceptions = report
         .obligations
         .items
@@ -65,7 +75,7 @@ fn overview_budget(report: &VetReport) -> BTreeMap<&'static str, usize> {
         ("obligations", exceptions.min(6)),
         ("failing-forbids", report.failing_forbids.items.len().min(4)),
         ("surfaces", families.min(5)),
-        ("divergences", report.divergences.items.len().min(4)),
+        ("divergences", divergences.min(4)),
         ("coverage", report.unowned_prefixes.items.len().min(2)),
         ("multi-owned", report.multi_owned.items.len().min(2)),
         ("advisories", report.advisories.len().min(3)),
@@ -97,23 +107,6 @@ impl VetTemplate<'_> {
         } else {
             rows
         }
-    }
-
-    fn divergences(&self) -> Vec<&ael_engine::VetEdgeRow> {
-        let edges = &self.report.divergences.items;
-        if self.report.selected_section.is_some() {
-            return edges.iter().collect();
-        }
-        let forbids = self.rows("failing-forbids", &self.report.failing_forbids.items);
-        edges
-            .iter()
-            .filter(|edge| {
-                !forbids
-                    .iter()
-                    .any(|f| f.from == edge.from && f.to == edge.to)
-            })
-            .take(self.budget["divergences"])
-            .collect()
     }
 
     fn surface_details(&self) -> String {
@@ -299,6 +292,13 @@ fn question(row: &Question) -> String {
             DepthAdvisory::IsolatedPhase {
                 entity: entity.clone(),
                 phase: phase.clone()
+            }
+        ),
+        Question::CatchallComponent { entity, glob } => format!(
+            "  [advisory] {}",
+            DepthAdvisory::CatchallComponent {
+                entity: entity.clone(),
+                glob: glob.clone(),
             }
         ),
         Question::UnconnectedState { entity } => {

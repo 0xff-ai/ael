@@ -361,12 +361,15 @@ fn overview_shares_one_budget_and_surfaces_actionable_exceptions_once() {
         "`invariant.missing`",
         "Timeout path untested.",
         "`serve_client`",
-        "## Divergences",
         "## Failing `forbids`",
     ] {
         assert_eq!(md.matches(finding).count(), 1, "{finding}: {md}");
     }
     assert_eq!(md.matches("src/api.ts:1").count(), 1);
+    assert!(!md.contains("## Divergences"), "{md}");
+    assert!(vet(&repo, &["--section", "divergences"]).contains("src/api.ts:1"));
+    let limited = vet(&repo, &["--limit", "4"]);
+    assert!(limited.contains("loose.ts"), "{limited}");
     assert!(
         !md.contains("## Engineering questions")
             && !md.contains("## Neutral one-way")
@@ -435,4 +438,55 @@ fn cohesion_paging_is_independent_of_the_cochange_window() {
     );
     assert!(full["cohesion"]["next_command"].is_string());
     assert_eq!(full["cohesion"], selected["cohesion"]);
+}
+
+#[test]
+fn overview_keeps_cycles_visible_and_links_to_truncated_advisories() {
+    let repo = review_repo();
+    repo.write("src/db.ts", "import { serve } from './api';\nexport const db = serve();\n")
+        .spec("depth.k", &kcl(r#"
+ael.Component("root") { title = "Root", statement = "Catchall." }
+impl.Bind(ref.component("root")) { code = [impl.glob("src/**")] }
+ael.State(ref.component("api"), "cold") { title = "Cold", statement = "Cold.", form = "model", phases = ["idle"] }
+ael.State(ref.component("api"), "warm") { title = "Warm", statement = "Warm.", form = "model", phases = ["idle"] }
+ael.State(ref.component("api"), "cycle") {
+    title = "Cycle", statement = "Cycle.", form = "model"
+    phases = ["idle", "active", "isolated"]
+    transitions = [ael.Transition { from = "idle", to = "active", via = [ref.component("api").operation("serve")] }]
+}
+"#));
+    let overview = vet(&repo, &[]);
+    assert!(
+        overview.contains("import cycle") && overview.contains("ael vet --section cohesion"),
+        "{overview}"
+    );
+    assert!(
+        overview.contains("1 more advisory") && overview.contains("ael vet --section questions"),
+        "{overview}"
+    );
+    let questions = vet(&repo, &["--section", "questions"]);
+    assert_eq!(
+        questions.matches("depth/catchall-component").count(),
+        1,
+        "{questions}"
+    );
+    assert_eq!(questions.matches("depth/no-transitions").count(), 2);
+    assert_eq!(questions.matches("depth/isolated-phase").count(), 1);
+    let first = vet(&repo, &["--section", "questions", "--limit", "1"]);
+    assert!(
+        first.contains("depth/catchall-component") && first.contains("--offset 1"),
+        "{first}"
+    );
+}
+
+#[test]
+fn empty_obligation_pages_have_no_blank_row() {
+    let repo = review_repo();
+    for args in [
+        &["--section", "obligations", "--offset", "2"][..],
+        &["--section", "obligations", "--status", "linked"],
+    ] {
+        let md = vet(&repo, args);
+        assert!(md.contains("**Omitted**") && !md.contains("\n\n\n"), "{md}");
+    }
 }

@@ -21,6 +21,8 @@ pub enum Question {
     NoTransitions { entity: EntityKey },
     #[serde(rename = "vet/isolated-phase")]
     IsolatedPhase { entity: EntityKey, phase: String },
+    #[serde(rename = "vet/catchall-component")]
+    CatchallComponent { entity: EntityKey, glob: String },
     #[serde(rename = "vet/unconnected-state")]
     UnconnectedState { entity: EntityKey },
     #[serde(rename = "vet/invariant-without-evidence")]
@@ -91,7 +93,10 @@ impl Review {
                     entity: entity.clone(),
                     phase: phase.clone(),
                 },
-                DepthAdvisory::CatchallComponent { .. } => continue,
+                DepthAdvisory::CatchallComponent { entity, glob } => Question::CatchallComponent {
+                    entity: entity.clone(),
+                    glob: glob.clone(),
+                },
             });
         }
         let unresolved: BTreeSet<_> = bound

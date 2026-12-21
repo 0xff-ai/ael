@@ -24,9 +24,14 @@ _Review all with `{{ self.section_command(section) }}`._
 {% endif %}{% endif %}
 **Components:** {{ report.component_count }}{% if self.show("coverage") %} | **Files:** {{ report.owned_files }} owned, {{ report.unowned_files }} unowned, {{ report.multi_owned_files }} multi-owned, {{ report.ignored_files }} ignored{% endif %}{% if self.show("cochange") %} | **Git:** {{ super::git_status(report.git) }}{% endif %}{% if !report.focus_components.is_empty() %} | **Focus:** {{ report.focus_components.join(", ") }}{% endif %}
 {%- if report.selected_section.is_none() %}
-{%- for advisory in self.rows("advisories", report.advisories) %}
+{%- let advisories = self.rows("advisories", report.advisories) %}
+{%- for advisory in advisories %}
   [advisory] {{ advisory }}
 {%- endfor %}
+{%- let hidden = report.advisories.len() - advisories.len() %}
+{%- if hidden > 0 %}
+_{{ hidden }} more {% if hidden == 1 %}advisory{% else %}advisories{% endif %} in `{{ self.section_command("questions") }}`._
+{%- endif %}
 {%- endif %}
 {%- let clean = self.clean_sections() %}
 {%- if !clean.is_empty() %}
@@ -40,7 +45,8 @@ Clean: {{ clean.join(", ") }}
 **Status**{% for (status, count) in report.status_counts %} {{ status }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
 **Precision**{% for (precision, count) in report.precision_counts %} {{ precision }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
 **Omitted**{% for (status, count) in omitted %} {{ status }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
-{% for row in self.rows("obligations", report.obligations.items) %}
+{%- for row in self.rows("obligations", report.obligations.items) %}
+{%- if loop.first %}{{ "\n" }}{% endif %}
 {%- if full %}
 - `{{ row.entity }}` [{{ row.status }} | {{ row.evidence_precision }}] — {{ row.statement }}
   - Status note: {{ row.status_note }}
@@ -170,14 +176,15 @@ _Workspace has no declared components yet. Add components and `code` globs in `.
 - `{{ row.prefix }}` ({{ row.file_count }} {% if row.file_count == 1 %}file{% else %}files{% endif %}) — {{ row.samples.join(", ") }}
 {%- endfor %}
 {{- more(report.unowned_prefixes, "coverage", self.rows("coverage", report.unowned_prefixes.items).len()) }}
-{% endif %}
+{%- endif %}
 {%- if !report.multi_owned.items.is_empty() %}
+
 ### Multi-owned files ({{ report.multi_owned.total }})
 {%- for row in self.rows("multi-owned", report.multi_owned.items) %}
 - `{{ row.file }}` → {{ row.components.join(", ") }}
 {%- endfor %}
 {{- more(report.multi_owned, "multi-owned", self.rows("multi-owned", report.multi_owned.items).len()) }}
-{% endif %}
+{%- endif %}
 {%- endif %}
 
 {%- if report.component_count > 0 %}
@@ -188,13 +195,16 @@ _Workspace has no declared components yet. Add components and `code` globs in `.
 {%- endif %}
 
 {%- if self.show("divergences") && report.divergences.total > 0 %}
+{%- let rows = self.rows("divergences", divergences) %}
+{%- let overlap = report.divergences.items.len() - divergences.len() %}
+{%- if !rows.is_empty() %}
 
-## Divergences ({{ report.divergences.total }})
-{%- let divergences = self.divergences() %}
-{%- for row in divergences.iter() %}
+## Divergences ({{ report.divergences.total - overlap }})
+{%- for row in rows %}
 - {{ row.from }} → {{ row.to }} ({{ self::edge_counts(row, *report.has_c_files, true) }}) — {{ row.samples.join(", ") }}
 {%- endfor %}
-{{- more(report.divergences, "divergences", divergences.len()) }}
+{%- endif %}
+{{- more(report.divergences, "divergences", rows.len() + overlap) }}
 {%- endif %}
 
 {%- if self.show("absences") && report.absences.total > 0 %}
@@ -246,7 +256,7 @@ _Workspace has no declared components yet. Add components and `code` globs in `.
 {%- if self.show("cohesion") && report.cohesion.total > 0 %}
 {%- if report.selected_section.is_none() %}
 
-List metrics with `{{ self.section_command("cohesion") }}`.
+{% if !report.cycles.is_empty() %}{{ report.cycles.len() }} import cycle{% if report.cycles.len() != 1 %}s{% endif %}. {% endif %}List metrics with `{{ self.section_command("cohesion") }}`.
 {%- else %}
 
 ## Component cohesion ({{ report.cohesion.total }})
