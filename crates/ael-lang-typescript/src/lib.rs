@@ -504,10 +504,12 @@ impl<'a> ImportResolveCtx<'a> {
                 .as_deref()
                 .and_then(|t| self.index.resolve_module(self.from_file, t, type_only))
             else {
+                let is_asset = target.as_deref().is_some_and(is_non_source_asset_specifier);
                 return TsResolveOutcome {
                     resolution,
                     type_only_proven: false,
-                    issue: Some(ResolutionIssue::ClaimedLocalMiss { mapping: None }),
+                    issue: (!is_asset)
+                        .then_some(ResolutionIssue::ClaimedLocalMiss { mapping: None }),
                 };
             };
             file
@@ -2185,4 +2187,19 @@ impl core::Language for TypeScriptLang {
             TypeOnlyOrigin::Ordinary
         }
     }
+}
+
+/// Bundler asset imports (`.css`, `.svg`, `.json`, `?raw`, etc.) are not missing TS/JS modules.
+fn is_non_source_asset_specifier(spec: &str) -> bool {
+    let base = spec.split(['?', '#']).next().unwrap_or(spec);
+    let Some((_, ext)) = base.rsplit_once('.') else {
+        return false;
+    };
+    if ext.contains('/') {
+        return false;
+    }
+    !matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "d"
+    )
 }

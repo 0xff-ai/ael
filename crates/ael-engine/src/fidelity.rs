@@ -152,6 +152,16 @@ impl IndexFidelity {
                     continue;
                 }
                 for issue in &outcome.issues {
+                    if matches!(
+                        issue,
+                        ResolutionIssue::ClaimedLocalMiss { .. }
+                            | ResolutionIssue::Unresolved { .. }
+                    ) && span
+                        .import_ref()
+                        .is_some_and(|r| is_ignored_relative_target(file, &r.specifier, ignore))
+                    {
+                        continue;
+                    }
                     let label = match issue {
                         ResolutionIssue::Truncated => {
                             import_resolution.truncated += 1;
@@ -281,4 +291,36 @@ impl IndexFidelity {
             parts.join(", ")
         ))
     }
+}
+
+/// Returns true when a relative import specifier (e.g. `./schema.generated`) resolves to a path
+/// explicitly excluded by `[ael] ignore`, so configured ignores never trigger false `partial` noise.
+fn is_ignored_relative_target(from_file: &str, spec: &str, ignore: &IgnoreFilter) -> bool {
+    if !spec.starts_with("./") && !spec.starts_with("../") {
+        return false;
+    }
+    let clean = spec.split(['?', '#']).next().unwrap_or(spec);
+    let base_dir = ael_ast::paths::dir_of(from_file);
+    let Some(resolved) = ael_ast::normalize_rel_path(base_dir, clean) else {
+        return false;
+    };
+    if ignore.is_ignored(&resolved) {
+        return true;
+    }
+    const EXTS: &[&str] = &[
+        ".ts",
+        ".tsx",
+        ".mts",
+        ".cts",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        "/index.ts",
+        "/index.tsx",
+        "/index.js",
+        "/index.jsx",
+    ];
+    EXTS.iter()
+        .any(|ext| ignore.is_ignored(&format!("{resolved}{ext}")))
 }
