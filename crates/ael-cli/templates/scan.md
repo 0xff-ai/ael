@@ -4,6 +4,9 @@
 {{ banner }}
 {% endif %}{% endif %}
 **Languages:** {% if report.languages.is_empty() %}none{% else %}{{ report.languages.join(", ") }}{% endif %} | **Public:** {{ report.public_type_count }} types, {{ report.public_fn_count }} fns | **Git:** {{ super::git_status(report.git) }}
+{% if report.selected_section.is_none() && let Some(fidelity) = report.fidelity -%}
+{{ super::features::scan_fidelity(fidelity) }}
+{% endif -%}
 {% if let Some(summary) = report.ignore_summary %}
 **Ignores:** {{ summary }}
 {% endif %}
