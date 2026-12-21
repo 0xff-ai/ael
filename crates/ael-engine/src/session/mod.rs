@@ -1551,7 +1551,7 @@ impl Engine {
             &config.exclude,
         );
         if !opts.targets.is_empty() {
-            use crate::anchor_recipe::{Target, batch_report, symbol_bound_by_map};
+            use crate::anchor_recipe::{Target, batch_report};
             let snapshot = self.live.snapshot();
             let queries: Vec<_> = opts
                 .targets
@@ -1561,9 +1561,14 @@ impl Engine {
             let sources = queries.iter().flat_map(|q| q.sources(&index)).collect();
             let links = self.anchor_links(&index, &sources, &config.exclude, true, opts.git_window);
             let bound = loaded.then(|| self.bound_live());
-            let bindings = symbol_bound_by_map(bound.as_ref(), pin.as_ref());
             return Ok(batch_report(
-                &index, opts, &queries, &links, &bindings, fidelity,
+                &index,
+                opts,
+                &queries,
+                &links,
+                bound.as_ref(),
+                pin.as_ref(),
+                fidelity,
             ));
         }
         let (scope_files, scope_label, is_single_file): (Vec<String>, _, _) = match scoped_path {
@@ -1588,30 +1593,8 @@ impl Engine {
                 )
             }
         };
-        // Name postings narrow declaration work, but scope metadata and
-        // in-scope verifier deduplication describe the whole requested prefix.
-        let candidates;
-        let target_files = if !is_single_file
-            && opts.exact
-            && let Some(name) = opts.match_name.as_deref()
-        {
-            let symbols = crate::anchor_recipe::exact_matches(&index, name);
-            let labels = index.resolve_label(&BTreeSet::new(), name);
-            let hits: BTreeSet<_> = symbols
-                .iter()
-                .map(|s| s.file.as_str())
-                .chain(labels.iter().map(|l| l.file.as_str()))
-                .collect();
-            candidates = scope_files
-                .iter()
-                .filter(|file| hits.contains(file.as_str()))
-                .cloned()
-                .collect();
-            &candidates
-        } else {
-            &scope_files
-        };
-        let selection = crate::anchor_recipe::select_anchors(&index, target_files, opts);
+        let selection =
+            crate::anchor_recipe::AnchorSelection::new(&index, &scope_files, is_single_file, opts);
         let links = self.anchor_links(
             &index,
             &selection.sources,
@@ -1620,39 +1603,7 @@ impl Engine {
             opts.git_window,
         );
         let bound = loaded.then(|| self.bound_live());
-        let bound = bound.as_ref();
-        let mut owners_set = BTreeSet::new();
-        let mut unbound_set = BTreeSet::new();
-        for file in &scope_files {
-            if let Some(bound) = bound
-                && (!is_single_file
-                    || index.contains_file(file)
-                    || index.verification_files().any(|f| f == file))
-            {
-                for owner in bound.file_components(file) {
-                    owners_set.insert(owner.to_string());
-                }
-            }
-            if is_single_file
-                && index.contains_file(file)
-                && let Some(bound) = bound
-            {
-                unbound_set.extend(crate::contract::unbound_symbols(bound, file));
-            }
-        }
-        Ok(crate::anchor_recipe::build_anchor_scan_report(
-            &index,
-            bound,
-            pin.as_ref(),
-            &scope_files,
-            scope_label,
-            owners_set.into_iter().collect(),
-            unbound_set.into_iter().collect(),
-            selection,
-            &links,
-            opts,
-            Some(fidelity),
-        ))
+        Ok(selection.report(scope_label, bound.as_ref(), pin.as_ref(), &links, fidelity))
     }
 
     /// Render paste-ready anchors for an existing repository file or directory prefix.

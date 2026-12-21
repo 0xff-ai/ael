@@ -11,15 +11,12 @@ use std::fmt;
 use ael_ast::model::LanguageId;
 use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, Role, SymbolIndex, SymbolKind, SymbolSpan};
-use ael_model::{CodeRef, EntityKey, EntityKind};
+use ael_model::{EntityKey, EntityKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{PagedSection, SectionPages};
-use crate::anchor_recipe::{
-    AnchorBindingKind, code_recipe_for_span_with_file_fallback, span_visibility,
-    symbol_bound_by_map,
-};
+use crate::anchor_recipe::{code_recipe_for_span_with_file_fallback, span_visibility};
 use crate::bound::{AnchorResolution, BoundWorkspace};
 
 /// Explainable priority tier for an unbound public surface candidate.
@@ -238,24 +235,25 @@ fn is_eligible_span(span: &SymbolSpan) -> bool {
         && !span.is_test_entry()
 }
 
-fn receiver_name(span: &SymbolSpan) -> Option<String> {
-    if span.kind() != SymbolKind::Method {
-        return None;
-    }
-    let (receiver, _) = span.qualified.rsplit_once("::")?;
-    (!receiver.is_empty()).then(|| receiver.to_owned())
-}
-
-fn receiver_identity(span: &SymbolSpan, receiver: &str) -> ReceiverIdentity {
-    let language = span.language().map_or("", |id| id.as_str()).to_owned();
-    let scope = match language.as_str() {
-        "rust" | "go" | "csharp" => dir_of(span.file.as_str()).to_owned(),
-        _ => span.file.as_str().to_owned(),
-    };
-    ReceiverIdentity {
-        language,
-        scope,
-        receiver: receiver.to_owned(),
+impl ReceiverIdentity {
+    fn of(span: &SymbolSpan) -> Option<Self> {
+        if span.kind() != SymbolKind::Method {
+            return None;
+        }
+        let (receiver, _) = span.qualified.rsplit_once("::")?;
+        if receiver.is_empty() {
+            return None;
+        }
+        let language = span.language().map_or("", |id| id.as_str());
+        let scope = match language {
+            "rust" | "go" | "csharp" => dir_of(span.file.as_str()),
+            _ => span.file.as_str(),
+        };
+        Some(Self {
+            language: language.to_owned(),
+            scope: scope.to_owned(),
+            receiver: receiver.to_owned(),
+        })
     }
 }
 
@@ -329,21 +327,6 @@ fn is_c_family(span: &SymbolSpan) -> bool {
         .is_some_and(|id| matches!(id.as_str(), "c" | "cuda"))
 }
 
-fn choose_definition<'a>(spans: &[&'a SymbolSpan]) -> &'a SymbolSpan {
-    let mut chosen = spans[0];
-    for &cand in &spans[1..] {
-        let better = match (cand.is_definition(), chosen.is_definition()) {
-            (true, false) => true,
-            (false, true) => false,
-            _ => (cand.start_line(), cand.bytes.start) < (chosen.start_line(), chosen.bytes.start),
-        };
-        if better {
-            chosen = cand;
-        }
-    }
-    chosen
-}
-
 /// Collect ranked, grouped public-surface candidates seeded by operation-bound callables.
 pub(crate) fn collect_surfaces<'a>(
     bound: &BoundWorkspace<'a>,
@@ -353,77 +336,54 @@ pub(crate) fn collect_surfaces<'a>(
     let index = bound.index();
     let graph = bound.graph();
 
-    let bound_map = symbol_bound_by_map(Some(bound), None);
-    let mut bound_code_keys: BTreeSet<(String, usize, usize)> = BTreeSet::new();
-    let mut bound_callable_identities: BTreeSet<(String, String)> = BTreeSet::new();
-    for ((file, start, end), entries) in &bound_map {
-        if entries
-            .iter()
-            .any(|entry| entry.kind == AnchorBindingKind::Code)
-        {
-            bound_code_keys.insert((file.clone(), *start, *end));
-            if let Some(span) = index
-                .file(file)
-                .iter()
-                .find(|span| span.bytes.start == *start && span.bytes.end == *end)
-                && span.kind().is_callable()
-            {
-                bound_callable_identities.insert((file.clone(), span.qualified.clone()));
-            }
-        }
-    }
-
-    let mut seeds: Vec<Seed<'a>> = Vec::new();
-    let mut seen_seeds: BTreeSet<(EntityKey, String, usize, usize)> = BTreeSet::new();
+    let mut bound_code = BTreeSet::new();
+    let mut bound_callables = BTreeSet::new();
+    let mut seeds = Vec::new();
+    let mut seen_seeds = BTreeSet::new();
     for (entity, binding) in &graph.impl_bindings {
-        if entity.kind != EntityKind::Operation {
-            continue;
-        }
         let owned = bound.owned_files_for_entity(entity);
-        for code in &binding.code {
-            let CodeRef::Symbol(sym) = code else {
-                continue;
-            };
+        for sym in binding.symbol_refs() {
             let (resolution, _) = AnchorResolution::resolve_scoped_ref(index, owned, sym);
             let AnchorResolution::Unique(span) = resolution else {
                 continue;
             };
-            if !span.kind().is_callable()
+            let file = span.file.as_str();
+            bound_code.insert((file, span.bytes));
+            if !span.kind().is_callable() {
+                continue;
+            }
+            bound_callables.insert((file, span.qualified.as_str()));
+            if entity.kind != EntityKind::Operation
                 || !span.is_production()
                 || span.is_test()
                 || is_excluded_file(index, custom_ignore, span.file.as_str())
             {
                 continue;
             }
-            let key = (
-                entity.clone(),
-                span.file.to_string(),
-                span.bytes.start,
-                span.bytes.end,
-            );
-            if !seen_seeds.insert(key) {
+            if !seen_seeds.insert((entity, file, span.bytes)) {
                 continue;
             }
-            let receiver = receiver_name(span);
-            let receiver_identity = receiver
-                .as_deref()
-                .map(|receiver| receiver_identity(span, receiver));
             seeds.push(Seed {
                 span,
                 entity: entity.clone(),
-                receiver_identity,
+                receiver_identity: ReceiverIdentity::of(span),
                 tokens: tokenize_identifier(&span.name),
             });
         }
     }
 
-    let mut anchored_files: BTreeSet<String> = BTreeSet::new();
-    let mut seeds_by_file: BTreeMap<String, Vec<&Seed<'a>>> = BTreeMap::new();
+    let is_bound = |span: &SymbolSpan| {
+        let file = span.file.as_str();
+        bound_code.contains(&(file, span.bytes))
+            || bound_callables.contains(&(file, span.qualified.as_str()))
+    };
+    let mut seeds_by_file: BTreeMap<&str, Vec<&Seed<'a>>> = BTreeMap::new();
     let mut seeds_by_receiver: BTreeMap<ReceiverIdentity, Vec<&Seed<'a>>> = BTreeMap::new();
     for seed in &seeds {
-        let file = seed.span.file.to_string();
-        anchored_files.insert(file.clone());
-        seeds_by_file.entry(file).or_default().push(seed);
+        seeds_by_file
+            .entry(seed.span.file.as_str())
+            .or_default()
+            .push(seed);
         if let Some(identity) = &seed.receiver_identity {
             seeds_by_receiver
                 .entry(identity.clone())
@@ -438,7 +398,7 @@ pub(crate) fn collect_surfaces<'a>(
         if is_excluded_file(index, custom_ignore, file) {
             continue;
         }
-        let file_is_anchored = anchored_files.contains(file);
+        let file_is_anchored = seeds_by_file.contains_key(file);
         for span in index.file(file) {
             if !is_eligible_span(span) {
                 continue;
@@ -447,14 +407,7 @@ pub(crate) fn collect_surfaces<'a>(
                 && span.is_definition()
                 && let Some(lang) = span.language()
                 && component_for_span(bound, span, focus).is_some()
-                && (file_is_anchored
-                    || bound_code_keys.contains(&(
-                        file.to_owned(),
-                        span.bytes.start,
-                        span.bytes.end,
-                    ))
-                    || bound_callable_identities
-                        .contains(&(file.to_owned(), span.qualified.clone())))
+                && (file_is_anchored || is_bound(span))
             {
                 c_defined_in_scope.insert((lang, span.name.clone()));
             }
@@ -471,7 +424,10 @@ pub(crate) fn collect_surfaces<'a>(
     let mut candidate_count = 0usize;
 
     for ((file, _qualified), spans) in by_file_qualified {
-        let span = choose_definition(&spans);
+        let span = spans
+            .into_iter()
+            .min_by_key(|s| (!s.is_definition(), s.start_line(), s.bytes.start))
+            .unwrap();
         if is_c_family(span)
             && !span.is_definition()
             && span
@@ -480,38 +436,25 @@ pub(crate) fn collect_surfaces<'a>(
         {
             continue;
         }
-        let key = (file.clone(), span.bytes.start, span.bytes.end);
-        if bound_code_keys.contains(&key)
-            || bound_callable_identities.contains(&(file.clone(), span.qualified.clone()))
-        {
+        if is_bound(span) {
             continue;
         }
 
         let Some(component) = component_for_span(bound, span, focus) else {
             continue;
         };
-        let receiver = receiver_name(span);
-        let receiver_id = receiver
-            .as_deref()
-            .map(|receiver| receiver_identity(span, receiver));
+        let receiver_id = ReceiverIdentity::of(span);
         let tokens = tokenize_identifier(&span.name);
 
-        let mut family_seed: Option<&Seed<'a>> = None;
-        if let Some(file_seeds) = seeds_by_file.get(&file) {
-            family_seed = file_seeds
-                .iter()
-                .copied()
-                .find(|seed| family_match(&tokens, &seed.tokens));
-        }
-        if family_seed.is_none()
-            && let Some(identity) = &receiver_id
-            && let Some(receiver_seeds) = seeds_by_receiver.get(identity)
-        {
-            family_seed = receiver_seeds
-                .iter()
-                .copied()
-                .find(|seed| family_match(&tokens, &seed.tokens));
-        }
+        let file_seeds = seeds_by_file.get(file.as_str());
+        let receiver_seeds = receiver_id
+            .as_ref()
+            .and_then(|id| seeds_by_receiver.get(id));
+        let family_seed = file_seeds
+            .into_iter()
+            .chain(receiver_seeds)
+            .flatten()
+            .find(|seed| family_match(&tokens, &seed.tokens));
 
         let (tier, reason, anchored_by) = if let Some(seed) = family_seed {
             (
@@ -522,29 +465,24 @@ pub(crate) fn collect_surfaces<'a>(
                 ),
                 vec![seed.entity.clone()],
             )
-        } else if let Some(identity) = &receiver_id {
-            if let Some(receiver_seeds) = seeds_by_receiver.get(identity) {
-                let seed = receiver_seeds[0];
-                (
-                    SurfaceTier::Tier2ModeledReceiver,
-                    format!(
-                        "method on modeled receiver `{}` beside operation-bound `{}`",
-                        receiver.as_deref().unwrap_or_default(),
-                        seed.span.qualified
-                    ),
-                    vec![seed.entity.clone()],
-                )
-            } else if anchored_files.contains(&file) {
-                (
-                    SurfaceTier::Tier3AnchoredFileReceiver,
-                    "method on another receiver in a production file with an anchored operation"
-                        .to_owned(),
-                    Vec::new(),
-                )
-            } else {
-                continue;
-            }
-        } else if anchored_files.contains(&file) {
+        } else if let (Some(identity), Some(seeds)) = (&receiver_id, receiver_seeds) {
+            let seed = seeds[0];
+            (
+                SurfaceTier::Tier2ModeledReceiver,
+                format!(
+                    "method on modeled receiver `{}` beside operation-bound `{}`",
+                    identity.receiver, seed.span.qualified
+                ),
+                vec![seed.entity.clone()],
+            )
+        } else if file_seeds.is_some() && receiver_id.is_some() {
+            (
+                SurfaceTier::Tier3AnchoredFileReceiver,
+                "method on another receiver in a production file with an anchored operation"
+                    .to_owned(),
+                Vec::new(),
+            )
+        } else if file_seeds.is_some() {
             (
                 SurfaceTier::Tier4AnchoredFileFree,
                 "free function in a production file with an anchored operation".to_owned(),
@@ -554,23 +492,19 @@ pub(crate) fn collect_surfaces<'a>(
             continue;
         };
 
-        let group_key = (
-            component.clone(),
-            receiver.clone().unwrap_or_else(|| file.clone()),
-        );
-        let group = groups.entry(group_key).or_insert_with(|| SurfaceGroup {
-            component,
-            group: receiver.clone().unwrap_or_else(|| file.clone()),
-            receiver: receiver.clone(),
-            file: if receiver.is_some() {
-                None
-            } else {
-                Some(file.clone())
-            },
-            best_tier_count: 0,
-            unbindable_count: 0,
-            candidates: Vec::new(),
-        });
+        let receiver = receiver_id.map(|id| id.receiver);
+        let name = receiver.as_ref().unwrap_or(&file);
+        let group = groups
+            .entry((component.clone(), name.clone()))
+            .or_insert_with(|| SurfaceGroup {
+                component,
+                group: name.clone(),
+                receiver: receiver.clone(),
+                file: receiver.is_none().then(|| file.clone()),
+                best_tier_count: 0,
+                unbindable_count: 0,
+                candidates: Vec::new(),
+            });
 
         let file_index = file_anchor_cache
             .entry(span.file.as_str())
