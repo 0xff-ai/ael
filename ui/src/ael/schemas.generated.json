@@ -332,67 +332,86 @@
         "enum": ["unavailable", "match", "unpinned", "drifted"],
         "type": "string"
       },
+      "AnchorRecovery": {
+        "additionalProperties": false,
+        "description": "Suggestions for a scoped miss, separate from the requested declarations.",
+        "properties": {
+          "elsewhere_exact": {
+            "items": {
+              "$ref": "#/$defs/AnchorDeclRow"
+            },
+            "type": "array"
+          },
+          "nearby_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["elsewhere_exact", "nearby_names"],
+        "type": "object"
+      },
       "AnchorResolutionStatus": {
         "description": "Uniqueness of an indexed declaration for `impl.symbol(...)` binding.",
         "enum": ["unique", "ambiguous", "unbindable"],
         "type": "string"
       },
+      "AnchorTargetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "declarations": {
+            "items": {
+              "$ref": "#/$defs/AnchorDeclRow"
+            },
+            "type": "array"
+          },
+          "error": {
+            "type": ["string", "null"]
+          },
+          "file_recipe": {
+            "type": ["string", "null"]
+          },
+          "recovery": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AnchorRecovery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/$defs/AnchorTargetStatus"
+          },
+          "target": {
+            "type": "string"
+          },
+          "verifiers": {
+            "items": {
+              "$ref": "#/$defs/AnchorVerifierRow"
+            },
+            "type": "array"
+          },
+          "verifiers_remaining": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["target", "status", "declarations", "verifiers", "verifiers_remaining"],
+        "type": "object"
+      },
+      "AnchorTargetStatus": {
+        "enum": ["resolved", "ambiguous", "not_found", "invalid_target"],
+        "type": "string"
+      },
       "AnchorTestCandidates": {
         "additionalProperties": false,
-        "description": "Candidate test verifiers grouped by the evidence linking them to the queried target(s).",
+        "description": "Candidate test verifiers ranked by the strongest evidence linking them to the queried target(s).",
         "properties": {
-          "bound_verifiers": {
-            "items": {
-              "$ref": "#/$defs/TestCandidateEntry"
-            },
-            "type": "array"
-          },
-          "bound_verifiers_total": {
-            "default": 0,
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "cochanged_tests": {
-            "items": {
-              "$ref": "#/$defs/TestCandidateEntry"
-            },
-            "type": "array"
-          },
-          "cochanged_tests_total": {
-            "default": 0,
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "importing_tests": {
-            "items": {
-              "$ref": "#/$defs/TestCandidateEntry"
-            },
-            "type": "array"
-          },
-          "importing_tests_total": {
-            "default": 0,
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "inline_tests": {
-            "items": {
-              "$ref": "#/$defs/TestCandidateEntry"
-            },
-            "type": "array"
-          },
-          "inline_tests_total": {
-            "default": 0,
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
           "macro_suites": {
             "items": {
               "$ref": "#/$defs/MacroTestSuiteRow"
@@ -406,28 +425,61 @@
             "minimum": 0,
             "type": "integer"
           },
-          "sibling_tests": {
+          "verifiers": {
             "items": {
-              "$ref": "#/$defs/TestCandidateEntry"
+              "$ref": "#/$defs/AnchorVerifierRow"
             },
             "type": "array"
           },
-          "sibling_tests_total": {
-            "default": 0,
+          "verifiers_remaining": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "verifiers_total": {
             "format": "uint",
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
           }
         },
-        "required": [
-          "inline_tests_total",
-          "importing_tests_total",
-          "cochanged_tests_total",
-          "sibling_tests_total",
-          "bound_verifiers_total",
-          "macro_suites_total"
-        ],
+        "required": ["verifiers", "verifiers_total", "verifiers_remaining", "macro_suites_total"],
+        "type": "object"
+      },
+      "AnchorVerifierRow": {
+        "additionalProperties": false,
+        "description": "One individual test verifier candidate linked to the scoped target(s).",
+        "properties": {
+          "bound_by": {
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          },
+          "file": {
+            "type": "string"
+          },
+          "is_test_entry": {
+            "type": "boolean"
+          },
+          "line_start": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "link_kind": {
+            "$ref": "#/$defs/LinkKind"
+          },
+          "qualified": {
+            "type": "string"
+          },
+          "recipe": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["link_kind", "file", "qualified", "line_start", "is_test_entry"],
         "type": "object"
       },
       "BoundByEntry": {
@@ -680,6 +732,10 @@
         ],
         "type": "object"
       },
+      "LinkKind": {
+        "enum": ["inline", "direct_import", "cochange", "sibling"],
+        "type": "string"
+      },
       "MacroTestSuiteRow": {
         "additionalProperties": false,
         "description": "Test-role file with zero indexed test entries (e.g. macro-generated test suites).",
@@ -827,38 +883,6 @@
           "intersects_declaration_header"
         ],
         "type": "object"
-      },
-      "TestCandidateEntry": {
-        "additionalProperties": false,
-        "description": "One individual test verifier candidate linked to the scoped target(s).",
-        "properties": {
-          "bound_by": {
-            "items": {
-              "$ref": "#/$defs/BoundByEntry"
-            },
-            "type": "array"
-          },
-          "file": {
-            "type": "string"
-          },
-          "is_test_entry": {
-            "type": "boolean"
-          },
-          "line_start": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "qualified": {
-            "type": "string"
-          },
-          "recipe": {
-            "type": ["string", "null"]
-          }
-        },
-        "required": ["file", "qualified", "line_start", "is_test_entry"],
-        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -904,11 +928,20 @@
         "minimum": 0,
         "type": "integer"
       },
+      "next_command": {
+        "type": ["string", "null"]
+      },
       "non_ast_recipes": {
         "items": {
           "type": "string"
         },
         "type": "array"
+      },
+      "offset": {
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
       },
       "owners": {
         "items": {
@@ -916,11 +949,33 @@
         },
         "type": "array"
       },
+      "recovery": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/AnchorRecovery"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "scope": {
         "type": "string"
       },
+      "targets": {
+        "items": {
+          "$ref": "#/$defs/AnchorTargetResult"
+        },
+        "type": "array"
+      },
       "test_candidates": {
         "$ref": "#/$defs/AnchorTestCandidates"
+      },
+      "total": {
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
       },
       "unbound_symbols": {
         "items": {
@@ -930,6 +985,8 @@
       }
     },
     "required": [
+      "offset",
+      "total",
       "scope",
       "files_scanned",
       "declarations",
@@ -1022,6 +1079,38 @@
           "fix_in_code",
           "escalate_hint"
         ],
+        "type": "object"
+      },
+      "BaselineDelta": {
+        "additionalProperties": false,
+        "description": "Counts describe current findings only. A clean check can skip loading the baseline.",
+        "properties": {
+          "known_errors": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "known_warnings": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "new_errors": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "new_warnings": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["new_errors", "new_warnings", "known_errors", "known_warnings"],
         "type": "object"
       },
       "Change": {
@@ -1697,6 +1786,16 @@
             },
             "type": "array"
           },
+          "baseline_delta": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BaselineDelta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "coverage": {
             "$ref": "#/$defs/CoverageSummary"
           },
@@ -1716,7 +1815,7 @@
             "type": "integer"
           },
           "incremental_base": {
-            "type": ["string", "null"]
+            "type": "string"
           },
           "phases": {
             "$ref": "#/$defs/CheckPhases"
@@ -3783,6 +3882,68 @@
         "required": ["language", "feature_gate", "file_count"],
         "type": "object"
       },
+      "EntityId": {
+        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "type": "string"
+      },
+      "EntityKey": {
+        "additionalProperties": false,
+        "description": "Stable canonical identifier for an entity across renames and file moves.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "$ref": "#/$defs/EntityKind"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "EntityKind": {
+        "description": "The 13 canonical entity kinds in AEL.",
+        "enum": [
+          "requirement",
+          "constraint",
+          "invariant",
+          "measure",
+          "component",
+          "interface",
+          "state",
+          "operation",
+          "flow",
+          "config",
+          "decision",
+          "tradeoff",
+          "assumption"
+        ],
+        "type": "string"
+      },
+      "EvidencePrecision": {
+        "description": "Orthogonal precision of direct verifier evidence, independent of declared gaps.",
+        "oneOf": [
+          {
+            "const": "none",
+            "description": "No direct verifier is bound.",
+            "type": "string"
+          },
+          {
+            "const": "broad_only",
+            "description": "Direct verifiers are only whole-file/helper anchors (or an operation's code anchors are\nsolely non-callable type symbols).",
+            "type": "string"
+          },
+          {
+            "const": "targeted",
+            "description": "Direct verifiers are all runnable test entries, labels, or proofs (and an operation's code\nanchors are callable).",
+            "type": "string"
+          },
+          {
+            "const": "mixed",
+            "description": "Direct evidence mixes broad and targeted verifier kinds.",
+            "type": "string"
+          }
+        ]
+      },
       "FidelitySample": {
         "additionalProperties": false,
         "description": "Bounded example of an unparsed file or import resolution issue.",
@@ -3935,6 +4096,75 @@
           }
         },
         "required": ["spec_state", "signature_method", "importers_note"],
+        "type": "object"
+      },
+      "ImpactObligation": {
+        "additionalProperties": false,
+        "description": "Head evidence for a claim touched on either side of the diff.",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "evidence_precision": {
+            "$ref": "#/$defs/EvidencePrecision"
+          },
+          "gap_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/$defs/ObligationStatus"
+          },
+          "verifier_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["entity", "status", "evidence_precision", "verifier_count", "gap_count"],
+        "type": "object"
+      },
+      "ImpactObligationsSummary": {
+        "additionalProperties": false,
+        "description": "Advisory evidence only. None of these counts participate in the breaking-change verdict.",
+        "properties": {
+          "precision_counts": {
+            "additionalProperties": {
+              "format": "uint",
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "format": "uint",
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "touched": {
+            "items": {
+              "$ref": "#/$defs/ImpactObligation"
+            },
+            "type": "array"
+          },
+          "uncovered_paths": {
+            "description": "Changed production files without owners or paths with a changed, unanchored symbol.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": ["touched", "status_counts", "precision_counts", "uncovered_paths"],
         "type": "object"
       },
       "ImpactSpecState": {
@@ -4286,6 +4516,46 @@
         ],
         "type": "object"
       },
+      "ObligationStatus": {
+        "description": "Exhaustive evidence-linkage status for an obligation row.\n\nOrdered by audit precedence: `Broken` > `Missing` > `GapDeclared` > `Partial` > `Indirect` > `BroadOnly` > `Linked`.",
+        "oneOf": [
+          {
+            "const": "broken",
+            "description": "Any anchor or verifier is unresolved, or an existing pin has drifted.",
+            "type": "string"
+          },
+          {
+            "const": "missing",
+            "description": "Missing code realization, or zero verifiers and zero declared gaps.",
+            "type": "string"
+          },
+          {
+            "const": "gap_declared",
+            "description": "Explicit declared `gaps` with zero verifiers.",
+            "type": "string"
+          },
+          {
+            "const": "partial",
+            "description": "At least one resolved verifier alongside explicit declared `gaps`.",
+            "type": "string"
+          },
+          {
+            "const": "indirect",
+            "description": "No direct verifier or gap on the requirement itself, but at least one operational or flow\nrealizer carries non-missing verification evidence (provenance is kept per realizer).",
+            "type": "string"
+          },
+          {
+            "const": "broad_only",
+            "description": "Resolved verifiers with zero gaps, where all verifiers are whole-file/helper-only\nor an operation's code anchors point only to non-callable types.",
+            "type": "string"
+          },
+          {
+            "const": "linked",
+            "description": "Structurally linked to resolved code realization and at least one runnable test,\nlabel, or proof verifier with zero gaps (structural linkage only, not semantic proof).",
+            "type": "string"
+          }
+        ]
+      },
       "ObservedImportersSummaryDto": {
         "additionalProperties": false,
         "description": "Observed import-level consumers of a queried symbol or file.",
@@ -4453,6 +4723,16 @@
       },
       "base": {
         "$ref": "#/$defs/GitRev"
+      },
+      "changed_obligations": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ImpactObligationsSummary"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "files": {
         "items": {
@@ -5808,8 +6088,12 @@
         "type": "object"
       },
       "EditContract": {
+        "$ref": "#/$defs/EditContract2",
+        "description": "Local obligations for a repository file or directory.\n\nWraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace\nprojection."
+      },
+      "EditContract2": {
         "additionalProperties": false,
-        "description": "Local obligations for a repository file or directory.\n\nWraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace\nprojection.",
+        "description": "Local obligations for a repository file or directory.",
         "properties": {
           "also_in_scope": {
             "$ref": "#/$defs/AlsoInScopeDto",
@@ -5830,6 +6114,9 @@
           },
           "boundaries_enforced": {
             "type": "boolean"
+          },
+          "canonical": {
+            "type": "string"
           },
           "code_bindings": {
             "description": "Code attached to the whole file or a labeled section, independent of symbol ownership.",
@@ -5909,6 +6196,15 @@
           "ownership": {
             "$ref": "#/$defs/OwnershipOutcome"
           },
+          "requirements": {
+            "items": {
+              "$ref": "#/$defs/ScopedRuleDto"
+            },
+            "type": "array"
+          },
+          "resolution_note": {
+            "type": ["string", "null"]
+          },
           "symbol_owners": {
             "description": "Per-symbol ownership for files with explicit `impl.symbol(...)` claims.",
             "items": {
@@ -5958,7 +6254,7 @@
             "type": "array"
           }
         },
-        "required": ["kind", "ownership", "exists", "owners", "boundaries_enforced"],
+        "required": ["canonical", "kind", "ownership", "exists", "owners", "boundaries_enforced"],
         "type": "object"
       },
       "EditContractItem": {
@@ -8254,7 +8550,14 @@
       },
       "RefPrecision": {
         "description": "Precision at which an import site matched the queried target.",
-        "enum": ["symbol", "file_fallback", "direct_include", "transitive_include", "same_file"],
+        "enum": [
+          "symbol",
+          "enclosing_type",
+          "file_fallback",
+          "direct_include",
+          "transitive_include",
+          "same_file"
+        ],
         "type": "string"
       },
       "RefRouteKind": {
@@ -8335,6 +8638,9 @@
         "additionalProperties": false,
         "description": "Resolved target metadata for `ael scan --refs`.",
         "properties": {
+          "canonical": {
+            "type": "string"
+          },
           "file": {
             "type": "string"
           },
@@ -8375,6 +8681,9 @@
           "qualified": {
             "type": ["string", "null"]
           },
+          "resolution_note": {
+            "type": ["string", "null"]
+          },
           "symbol_kind": {
             "type": ["string", "null"]
           },
@@ -8382,7 +8691,7 @@
             "type": ["string", "null"]
           }
         },
-        "required": ["kind", "file"],
+        "required": ["canonical", "kind", "file"],
         "type": "object"
       },
       "RefTargetKind": {
@@ -8488,6 +8797,15 @@
       "direction": {
         "$ref": "#/$defs/RefsDirection"
       },
+      "file_leads": {
+        "$ref": "#/$defs/PagedSection_RefSiteRow",
+        "default": {
+          "items": [],
+          "limit": 0,
+          "offset": 0,
+          "total": 0
+        }
+      },
       "honesty": {
         "$ref": "#/$defs/RefsHonesty"
       },
@@ -8515,6 +8833,7 @@
       "direction",
       "incoming_production",
       "incoming_tests",
+      "file_leads",
       "outgoing",
       "honesty"
     ],
@@ -11960,6 +12279,41 @@
         "required": ["total", "offset", "limit", "items"],
         "type": "object"
       },
+      "PagedSection_ScanFileRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ScanFileRow"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
       "PagedSection_ScanSymbolRow": {
         "additionalProperties": false,
         "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
@@ -12106,6 +12460,32 @@
           }
         },
         "required": ["file_a", "file_b", "shared_commits", "jaccard", "has_import"],
+        "type": "object"
+      },
+      "ScanFileRow": {
+        "additionalProperties": false,
+        "description": "One file in the ownership denominator, including explicitly tracked assets.",
+        "properties": {
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "file": {
+            "type": "string"
+          },
+          "indexed": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": ["string", "null"]
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": ["file", "role", "language", "components", "indexed"],
         "type": "object"
       },
       "ScanGroupBy": {
@@ -12296,6 +12676,16 @@
         "maximum": 18446744073709551615,
         "minimum": 0,
         "type": "integer"
+      },
+      "files": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_ScanFileRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "git": {
         "$ref": "#/$defs/GitHistoryStatus"
@@ -15597,6 +15987,23 @@
               "entity": {
                 "$ref": "#/$defs/EntityKey"
               },
+              "glob": {
+                "type": "string"
+              },
+              "rule": {
+                "const": "vet/catchall-component",
+                "type": "string"
+              }
+            },
+            "required": ["rule", "entity", "glob"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
               "rule": {
                 "const": "vet/unconnected-state",
                 "type": "string"
@@ -15930,6 +16337,12 @@
           "best_tier": {
             "$ref": "#/$defs/SurfaceTier"
           },
+          "best_tier_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
           "candidate_count": {
             "format": "uint",
             "maximum": 18446744073709551615,
@@ -15954,9 +16367,6 @@
           "receiver": {
             "type": ["string", "null"]
           },
-          "receiver_or_file": {
-            "type": "string"
-          },
           "unbindable_count": {
             "default": 0,
             "format": "uint",
@@ -15968,8 +16378,8 @@
         "required": [
           "component",
           "group",
-          "receiver_or_file",
           "best_tier",
+          "best_tier_count",
           "candidate_count",
           "unbindable_count",
           "candidates"
@@ -16104,22 +16514,42 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Full structured report for `ael vet`.",
     "properties": {
       "absences": {
-        "$ref": "#/$defs/PagedSection_DeclaredEdgeRow"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_DeclaredEdgeRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "advisories": {
         "items": {
           "$ref": "#/$defs/DepthAdvisory"
         },
-        "type": "array"
+        "type": ["array", "null"]
       },
       "agreements": {
-        "$ref": "#/$defs/PagedSection_VetEdgeRow"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_VetEdgeRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "cohesion": {
-        "$ref": "#/$defs/PagedSection_ComponentCohesionRow"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_ComponentCohesionRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "component_count": {
         "format": "uint",
@@ -16128,25 +16558,53 @@
         "type": "integer"
       },
       "cross_boundary_cochange": {
-        "$ref": "#/$defs/PagedSection_CrossBoundaryCoChangeRow"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_CrossBoundaryCoChangeRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "cycles": {
         "items": {
           "$ref": "#/$defs/ComponentCycle"
         },
-        "type": "array"
+        "type": ["array", "null"]
       },
       "divergences": {
-        "$ref": "#/$defs/PagedSection_VetEdgeRow"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_VetEdgeRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "empty_spec": {
         "type": "boolean"
       },
       "evidence": {
-        "$ref": "#/$defs/PagedSection_FileEvidence"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_FileEvidence"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "failing_forbids": {
-        "$ref": "#/$defs/PagedSection_FailingForbidRow"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_FailingForbidRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "fidelity": {
         "anyOf": [
@@ -16165,10 +16623,24 @@
         "type": "array"
       },
       "gaps": {
-        "$ref": "#/$defs/PagedSection_UnverifiedGap"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_UnverifiedGap"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "git": {
-        "$ref": "#/$defs/GitHistoryStatus"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/GitHistoryStatus"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "has_c_files": {
         "type": "boolean"
@@ -16180,106 +16652,133 @@
         "type": "integer"
       },
       "multi_owned": {
-        "$ref": "#/$defs/PagedSection_MultiOwnedFile"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_MultiOwnedFile"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "multi_owned_files": {
         "format": "uint",
         "maximum": 18446744073709551615,
         "minimum": 0,
-        "type": "integer"
+        "type": ["integer", "null"]
       },
       "obligations": {
-        "$ref": "#/$defs/PagedSection_ObligationRow",
-        "default": {
-          "items": [],
-          "limit": 0,
-          "offset": 0,
-          "total": 0
-        }
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_ObligationRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "omitted_status_counts": {
+        "additionalProperties": {
+          "format": "uint",
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": ["object", "null"]
       },
       "one_way_edges": {
-        "$ref": "#/$defs/PagedSection_VetEdgeRow"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_VetEdgeRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "owned_files": {
         "format": "uint",
         "maximum": 18446744073709551615,
         "minimum": 0,
-        "type": "integer"
+        "type": ["integer", "null"]
+      },
+      "precision_counts": {
+        "additionalProperties": {
+          "format": "uint",
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": ["object", "null"]
       },
       "prod_test_cochange": {
         "items": {
           "$ref": "#/$defs/ProdTestCoChangeRow"
         },
-        "type": "array"
+        "type": ["array", "null"]
       },
       "questions": {
-        "$ref": "#/$defs/PagedSection_Question"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_Question"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "selected_section": {
         "type": ["string", "null"]
       },
+      "status_counts": {
+        "additionalProperties": {
+          "format": "uint",
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": ["object", "null"]
+      },
       "surfaces": {
-        "$ref": "#/$defs/PagedSection_SurfaceGroupRow",
-        "default": {
-          "items": [],
-          "limit": 0,
-          "offset": 0,
-          "total": 0
-        }
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_SurfaceGroupRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "surfaces_candidate_count": {
-        "default": 0,
         "format": "uint",
         "maximum": 18446744073709551615,
         "minimum": 0,
-        "type": "integer"
+        "type": ["integer", "null"]
       },
       "surfaces_unbindable_count": {
-        "default": 0,
         "format": "uint",
         "maximum": 18446744073709551615,
         "minimum": 0,
-        "type": "integer"
+        "type": ["integer", "null"]
       },
       "unowned_files": {
         "format": "uint",
         "maximum": 18446744073709551615,
         "minimum": 0,
-        "type": "integer"
+        "type": ["integer", "null"]
       },
       "unowned_prefixes": {
-        "$ref": "#/$defs/PagedSection_UnownedPrefixRow"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PagedSection_UnownedPrefixRow"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
-    "required": [
-      "empty_spec",
-      "obligations",
-      "surfaces",
-      "surfaces_candidate_count",
-      "surfaces_unbindable_count",
-      "gaps",
-      "questions",
-      "evidence",
-      "advisories",
-      "has_c_files",
-      "component_count",
-      "owned_files",
-      "unowned_files",
-      "multi_owned_files",
-      "ignored_files",
-      "git",
-      "unowned_prefixes",
-      "multi_owned",
-      "agreements",
-      "divergences",
-      "absences",
-      "failing_forbids",
-      "one_way_edges",
-      "cross_boundary_cochange",
-      "prod_test_cochange",
-      "cohesion",
-      "cycles"
-    ],
+    "required": ["empty_spec", "has_c_files", "component_count", "ignored_files"],
     "title": "VetReport",
     "type": "object"
   },

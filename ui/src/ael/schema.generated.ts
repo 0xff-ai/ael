@@ -226,6 +226,12 @@ export const AnchorLabelRow = z.strictObject({
 });
 export type AnchorLabelRow = z.infer<typeof AnchorLabelRow>;
 
+export const AnchorRecovery = z.strictObject({
+  elsewhere_exact: z.array(AnchorDeclRow),
+  nearby_names: z.array(z.string()),
+});
+export type AnchorRecovery = z.infer<typeof AnchorRecovery>;
+
 export const PagedSection_AnchorDeclRow = z.strictObject({
   items: z.array(AnchorDeclRow),
   limit: z
@@ -381,8 +387,14 @@ export const IndexFidelity = z.strictObject({
 });
 export type IndexFidelity = z.infer<typeof IndexFidelity>;
 
-export const TestCandidateEntry = z.strictObject({
-  bound_by: z.array(BoundByEntry).optional(),
+export const AnchorTargetStatus = z.enum(['resolved', 'ambiguous', 'not_found', 'invalid_target']);
+export type AnchorTargetStatus = z.infer<typeof AnchorTargetStatus>;
+
+export const LinkKind = z.enum(['inline', 'direct_import', 'cochange', 'sibling']);
+export type LinkKind = z.infer<typeof LinkKind>;
+
+export const AnchorVerifierRow = z.strictObject({
+  bound_by: z.array(EntityKey).optional(),
   file: z.string(),
   is_test_entry: z.boolean(),
   line_start: z
@@ -390,10 +402,27 @@ export const TestCandidateEntry = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  link_kind: LinkKind,
   qualified: z.string(),
   recipe: z.string().nullable().optional(),
 });
-export type TestCandidateEntry = z.infer<typeof TestCandidateEntry>;
+export type AnchorVerifierRow = z.infer<typeof AnchorVerifierRow>;
+
+export const AnchorTargetResult = z.strictObject({
+  declarations: z.array(AnchorDeclRow),
+  error: z.string().nullable().optional(),
+  file_recipe: z.string().nullable().optional(),
+  recovery: z.union([AnchorRecovery, z.null()]).optional(),
+  status: AnchorTargetStatus,
+  target: z.string(),
+  verifiers: z.array(AnchorVerifierRow),
+  verifiers_remaining: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type AnchorTargetResult = z.infer<typeof AnchorTargetResult>;
 
 export const MacroTestSuiteRow = z.strictObject({
   file: z.string(),
@@ -403,38 +432,19 @@ export const MacroTestSuiteRow = z.strictObject({
 export type MacroTestSuiteRow = z.infer<typeof MacroTestSuiteRow>;
 
 export const AnchorTestCandidates = z.strictObject({
-  bound_verifiers: z.array(TestCandidateEntry).optional(),
-  bound_verifiers_total: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  cochanged_tests: z.array(TestCandidateEntry).optional(),
-  cochanged_tests_total: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  importing_tests: z.array(TestCandidateEntry).optional(),
-  importing_tests_total: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  inline_tests: z.array(TestCandidateEntry).optional(),
-  inline_tests_total: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
   macro_suites: z.array(MacroTestSuiteRow).optional(),
   macro_suites_total: z
     .number()
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
-  sibling_tests: z.array(TestCandidateEntry).optional(),
-  sibling_tests_total: z
+  verifiers: z.array(AnchorVerifierRow),
+  verifiers_remaining: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  verifiers_total: z
     .number()
     .min(0)
     .max(18446744073709552000)
@@ -461,10 +471,23 @@ export const AnchorScanReport = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  next_command: z.string().nullable().optional(),
   non_ast_recipes: z.array(z.string()).optional(),
+  offset: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   owners: z.array(z.string()).optional(),
+  recovery: z.union([AnchorRecovery, z.null()]).optional(),
   scope: z.string(),
+  targets: z.array(AnchorTargetResult).optional(),
   test_candidates: AnchorTestCandidates,
+  total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   unbound_symbols: z.array(z.string()).optional(),
 });
 export type AnchorScanReport = z.infer<typeof AnchorScanReport>;
@@ -495,6 +518,30 @@ export type AssumptionStatus = z.infer<typeof AssumptionStatus>;
 
 export const AssumptionSpec = z.strictObject({ if_broken: z.string(), status: AssumptionStatus });
 export type AssumptionSpec = z.infer<typeof AssumptionSpec>;
+
+export const BaselineDelta = z.strictObject({
+  known_errors: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  known_warnings: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  new_errors: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  new_warnings: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type BaselineDelta = z.infer<typeof BaselineDelta>;
 
 export const FiniteF64 = z.number();
 export type FiniteF64 = z.infer<typeof FiniteF64>;
@@ -663,6 +710,7 @@ export const CheckReport = z.discriminatedUnion('status', [
     known: z.union([KnownFindings, z.null()]).optional(),
     strict: z.boolean(),
     active_changes: z.array(Change),
+    baseline_delta: z.union([BaselineDelta, z.null()]).optional(),
     coverage: CoverageSummary,
     coverage_label: z.string().optional(),
     diagnostics: z.array(AgentDiagnostic),
@@ -671,7 +719,7 @@ export const CheckReport = z.discriminatedUnion('status', [
       .min(0)
       .max(18446744073709552000)
       .refine(Number.isInteger, 'Expected an integer'),
-    incremental_base: z.string().nullable().optional(),
+    incremental_base: z.string().optional(),
     phases: CheckPhases,
     resolved_verifiers: z
       .number()
@@ -1361,6 +1409,49 @@ export type ImportEdgeDelta = z.infer<typeof ImportEdgeDelta>;
 export const GitRev = z.string();
 export type GitRev = z.infer<typeof GitRev>;
 
+export const EvidencePrecision = z.enum(['none', 'broad_only', 'targeted', 'mixed']);
+export type EvidencePrecision = z.infer<typeof EvidencePrecision>;
+
+export const ObligationStatus = z.enum([
+  'broken',
+  'missing',
+  'gap_declared',
+  'partial',
+  'indirect',
+  'broad_only',
+  'linked',
+]);
+export type ObligationStatus = z.infer<typeof ObligationStatus>;
+
+export const ImpactObligation = z.strictObject({
+  entity: EntityKey,
+  evidence_precision: EvidencePrecision,
+  gap_count: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  status: ObligationStatus,
+  verifier_count: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type ImpactObligation = z.infer<typeof ImpactObligation>;
+
+export const ImpactObligationsSummary = z.strictObject({
+  precision_counts: safeRecord(
+    z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  ),
+  status_counts: safeRecord(
+    z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  ),
+  touched: z.array(ImpactObligation),
+  uncovered_paths: z.array(z.string()).refine(uniqueItems, 'Expected unique items'),
+});
+export type ImpactObligationsSummary = z.infer<typeof ImpactObligationsSummary>;
+
 export const ImpactFileClass = z.enum([
   'owned',
   'unmodeled',
@@ -1514,6 +1605,7 @@ export type UnmodeledChangeRow = z.infer<typeof UnmodeledChangeRow>;
 export const DiffImpactReport = z.strictObject({
   added_import_edges: z.array(ImportEdgeDelta).optional(),
   base: GitRev,
+  changed_obligations: z.union([ImpactObligationsSummary, z.null()]).optional(),
   files: z.array(ImpactFileRow).optional(),
   has_breaking_changes: z.boolean(),
   has_broken_anchors: z.boolean(),
@@ -1851,11 +1943,12 @@ export const UnverifiedGap = z.strictObject({
 });
 export type UnverifiedGap = z.infer<typeof UnverifiedGap>;
 
-export const EditContract = z.strictObject({
+export const EditContract2 = z.strictObject({
   also_in_scope: AlsoInScopeDto.optional(),
   anchors: z.array(AnchoredSymbolDto).optional(),
   assumptions: z.array(HistoryAssumption).optional(),
   boundaries_enforced: z.boolean(),
+  canonical: z.string(),
   code_bindings: z.array(CodeBindingDto).optional(),
   component_verifiers: z.array(BoundVerifierDto).optional(),
   constraints: z.array(ScopedRuleDto).optional(),
@@ -1870,6 +1963,8 @@ export const EditContract = z.strictObject({
   operations: safeRecord(OperationContractDto).optional(),
   owners: z.array(OwnerRef),
   ownership: OwnershipOutcome,
+  requirements: z.array(ScopedRuleDto).optional(),
+  resolution_note: z.string().nullable().optional(),
   symbol_owners: z.array(SymbolOwnerDto).optional(),
   target_symbol: z.union([SymbolContractFocusDto, z.null()]).optional(),
   tests: z.array(z.string()).optional(),
@@ -1878,6 +1973,9 @@ export const EditContract = z.strictObject({
   uses: z.array(z.string()).optional(),
   verifiers: z.array(BoundVerifierDto).optional(),
 });
+export type EditContract2 = z.infer<typeof EditContract2>;
+
+export const EditContract = EditContract2;
 export type EditContract = z.infer<typeof EditContract>;
 
 export const ItemErrorCode = z.enum([
@@ -1903,9 +2001,6 @@ export const EditContractBatch = z.strictObject({
   items: z.array(EditContractItem),
 });
 export type EditContractBatch = z.infer<typeof EditContractBatch>;
-
-export const EvidencePrecision = z.enum(['none', 'broad_only', 'targeted', 'mixed']);
-export type EvidencePrecision = z.infer<typeof EvidencePrecision>;
 
 export const FailingForbidRow = z.strictObject({
   from: z.string(),
@@ -2252,17 +2347,6 @@ export const ObligationCodeAnchor = z.strictObject({
   resolved: z.boolean(),
 });
 export type ObligationCodeAnchor = z.infer<typeof ObligationCodeAnchor>;
-
-export const ObligationStatus = z.enum([
-  'broken',
-  'missing',
-  'gap_declared',
-  'partial',
-  'indirect',
-  'broad_only',
-  'linked',
-]);
-export type ObligationStatus = z.infer<typeof ObligationStatus>;
 
 export const ObligationVerifierKind = z.enum([
   'test_entry',
@@ -2630,6 +2714,11 @@ export type PagedSection_ObligationRow = z.infer<typeof PagedSection_ObligationR
 export const Question = z.discriminatedUnion('rule', [
   z.strictObject({ entity: EntityKey, rule: z.literal('vet/no-transitions') }),
   z.strictObject({ entity: EntityKey, phase: z.string(), rule: z.literal('vet/isolated-phase') }),
+  z.strictObject({
+    entity: EntityKey,
+    glob: z.string(),
+    rule: z.literal('vet/catchall-component'),
+  }),
   z.strictObject({ entity: EntityKey, rule: z.literal('vet/unconnected-state') }),
   z.strictObject({ entity: EntityKey, rule: z.literal('vet/invariant-without-evidence') }),
   z.strictObject({ entity: EntityKey, rule: z.literal('vet/unresolved-verifier') }),
@@ -2680,6 +2769,7 @@ export type RefFirstHop = z.infer<typeof RefFirstHop>;
 
 export const RefPrecision = z.enum([
   'symbol',
+  'enclosing_type',
   'file_fallback',
   'direct_include',
   'transitive_include',
@@ -2760,6 +2850,36 @@ export const PagedSection_ScanCoChangeRow = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
 });
 export type PagedSection_ScanCoChangeRow = z.infer<typeof PagedSection_ScanCoChangeRow>;
+
+export const ScanFileRow = z.strictObject({
+  components: z.array(z.string()),
+  file: z.string(),
+  indexed: z.boolean(),
+  language: z.string().nullable(),
+  role: z.string(),
+});
+export type ScanFileRow = z.infer<typeof ScanFileRow>;
+
+export const PagedSection_ScanFileRow = z.strictObject({
+  items: z.array(ScanFileRow),
+  limit: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  next_command: z.string().nullable().optional(),
+  offset: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type PagedSection_ScanFileRow = z.infer<typeof PagedSection_ScanFileRow>;
 
 export const ScanSymbolRow = z.strictObject({
   file: z.string(),
@@ -2866,6 +2986,11 @@ export type SurfaceCandidateRow = z.infer<typeof SurfaceCandidateRow>;
 
 export const SurfaceGroupRow = z.strictObject({
   best_tier: SurfaceTier,
+  best_tier_count: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   candidate_count: z
     .number()
     .min(0)
@@ -2876,7 +3001,6 @@ export const SurfaceGroupRow = z.strictObject({
   file: z.string().nullable().optional(),
   group: z.string(),
   receiver: z.string().nullable().optional(),
-  receiver_or_file: z.string(),
   unbindable_count: z
     .number()
     .min(0)
@@ -3015,6 +3139,7 @@ export const RefTargetKind = z.enum(['file', 'symbol']);
 export type RefTargetKind = z.infer<typeof RefTargetKind>;
 
 export const RefTargetInfo = z.strictObject({
+  canonical: z.string(),
   file: z.string(),
   import_precision: z.union([ImportPrecisionKind, z.null()]).optional(),
   kind: RefTargetKind,
@@ -3035,6 +3160,7 @@ export const RefTargetInfo = z.strictObject({
     .optional(),
   owners: z.array(z.string()).optional(),
   qualified: z.string().nullable().optional(),
+  resolution_note: z.string().nullable().optional(),
   symbol_kind: z.string().nullable().optional(),
   visibility: z.string().nullable().optional(),
 });
@@ -3054,6 +3180,7 @@ export type RefsHonesty = z.infer<typeof RefsHonesty>;
 
 export const RefsScanReport = z.strictObject({
   direction: RefsDirection,
+  file_leads: PagedSection_RefSiteRow,
   honesty: RefsHonesty,
   incoming_production: PagedSection_RefSiteRow,
   incoming_tests: PagedSection_RefSiteRow,
@@ -3085,6 +3212,7 @@ export const RepoScan = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  files: z.union([PagedSection_ScanFileRow, z.null()]).optional(),
   git: GitHistoryStatus,
   group_by: ScanGroupBy,
   groups: PagedSection_GroupScanRow,
@@ -3181,64 +3309,89 @@ export const SourceSlice = z.strictObject({
 export type SourceSlice = z.infer<typeof SourceSlice>;
 
 export const VetReport = z.strictObject({
-  absences: PagedSection_DeclaredEdgeRow,
-  advisories: z.array(DepthAdvisory),
-  agreements: PagedSection_VetEdgeRow,
-  cohesion: PagedSection_ComponentCohesionRow,
+  absences: z.union([PagedSection_DeclaredEdgeRow, z.null()]).optional(),
+  advisories: z.array(DepthAdvisory).nullable().optional(),
+  agreements: z.union([PagedSection_VetEdgeRow, z.null()]).optional(),
+  cohesion: z.union([PagedSection_ComponentCohesionRow, z.null()]).optional(),
   component_count: z
     .number()
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
-  cross_boundary_cochange: PagedSection_CrossBoundaryCoChangeRow,
-  cycles: z.array(ComponentCycle),
-  divergences: PagedSection_VetEdgeRow,
+  cross_boundary_cochange: z.union([PagedSection_CrossBoundaryCoChangeRow, z.null()]).optional(),
+  cycles: z.array(ComponentCycle).nullable().optional(),
+  divergences: z.union([PagedSection_VetEdgeRow, z.null()]).optional(),
   empty_spec: z.boolean(),
-  evidence: PagedSection_FileEvidence,
-  failing_forbids: PagedSection_FailingForbidRow,
+  evidence: z.union([PagedSection_FileEvidence, z.null()]).optional(),
+  failing_forbids: z.union([PagedSection_FailingForbidRow, z.null()]).optional(),
   fidelity: z.union([IndexFidelity, z.null()]).optional(),
   focus_components: z.array(z.string()).optional(),
-  gaps: PagedSection_UnverifiedGap,
-  git: GitHistoryStatus,
+  gaps: z.union([PagedSection_UnverifiedGap, z.null()]).optional(),
+  git: z.union([GitHistoryStatus, z.null()]).optional(),
   has_c_files: z.boolean(),
   ignored_files: z
     .number()
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
-  multi_owned: PagedSection_MultiOwnedFile,
+  multi_owned: z.union([PagedSection_MultiOwnedFile, z.null()]).optional(),
   multi_owned_files: z
     .number()
     .min(0)
     .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  obligations: PagedSection_ObligationRow,
-  one_way_edges: PagedSection_VetEdgeRow,
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
+  obligations: z.union([PagedSection_ObligationRow, z.null()]).optional(),
+  omitted_status_counts: safeRecord(
+    z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  )
+    .nullable()
+    .optional(),
+  one_way_edges: z.union([PagedSection_VetEdgeRow, z.null()]).optional(),
   owned_files: z
     .number()
     .min(0)
     .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  prod_test_cochange: z.array(ProdTestCoChangeRow),
-  questions: PagedSection_Question,
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
+  precision_counts: safeRecord(
+    z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  )
+    .nullable()
+    .optional(),
+  prod_test_cochange: z.array(ProdTestCoChangeRow).nullable().optional(),
+  questions: z.union([PagedSection_Question, z.null()]).optional(),
   selected_section: z.string().nullable().optional(),
-  surfaces: PagedSection_SurfaceGroupRow,
+  status_counts: safeRecord(
+    z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  )
+    .nullable()
+    .optional(),
+  surfaces: z.union([PagedSection_SurfaceGroupRow, z.null()]).optional(),
   surfaces_candidate_count: z
     .number()
     .min(0)
     .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
   surfaces_unbindable_count: z
     .number()
     .min(0)
     .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
   unowned_files: z
     .number()
     .min(0)
     .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  unowned_prefixes: PagedSection_UnownedPrefixRow,
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
+  unowned_prefixes: z.union([PagedSection_UnownedPrefixRow, z.null()]).optional(),
 });
 export type VetReport = z.infer<typeof VetReport>;
 
