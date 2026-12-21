@@ -16,7 +16,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::PagedSection;
-use crate::anchor_recipe::{AnchorBindingKind, code_recipe_for_span, symbol_bound_by_map};
+use crate::anchor_recipe::{
+    AnchorBindingKind, code_recipe_for_span_with_file_fallback, symbol_bound_by_map,
+};
 use crate::bound::{AnchorResolution, BoundWorkspace};
 
 /// Explainable priority tier for an unbound public surface candidate.
@@ -115,6 +117,7 @@ pub(crate) struct SurfaceCandidate<'a> {
     tier: SurfaceTier,
     reason: String,
     anchored_by: Vec<EntityKey>,
+    file_recipe_name: String,
 }
 
 struct SurfaceGroup<'a> {
@@ -176,7 +179,7 @@ impl<'a> FileAnchorIndex<'a> {
         Self { direct, aliases }
     }
 
-    fn has_unique_recipe(&self, target: &SymbolSpan) -> bool {
+    fn unique_file_recipe_name(&self, target: &SymbolSpan) -> Option<String> {
         for name in [target.name.as_str(), target.qualified.as_str()] {
             let matches = self
                 .direct
@@ -203,10 +206,10 @@ impl<'a> FileAnchorIndex<'a> {
                 && found.bytes == target.bytes
                 && found.qualified == target.qualified
             {
-                return true;
+                return Some(name.to_owned());
             }
         }
-        false
+        None
     }
 }
 
@@ -467,6 +470,7 @@ pub(crate) fn collect_surfaces<'a>(
             if is_c_family(span)
                 && span.is_definition()
                 && let Some(lang) = span.language()
+                && component_for_span(bound, span, focus).is_some()
                 && (file_is_anchored
                     || bound_code_keys.contains(&(
                         file.to_owned(),
@@ -596,11 +600,11 @@ pub(crate) fn collect_surfaces<'a>(
         let file_index = file_anchor_cache
             .entry(span.file.as_str())
             .or_insert_with(|| FileAnchorIndex::build(index.file(span.file.as_str())));
-        if !file_index.has_unique_recipe(span) {
+        let Some(file_recipe_name) = file_index.unique_file_recipe_name(span) else {
             unbindable_count += 1;
             group.unbindable_count += 1;
             continue;
-        }
+        };
 
         group.best_tier = Some(group.best_tier.map_or(tier, |prev| prev.min(tier)));
         group.candidate_count += 1;
@@ -611,6 +615,7 @@ pub(crate) fn collect_surfaces<'a>(
             tier,
             reason,
             anchored_by,
+            file_recipe_name,
         });
     }
 
@@ -703,7 +708,11 @@ pub(crate) fn build_surfaces_page<'a>(
                     tier: candidate.tier,
                     receiver: candidate.receiver,
                     reason: candidate.reason,
-                    recipe: code_recipe_for_span(index, span),
+                    recipe: Some(code_recipe_for_span_with_file_fallback(
+                        index,
+                        span,
+                        &candidate.file_recipe_name,
+                    )),
                     anchored_by: candidate.anchored_by,
                 }
             })

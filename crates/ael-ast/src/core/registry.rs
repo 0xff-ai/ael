@@ -513,7 +513,9 @@ fn parse_recovery_summary(
     }
     let intersects_declaration_header = decls.iter().any(|span| {
         let (h_start, h_end) = declaration_header_range(source, span);
-        let idx = merged_errors.partition_point(|&(_, e_end)| e_end < h_start);
+        let idx = merged_errors.partition_point(|&(e_start, e_end)| {
+            e_end < h_start || (e_start < e_end && e_end == h_start)
+        });
         merged_errors
             .get(idx)
             .is_some_and(|&(e_start, e_end)| byte_ranges_overlap(e_start, e_end, h_start, h_end))

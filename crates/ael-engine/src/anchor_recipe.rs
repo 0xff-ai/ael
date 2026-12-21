@@ -140,10 +140,34 @@ impl AnchorScope<'_> {
     }
 }
 
-/// Compute the paste-ready anchor recipe for one declaration across the repository.
-pub(crate) fn code_recipe_for_span(index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
+/// Compute the paste-ready anchor recipe for one declaration across the repository,
+/// reusing a pre-verified file-qualified fallback name to avoid rescanning the file.
+pub(crate) fn code_recipe_for_span_with_file_fallback(
+    index: &SymbolIndex,
+    span: &SymbolSpan,
+    file_recipe_name: &str,
+) -> String {
+    let flat_namespace = span.language().is_some_and(|lang| {
+        ael_langs::builtins()
+            .meta_expect(lang)
+            .capabilities
+            .flat_namespace
+    });
     let all_files = BTreeSet::new();
-    AnchorScope::Code(&all_files).recipe(index, span)
+    let scope = AnchorScope::Code(&all_files);
+    let bare = SymbolRef::new(&span.name);
+    if !flat_namespace
+        && let (AnchorResolution::Unique(found), matches) = scope.resolve(index, &bare)
+        && matches.len() == 1
+        && same_declaration(found, span)
+    {
+        return format!("impl.symbol({})", quoted(&span.name));
+    }
+    format!(
+        "impl.symbol({}, file={})",
+        quoted(file_recipe_name),
+        quoted(span.file.as_str())
+    )
 }
 
 fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {

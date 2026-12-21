@@ -22,7 +22,9 @@ impl VetTemplate<'_> {
         }
         match r.selected_section.as_deref() {
             Some("obligations") if r.obligations.total == 0 => clean.push("0 matching obligations"),
-            Some("surfaces") if r.surfaces.total == 0 => clean.push("0 public surfaces"),
+            Some("surfaces") if r.surfaces.total == 0 && r.surfaces_unbindable_count == 0 => {
+                clean.push("0 public surfaces")
+            }
             Some("questions") if r.questions.total == 0 => clean.push("0 engineering questions"),
             Some("gaps") if r.gaps.total == 0 => clean.push("0 declared gaps"),
             Some("evidence") if r.evidence.total == 0 => clean.push("0 sole whole-file verifiers"),
