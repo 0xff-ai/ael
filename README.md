@@ -210,7 +210,9 @@ No file-local bindings.
 ## Its component
 - Must not import `component.networking` (per decision.threaded_io_not_execution)
 
-**Decisions** `decision.threaded_io_not_execution`. See `ael history <id>`.
+**Decisions**
+- `decision.threaded_io_not_execution` — Threaded I/O without parallel execution — Use optional I/O threads only for socket reads, parsing, and reply writes behind main-loop barriers.
+Full rationale: `ael inspect --full <id>` or `ael history <id>`.
 
 Expand an ID with `ael inspect <id>`. Run bound tests separately, then `ael check`.
 ```

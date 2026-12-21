@@ -97,3 +97,5 @@ impl.Bind(ref.invariant("keep_active_config")) {
 Review `ael vet` and `ael vet --section obligations` and run `ael check --strict </dev/null`. Resolve findings apart from `pin/needs-update` on a fresh spec and pending human review. For code or test anchors, run `ael pin`, inspect every delta and recheck strictly. Expect exit 0 for a fresh spec. When the base protects `.ael/`, leave exit 3 with only `spec/readonly` for human acceptance. Run affected project tests separately. AEL checks bindings without executing tests.
 
 Read `ael map`, `ael inspect --kind requirement` and, where source exists, `ael contract <file>` for a consequential path. Explain the journey back in plain language and identify an edit that would break a promise. Report consequential omissions, contradictions, verification gaps and test results.
+
+If the installed CLI differs, follow `ael skill show init`.

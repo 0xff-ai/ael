@@ -424,10 +424,7 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
     }
     let (mut spans, labels, data) = if let Some(tree) = parse_tree(&lang.grammar(path), &source) {
         if tree.root_node().has_error() {
-            issues.push(LowerIssue {
-                file: file.clone(),
-                message: "Recovered from tree-sitter syntax error(s)".into(),
-            });
+            flags.insert(FileFlags::RECOVERED_SYNTAX_ERROR);
         }
         let extracted = lang.extract(file, &source, &tree);
         flags.insert(extracted.flags);

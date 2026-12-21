@@ -51,3 +51,5 @@ Resolve anchors with `ael scan --anchors --path <file-or-dir>`. Revisit `ael vet
 Investigate drift before repinning. Run `ael pin` only for approved pin changes. Compare every delta with source and test diffs. Stop and report unrelated deltas. Recheck strictly after edits and review `ael diff --impact` and affected contracts.
 
 A protected spec revision is ready for human acceptance when `ael check --strict </dev/null` exits 3 with only `spec/readonly` remaining. Never accept it yourself. Report changed IDs, weakened or removed guarantees and their evidence, pin deltas, test results and outstanding blockers.
+
+If the installed CLI differs, follow `ael skill show edit`.

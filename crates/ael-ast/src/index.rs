@@ -1283,6 +1283,17 @@ impl SymbolIndex {
             .chain(&self.source_issues)
     }
 
+    /// Indexed files whose tree-sitter parse recovered from syntax errors (`has_error()`).
+    pub fn recovered_parse_files(&self) -> impl Iterator<Item = &str> {
+        self.sources.iter().filter_map(|(file, source)| {
+            source
+                .lowered
+                .flags
+                .contains(FileFlags::RECOVERED_SYNTAX_ERROR)
+                .then_some(file.as_str())
+        })
+    }
+
     pub fn has_source(&self) -> bool {
         !self.indexed_languages.is_empty()
     }

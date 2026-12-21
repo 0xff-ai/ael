@@ -1,6 +1,6 @@
 //! Deterministic per-snapshot index fidelity and resolution honesty reporting.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ael_ast::resolve::ResolutionIssue;
@@ -122,13 +122,28 @@ impl IndexFidelity {
 
         let mut unparsed_files = 0usize;
         let mut unparsed_samples = Vec::new();
+        let mut seen_unparsed = BTreeSet::new();
         for issue in index.lower_issues() {
+            seen_unparsed.insert(issue.file.to_string());
             unparsed_files += 1;
             if unparsed_samples.len() < MAX_FIDELITY_SAMPLES {
                 unparsed_samples.push(FidelitySample {
                     file: issue.file.to_string(),
                     line: None,
                     detail: issue.message.clone(),
+                });
+            }
+        }
+        for file in index.recovered_parse_files() {
+            if !seen_unparsed.insert(file.to_owned()) {
+                continue;
+            }
+            unparsed_files += 1;
+            if unparsed_samples.len() < MAX_FIDELITY_SAMPLES {
+                unparsed_samples.push(FidelitySample {
+                    file: file.to_owned(),
+                    line: None,
+                    detail: "Recovered from tree-sitter syntax error(s)".to_owned(),
                 });
             }
         }

@@ -29,3 +29,5 @@ For a proposed change, explain how the same journey would differ. Identify the c
 Compare the patch with callers' expectations. Use `ael diff --impact` for working-tree changes or `ael diff --base <merge-base> HEAD --impact` for a committed PR to trace changed symbols to obligations, verifiers, gaps, decisions, boundary crossings and unmodeled files. Check affected contracts on both sides of changed boundaries. Look for evidence behind weakened claims, removed anchors and repinned verifiers even if the diff succeeds. Where permitted, `ael check </dev/null` checks the working tree against its base.
 
 Lead with the answer or the most consequential finding. For a defect, give the trigger, affected caller and observable effect. Cite entity IDs and `file:line` locations. Keep declared promises, observed behavior, assertions and remaining uncertainty distinct. Say which tests actually ran. Show both sides of a discrepancy and what evidence would resolve it.
+
+If the installed CLI differs, follow `ael skill show understand`.

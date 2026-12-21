@@ -21,6 +21,7 @@ impl FileFlags {
     pub const GENERATED: Self = Self(1);
     pub const TEST: Self = Self(2);
     pub const DECLARATION: Self = Self(4);
+    pub const RECOVERED_SYNTAX_ERROR: Self = Self(8);
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }

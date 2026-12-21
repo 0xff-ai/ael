@@ -36,3 +36,5 @@ If a protected change is necessary, identify the affected IDs and smallest revis
 Run affected project tests separately, compare `ael diff --impact` against your actual Git diff to inspect touched obligations and any unmodeled or omitted paths, and compare `ael check </dev/null` with the baseline. Use `ael check --incremental </dev/null` to isolate new findings on a noisy base and `ael doc <rule>` to interpret them. Correct the cause and recheck. On exit 3, preserve pre-existing work, report pending human review and stop.
 
 Report what changed for callers, tests actually run, baseline versus new findings and remaining uncertainty. AEL checks structure and bindings without executing tests.
+
+If the installed CLI differs, follow `ael skill show code`.
