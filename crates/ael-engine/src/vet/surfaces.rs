@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{PagedSection, SectionPages};
 use crate::anchor_recipe::{
-    AnchorBindingKind, code_recipe_for_span_with_file_fallback, symbol_bound_by_map,
+    AnchorBindingKind, code_recipe_for_span_with_file_fallback, span_visibility,
+    symbol_bound_by_map,
 };
 use crate::bound::{AnchorResolution, BoundWorkspace};
 
@@ -263,24 +264,19 @@ fn component_for_span(
     span: &SymbolSpan,
     focus: &BTreeSet<String>,
 ) -> Option<String> {
-    let owners = bound.symbol_owners(span);
-    if !focus.is_empty() {
-        let mut matched: Vec<&str> = owners
-            .iter()
-            .map(|key| key.id.as_str())
-            .filter(|id| focus.contains(*id))
-            .collect();
-        matched.sort_unstable();
-        matched.dedup();
-        return (!matched.is_empty()).then(|| matched.join(", "));
-    }
-    if owners.is_empty() {
-        return Some("unowned".to_owned());
-    }
-    let mut ids: Vec<&str> = owners.iter().map(|key| key.id.as_str()).collect();
+    let mut ids: Vec<&str> = bound
+        .symbol_owners(span)
+        .into_iter()
+        .map(|key| key.id.as_str())
+        .filter(|id| focus.is_empty() || focus.contains(*id))
+        .collect();
     ids.sort_unstable();
     ids.dedup();
-    Some(ids.join(", "))
+    if ids.is_empty() {
+        focus.is_empty().then(|| "unowned".to_owned())
+    } else {
+        Some(ids.join(", "))
+    }
 }
 
 fn tokenize_identifier(name: &str) -> Vec<String> {
@@ -737,21 +733,13 @@ pub(super) fn build_surfaces_page<'a>(
             .take(take)
             .map(|candidate| {
                 let span = candidate.span;
-                let visibility = if span.is_public() {
-                    "pub"
-                } else if span.is_restricted() {
-                    "internal"
-                } else {
-                    "private"
-                }
-                .to_owned();
                 SurfaceCandidateRow {
                     file: span.file.to_string(),
                     qualified: span.qualified.clone(),
                     name: span.name.clone(),
                     kind: span.kind().as_str().to_owned(),
                     line_start: span.start_line(),
-                    visibility,
+                    visibility: span_visibility(span).to_owned(),
                     tier: candidate.tier,
                     receiver: candidate.receiver,
                     reason: candidate.reason,

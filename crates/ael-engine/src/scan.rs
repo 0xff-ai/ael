@@ -1132,12 +1132,8 @@ impl RepoScan {
                     .take(3)
                     .map(|s| s.canonical_name().into_owned())
                     .collect();
-                let recommended_recipe = is_macro_or_unindexed.then(|| {
-                    format!(
-                        "impl.file({}, purpose = \"<name the assertion>\")",
-                        serde_json::Value::String(test_file.to_owned())
-                    )
-                });
+                let recommended_recipe =
+                    is_macro_or_unindexed.then(|| crate::anchor_recipe::suite_recipe(test_file));
                 rows.push(ScanTestLinkRow {
                     test_file: test_file.to_owned(),
                     test_symbols: test_spans.len(),

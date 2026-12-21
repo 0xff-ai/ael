@@ -369,7 +369,15 @@ pub(crate) struct RawFileChange {
     pub status: ImpactChangeStatus,
 }
 
+fn is_spec_path(path: &str) -> bool {
+    path == ".ael" || path.starts_with(".ael/")
+}
+
 impl RawFileChange {
+    fn is_spec(&self) -> bool {
+        is_spec_path(&self.path) || self.old_path.as_deref().is_some_and(is_spec_path)
+    }
+
     fn paths(&self) -> (Option<&str>, Option<&str>) {
         let path = self.path.as_str();
         match self.status {
@@ -498,6 +506,25 @@ pub(crate) fn raw_file_changes(
                 )
                 .map_err(|err| EngineError::Git(anyhow::Error::new(err)))?;
             let mut out = Vec::new();
+            let mut push_change = |loc: &[u8], old: Option<&[u8]>, status: ImpactChangeStatus| {
+                let Ok(path) = std::str::from_utf8(loc) else {
+                    return;
+                };
+                let old_path = match old {
+                    Some(bytes) => {
+                        let Ok(s) = std::str::from_utf8(bytes) else {
+                            return;
+                        };
+                        Some(normalize_repo_path(s).into_owned())
+                    }
+                    None => None,
+                };
+                out.push(RawFileChange {
+                    path: normalize_repo_path(path).into_owned(),
+                    old_path,
+                    status,
+                });
+            };
             for change in changes {
                 if change_is_pure_tree(&change) {
                     continue;
@@ -505,31 +532,13 @@ pub(crate) fn raw_file_changes(
                 use gix::object::tree::diff::ChangeDetached;
                 match change {
                     ChangeDetached::Addition { location, .. } => {
-                        if let Ok(path) = std::str::from_utf8(location.as_ref()) {
-                            out.push(RawFileChange {
-                                path: normalize_repo_path(path).into_owned(),
-                                old_path: None,
-                                status: ImpactChangeStatus::Added,
-                            });
-                        }
+                        push_change(location.as_ref(), None, ImpactChangeStatus::Added);
                     }
                     ChangeDetached::Deletion { location, .. } => {
-                        if let Ok(path) = std::str::from_utf8(location.as_ref()) {
-                            out.push(RawFileChange {
-                                path: normalize_repo_path(path).into_owned(),
-                                old_path: None,
-                                status: ImpactChangeStatus::Deleted,
-                            });
-                        }
+                        push_change(location.as_ref(), None, ImpactChangeStatus::Deleted);
                     }
                     ChangeDetached::Modification { location, .. } => {
-                        if let Ok(path) = std::str::from_utf8(location.as_ref()) {
-                            out.push(RawFileChange {
-                                path: normalize_repo_path(path).into_owned(),
-                                old_path: None,
-                                status: ImpactChangeStatus::Modified,
-                            });
-                        }
+                        push_change(location.as_ref(), None, ImpactChangeStatus::Modified);
                     }
                     ChangeDetached::Rewrite {
                         source_location,
@@ -537,24 +546,14 @@ pub(crate) fn raw_file_changes(
                         copy,
                         ..
                     } => {
-                        let (Ok(old), Ok(new)) = (
-                            std::str::from_utf8(source_location.as_ref()),
-                            std::str::from_utf8(location.as_ref()),
-                        ) else {
-                            continue;
-                        };
                         if copy {
-                            out.push(RawFileChange {
-                                path: normalize_repo_path(new).into_owned(),
-                                old_path: None,
-                                status: ImpactChangeStatus::Added,
-                            });
+                            push_change(location.as_ref(), None, ImpactChangeStatus::Added);
                         } else {
-                            out.push(RawFileChange {
-                                path: normalize_repo_path(new).into_owned(),
-                                old_path: Some(normalize_repo_path(old).into_owned()),
-                                status: ImpactChangeStatus::Renamed,
-                            });
+                            push_change(
+                                location.as_ref(),
+                                Some(source_location.as_ref()),
+                                ImpactChangeStatus::Renamed,
+                            );
                         }
                     }
                 }
@@ -952,8 +951,7 @@ fn classify_file(
     } else {
         &change.path
     };
-    let spec_path = |path: &str| path == ".ael" || path.starts_with(".ael/");
-    if spec_path(&change.path) || old_path.is_some_and(spec_path) {
+    if change.is_spec() {
         return (ImpactFileClass::Spec, Vec::new(), Vec::new());
     }
     if ael_langs::builtins()
@@ -1019,12 +1017,10 @@ fn pin_edge_state(
     } else {
         crate::drift::pin::compare_code_symbol_pin(pin, entity, span)
     };
-    match status {
-        Some(crate::anchor_recipe::AnchorPinStatus::Match) => PinState::Match,
-        Some(crate::anchor_recipe::AnchorPinStatus::Drifted) => PinState::SignatureChanged,
-        Some(crate::anchor_recipe::AnchorPinStatus::Unpinned) => PinState::Unpinned,
-        Some(crate::anchor_recipe::AnchorPinStatus::Unavailable) | None => PinState::Unavailable,
-    }
+    status.map_or(
+        PinState::Unavailable,
+        crate::anchor_recipe::AnchorPinStatus::into_pin_state,
+    )
 }
 
 fn push_edge(edges: &mut Vec<ImpactEvidenceEdge>, edge: ImpactEvidenceEdge) {
@@ -1318,6 +1314,37 @@ fn declaration_groups<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn symbol_change_row(
+    change: &RawFileChange,
+    side: &ImpactSide<'_, '_, '_>,
+    file: &str,
+    span: &SymbolSpan,
+    change_kind: ImpactSymbolChangeKind,
+    sig_changed: bool,
+    body_changed: bool,
+    old_lines: Option<[usize; 2]>,
+    verifiers: &VerifierIndex,
+    importers: &ImporterIndex,
+) -> ImpactSymbolChange {
+    let evidence = build_symbol_evidence(side, file, span, verifiers, importers);
+    ImpactSymbolChange {
+        file: change.path.clone(),
+        old_path: change.old_path.clone(),
+        symbol: span.canonical_name().into_owned(),
+        kind: span.kind().as_str().to_owned(),
+        change: change_kind,
+        signature_changed: sig_changed,
+        body_changed,
+        lines: [span.start_line(), span.end_line()],
+        old_lines,
+        direct_obligations: evidence.direct,
+        component_scope_obligations: evidence.component,
+        evidence: evidence.evidence,
+        observed_importers: Some(evidence.observed_importers),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn analyze_changed_symbols(
     change: &RawFileChange,
     class: ImpactFileClass,
@@ -1385,47 +1412,37 @@ fn analyze_changed_symbols(
         if before_rem.len() == 1 && after_rem.len() == 1 {
             pairs.push((before_rem.pop().unwrap(), after_rem.pop().unwrap()));
         }
+        let old_path = old_file.unwrap_or(change.path.as_str());
+        let new_path = new_file.unwrap_or(change.path.as_str());
         let ambiguous = !before_rem.is_empty() && !after_rem.is_empty();
         if ambiguous {
             for old in before_rem.drain(..) {
-                let file = old_file.unwrap_or(change.path.as_str());
-                let evidence =
-                    build_symbol_evidence(before, file, old, before_verifiers, before_importers);
-                rows.push(ImpactSymbolChange {
-                    file: change.path.clone(),
-                    old_path: change.old_path.clone(),
-                    symbol: old.canonical_name().into_owned(),
-                    kind: old.kind().as_str().to_owned(),
-                    change: ImpactSymbolChangeKind::Ambiguous,
-                    signature_changed: false,
-                    body_changed: false,
-                    lines: [old.start_line(), old.end_line()],
-                    old_lines: Some([old.start_line(), old.end_line()]),
-                    direct_obligations: evidence.direct,
-                    component_scope_obligations: evidence.component,
-                    evidence: evidence.evidence,
-                    observed_importers: Some(evidence.observed_importers),
-                });
+                rows.push(symbol_change_row(
+                    change,
+                    before,
+                    old_path,
+                    old,
+                    ImpactSymbolChangeKind::Ambiguous,
+                    false,
+                    false,
+                    Some([old.start_line(), old.end_line()]),
+                    before_verifiers,
+                    before_importers,
+                ));
             }
             for new in after_rem.drain(..) {
-                let file = new_file.unwrap_or(change.path.as_str());
-                let evidence =
-                    build_symbol_evidence(after, file, new, after_verifiers, after_importers);
-                rows.push(ImpactSymbolChange {
-                    file: change.path.clone(),
-                    old_path: change.old_path.clone(),
-                    symbol: new.canonical_name().into_owned(),
-                    kind: new.kind().as_str().to_owned(),
-                    change: ImpactSymbolChangeKind::Ambiguous,
-                    signature_changed: false,
-                    body_changed: false,
-                    lines: [new.start_line(), new.end_line()],
-                    old_lines: None,
-                    direct_obligations: evidence.direct,
-                    component_scope_obligations: evidence.component,
-                    evidence: evidence.evidence,
-                    observed_importers: Some(evidence.observed_importers),
-                });
+                rows.push(symbol_change_row(
+                    change,
+                    after,
+                    new_path,
+                    new,
+                    ImpactSymbolChangeKind::Ambiguous,
+                    false,
+                    false,
+                    None,
+                    after_verifiers,
+                    after_importers,
+                ));
             }
         }
 
@@ -1447,65 +1464,47 @@ fn analyze_changed_symbols(
             } else {
                 ImpactSymbolChangeKind::BodyChanged
             };
-            let file = new_file.unwrap_or(change.path.as_str());
-            let evidence =
-                build_symbol_evidence(after, file, new, after_verifiers, after_importers);
-            rows.push(ImpactSymbolChange {
-                file: change.path.clone(),
-                old_path: change.old_path.clone(),
-                symbol: new.canonical_name().into_owned(),
-                kind: new.kind().as_str().to_owned(),
-                change: change_kind,
-                signature_changed: sig_changed,
+            rows.push(symbol_change_row(
+                change,
+                after,
+                new_path,
+                new,
+                change_kind,
+                sig_changed,
                 body_changed,
-                lines: [new.start_line(), new.end_line()],
-                old_lines: Some([old.start_line(), old.end_line()]),
-                direct_obligations: evidence.direct,
-                component_scope_obligations: evidence.component,
-                evidence: evidence.evidence,
-                observed_importers: Some(evidence.observed_importers),
-            });
+                Some([old.start_line(), old.end_line()]),
+                after_verifiers,
+                after_importers,
+            ));
         }
 
         for old in before_rem {
-            let file = old_file.unwrap_or(change.path.as_str());
-            let evidence =
-                build_symbol_evidence(before, file, old, before_verifiers, before_importers);
-            rows.push(ImpactSymbolChange {
-                file: change.path.clone(),
-                old_path: change.old_path.clone(),
-                symbol: old.canonical_name().into_owned(),
-                kind: old.kind().as_str().to_owned(),
-                change: ImpactSymbolChangeKind::Deleted,
-                signature_changed: false,
-                body_changed: false,
-                lines: [old.start_line(), old.end_line()],
-                old_lines: Some([old.start_line(), old.end_line()]),
-                direct_obligations: evidence.direct,
-                component_scope_obligations: evidence.component,
-                evidence: evidence.evidence,
-                observed_importers: Some(evidence.observed_importers),
-            });
+            rows.push(symbol_change_row(
+                change,
+                before,
+                old_path,
+                old,
+                ImpactSymbolChangeKind::Deleted,
+                false,
+                false,
+                Some([old.start_line(), old.end_line()]),
+                before_verifiers,
+                before_importers,
+            ));
         }
         for new in after_rem {
-            let file = new_file.unwrap_or(change.path.as_str());
-            let evidence =
-                build_symbol_evidence(after, file, new, after_verifiers, after_importers);
-            rows.push(ImpactSymbolChange {
-                file: change.path.clone(),
-                old_path: change.old_path.clone(),
-                symbol: new.canonical_name().into_owned(),
-                kind: new.kind().as_str().to_owned(),
-                change: ImpactSymbolChangeKind::Added,
-                signature_changed: false,
-                body_changed: false,
-                lines: [new.start_line(), new.end_line()],
-                old_lines: None,
-                direct_obligations: evidence.direct,
-                component_scope_obligations: evidence.component,
-                evidence: evidence.evidence,
-                observed_importers: Some(evidence.observed_importers),
-            });
+            rows.push(symbol_change_row(
+                change,
+                after,
+                new_path,
+                new,
+                ImpactSymbolChangeKind::Added,
+                false,
+                false,
+                None,
+                after_verifiers,
+                after_importers,
+            ));
         }
     }
     rows
@@ -1591,6 +1590,11 @@ fn synthetic_verifier_row(
     }
 }
 
+fn is_missing_repo_file(bound: &BoundWorkspace<'_>, path: &str) -> bool {
+    let norm = normalize_repo_path(path);
+    !SpecDir::is_safe_relative_path(norm.as_ref()) || !bound.repo_files().contains(norm.as_ref())
+}
+
 fn broken_anchors(side: &ImpactSide<'_, '_, '_>) -> BTreeSet<(EntityKey, String)> {
     let mut broken = BTreeSet::new();
     if !side.has_spec {
@@ -1610,11 +1614,7 @@ fn broken_anchors(side: &ImpactSide<'_, '_, '_>) -> BTreeSet<(EntityKey, String)
                     };
                     !matches!(resolution, AnchorResolution::Unique(_))
                 }
-                CodeRef::File(file_ref) => {
-                    let norm = normalize_repo_path(&file_ref.path);
-                    !SpecDir::is_safe_relative_path(norm.as_ref())
-                        || !bound.repo_files().contains(norm.as_ref())
-                }
+                CodeRef::File(file_ref) => is_missing_repo_file(bound, &file_ref.path),
                 CodeRef::Label(label_ref) => bound
                     .index()
                     .resolve_label(owned, label_ref.as_str())
@@ -1632,11 +1632,7 @@ fn broken_anchors(side: &ImpactSide<'_, '_, '_>) -> BTreeSet<(EntityKey, String)
                         AnchorResolution::resolve_verification(bound.index(), sym);
                     !matches!(resolution, AnchorResolution::Unique(_))
                 }
-                VerifierRef::File(file_ref) => {
-                    let norm = normalize_repo_path(&file_ref.path);
-                    !SpecDir::is_safe_relative_path(norm.as_ref())
-                        || !bound.repo_files().contains(norm.as_ref())
-                }
+                VerifierRef::File(file_ref) => is_missing_repo_file(bound, &file_ref.path),
                 VerifierRef::Label(label_ref) => {
                     let scoped = bound.verifier_scoped_files(key);
                     bound
@@ -1760,8 +1756,8 @@ fn declared_status(
         return ImportEdgeDeclaredStatus::NoSpec;
     }
     if graph.component_forbids(&from_key).origin(&to_key).is_some() {
-        let mut diagnostic = Diagnostic::new(Rule::ArchForbiddenDep, "forbidden import edge")
-            .with_entity(from_key.clone());
+        let mut diagnostic =
+            Diagnostic::new(Rule::ArchForbiddenDep, "forbidden import edge").with_entity(from_key);
         if let Some(loc) = samples.first().and_then(|sample| sample_location(sample)) {
             diagnostic = diagnostic.with_loc(Some(loc));
         }
@@ -1901,6 +1897,24 @@ fn analyze_import_edges(
     let before_bytes = preload_side_bytes(before, &before_paths);
     let after_bytes = preload_side_bytes(after, &after_paths);
 
+    let record_deltas =
+        |out: &mut BTreeMap<(String, String), (ImportEdgeDeclaredStatus, EdgeSamples)>,
+         present: &BTreeMap<(String, String), EdgeSamples>,
+         other: &BTreeMap<(String, String), EdgeSamples>| {
+            for (key, samples) in present {
+                if other.contains_key(key) {
+                    continue;
+                }
+                let status = declared_status(workspace, &key.0, &key.1, &samples.0);
+                let entry = out
+                    .entry(key.clone())
+                    .or_insert_with(|| (status, EdgeSamples::default()));
+                for sample in &samples.0 {
+                    entry.1.add(sample.clone());
+                }
+            }
+        };
+
     for (old_path, new_path) in edge_pairs {
         let before_edges = old_path
             .as_deref()
@@ -1910,30 +1924,8 @@ fn analyze_import_edges(
             .as_deref()
             .map(|file| bound_import_edges(after, file, after_bytes.get(file).map(Vec::as_slice)))
             .unwrap_or_default();
-        for ((from, to), samples) in &after_edges {
-            if before_edges.contains_key(&(from.clone(), to.clone())) {
-                continue;
-            }
-            let status = declared_status(workspace, from, to, &samples.0);
-            let entry = added
-                .entry((from.clone(), to.clone()))
-                .or_insert_with(|| (status, EdgeSamples::default()));
-            for sample in &samples.0 {
-                entry.1.add(sample.clone());
-            }
-        }
-        for ((from, to), samples) in &before_edges {
-            if after_edges.contains_key(&(from.clone(), to.clone())) {
-                continue;
-            }
-            let status = declared_status(workspace, from, to, &samples.0);
-            let entry = removed
-                .entry((from.clone(), to.clone()))
-                .or_insert_with(|| (status, EdgeSamples::default()));
-            for sample in &samples.0 {
-                entry.1.add(sample.clone());
-            }
-        }
+        record_deltas(&mut added, &after_edges, &before_edges);
+        record_deltas(&mut removed, &before_edges, &after_edges);
     }
     let to_rows = |map: BTreeMap<(String, String), (ImportEdgeDeclaredStatus, EdgeSamples)>,
                    change: ImportEdgeChangeKind| {
@@ -2128,83 +2120,43 @@ pub(crate) fn build_diff_impact_report(
             unmodeled.push(row);
         }
     };
-    if partial {
-        let head_model_available = after.has_spec && after.compile_errors.is_empty();
-        for row in &file_rows {
-            if matches!(
-                row.class,
-                ImpactFileClass::Spec | ImpactFileClass::NonSource | ImpactFileClass::Ignored
-            ) {
+    let head_model_available = after.has_spec && (!partial || after.compile_errors.is_empty());
+    for row in &file_rows {
+        if matches!(
+            row.class,
+            ImpactFileClass::Spec | ImpactFileClass::NonSource | ImpactFileClass::Ignored
+        ) {
+            continue;
+        }
+        if !partial && !after.has_spec {
+            push_unmodeled(UnmodeledChangeRow {
+                file: row.path.clone(),
+                symbol: None,
+                kind: UnmodeledChangeKind::NoSpec,
+                reason: "no compiled spec on head; source/import/test impact only".to_owned(),
+            });
+        } else if partial && (!head_model_available || row.status == ImpactChangeStatus::Deleted) {
+            push_unmodeled(UnmodeledChangeRow {
+                file: row.path.clone(),
+                symbol: None,
+                kind: UnmodeledChangeKind::ModelUnavailable,
+                reason: "partial spec compilation; ownership and obligation evidence is incomplete"
+                    .to_owned(),
+            });
+        } else if row.class == ImpactFileClass::Unmodeled {
+            push_unmodeled(UnmodeledChangeRow {
+                file: row.path.clone(),
+                symbol: None,
+                kind: UnmodeledChangeKind::UnownedFile,
+                reason: "production source has no owning component on head".to_owned(),
+            });
+        }
+    }
+    if head_model_available {
+        for symbol in &symbols {
+            if partial && symbol.change == ImpactSymbolChangeKind::Deleted {
                 continue;
             }
-            let has_head_model = head_model_available && row.status != ImpactChangeStatus::Deleted;
-            if has_head_model {
-                if row.class == ImpactFileClass::Unmodeled {
-                    push_unmodeled(UnmodeledChangeRow {
-                        file: row.path.clone(),
-                        symbol: None,
-                        kind: UnmodeledChangeKind::UnownedFile,
-                        reason: "production source has no owning component on head".to_owned(),
-                    });
-                }
-            } else {
-                push_unmodeled(UnmodeledChangeRow {
-                    file: row.path.clone(),
-                    symbol: None,
-                    kind: UnmodeledChangeKind::ModelUnavailable,
-                    reason:
-                        "partial spec compilation; ownership and obligation evidence is incomplete"
-                            .to_owned(),
-                });
-            }
-        }
-        if head_model_available {
-            for symbol in &symbols {
-                if symbol.change == ImpactSymbolChangeKind::Deleted {
-                    continue;
-                }
-                let class = file_classes
-                    .get(&symbol.file)
-                    .copied()
-                    .unwrap_or(ImpactFileClass::Unmodeled);
-                if matches!(class, ImpactFileClass::Owned | ImpactFileClass::Test)
-                    && symbol.direct_obligations.is_empty()
-                {
-                    push_unmodeled(UnmodeledChangeRow {
-                        file: symbol.file.clone(),
-                        symbol: Some(symbol.symbol.clone()),
-                        kind: UnmodeledChangeKind::UnanchoredSymbol,
-                        reason: "changed symbol has no direct spec anchor; file/component obligations may still apply".to_owned(),
-                    });
-                }
-            }
-        }
-    } else if !after.has_spec {
-        for row in &file_rows {
-            if matches!(
-                row.class,
-                ImpactFileClass::Owned | ImpactFileClass::Unmodeled | ImpactFileClass::Test
-            ) {
-                push_unmodeled(UnmodeledChangeRow {
-                    file: row.path.clone(),
-                    symbol: None,
-                    kind: UnmodeledChangeKind::NoSpec,
-                    reason: "no compiled spec on head; source/import/test impact only".to_owned(),
-                });
-            }
-        }
-    } else {
-        for row in &file_rows {
-            if row.class == ImpactFileClass::Unmodeled {
-                push_unmodeled(UnmodeledChangeRow {
-                    file: row.path.clone(),
-                    symbol: None,
-                    kind: UnmodeledChangeKind::UnownedFile,
-                    reason: "production source has no owning component on head".to_owned(),
-                });
-            }
-        }
-        for symbol in &symbols {
             let class = file_classes
                 .get(&symbol.file)
                 .copied()
@@ -2284,13 +2236,7 @@ fn collect_touched_entities(
     mut changed_lines: impl FnMut(&RawFileChange) -> ChangedLines,
 ) -> BTreeSet<EntityKey> {
     let mut seeds: BTreeSet<EntityKey> = BTreeSet::new();
-    let spec_changed = raw_changes.iter().any(|change| {
-        change.path.starts_with(".ael/")
-            || change
-                .old_path
-                .as_deref()
-                .is_some_and(|path| path.starts_with(".ael/"))
-    });
+    let spec_changed = raw_changes.iter().any(RawFileChange::is_spec);
     if spec_changed {
         let before_graph = &before.workspace.graph;
         let after_graph = &after.workspace.graph;
@@ -2329,12 +2275,7 @@ fn collect_touched_entities(
     }
 
     for change in raw_changes {
-        if change.path.starts_with(".ael/")
-            || change
-                .old_path
-                .as_deref()
-                .is_some_and(|path| path.starts_with(".ael/"))
-        {
+        if change.is_spec() {
             continue;
         }
         let (before_file, after_file) = change.paths();

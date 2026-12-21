@@ -701,15 +701,7 @@ impl SectionPages {
         let extra_flags = &mut pages.extra_flags;
         for status in &opts.statuses {
             extra_flags.push_str(" --status ");
-            extra_flags.push_str(match status {
-                ObligationStatus::Broken => "broken",
-                ObligationStatus::Missing => "missing",
-                ObligationStatus::GapDeclared => "gap-declared",
-                ObligationStatus::Partial => "partial",
-                ObligationStatus::Indirect => "indirect",
-                ObligationStatus::BroadOnly => "broad-only",
-                ObligationStatus::Linked => "linked",
-            });
+            extra_flags.push_str(&status.as_ref().replace('_', "-"));
         }
         if opts.changed {
             extra_flags.push_str(" --changed");
@@ -1002,30 +994,6 @@ impl VetReport {
         git: &GitBehaviorReport,
         opts: &VetOptions,
     ) -> EngineResult<Self> {
-        Self::build_with_pin(
-            ws,
-            bound,
-            index,
-            custom_ignore,
-            ignored_files,
-            git,
-            None,
-            opts,
-        )
-    }
-
-    /// Build a live reflexion report with optional pin state for obligation pin-drift reporting.
-    #[allow(clippy::too_many_arguments)]
-    pub fn build_with_pin(
-        ws: &Workspace,
-        bound: &BoundWorkspace<'_>,
-        index: &SymbolIndex,
-        custom_ignore: &IgnoreFilter,
-        ignored_files: usize,
-        git: &GitBehaviorReport,
-        pin: Option<&Pinfile>,
-        opts: &VetOptions,
-    ) -> EngineResult<Self> {
         Self::build_with_pin_and_touched(
             ws,
             bound,
@@ -1033,7 +1001,7 @@ impl VetReport {
             custom_ignore,
             ignored_files,
             git,
-            pin,
+            None,
             opts,
             None,
         )

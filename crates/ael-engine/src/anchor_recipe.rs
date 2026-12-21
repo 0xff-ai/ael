@@ -39,7 +39,7 @@ impl AnchorScope<'_> {
         }
     }
 
-    pub(crate) fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
+    fn bare_recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
         let flat_namespace = span.language().is_some_and(|lang| {
             ael_langs::builtins()
                 .meta_expect(lang)
@@ -47,15 +47,21 @@ impl AnchorScope<'_> {
                 .flat_namespace
         });
         let bare = SymbolRef::new(&span.name);
-        if !flat_namespace
-            && let (AnchorResolution::Unique(found), matches) = self.resolve(index, &bare)
-            && matches.len() == 1
-            && same_declaration(found, span)
-        {
-            return Some(format!("impl.symbol({})", quoted(&span.name)));
-        }
+        (!flat_namespace)
+            .then(|| self.resolve(index, &bare))
+            .and_then(|(res, matches)| match res {
+                AnchorResolution::Unique(found)
+                    if matches.len() == 1 && same_declaration(found, span) =>
+                {
+                    Some(format!("impl.symbol({})", quoted(&span.name)))
+                }
+                _ => None,
+            })
+    }
 
-        self.file_symbol_recipe(index, span)
+    pub(crate) fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
+        self.bare_recipe(index, span)
+            .or_else(|| self.file_symbol_recipe(index, span))
     }
 
     fn file_symbol_recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
@@ -133,27 +139,16 @@ pub(crate) fn code_recipe_for_span_with_file_fallback(
     span: &SymbolSpan,
     file_recipe_name: &str,
 ) -> String {
-    let flat_namespace = span.language().is_some_and(|lang| {
-        ael_langs::builtins()
-            .meta_expect(lang)
-            .capabilities
-            .flat_namespace
-    });
     let all_files = BTreeSet::new();
-    let scope = AnchorScope::Code(&all_files);
-    let bare = SymbolRef::new(&span.name);
-    if !flat_namespace
-        && let (AnchorResolution::Unique(found), matches) = scope.resolve(index, &bare)
-        && matches.len() == 1
-        && same_declaration(found, span)
-    {
-        return format!("impl.symbol({})", quoted(&span.name));
-    }
-    format!(
-        "impl.symbol({}, file={})",
-        quoted(file_recipe_name),
-        quoted(span.file.as_str())
-    )
+    AnchorScope::Code(&all_files)
+        .bare_recipe(index, span)
+        .unwrap_or_else(|| {
+            format!(
+                "impl.symbol({}, file={})",
+                quoted(file_recipe_name),
+                quoted(span.file.as_str())
+            )
+        })
 }
 
 fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
@@ -271,6 +266,29 @@ pub enum AnchorPinStatus {
     Match,
     Unpinned,
     Drifted,
+}
+
+impl AnchorPinStatus {
+    pub(crate) const fn into_pin_state(self) -> ael_model::PinState {
+        match self {
+            Self::Unavailable => ael_model::PinState::Unavailable,
+            Self::Match => ael_model::PinState::Match,
+            Self::Unpinned => ael_model::PinState::Unpinned,
+            Self::Drifted => ael_model::PinState::SignatureChanged,
+        }
+    }
+}
+
+pub(crate) fn span_visibility(span: &SymbolSpan) -> &'static str {
+    if span.is_test() {
+        "test"
+    } else if span.is_public() {
+        "pub"
+    } else if span.is_restricted() {
+        "internal"
+    } else {
+        "private"
+    }
 }
 
 /// Existing entity binding referencing an indexed declaration or label.
@@ -598,15 +616,7 @@ fn declaration(
         (Some(_), false) => AnchorResolutionStatus::Ambiguous,
         (None, _) => AnchorResolutionStatus::Unbindable,
     };
-    let visibility = if span.is_test() {
-        "test"
-    } else if span.is_public() {
-        "pub"
-    } else if span.is_restricted() {
-        "internal"
-    } else {
-        "private"
-    };
+    let visibility = span_visibility(span);
     AnchorDeclRow {
         file: span.file.to_string(),
         qualified: span.qualified.clone(),
@@ -1678,7 +1688,7 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
     out
 }
 
-fn suite_recipe(file: &str) -> String {
+pub(crate) fn suite_recipe(file: &str) -> String {
     format!(
         "impl.file({}, purpose = \"<name the assertion>\")",
         quoted(file)

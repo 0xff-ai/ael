@@ -216,31 +216,6 @@ impl ByteSpan {
     pub fn from_node(node: Node<'_>) -> Self {
         Self::new(node.start_byte(), node.end_byte())
     }
-
-    #[must_use]
-    pub const fn len(self) -> usize {
-        self.end - self.start
-    }
-
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.start == self.end
-    }
-
-    #[must_use]
-    pub const fn contains(self, offset: usize) -> bool {
-        offset >= self.start && offset < self.end
-    }
-
-    #[must_use]
-    pub const fn contains_span(self, other: Self) -> bool {
-        other.start >= self.start && other.end <= self.end
-    }
-
-    #[must_use]
-    pub const fn overlaps(self, other: Self) -> bool {
-        self.start < other.end && other.start < self.end
-    }
 }
 
 impl LineSpan {

@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use ael_ast::resolve::ResolutionIssue;
 use ael_ast::{
     IgnoreFilter, ImportMention, ImportRoute, Role, SymbolIndex, SymbolKind, SymbolSpan,
     TypeOnlyOrigin, normalize_repo_path,
@@ -17,10 +16,11 @@ use ael_model::ImportPrecisionKind;
 use ael_model::views::ObservedImportersSummaryDto;
 use serde::{Deserialize, Serialize};
 
+use crate::anchor_recipe::span_visibility;
 use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
 use crate::features::language_capabilities;
-use crate::fidelity::ResolutionIssueCounts;
+use crate::fidelity::{ResolutionIssueCounts, import_selects_symbols};
 use crate::scan::DEFAULT_SCAN_LIMIT;
 use crate::shell::quote;
 use crate::vet::PagedSection;
@@ -221,40 +221,19 @@ fn owners_for_span(bound: Option<&BoundWorkspace<'_>>, span: &SymbolSpan) -> Vec
     owners
 }
 
-fn import_selects_symbols(imp: &SymbolSpan, resolution: &ael_ast::ImportResolution) -> bool {
-    if resolution.names.values().any(|names| !names.is_empty()) {
-        return true;
-    }
-    imp.import_ref()
-        .is_some_and(|import| !import.named_symbols.is_empty())
+fn lang_meta_for_file(index: &SymbolIndex, file: &str) -> Option<&'static ael_ast::LanguageMeta> {
+    index
+        .language_for_file(file)
+        .map(|id| ael_langs::builtins().meta_expect(id))
 }
 
-fn record_issues(
-    counts: &mut ResolutionIssueCounts,
-    issues: &[ResolutionIssue],
-    resolution: &ael_ast::ImportResolution,
-    imp: &SymbolSpan,
-) {
-    if issues.is_empty() {
-        if !resolution.files.is_empty() {
-            if import_selects_symbols(imp, resolution) {
-                counts.resolved_symbol += 1;
-            } else {
-                counts.resolved_file += 1;
-            }
-        }
-        return;
-    }
-    for issue in issues {
-        match issue {
-            ResolutionIssue::Truncated => counts.truncated += 1,
-            ResolutionIssue::Ambiguous { .. } => counts.ambiguous += 1,
-            ResolutionIssue::ClaimedLocalMiss { .. } | ResolutionIssue::Unresolved { .. } => {
-                counts.unresolved_internal += 1
-            }
-            ResolutionIssue::Unsupported => counts.unsupported += 1,
-        }
-    }
+fn file_import_caps(index: &SymbolIndex, file: &str) -> (bool, bool) {
+    lang_meta_for_file(index, file).map_or((false, false), |m| {
+        (
+            m.capabilities.symbol_level_imports,
+            m.capabilities.has_transitive_includes,
+        )
+    })
 }
 
 fn file_precision(
@@ -354,15 +333,6 @@ pub(crate) struct ImporterIndex {
     issues: ResolutionIssueCounts,
 }
 
-impl ResolutionIssueCounts {
-    fn any_issues(&self) -> bool {
-        self.unresolved_internal > 0
-            || self.ambiguous > 0
-            || self.truncated > 0
-            || self.unsupported > 0
-    }
-}
-
 impl ImporterIndex {
     /// Scan every indexed import once, keyed by resolved destination file.
     #[must_use]
@@ -372,73 +342,43 @@ impl ImporterIndex {
         let mut issues = ResolutionIssueCounts::default();
         let mut prod_files: Vec<&str> = index.parsed_files().collect();
         prod_files.sort_unstable();
-        for file in &prod_files {
-            let file_meta = index
-                .language_for_file(file)
-                .map(|id| ael_langs::builtins().meta_expect(id));
-            let file_supports_symbol =
-                file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
-            let file_has_transitive_includes =
-                file_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
-            let prod_imps: Vec<&SymbolSpan> = index.file_imports(file).collect();
-            let inline_test_imps: Vec<&SymbolSpan> = index.file_inline_test_imports(file).collect();
-            for (imps, is_test_import) in [(prod_imps, false), (inline_test_imps, true)] {
-                for imp in imps {
-                    let outcome = index.resolve_import_for_scan_outcome(imp);
-                    record_issues(&mut issues, &outcome.issues, &outcome.resolution, imp);
-                    let resolution = outcome.resolution.clone();
-                    for (dest, route) in resolution.reachable_files(imp) {
-                        sites
-                            .entry(normalize_repo_path(&dest.file).into_owned())
-                            .or_default()
-                            .push(ImporterSite {
-                                source_file: (*file).to_owned(),
-                                line: imp.start_line(),
-                                is_test: is_test_import,
-                                imp: imp.clone(),
-                                resolution: resolution.clone(),
-                                route,
-                                file_supports_symbol,
-                                file_has_transitive_includes,
-                            });
-                    }
-                }
-            }
-            let inline_entries = index.file_test_entries(file);
-            if let Some(first_test) = inline_entries.first() {
-                same_file_tests.insert(
-                    (*file).to_owned(),
-                    (inline_entries.len(), first_test.start_line()),
-                );
-            }
-        }
         let test_files: BTreeSet<&str> = index
             .verification_files()
             .chain(index.test_role_files())
             .filter(|f| !index.contains_file(f))
             .collect();
-        for test_file in test_files {
-            let file_meta = index
-                .language_for_file(test_file)
-                .map(|id| ael_langs::builtins().meta_expect(id));
-            let file_supports_symbol =
-                file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
-            let file_has_transitive_includes =
-                file_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
-            for imp in index.file_verification_imports(test_file) {
+        let files = prod_files
+            .into_iter()
+            .map(|f| (f, false))
+            .chain(test_files.into_iter().map(|f| (f, true)));
+        for (file, standalone_test) in files {
+            let (file_supports_symbol, file_has_transitive_includes) =
+                file_import_caps(index, file);
+            let spans: &[SymbolSpan] = if standalone_test {
+                index.file_verification_imports(file)
+            } else {
+                let inline_entries = index.file_test_entries(file);
+                if let Some(first_test) = inline_entries.first() {
+                    same_file_tests.insert(
+                        file.to_owned(),
+                        (inline_entries.len(), first_test.start_line()),
+                    );
+                }
+                index.file(file)
+            };
+            for imp in spans.iter().filter(|s| s.is_import()) {
                 let outcome = index.resolve_import_for_scan_outcome(imp);
-                record_issues(&mut issues, &outcome.issues, &outcome.resolution, imp);
-                let resolution = outcome.resolution.clone();
-                for (dest, route) in resolution.reachable_files(imp) {
+                issues.record_outcome(imp, &outcome);
+                for (dest, route) in outcome.resolution.reachable_files(imp) {
                     sites
                         .entry(normalize_repo_path(&dest.file).into_owned())
                         .or_default()
                         .push(ImporterSite {
-                            source_file: test_file.to_owned(),
+                            source_file: file.to_owned(),
                             line: imp.start_line(),
-                            is_test: true,
+                            is_test: standalone_test || imp.is_test(),
                             imp: imp.clone(),
-                            resolution: resolution.clone(),
+                            resolution: outcome.resolution.clone(),
                             route,
                             file_supports_symbol,
                             file_has_transitive_includes,
@@ -461,9 +401,7 @@ impl ImporterIndex {
         target_file: &str,
         target_decl: Option<&SymbolSpan>,
     ) -> ObservedImportersSummaryDto {
-        let lang_meta = index
-            .language_for_file(target_file)
-            .map(|id| ael_langs::builtins().meta_expect(id))
+        let lang_meta = lang_meta_for_file(index, target_file)
             .or_else(|| ael_langs::builtins().language_for_path(Path::new(target_file)));
         let caps = lang_meta.map(|m| language_capabilities(m.id.as_str(), m.capabilities));
         let unsupported = caps
@@ -603,9 +541,7 @@ fn build_refs_report_resolved(
     } = resolved;
     let is_method = target_decl.is_some_and(|s| s.kind() == SymbolKind::Method);
 
-    let lang_meta = index
-        .language_for_file(&target_file)
-        .map(|id| ael_langs::builtins().meta_expect(id))
+    let lang_meta = lang_meta_for_file(index, &target_file)
         .or_else(|| ael_langs::builtins().language_for_path(Path::new(&target_file)));
     let caps = lang_meta.map(|m| language_capabilities(m.id.as_str(), m.capabilities));
     let unsupported_language = caps
@@ -614,47 +550,26 @@ fn build_refs_report_resolved(
     let target_supports_symbol = lang_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
     let target_has_transitive = lang_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
 
-    let target_info = match target_decl {
-        Some(span) => {
-            let visibility = if span.is_test() {
-                "test"
-            } else if span.is_public() {
-                "pub"
-            } else if span.is_restricted() {
-                "internal"
-            } else {
-                "private"
-            }
-            .to_owned();
-            RefTargetInfo {
-                kind: RefTargetKind::Symbol,
-                canonical,
-                resolution_note,
-                file: target_file.clone(),
-                qualified: Some(span.qualified.clone()),
-                symbol_kind: Some(format!("{:?}", span.kind()).to_ascii_lowercase()),
-                line_start: Some(span.start_line()),
-                line_end: Some(span.end_line()),
-                visibility: Some(visibility),
-                owners: owners_for_span(bound, span),
-                language: lang_meta.map(|m| m.id.to_string()),
-                import_precision: caps.as_ref().map(|c| c.import_precision),
-            }
-        }
-        None => RefTargetInfo {
-            kind: RefTargetKind::File,
-            canonical,
-            resolution_note,
-            file: target_file.clone(),
-            qualified: None,
-            symbol_kind: None,
-            line_start: None,
-            line_end: None,
-            visibility: None,
-            owners: owners_for_file(bound, &target_file),
-            language: lang_meta.map(|m| m.id.to_string()),
-            import_precision: caps.as_ref().map(|c| c.import_precision),
+    let target_info = RefTargetInfo {
+        kind: if target_decl.is_some() {
+            RefTargetKind::Symbol
+        } else {
+            RefTargetKind::File
         },
+        canonical,
+        resolution_note,
+        file: target_file.clone(),
+        qualified: target_decl.map(|s| s.qualified.clone()),
+        symbol_kind: target_decl.map(|s| format!("{:?}", s.kind()).to_ascii_lowercase()),
+        line_start: target_decl.map(SymbolSpan::start_line),
+        line_end: target_decl.map(SymbolSpan::end_line),
+        visibility: target_decl.map(|s| span_visibility(s).to_owned()),
+        owners: target_decl.map_or_else(
+            || owners_for_file(bound, &target_file),
+            |s| owners_for_span(bound, s),
+        ),
+        language: lang_meta.map(|m| m.id.to_string()),
+        import_precision: caps.as_ref().map(|c| c.import_precision),
     };
 
     let mut counts = ResolutionIssueCounts::default();
@@ -675,13 +590,7 @@ fn build_refs_report_resolved(
         let sources = index.parsed_files().map(|file| (file, false));
         let tests = test_files.into_iter().map(|file| (file, true));
         for (file, standalone_test) in sources.chain(tests) {
-            let file_meta = index
-                .language_for_file(file)
-                .map(|id| ael_langs::builtins().meta_expect(id));
-            let file_supports_symbol =
-                file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
-            let file_has_transitive =
-                file_meta.is_some_and(|m| m.capabilities.has_transitive_includes);
+            let (file_supports_symbol, file_has_transitive) = file_import_caps(index, file);
             let (spans, file_owners) = if standalone_test {
                 (index.file_verification_imports(file), Vec::new())
             } else {
@@ -692,7 +601,7 @@ fn build_refs_report_resolved(
                 let is_test_import = standalone_test || imp.is_test();
                 let outcome = index.resolve_import_for_scan_outcome(imp);
                 if counted_imports.insert((file.to_owned(), imp.start_line(), imp.bytes.start)) {
-                    record_issues(&mut counts, &outcome.issues, &outcome.resolution, imp);
+                    counts.record_outcome(imp, &outcome);
                 }
                 for (dest, route) in outcome.resolution.reachable_files(imp) {
                     if normalize_repo_path(&dest.file) != target_file {
@@ -802,7 +711,7 @@ fn build_refs_report_resolved(
         for (imp, is_test_import) in file_imps {
             let outcome = index.resolve_import_for_scan_outcome(imp);
             if counted_imports.insert((target_file.clone(), imp.start_line(), imp.bytes.start)) {
-                record_issues(&mut counts, &outcome.issues, &outcome.resolution, imp);
+                counts.record_outcome(imp, &outcome);
             }
             let imported_name = imp
                 .import_ref()

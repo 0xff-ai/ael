@@ -242,7 +242,13 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         Ok((target, state))
     }
 
-    fn project_symbol_focus(&self, file: &str, span: &SymbolSpan) -> SymbolContractFocusDto {
+    fn project_symbol_focus(
+        &self,
+        file: &str,
+        span: &SymbolSpan,
+        is_test: bool,
+        verifier_entities: BTreeSet<EntityKey>,
+    ) -> SymbolContractFocusDto {
         let bound = self.bound;
         let index = bound.index();
         let owners: Vec<String> = bound
@@ -250,14 +256,10 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .into_iter()
             .map(ToString::to_string)
             .collect();
-        let is_test = span.is_test()
-            || index.role(file) == Some(Role::Test)
-            || self.file_kind(file) == FileKind::Test;
         let mut code_entities = BTreeSet::new();
         if let Some(bindings) = bound.concrete_bindings(span) {
             code_entities.extend(bindings.owners().cloned());
         }
-        let verifier_entities = self.verifier_entities_for_symbol(file, span, is_test);
         let mut direct_entities = code_entities.clone();
         direct_entities.extend(verifier_entities.iter().cloned());
         let direct_entities: Vec<String> = direct_entities
@@ -442,8 +444,13 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         let symbol_ownership = (state != PathState::Directory && kind != FileKind::Irrelevant)
             .then(|| collect_symbol_ownership(bound, file))
             .flatten();
-        let verified: Vec<_> = if let Some(span) = focus {
-            self.verifier_entities_for_symbol(file, span, span.is_test() || kind == FileKind::Test)
+        let focus_is_test = focus.is_some_and(|span| {
+            span.is_test() || bound.index().role(file) == Some(Role::Test) || kind == FileKind::Test
+        });
+        let focus_verifiers =
+            focus.map(|span| self.verifier_entities_for_symbol(file, span, focus_is_test));
+        let verified: Vec<_> = if let Some(verifier_entities) = &focus_verifiers {
+            verifier_entities
                 .iter()
                 .filter_map(|key| graph.entities.get_key_value(key).map(|(key, _)| key))
                 .collect()
@@ -664,7 +671,9 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             tests,
             under_test,
         });
-        inner.target_symbol = focus.map(|span| self.project_symbol_focus(file, span));
+        inner.target_symbol = focus.zip(focus_verifiers).map(|(span, verifiers)| {
+            self.project_symbol_focus(file, span, focus_is_test, verifiers)
+        });
         EditContract { inner }
     }
 
@@ -966,15 +975,6 @@ pub(crate) fn unbound_symbols(bound: &BoundWorkspace<'_>, file: &str) -> Vec<Str
         .unwrap_or_default()
 }
 
-fn anchor_pin_to_contract_pin(status: crate::anchor_recipe::AnchorPinStatus) -> PinState {
-    match status {
-        crate::anchor_recipe::AnchorPinStatus::Unavailable => PinState::Unavailable,
-        crate::anchor_recipe::AnchorPinStatus::Unpinned => PinState::Unpinned,
-        crate::anchor_recipe::AnchorPinStatus::Match => PinState::Match,
-        crate::anchor_recipe::AnchorPinStatus::Drifted => PinState::SignatureChanged,
-    }
-}
-
 fn verifier_pin_state(
     bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
@@ -991,12 +991,12 @@ fn verifier_pin_state(
                 return Some(PinState::Unpinned);
             };
             crate::drift::pin::compare_verifier_symbol_pin(pin, owner, span)
-                .map(anchor_pin_to_contract_pin)
+                .map(crate::anchor_recipe::AnchorPinStatus::into_pin_state)
         }
         VerifierRef::File(file_ref) => {
             let path = normalize_repo_path(&file_ref.path);
             crate::drift::pin::compare_verifier_file_pin(bound, pin, owner, path.as_ref())
-                .map(anchor_pin_to_contract_pin)
+                .map(crate::anchor_recipe::AnchorPinStatus::into_pin_state)
         }
         VerifierRef::Label(_) => Some(PinState::Unavailable),
     }

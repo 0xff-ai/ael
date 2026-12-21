@@ -93,7 +93,68 @@ pub struct IndexFidelity {
     pub coverage_denominator_note: String,
 }
 
-fn import_selects_symbols(span: &SymbolSpan, resolution: &ael_ast::ImportResolution) -> bool {
+impl ResolutionIssueCounts {
+    pub(crate) const fn any_issues(&self) -> bool {
+        self.unresolved_internal > 0
+            || self.ambiguous > 0
+            || self.truncated > 0
+            || self.unsupported > 0
+    }
+
+    pub(crate) fn record_resolved(
+        &mut self,
+        imp: &SymbolSpan,
+        resolution: &ael_ast::ImportResolution,
+    ) {
+        if !resolution.files.is_empty() {
+            if import_selects_symbols(imp, resolution) {
+                self.resolved_symbol += 1;
+            } else {
+                self.resolved_file += 1;
+            }
+        }
+    }
+
+    pub(crate) fn record_issue(&mut self, issue: &ResolutionIssue) -> &'static str {
+        match issue {
+            ResolutionIssue::Truncated => {
+                self.truncated += 1;
+                "truncated import resolution"
+            }
+            ResolutionIssue::Ambiguous { .. } => {
+                self.ambiguous += 1;
+                "ambiguous import target"
+            }
+            ResolutionIssue::ClaimedLocalMiss { .. } | ResolutionIssue::Unresolved { .. } => {
+                self.unresolved_internal += 1;
+                "unresolved internal import"
+            }
+            ResolutionIssue::Unsupported => {
+                self.unsupported += 1;
+                "unsupported import resolution"
+            }
+        }
+    }
+
+    pub(crate) fn record_outcome(
+        &mut self,
+        imp: &SymbolSpan,
+        outcome: &ael_ast::resolve::ResolutionOutcome,
+    ) {
+        if outcome.issues.is_empty() {
+            self.record_resolved(imp, &outcome.resolution);
+        } else {
+            for issue in &outcome.issues {
+                self.record_issue(issue);
+            }
+        }
+    }
+}
+
+pub(crate) fn import_selects_symbols(
+    span: &SymbolSpan,
+    resolution: &ael_ast::ImportResolution,
+) -> bool {
     resolution.names.values().any(|names| !names.is_empty())
         || span
             .import_ref()
@@ -218,13 +279,7 @@ impl IndexFidelity {
             for span in index.file_imports(file) {
                 let outcome = index.resolve_import_for_scan_outcome(span);
                 if outcome.issues.is_empty() {
-                    if !outcome.resolution.files.is_empty() {
-                        if import_selects_symbols(span, &outcome.resolution) {
-                            import_resolution.resolved_symbol += 1;
-                        } else {
-                            import_resolution.resolved_file += 1;
-                        }
-                    }
+                    import_resolution.record_resolved(span, &outcome.resolution);
                     continue;
                 }
                 for issue in &outcome.issues {
@@ -237,25 +292,7 @@ impl IndexFidelity {
                     }) {
                         continue;
                     }
-                    let label = match issue {
-                        ResolutionIssue::Truncated => {
-                            import_resolution.truncated += 1;
-                            "truncated import resolution"
-                        }
-                        ResolutionIssue::Ambiguous { .. } => {
-                            import_resolution.ambiguous += 1;
-                            "ambiguous import target"
-                        }
-                        ResolutionIssue::ClaimedLocalMiss { .. }
-                        | ResolutionIssue::Unresolved { .. } => {
-                            import_resolution.unresolved_internal += 1;
-                            "unresolved internal import"
-                        }
-                        ResolutionIssue::Unsupported => {
-                            import_resolution.unsupported += 1;
-                            "unsupported import resolution"
-                        }
-                    };
+                    let label = import_resolution.record_issue(issue);
                     if issue_samples.len() < MAX_FIDELITY_SAMPLES {
                         let spec = span
                             .import_ref()
@@ -292,10 +329,7 @@ impl IndexFidelity {
 
         let partial = unparsed_files > 0
             || !disabled_languages.is_empty()
-            || import_resolution.unresolved_internal > 0
-            || import_resolution.ambiguous > 0
-            || import_resolution.truncated > 0
-            || import_resolution.unsupported > 0
+            || import_resolution.any_issues()
             || has_no_import_lang;
 
         let coverage_denominator_note = format!(

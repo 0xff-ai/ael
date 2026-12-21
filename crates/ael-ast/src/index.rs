@@ -1288,24 +1288,6 @@ impl SymbolIndex {
             .chain(&self.source_issues)
     }
 
-    /// Indexed files whose tree-sitter parse recovered from syntax errors (`has_error()`).
-    pub fn recovered_parse_files(&self) -> impl Iterator<Item = &str> {
-        self.sources.iter().filter_map(|(file, source)| {
-            source
-                .lowered
-                .flags
-                .contains(FileFlags::RECOVERED_SYNTAX_ERROR)
-                .then_some(file.as_str())
-        })
-    }
-
-    /// Recovery evidence for `file` when its tree-sitter parse reported `has_error()`.
-    pub fn parse_recovery_summary(&self, file: &str) -> Option<ParseRecoverySummary> {
-        self.sources
-            .get(normalize_repo_path(file).as_ref())
-            .and_then(|source| source.lowered.parse_recovery)
-    }
-
     /// Recovery evidence for every indexed file whose parse reported `has_error()`.
     pub fn parse_recovery_summaries(&self) -> impl Iterator<Item = (&str, ParseRecoverySummary)> {
         self.sources.iter().filter_map(|(file, source)| {
