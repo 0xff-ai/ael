@@ -1,4 +1,4 @@
-{% macro obligations(section) -%}
+{% macro obligations(section, show_gap_reason) -%}
 {%- if !section.operations.is_empty() %}
 
 **Operations**
@@ -51,7 +51,7 @@
 {%- endfor %}
 {%- endif %}
 {%- for gap in section.gaps.values() %}
-- `{{ gap.entity }}` [gap: {{ gap.reason }}]{% if gap.partial %} (partial){% endif %}
+- `{{ gap.entity }}` {% if show_gap_reason %}[gap: {{ gap.reason }}]{% else %}[gap]{% endif %}{% if gap.partial %} (partial){% endif %}
 {%- endfor %}
 {%- if !section.decisions.is_empty() %}
 
@@ -65,7 +65,7 @@
 {% let multiple_owners = contract.owners.len() > 1 -%}
 {% if let Some(summary) = shared -%}
 # Governing entities and evidence
-{{- obligations(summary) }}
+{{- obligations(summary, true) }}
 
 {% endif -%}
 # Edit contract: {{ file }}{% if !contract.exists %} (does not exist yet){% endif %}
@@ -100,7 +100,7 @@
 - File: `{{ target.file }}` ({{ target.kind }}, L{{ target.lines[0] }}-{{ target.lines[1] }}{% if target.is_test_entry %}, test entry{% endif %})
 - Owners: {% if target.owners.is_empty() %}none resolved{% else %}{% for owner in target.owners %}{% if !loop.first %}, {% endif %}`{{ owner }}`{% endfor %}{% endif %}
 - Direct entities: {% if target.direct_entities.is_empty() %}none{% else %}{% for entity in target.direct_entities %}{% if !loop.first %}, {% endif %}`{{ entity }}`{% endfor %}{% endif %}
-- Observed importers: {{ target.observed_importers.production_count }} production, {{ target.observed_importers.test_count }} test — {{ target.observed_importers.note }}
+- Observed importers: {{ target.observed_importers.production_count }} production, {{ target.observed_importers.test_count }} test{% if full %} — {{ target.observed_importers.note }}{% else %} (import-level only){% endif %}
 {%- if !target.observed_importers.samples.is_empty() %}
   - Samples: {{ target.observed_importers.samples|join(", ") }}
 {%- endif %}
@@ -141,7 +141,7 @@ No file-local bindings.
 {%- for rule in contract.forbidden_effects %}
 - `{{ rule.entity }}` forbids effects {{ rule.effects|join(", ") }}
 {%- endfor %}
-{{- obligations(local) }}
+{{- obligations(local, true) }}
 {%- if !contract.tests.is_empty() %}
 - co-located, not bound: {{ contract.tests|join(", ") }}
 {%- endif %}
@@ -173,7 +173,7 @@ No matching component.
   - observed import lines {{ lines|join(", ") }}
   {%- endif %}
 {%- endfor %}
-{{- obligations(component) }}
+{{- obligations(component, full || contract.target_symbol.is_none()) }}
 {%- if full && !contract.assumptions.is_empty() %}
 
 **Assumptions**

@@ -2606,7 +2606,20 @@ pub fn render_diff_impact_markdown(report: &DiffImpactReport) -> String {
         }
     }
     let _ = writeln!(out, "- Signatures: {}", report.honesty.signature_method);
-    let _ = writeln!(out, "- Importers: {}", report.honesty.importers_note);
+    let partial_availability = report
+        .symbols
+        .iter()
+        .filter_map(|symbol| symbol.observed_importers.as_ref()?.availability.as_deref())
+        .next();
+    if let Some(availability) = partial_availability {
+        let _ = writeln!(
+            out,
+            "- Importers: {} (availability: {availability})",
+            report.honesty.importers_note
+        );
+    } else {
+        let _ = writeln!(out, "- Importers: {}", report.honesty.importers_note);
+    }
     for note in &report.honesty.degraded_notes {
         let _ = writeln!(out, "- Degraded: {note}");
     }
@@ -2672,6 +2685,7 @@ pub fn render_diff_impact_markdown(report: &DiffImpactReport) -> String {
         }
     }
 
+    let mut unique_component_obligations: BTreeSet<(String, String)> = BTreeSet::new();
     let _ = writeln!(out, "\n## Changed symbols ({})", report.symbols.len());
     if report.symbols.is_empty() {
         out.push_str("- None.\n");
@@ -2701,32 +2715,31 @@ pub fn render_diff_impact_markdown(report: &DiffImpactReport) -> String {
                     out,
                     "  - `{}`: {}",
                     chain.target,
-                    render_chain_edges(&chain.edges)
+                    render_chain_edges(&chain.edges, false)
                 );
             }
         }
-        if !symbol.component_scope_obligations.is_empty() {
-            let _ = writeln!(out, "- Component scope obligations:");
-            for chain in &symbol.component_scope_obligations {
-                let _ = writeln!(
-                    out,
-                    "  - `{}`: {}",
-                    chain.target,
-                    render_chain_edges(&chain.edges)
-                );
-            }
+        for chain in &symbol.component_scope_obligations {
+            unique_component_obligations
+                .insert((chain.target.clone(), render_chain_edges(&chain.edges, true)));
         }
         if let Some(importers) = &symbol.observed_importers {
-            let availability = importers
-                .availability
-                .as_deref()
-                .map(|value| format!(", availability: {value}"))
-                .unwrap_or_default();
             let _ = writeln!(
                 out,
-                "- Observed importers: {} production, {} test ({}{availability})",
-                importers.production_count, importers.test_count, importers.note
+                "- Observed importers: {} production, {} test",
+                importers.production_count, importers.test_count
             );
+        }
+    }
+
+    if !unique_component_obligations.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n## Component scope obligations ({} unique)",
+            unique_component_obligations.len()
+        );
+        for (target, chain) in &unique_component_obligations {
+            let _ = writeln!(out, "- `{target}`: {chain}");
         }
     }
 
@@ -2768,7 +2781,17 @@ pub fn render_diff_impact_markdown(report: &DiffImpactReport) -> String {
     if report.unmodeled_changes.is_empty() {
         out.push_str("- None.\n");
     }
+    let mut unanchored_by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for row in &report.unmodeled_changes {
+        if row.kind == UnmodeledChangeKind::UnanchoredSymbol
+            && let Some(symbol) = row.symbol.as_deref()
+        {
+            unanchored_by_file
+                .entry(row.file.as_str())
+                .or_default()
+                .push(symbol);
+            continue;
+        }
         let kind = format!("{:?}", row.kind).to_ascii_lowercase();
         let symbol = row
             .symbol
@@ -2777,18 +2800,34 @@ pub fn render_diff_impact_markdown(report: &DiffImpactReport) -> String {
             .unwrap_or_default();
         let _ = writeln!(out, "- `{}`{symbol} [{kind}] — {}", row.file, row.reason);
     }
+    for (file, symbols) in unanchored_by_file {
+        let joined = symbols
+            .iter()
+            .map(|s| format!("`{s}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(
+            out,
+            "- `{file}` [unanchoredsymbol] ({} symbols: {joined} — file/component obligations may still apply)",
+            symbols.len()
+        );
+    }
     out
 }
 
-fn render_chain_edges(edges: &[ImpactEvidenceEdge]) -> String {
+fn render_chain_edges(edges: &[ImpactEvidenceEdge], compact_gaps: bool) -> String {
     edges
         .iter()
         .map(|edge| {
-            let detail = edge
-                .detail
-                .as_deref()
-                .map(|detail| format!(" ({detail})"))
-                .unwrap_or_default();
+            let omit_detail = compact_gaps && edge.origin == ImpactEdgeOrigin::DeclaredGap;
+            let detail = if omit_detail {
+                String::new()
+            } else {
+                edge.detail
+                    .as_deref()
+                    .map(|detail| format!(" ({detail})"))
+                    .unwrap_or_default()
+            };
             format!("{} `{}`{detail}", edge.origin.label(), edge.target)
         })
         .collect::<Vec<_>>()

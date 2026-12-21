@@ -20,7 +20,7 @@ pub fn contract(batch: &EditContractBatch, full: bool) -> String {
         })
         .collect();
     let batched = contracts.len() > 1;
-    let mut shared = batched.then(|| sections(&contracts, true).0);
+    let mut shared = batched.then(|| sections(&contracts, true, full).0);
     let mut body = join_items(batch.items.iter().map(|entry| match entry {
         EditContractItem::Ok { file, contract } => {
             item(contract, file, full, batched, shared.take())
@@ -33,7 +33,12 @@ pub fn contract(batch: &EditContractBatch, full: bool) -> String {
         .iter()
         .flat_map(|contract| governing_ids(contract))
         .collect::<BTreeSet<_>>();
-    if !ids.is_empty() {
+    if ids.len() > 8 {
+        body.push_str(&format!(
+            "\nExpand any of the {} governing IDs above with `ael inspect <id>` (add `--full` for full evidence and rationale).\n",
+            ids.len()
+        ));
+    } else if !ids.is_empty() {
         body.push_str(&format!(
             "\nExpand with `ael inspect --full {}`.\n",
             ids.iter().join(" ")
@@ -73,7 +78,11 @@ fn governing_ids(c: &EditContract) -> BTreeSet<&str> {
         .collect()
 }
 
-fn sections<'a>(contracts: &[&'a EditContract], combined: bool) -> (Section<'a>, Section<'a>) {
+fn sections<'a>(
+    contracts: &[&'a EditContract],
+    combined: bool,
+    full: bool,
+) -> (Section<'a>, Section<'a>) {
     let (mut local, mut component) = (Section::default(), Section::default());
     let mut tests = BTreeMap::new();
     for contract in contracts {
@@ -139,7 +148,7 @@ fn sections<'a>(contracts: &[&'a EditContract], combined: bool) -> (Section<'a>,
             _ => String::new(),
         };
         let mut label = format!("`{target}`{location}");
-        if !test.purposes.is_empty() {
+        if (full || test.direct) && !test.purposes.is_empty() {
             label.push_str(&format!(" ({})", test.purposes.iter().join(" ")));
         }
         section
@@ -166,7 +175,7 @@ fn item<'a>(
     let (local, component) = if batched {
         Default::default()
     } else {
-        sections(&[contract], false)
+        sections(&[contract], false, full)
     };
     let references = if batched {
         governing_ids(contract)

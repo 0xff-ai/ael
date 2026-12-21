@@ -727,3 +727,108 @@ fn whole_file_query_keeps_decisions_local_except_for_satisfied_claims() {
     assert_eq!(decisions.len(), 1, "{decisions:?}");
     assert_eq!(decisions[0]["entity"], "decision.auth_tokens");
 }
+
+#[test]
+fn diff_impact_markdown_deduplicates_component_obligations_and_importers_note() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("compact_impact", &[])
+        .write(
+            "Cargo.toml",
+            "[package]\nname = \"compact_impact\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .write(
+            "src/lib.rs",
+            "pub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 2 }\npub fn gamma() -> i32 { 3 }\n",
+        )
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(r#"
+ael.Component("core") { title = "Core", statement = "Core component." }
+ael.Invariant("positive") { title = "Positive", statement = "Always positive.", scope = [ref.component("core")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.invariant("positive")) {
+    gaps = [impl.Gap { reason = "Multi-sentence gap detail omitted from compact chains." }]
+}
+"#),
+        );
+    assert!(run(&repo, &["pin"]).status.success());
+    repo.commit("initial");
+    repo.write(
+        "src/lib.rs",
+        "pub fn alpha() -> i32 { 10 }\npub fn beta() -> i32 { 20 }\npub fn gamma() -> i32 { 30 }\n",
+    );
+
+    let out = run(&repo, &["diff", "--impact"]);
+    assert!(out.status.success(), "{out:?}");
+    let md = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        md.contains("## Component scope obligations (2 unique)"),
+        "{md}"
+    );
+    assert_eq!(md.matches("- `invariant.positive`:").count(), 1, "{md}");
+    assert!(!md.contains("Multi-sentence gap detail omitted"), "{md}");
+    assert_eq!(
+        md.to_ascii_lowercase().matches("import-level only").count(),
+        1,
+        "{md}"
+    );
+    assert_eq!(md.matches("[unanchoredsymbol]").count(), 1, "{md}");
+    assert!(md.contains("(3 symbols:"), "{md}");
+}
+
+#[test]
+fn contract_markdown_keeps_default_compact_and_expands_purposes_under_full() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("compact_contract", &[])
+        .write(
+            "Cargo.toml",
+            "[package]\nname = \"compact_contract\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n")
+        .write(
+            "tests/alpha.rs",
+            "#[test]\nfn checks_alpha() { assert_eq!(1, 1); }\n#[test]\nfn checks_core() { assert_eq!(2, 2); }\n",
+        )
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(r#"
+ael.Component("core") { title = "Core", statement = "Core." }
+ael.Operation(ref.component("core"), "alpha") { title = "Alpha", statement = "Returns one." }
+ael.Invariant("core_inv") { title = "Core inv", statement = "Core stays safe.", scope = [ref.component("core")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core").operation("alpha")) {
+    code = [impl.symbol("alpha", file = "src/lib.rs")]
+    verifiers = [impl.symbol("checks_alpha", file = "tests/alpha.rs", purpose = "Direct verifier purpose stays visible.")]
+}
+impl.Bind(ref.invariant("core_inv")) {
+    verifiers = [impl.symbol("checks_core", file = "tests/alpha.rs", purpose = "Inherited verifier essay hidden by default.")]
+    gaps = [impl.Gap { reason = "Inherited gap essay hidden on symbol query." }]
+}
+"#),
+        );
+
+    let compact = String::from_utf8(run(&repo, &["contract", "src/lib.rs#alpha"]).stdout).unwrap();
+    let full =
+        String::from_utf8(run(&repo, &["contract", "--full", "src/lib.rs#alpha"]).stdout).unwrap();
+    assert!(
+        compact.contains("Direct verifier purpose stays visible."),
+        "{compact}"
+    );
+    assert!(
+        !compact.contains("Inherited verifier essay hidden by default."),
+        "{compact}"
+    );
+    assert!(
+        !compact.contains("Inherited gap essay hidden on symbol query."),
+        "{compact}"
+    );
+    assert!(compact.contains("(import-level only)"), "{compact}");
+    assert!(
+        full.contains("Inherited verifier essay hidden by default."),
+        "{full}"
+    );
+    assert!(
+        full.contains("Inherited gap essay hidden on symbol query."),
+        "{full}"
+    );
+}
