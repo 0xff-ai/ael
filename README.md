@@ -212,9 +212,10 @@ No file-local bindings.
 
 **Decisions**
 - `decision.threaded_io_not_execution` — Threaded I/O without parallel execution — Use optional I/O threads only for socket reads, parsing, and reply writes behind main-loop barriers.
-Full rationale: `ael inspect --full <id>` or `ael history <id>`.
 
-Expand an ID with `ael inspect <id>`. Run bound tests separately, then `ael check`.
+Expand with `ael inspect --full decision.threaded_io_not_execution`.
+
+Run bound tests separately, then `ael check`.
 ```
 
 </details>

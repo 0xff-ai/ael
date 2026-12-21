@@ -275,7 +275,7 @@ impl Engine {
             let baseline = self.check_baseline(opts, pinned_base.as_ref(), &report)?;
             let errors = report.error_count();
             let warnings = report.warning_count();
-            let known = report.compare_diagnostics(&baseline, !opts.strict);
+            let known = report.compare_diagnostics(&baseline, true);
             if let CheckOutcome::Evaluated(eval) = &mut report.outcome {
                 eval.incremental_base = Some(BaselineComparison {
                     incremental_base: pinned_base

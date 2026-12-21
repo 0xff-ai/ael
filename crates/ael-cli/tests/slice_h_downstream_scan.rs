@@ -370,23 +370,18 @@ fn impact_reuses_the_changed_ledger_and_keeps_uncovered_paths_advisory() {
 }
 
 #[test]
-fn baseline_delta_preserves_full_strict_diagnostics_and_exit() {
+fn baseline_delta_tracks_known_and_new_findings_for_incremental_checks() {
     let mut repo = governed_repo();
     repo.write("old.rs", "pub fn old() {}");
     repo.commit("preexisting failure");
-    let strict = run(&repo, &["check", "--strict", "--incremental", "--json"]);
-    assert_eq!(strict.status.code(), Some(1), "{strict:?}");
-    let report: Value = serde_json::from_slice(&strict.stdout).unwrap();
+    let strict_inc = run(&repo, &["check", "--strict", "--incremental", "--json"]);
+    assert_eq!(strict_inc.status.code(), Some(0), "{strict_inc:?}");
+    let report: Value = serde_json::from_slice(&strict_inc.stdout).unwrap();
     let delta = &report["baseline_delta"];
     assert_eq!(delta["new_errors"], 0);
     assert!(delta["known_errors"].as_u64().unwrap() >= 1);
-    assert!(
-        report["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["loc"]["file"] == "old.rs")
-    );
+    assert!(report["diagnostics"].as_array().unwrap().is_empty());
+
     repo.write("new.rs", "pub fn new() {}");
     let full = run(&repo, &["check", "--strict", "--base", "HEAD", "--json"]);
     let incremental = run(&repo, &["check", "--incremental", "--json"]);
@@ -691,7 +686,7 @@ fn blocked_check_only_suggests_unfiltered_output_when_findings_were_suppressed()
     repo.commit("preexisting spec errors");
     for (flags, suppressed) in [
         (vec!["--base", "HEAD"], false),
-        (vec!["--strict", "--incremental"], false),
+        (vec!["--strict", "--incremental"], true),
         (vec!["--incremental"], true),
     ] {
         let out = run(&repo, &[&["check"][..], &flags].concat());

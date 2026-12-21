@@ -719,15 +719,20 @@ impl RepoScan {
         let mut public_fn_count = 0usize;
         let mut group_types: BTreeMap<String, usize> = BTreeMap::new();
         let mut group_fns: BTreeMap<String, usize> = BTreeMap::new();
-        if groups {
+        if groups || selected == Some("symbols") || opts.symbols {
             for span in scope.symbols(false) {
-                let grp = &file_to_group[span.file.as_str()];
                 if span.kind().is_callable() {
                     public_fn_count += 1;
-                    *group_fns.entry(grp.clone()).or_insert(0) += 1;
+                    if groups {
+                        let grp = &file_to_group[span.file.as_str()];
+                        *group_fns.entry(grp.clone()).or_insert(0) += 1;
+                    }
                 } else {
                     public_type_count += 1;
-                    *group_types.entry(grp.clone()).or_insert(0) += 1;
+                    if groups {
+                        let grp = &file_to_group[span.file.as_str()];
+                        *group_types.entry(grp.clone()).or_insert(0) += 1;
+                    }
                 }
             }
         }
