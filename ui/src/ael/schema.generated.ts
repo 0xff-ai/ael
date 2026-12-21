@@ -406,6 +406,11 @@ export const AnchorScanReport = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  hidden_internal_declarations: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   labels: z.array(AnchorLabelRow).optional(),
   labels_total: z
     .number()

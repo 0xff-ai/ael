@@ -379,6 +379,8 @@ pub struct AnchorScanReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub non_ast_recipes: Vec<String>,
     pub declarations: PagedSection<AnchorDeclRow>,
+    #[serde(default)]
+    pub hidden_internal_declarations: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<AnchorLabelRow>,
     #[serde(default)]
@@ -516,6 +518,7 @@ pub(crate) fn build_anchor_scan_report(
     }
 
     let mut pending_decls = Vec::new();
+    let mut hidden_internal_declarations = 0usize;
     let mut label_rows = Vec::new();
     let mut non_ast_recipes = Vec::new();
     let mut inline_tests = Vec::new();
@@ -573,6 +576,9 @@ pub(crate) fn build_anchor_scan_report(
                 continue;
             }
             if is_prod && !opts.internal && span.is_restricted() {
+                if match_name.is_none_or(|n| span.qualified.contains(n) || span.name.contains(n)) {
+                    hidden_internal_declarations += 1;
+                }
                 continue;
             }
             if match_name.is_some_and(|n| !span.qualified.contains(n) && !span.name.contains(n)) {
@@ -900,6 +906,7 @@ pub(crate) fn build_anchor_scan_report(
         unbound_symbols,
         non_ast_recipes,
         declarations,
+        hidden_internal_declarations,
         labels,
         labels_total,
         test_candidates: AnchorTestCandidates {
@@ -951,6 +958,18 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         report.declarations.total
     );
     let _ = writeln!(out, "owner: {owner}");
+    if report.hidden_internal_declarations > 0 {
+        let _ = writeln!(
+            out,
+            "note: {} internal declaration{} hidden; pass `--internal` to include them.",
+            report.hidden_internal_declarations,
+            if report.hidden_internal_declarations == 1 {
+                ""
+            } else {
+                "s"
+            }
+        );
+    }
     if !report.unbound_symbols.is_empty() {
         let _ = writeln!(
             out,

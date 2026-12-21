@@ -735,3 +735,74 @@ fn ts_fidelity_uses_positive_asset_allowlist_and_verifies_ignored_target_exists(
         "`./missing` must remain unresolved even when `**/*.js` is ignored, while existing ignored `./gen` stays clean: {report2:#}"
     );
 }
+
+#[test]
+fn anchors_surface_hidden_internal_declarations_hint() {
+    let repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"vis\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        "pub fn public_entry() -> i32 { internal_helper() }\npub(crate) fn internal_helper() -> i32 { 42 }\n",
+    );
+
+    let default_json = run_json(
+        repo.root(),
+        &[
+            "scan",
+            "--anchors",
+            "--path",
+            "src/lib.rs",
+            "--match",
+            "internal_helper",
+            "--json",
+        ],
+        false,
+    );
+    assert_eq!(
+        default_json["declarations"]["total"], 0,
+        "restricted decl should stay hidden by default: {default_json:#}"
+    );
+    assert_eq!(
+        default_json["hidden_internal_declarations"], 1,
+        "hidden internal count must be surfaced: {default_json:#}"
+    );
+
+    let default_md = run(
+        repo.root(),
+        &[
+            "scan",
+            "--anchors",
+            "--path",
+            "src/lib.rs",
+            "--match",
+            "internal_helper",
+        ],
+        false,
+    );
+    assert!(default_md.status.success());
+    let md_stdout = String::from_utf8_lossy(&default_md.stdout);
+    assert!(
+        md_stdout.contains("1 internal declaration hidden; pass `--internal`"),
+        "markdown output must hint `--internal`: {md_stdout}"
+    );
+
+    let internal_json = run_json(
+        repo.root(),
+        &[
+            "scan",
+            "--anchors",
+            "--path",
+            "src/lib.rs",
+            "--match",
+            "internal_helper",
+            "--internal",
+            "--json",
+        ],
+        false,
+    );
+    assert_eq!(internal_json["declarations"]["total"], 1);
+    assert_eq!(internal_json["hidden_internal_declarations"], 0);
+}

@@ -32,7 +32,7 @@ From the repository root, compare `ael map` with affected `ael contract <file>` 
 | The model omits an important journey | Connect the outcome, responsible components, behavior and documented rationale. Use `ael doc authoring` for examples. |
 | A tool upgrade changed the finding | Consult `ael doc rules`, `ael doc languages`, `ael doc schema` or `ael doc kcl.mod` before revising intent. |
 
-Use `ael vet` and `ael vet --section obligations` to prioritize missing, broad-only or broken evidence across promises. For operations without evidence or anchored only to types, locate the enforcing method and candidate runnable tests with `ael scan --anchors`, then read the assertions directly. A helper may contain assertions without running independently. A macro suite with no indexed test entry can use `impl.file` with a precise `purpose`. Check `ael scan --section fidelity` whenever a missing edge could reflect unparsed files or unresolved imports.
+Use `ael vet` and `ael vet --section obligations` to prioritize missing, broad-only or broken evidence across promises. For missing or incomplete bindings, check the enforcing method and independently callable boundary paths with `ael scan --anchors`. Locate candidate runnable tests and read their assertions directly. A helper may contain assertions without running independently. A macro suite with no indexed test entry can use `impl.file` with a precise `purpose`. Check `ael scan --section fidelity` whenever a missing edge could reflect unparsed files or unresolved imports.
 
 Reserve `impl.Gap` for missing verification of a requirement, constraint, invariant or operation. Report known defects separately. For an audit, finish with IDs, paths, evidence, consequences and the smallest remedy.
 

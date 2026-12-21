@@ -797,6 +797,13 @@
         "minimum": 0,
         "type": "integer"
       },
+      "hidden_internal_declarations": {
+        "default": 0,
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
+      },
       "labels": {
         "items": {
           "$ref": "#/$defs/AnchorLabelRow"
@@ -835,7 +842,14 @@
         "type": "array"
       }
     },
-    "required": ["scope", "files_scanned", "declarations", "labels_total", "test_candidates"],
+    "required": [
+      "scope",
+      "files_scanned",
+      "declarations",
+      "hidden_internal_declarations",
+      "labels_total",
+      "test_candidates"
+    ],
     "title": "AnchorScanReport",
     "type": "object"
   },

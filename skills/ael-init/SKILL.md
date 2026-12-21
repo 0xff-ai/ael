@@ -25,7 +25,7 @@ Check index blind spots early. When `ael scan` warns of a partial index, run `ae
 
 **Architecture.** Sketch which components cooperate, which interfaces they share and who owns state. Compare them with build units, imports, cycles and co-change in `ael scan`. Use `ael scan --path <dir> --include-boundary-edges` for scoped subsystems and `ael scan --refs <target>` to follow re-exports, barrels and aliases. Which reverse dependency would make a supported use impossible? A one-way import alone cannot justify a prohibition.
 
-**Behavior.** Follow a request through success and failure in source. Locate the first visible change, acknowledgment and retry boundary. Challenge consequential guarantees.
+**Behavior.** Follow a request through success and failure in source. Locate the first visible change, acknowledgment and retry boundary. Where outcomes compete, establish which wins. Trace what the caller receives, what survives failure and whether processing continues. Check defaults, empty inputs and partial success against assertions.
 
 - **Bypass.** Can another entry point reach the same write without the guard? Use `ael scan --refs <target>` as an import-level lead across aliases and re-exports, then check same-package paths, trait or dynamic dispatch, callbacks and macros in source.
 - **Blind spot.** What plausible regression would escape the assertions? Use `ael scan --anchors --path <path>` and `ael scan --tests` to locate candidate test entries and macro suites. An import suggests a relationship. Trace whether the test exercises the path, then read the assertion to see which outcome it checks.
@@ -35,7 +35,7 @@ Check index blind spots early. When `ael scan` warns of a partial index, run `ae
 
 ## Author the graph when requested
 
-Run `ael init` if `.ael/kcl.mod` is missing. It auto-detects common vendored, generated and fixture paths into `[ael] ignore`; add globs with `ael init --ignore GLOB` or `[ael] ignore` in `.ael/kcl.mod`. Check `ael features` for compiled packs and language capabilities (enable packs with `ael init --pack security`) and `ael doc kcl.mod` for manifest options. Start in `.ael/system.k`. Subsystem files share one graph through `ref.*` IDs. Use `ael doc authoring` for worked examples or `ael doc Operation impl.Bind` for field details.
+Run `ael init` if `.ael/kcl.mod` is missing. It auto-detects common vendored, generated and fixture paths into `[ael] ignore`; add globs with `ael init --ignore GLOB` or `[ael] ignore` in `.ael/kcl.mod`. Check `ael features` for compiled packs and language capabilities (enable packs with `ael init --pack security`) and `ael doc kcl.mod` for manifest options. Start in `.ael/system.k`. Subsystem files share one graph through `ref.*` IDs. Use `ael doc authoring` for worked examples or batch schema lookups in one call with `ael doc Operation State Flow impl.Bind` for field details.
 
 - Give production code meaningful `Component` owners. In `impl.Bind.code`, `impl.symbol` outranks `impl.file`, then the narrowest `impl.glob` wins. Keep re-export files owned. Run `ael vet` on draft ownership before declaring `uses` so accidental coupling stays visible. Give each `Forbid` a `reason` or governing `per`.
 - State each promise once. Link outcomes to `Requirement` with `satisfies`. Scope hard limits as `Constraint` (which requires `category`) and enduring properties as `Invariant` with an in-scope preserver. Source numeric bounds; give each `Measure` a `unit` and `scope`.
@@ -44,7 +44,7 @@ Run `ael init` if `.ael/kcl.mod` is missing. It auto-detects common vendored, ge
 
 ## Bind only what the evidence supports
 
-Find exact anchors and candidate test verifiers with `ael scan --anchors --path <file-or-dir> --match <name>`. Bind the enforcing callable. For each code-bound operation, identify the test that checks it or describe the missing verification. Keep partial `verifiers` alongside specific `gaps`. A gap records missing verification. Report known defects separately. For a macro suite with no indexed test entry, put `impl.file` in `verifiers` with a `purpose` naming the assertion (never `@ael-label` in test-role files).
+Find exact anchors and candidate test verifiers with `ael scan --anchors --path <file-or-dir> --match <name>`. Bind the enforcing callable and any distinct entry point or adapter whose signature carries the promise across a boundary. Check alternate execution paths, including parallel, fallback and error paths. Prefer additional anchors on an existing operation when the caller contract is unchanged. For each code-bound operation, identify the test that checks it or describe the missing verification. Keep partial `verifiers` alongside specific `gaps`. A gap records missing verification. Report known defects separately. For a macro suite with no indexed test entry, put `impl.file` in `verifiers` with a `purpose` naming the assertion (never `@ael-label` in test-role files).
 
 Suppose the team agrees that rejection must leave the active configuration unchanged. The `config` component owns `src/config/**`, where `Config::reload` lives in `src/config/reload.rs`. The test checks the error but never reads back the configuration, so the invariant gets its own gap.
 
@@ -96,6 +96,6 @@ impl.Bind(ref.invariant("keep_active_config")) {
 
 Review `ael vet` and `ael vet --section obligations` and run `ael check --strict </dev/null`. Resolve findings apart from `pin/needs-update` on a fresh spec and pending human review. For code or test anchors, run `ael pin`, inspect every delta and recheck strictly. Expect exit 0 for a fresh spec. When the base protects `.ael/`, leave exit 3 with only `spec/readonly` for human acceptance. Run affected project tests separately. AEL checks bindings without executing tests.
 
-Read `ael map`, `ael inspect --kind requirement` and, where source exists, `ael contract <file>` for a consequential path. Explain the journey back in plain language and identify an edit that would break a promise. Report consequential omissions, contradictions, verification gaps and test results.
+Read `ael map`, `ael inspect --kind requirement` and, where source exists, `ael contract <file>` for a consequential path. Explain the journey back using the spec alone. Could a newcomer predict the exact outcome of a consequential failure and identify the signatures protecting that path? Report consequential omissions, contradictions, verification gaps and test results.
 
 If the installed CLI differs, follow `ael skill show init`.
