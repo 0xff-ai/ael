@@ -6986,6 +6986,353 @@
     "title": "MapReport",
     "type": "object"
   },
+  "RefsScanReport": {
+    "$defs": {
+      "ImportPrecisionKind": {
+        "description": "Import resolution granularity supported by a language pack without an LSP.",
+        "oneOf": [
+          {
+            "const": "symbol_reexport",
+            "description": "Named symbol imports plus re-export forwarding (e.g. `pub use`, barrels, `__init__.py`).",
+            "type": "string"
+          },
+          {
+            "const": "symbol",
+            "description": "Named symbol or package/class imports without re-export forwarding.",
+            "type": "string"
+          },
+          {
+            "const": "file",
+            "description": "File- or namespace-level import routing.",
+            "type": "string"
+          },
+          {
+            "const": "transitive_include",
+            "description": "Transitive `#include` reachability (C).",
+            "type": "string"
+          },
+          {
+            "const": "none",
+            "description": "Declarations and labels only; imports are not resolved.",
+            "type": "string"
+          }
+        ]
+      },
+      "PagedSection_RefSiteRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/RefSiteRow"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
+      "RefFirstHop": {
+        "additionalProperties": false,
+        "description": "First forwarding hop traversed by a re-export or transitive include.",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["file", "line"],
+        "type": "object"
+      },
+      "RefPrecision": {
+        "description": "Precision at which an import site matched the queried target.",
+        "enum": ["symbol", "file_fallback", "direct_include", "same_file"],
+        "type": "string"
+      },
+      "RefRouteKind": {
+        "description": "Architectural route kind preserved independently of symbol/file precision.",
+        "enum": ["direct", "reexport", "transitive_include"],
+        "type": "string"
+      },
+      "RefSiteRow": {
+        "additionalProperties": false,
+        "description": "One incoming or outgoing import site returned by `ael scan --refs`.",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "file_scoped": {
+            "default": false,
+            "description": "True on outgoing symbol queries when imports are attributed to the enclosing file rather\nthan individual function bodies.",
+            "type": "boolean"
+          },
+          "first_hop": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RefFirstHop"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported_name": {
+            "type": "string"
+          },
+          "is_ignored_test": {
+            "default": false,
+            "type": "boolean"
+          },
+          "is_test": {
+            "type": "boolean"
+          },
+          "line": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "local_alias": {
+            "type": ["string", "null"]
+          },
+          "owners": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "precision": {
+            "$ref": "#/$defs/RefPrecision"
+          },
+          "route_kind": {
+            "$ref": "#/$defs/RefRouteKind"
+          },
+          "type_only": {
+            "type": ["boolean", "null"]
+          }
+        },
+        "required": [
+          "file",
+          "line",
+          "is_test",
+          "is_ignored_test",
+          "imported_name",
+          "route_kind",
+          "precision",
+          "file_scoped"
+        ],
+        "type": "object"
+      },
+      "RefTargetInfo": {
+        "additionalProperties": false,
+        "description": "Resolved target metadata for `ael scan --refs`.",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "import_precision": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ImportPrecisionKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/$defs/RefTargetKind"
+          },
+          "language": {
+            "type": ["string", "null"]
+          },
+          "line_end": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "line_start": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "owners": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "qualified": {
+            "type": ["string", "null"]
+          },
+          "symbol_kind": {
+            "type": ["string", "null"]
+          },
+          "visibility": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["kind", "file"],
+        "type": "object"
+      },
+      "RefTargetKind": {
+        "description": "Kind of queried target in `ael scan --refs`.",
+        "enum": ["file", "symbol"],
+        "type": "string"
+      },
+      "RefsDirection": {
+        "description": "Traversal direction for `ael scan --refs`.",
+        "enum": ["in", "out", "both"],
+        "type": "string"
+      },
+      "RefsHonesty": {
+        "additionalProperties": false,
+        "description": "Mandatory honesty and resolution-uncertainty block attached to every `ael scan --refs` report.",
+        "properties": {
+          "known_limits": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "resolution_counts": {
+            "$ref": "#/$defs/ResolutionIssueCounts"
+          },
+          "scope_note": {
+            "type": "string"
+          },
+          "target_language_precision": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ImportPrecisionKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unsupported_language": {
+            "type": "boolean"
+          }
+        },
+        "required": ["scope_note", "known_limits", "resolution_counts", "unsupported_language"],
+        "type": "object"
+      },
+      "ResolutionIssueCounts": {
+        "additionalProperties": false,
+        "description": "Deterministic per-snapshot import resolution counts across indexed production files.",
+        "properties": {
+          "ambiguous": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "resolved_file": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "resolved_symbol": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "truncated": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unresolved_internal": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unsupported": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "resolved_symbol",
+          "resolved_file",
+          "unresolved_internal",
+          "ambiguous",
+          "truncated",
+          "unsupported"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Structured, paginated report returned by `ael scan --refs`.",
+    "properties": {
+      "direction": {
+        "$ref": "#/$defs/RefsDirection"
+      },
+      "honesty": {
+        "$ref": "#/$defs/RefsHonesty"
+      },
+      "incoming_production": {
+        "$ref": "#/$defs/PagedSection_RefSiteRow"
+      },
+      "incoming_tests": {
+        "$ref": "#/$defs/PagedSection_RefSiteRow"
+      },
+      "outgoing": {
+        "$ref": "#/$defs/PagedSection_RefSiteRow"
+      },
+      "target": {
+        "$ref": "#/$defs/RefTargetInfo"
+      }
+    },
+    "required": [
+      "target",
+      "direction",
+      "incoming_production",
+      "incoming_tests",
+      "outgoing",
+      "honesty"
+    ],
+    "title": "RefsScanReport",
+    "type": "object"
+  },
   "RenderedContext": {
     "$defs": {
       "AssumptionRef": {

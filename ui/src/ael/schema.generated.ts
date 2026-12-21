@@ -2220,6 +2220,55 @@ export const PagedSection_Question = z.strictObject({
 });
 export type PagedSection_Question = z.infer<typeof PagedSection_Question>;
 
+export const RefFirstHop = z.strictObject({
+  file: z.string(),
+  line: z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+});
+export type RefFirstHop = z.infer<typeof RefFirstHop>;
+
+export const RefPrecision = z.enum(['symbol', 'file_fallback', 'direct_include', 'same_file']);
+export type RefPrecision = z.infer<typeof RefPrecision>;
+
+export const RefRouteKind = z.enum(['direct', 'reexport', 'transitive_include']);
+export type RefRouteKind = z.infer<typeof RefRouteKind>;
+
+export const RefSiteRow = z.strictObject({
+  file: z.string(),
+  file_scoped: z.boolean(),
+  first_hop: z.union([RefFirstHop, z.null()]).optional(),
+  imported_name: z.string(),
+  is_ignored_test: z.boolean(),
+  is_test: z.boolean(),
+  line: z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  local_alias: z.string().nullable().optional(),
+  owners: z.array(z.string()).optional(),
+  precision: RefPrecision,
+  route_kind: RefRouteKind,
+  type_only: z.boolean().nullable().optional(),
+});
+export type RefSiteRow = z.infer<typeof RefSiteRow>;
+
+export const PagedSection_RefSiteRow = z.strictObject({
+  items: z.array(RefSiteRow),
+  limit: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  next_command: z.string().nullable().optional(),
+  offset: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type PagedSection_RefSiteRow = z.infer<typeof PagedSection_RefSiteRow>;
+
 export const ScanCoChangeRow = z.strictObject({
   file_a: z.string(),
   file_b: z.string(),
@@ -2434,6 +2483,57 @@ export const ProdTestCoChangeRow = z.strictObject({
   test_file: z.string(),
 });
 export type ProdTestCoChangeRow = z.infer<typeof ProdTestCoChangeRow>;
+
+export const RefTargetKind = z.enum(['file', 'symbol']);
+export type RefTargetKind = z.infer<typeof RefTargetKind>;
+
+export const RefTargetInfo = z.strictObject({
+  file: z.string(),
+  import_precision: z.union([ImportPrecisionKind, z.null()]).optional(),
+  kind: RefTargetKind,
+  language: z.string().nullable().optional(),
+  line_end: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
+  line_start: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
+  owners: z.array(z.string()).optional(),
+  qualified: z.string().nullable().optional(),
+  symbol_kind: z.string().nullable().optional(),
+  visibility: z.string().nullable().optional(),
+});
+export type RefTargetInfo = z.infer<typeof RefTargetInfo>;
+
+export const RefsDirection = z.enum(['in', 'out', 'both']);
+export type RefsDirection = z.infer<typeof RefsDirection>;
+
+export const RefsHonesty = z.strictObject({
+  known_limits: z.array(z.string()),
+  resolution_counts: ResolutionIssueCounts,
+  scope_note: z.string(),
+  target_language_precision: z.union([ImportPrecisionKind, z.null()]).optional(),
+  unsupported_language: z.boolean(),
+});
+export type RefsHonesty = z.infer<typeof RefsHonesty>;
+
+export const RefsScanReport = z.strictObject({
+  direction: RefsDirection,
+  honesty: RefsHonesty,
+  incoming_production: PagedSection_RefSiteRow,
+  incoming_tests: PagedSection_RefSiteRow,
+  outgoing: PagedSection_RefSiteRow,
+  target: RefTargetInfo,
+});
+export type RefsScanReport = z.infer<typeof RefsScanReport>;
 
 export const RenderedContext = z.strictObject({ envelope: ContextEnvelope, markdown: z.string() });
 export type RenderedContext = z.infer<typeof RenderedContext>;

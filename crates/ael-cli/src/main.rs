@@ -36,8 +36,8 @@ use serde_json::Value;
 use crate::daemon::client::{ClientError, DaemonPaths, ensure_daemon, stop_existing_daemon};
 use crate::daemon::protocol::{
     ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffRequest,
-    CliHistoryRequest, CliMapRequest, CliPinRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
-    CliShowRequest, DaemonInfo, ScanPath,
+    CliHistoryRequest, CliMapRequest, CliPinRequest, CliRefsScanRequest, CliRpc,
+    CliScanJsonlRequest, CliScanRequest, CliShowRequest, DaemonInfo, ScanPath,
 };
 use crate::daemon::{
     DEFAULT_IDLE_SECS, DaemonRunConfig, ExposeMode, NamedWorkspace, ServerMode, UiMode, block_on,
@@ -252,6 +252,23 @@ impl HookEvent {
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
+enum CliRefsDirection {
+    In,
+    Out,
+    Both,
+}
+
+impl From<CliRefsDirection> for ael_engine::RefsDirection {
+    fn from(value: CliRefsDirection) -> Self {
+        match value {
+            CliRefsDirection::In => Self::In,
+            CliRefsDirection::Out => Self::Out,
+            CliRefsDirection::Both => Self::Both,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
 enum CliScanGroupBy {
     Unit,
     Dir,
@@ -415,10 +432,20 @@ enum Commands {
         group_by: Option<CliScanGroupBy>,
         #[command(flatten)]
         path: ScanPath,
+        /// Resolve import-level incoming/outgoing references for a file, symbol, or `file#symbol`.
+        #[arg(
+            long,
+            value_name = "TARGET",
+            conflicts_with_all = ["path", "anchors", "symbols", "tests", "jsonl", "section", "include_boundary_edges"]
+        )]
+        refs: Option<String>,
+        /// With `--refs`, select direction (`in`, `out`, or `both`; default: `in`).
+        #[arg(long, value_enum, requires = "refs", default_value_t = CliRefsDirection::In)]
+        direction: CliRefsDirection,
         /// Restrict output to one section for paging (`units`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`, `fidelity`).
         #[arg(long, value_name = "NAME")]
         section: Option<String>,
-        /// Starting row offset within `--section` or `--anchors`.
+        /// Starting row offset within `--section`, `--anchors`, or `--refs`.
         #[arg(long, default_value_t = 0, value_name = "N")]
         offset: usize,
         /// Max rows per ranked table (`0` = unlimited).
@@ -1069,6 +1096,8 @@ fn dispatch(
         Commands::Scan {
             group_by,
             path,
+            refs,
+            direction,
             section,
             offset,
             limit,
@@ -1080,6 +1109,21 @@ fn dispatch(
             json,
             jsonl,
         } => {
+            if let Some(target) = refs {
+                let request = CliRefsScanRequest {
+                    options: ael_engine::RefsScanOptions {
+                        target,
+                        direction: direction.into(),
+                        offset,
+                        limit,
+                    },
+                };
+                let report = call_or_local(root, use_daemon, &request)?;
+                write_report(out, json, false, &report, || {
+                    ael_engine::render_refs_markdown(&report)
+                })?;
+                return Ok(ExitCode::SUCCESS);
+            }
             if let Some(request) = path.anchor_request(internal, offset, limit, git_window) {
                 let report = call_or_local(root, use_daemon, &request)?;
                 write_report(out, json, false, &report, || {
@@ -1089,7 +1133,7 @@ fn dispatch(
             }
             if offset > 0 && section.is_none() {
                 return Err(EngineError::InvalidInput(
-                    "`--offset` requires `--section` or `--anchors`".to_owned(),
+                    "`--offset` requires `--section`, `--anchors`, or `--refs`".to_owned(),
                 )
                 .into());
             }

@@ -341,3 +341,18 @@ impl CliRpc for CliAnchorScanRequest {
         engine.scan_anchors_report(&self.options)
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CliRefsScanRequest {
+    #[serde(flatten)]
+    pub(crate) options: ael_engine::RefsScanOptions,
+}
+
+impl CliRpc for CliRefsScanRequest {
+    const PATH: &'static str = "/_cli/refs";
+    type Response = ael_engine::RefsScanReport;
+
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<Self::Response> {
+        engine.scan_refs_report(&self.options)
+    }
+}

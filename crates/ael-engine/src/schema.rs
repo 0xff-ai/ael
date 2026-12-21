@@ -142,6 +142,11 @@ const ENTRIES: &[SchemaEntry] = &[
         generate: || json_schema_for::<crate::MapReport>(),
     },
     SchemaEntry {
+        name: "RefsScanReport",
+        cli_command: "ael scan --refs TARGET --json",
+        generate: || json_schema_for::<crate::RefsScanReport>(),
+    },
+    SchemaEntry {
         name: "RenderedContext",
         cli_command: "GET /api/w/WORKSPACE/context/ENTITY?format=markdown",
         generate: || json_schema_for::<RenderedContext>(),
@@ -366,6 +371,7 @@ mod tests {
                 "HistoryBatch",
                 "HistoryReport",
                 "MapReport",
+                "RefsScanReport",
                 "RenderedContext",
                 "RenderedDiff",
                 "RepoScan",

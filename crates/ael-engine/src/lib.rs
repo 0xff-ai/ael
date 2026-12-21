@@ -58,6 +58,7 @@ pub(crate) mod ignore;
 pub(crate) mod manifests;
 pub(crate) mod map;
 pub(crate) mod reference;
+pub(crate) mod refs;
 pub mod render;
 pub(crate) mod scan;
 pub mod schema;
@@ -99,6 +100,10 @@ pub use crate::reference::{
     CompactTemplateState, DepthAdvisoryDoc, DocReport, DocSection, FieldDoc, FieldRequirement,
     FunctionDoc, InheritedFieldDoc, ModuleDoc, OntologyReference, RulesReference, SchemaDoc,
     TypeAliasDoc, manifest, ontology, render_language, render_languages, rules_reference,
+};
+pub use crate::refs::{
+    RefFirstHop, RefPrecision, RefRouteKind, RefSiteRow, RefTargetInfo, RefTargetKind,
+    RefsDirection, RefsHonesty, RefsScanOptions, RefsScanReport, render_refs_markdown,
 };
 pub use crate::scan::{
     DEFAULT_SCAN_LIMIT, RepoScan, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl,

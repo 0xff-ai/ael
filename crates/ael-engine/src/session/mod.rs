@@ -1099,6 +1099,20 @@ impl Engine {
         )
     }
 
+    /// Resolve import-level incoming and/or outgoing references for a file or symbol (`ael scan --refs`).
+    ///
+    /// # Errors
+    /// Returns [`EngineError::InvalidInput`] if the target is missing or ambiguous, or if
+    /// `.ael/kcl.mod` cannot be parsed.
+    pub fn scan_refs_report(
+        &mut self,
+        opts: &crate::refs::RefsScanOptions,
+    ) -> EngineResult<crate::refs::RefsScanReport> {
+        self.with_scan_inputs(0, |_, index, _, _, bound, ignore| {
+            crate::refs::build_refs_report(index, bound, ignore, opts)
+        })
+    }
+
     /// Build a structured, paginated anchor and verifier discovery report (`ael scan --anchors`).
     ///
     /// Scans all matching files under `--path` (or repo-wide when `--path` is omitted) before
