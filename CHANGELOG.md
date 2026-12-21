@@ -31,6 +31,13 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `ael diff` and `ael check --base` say whether a changed Python function
+  signature is `compatible`, `needs review` or `breaking` for existing callers,
+  and why; `ael diff --json` reports it as `compat` on repinned signatures
+  ([#184](https://github.com/0xff-ai/ael/issues/184)).
+
 ### Fixed
 
 - `ael history` exits 2 instead of 4 when every requested target is unknown;

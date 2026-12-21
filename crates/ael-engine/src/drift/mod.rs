@@ -7,7 +7,9 @@ mod pin;
 mod pipeline;
 mod workspace;
 
-pub use self::git_drift::{PinnedChange, PinnedChangeKind, PinnedChangeStatus};
+pub use self::git_drift::{
+    CompatClass, PinnedChange, PinnedChangeCompat, PinnedChangeKind, PinnedChangeStatus,
+};
 pub(crate) use self::pin::signature_hash;
 pub(crate) use self::workspace::PrecedentCache;
 pub use self::workspace::{CodeDriftComparer, DriftBase};

@@ -8,7 +8,9 @@ use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 
 use crate::render::code_list;
-use ael_engine::{DiffReport, DiffTarget, GitRev, PinnedChangeKind, PinnedChangeStatus};
+use ael_engine::{
+    CompatClass, DiffReport, DiffTarget, GitRev, PinnedChangeKind, PinnedChangeStatus,
+};
 
 /// Keep authored text inside a single Markdown item, including multiline statements.
 fn escape(value: impl Display) -> String {
@@ -380,9 +382,12 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
         .pinned_changes
         .iter()
         .map(|d| PinnedChangeView {
-            badge: match d.status {
-                PinnedChangeStatus::Repinned => "repinned",
-                PinnedChangeStatus::RemovedOrRepointed => "removed/repointed",
+            badge: match (d.status, &d.compat) {
+                (PinnedChangeStatus::Repinned, Some(compat)) => {
+                    format!("repinned: {}", compat_label(compat.class))
+                }
+                (PinnedChangeStatus::Repinned, None) => "repinned".to_owned(),
+                (PinnedChangeStatus::RemovedOrRepointed, _) => "removed/repointed".to_owned(),
             },
             kind: match d.kind {
                 PinnedChangeKind::Signature => "signature",
@@ -472,8 +477,16 @@ impl DiffTemplate<'_> {
     }
 }
 
+fn compat_label(class: CompatClass) -> &'static str {
+    match class {
+        CompatClass::Compatible => "compatible",
+        CompatClass::Review => "needs review",
+        CompatClass::Breaking => "breaking",
+    }
+}
+
 struct PinnedChangeView<'a> {
-    badge: &'static str,
+    badge: String,
     kind: &'static str,
     target_short: String,
     entity: &'a EntityKey,
