@@ -101,7 +101,9 @@ describe('workspaceFiles', () => {
       tests: page([
         {
           imports_prod: [],
+          is_macro_or_unindexed: false,
           sample_symbols: [],
+          test_entries: 1,
           test_file: 'test/util.test',
           test_symbols: 1,
         },
