@@ -70,9 +70,9 @@ pub mod spec_fs;
 pub(crate) mod vet;
 
 pub use crate::anchor_recipe::{
-    AnchorBindingKind, AnchorDeclRow, AnchorLabelRow, AnchorPinStatus, AnchorResolutionStatus,
-    AnchorScanOptions, AnchorScanReport, AnchorTestCandidates, BoundByEntry, MacroTestSuiteRow,
-    TestCandidateEntry, render_anchor_scan_markdown,
+    AnchorBindingKind, AnchorDeclRow, AnchorLabelRow, AnchorPinStatus, AnchorRecovery,
+    AnchorResolutionStatus, AnchorScanOptions, AnchorScanReport, AnchorTestCandidates,
+    AnchorVerifierRow, BoundByEntry, LinkKind, MacroTestSuiteRow, render_anchor_scan_markdown,
 };
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::context::{

@@ -185,7 +185,7 @@ rgtest!(checks_needle, { assert_eq!(z25_needle(), 25); });
     );
     assert_eq!(page1["declarations"]["items"].as_array().unwrap().len(), 5);
     assert_eq!(page1["declarations"]["total"], 25);
-    let next = page1["declarations"]["next_command"].as_str().unwrap();
+    let next = page1["next_command"].as_str().unwrap();
     assert!(
         next.contains("--anchors") && next.contains("--offset 5") && !next.contains("--section")
     );
@@ -482,7 +482,7 @@ fn anchors_bound_test_candidates_and_honor_match_filtering() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|v| v["link_kind"] == "import")
+            .all(|v| v["link_kind"] == "direct_import")
     );
     assert_eq!(paged["declarations"]["items"].as_array().unwrap().len(), 1);
 

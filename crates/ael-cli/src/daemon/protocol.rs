@@ -330,10 +330,19 @@ pub(crate) struct ScanPath {
     #[arg(long, conflicts_with_all = ["symbols", "tests", "jsonl", "section"])]
     #[serde(skip)]
     pub(crate) anchors: bool,
-    /// With `--anchors`, filter declarations/tests containing NAME.
+    /// Rank declarations containing NAME. Linked tests retain their own names.
     #[arg(long = "match", requires = "anchors", value_name = "NAME")]
     #[serde(skip)]
     anchor_match: Option<String>,
+    /// Find a qualified or leaf name exactly, including internal declarations.
+    #[arg(
+        long = "exact",
+        requires = "anchors",
+        conflicts_with = "anchor_match",
+        value_name = "NAME"
+    )]
+    #[serde(skip)]
+    anchor_exact: Option<String>,
 }
 
 impl ScanPath {
@@ -351,7 +360,11 @@ impl ScanPath {
         self.anchors.then(|| CliAnchorScanRequest {
             options: ael_engine::AnchorScanOptions {
                 path: self.path.clone(),
-                match_name: self.anchor_match.clone(),
+                match_name: self
+                    .anchor_exact
+                    .clone()
+                    .or_else(|| self.anchor_match.clone()),
+                exact: self.anchor_exact.is_some(),
                 internal,
                 offset,
                 limit,

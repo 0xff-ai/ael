@@ -1638,6 +1638,7 @@ impl Engine {
         let report = self.scan_anchors_report(&crate::anchor_recipe::AnchorScanOptions {
             path: Some(path.to_owned()),
             match_name: name.map(str::to_owned),
+            exact: false,
             internal: include_internal,
             offset: 0,
             limit: 0,
