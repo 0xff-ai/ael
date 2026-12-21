@@ -1,105 +1,99 @@
 ---
 name: ael-init
-description: Design or create the first AEL spec for an existing repository or a new system, from discovery through verification.
+description: Propose, design or write the first AEL spec for an existing repository or a new system, including initializing .ael/.
 ---
 
-# Write the first AEL spec
+# Give people and agents a shared model of the system
 
-For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only scaffold files without `.k` specs.
+A newcomer and a coding agent should be able to explain the same user journey from the spec. Who needs it? Which parts cooperate, what happens on failure and why does the design work this way? That shared account also reveals promises a local edit could silently break.
 
-**The four facets set breadth. Risk sets depth.** Model intent, architecture, behavior and reasoning as typed KCL entities in `.ael/`. Add detail where a local edit could silently break a promise elsewhere.
+Cover the system's main responsibilities and how they fit together. Keep an entity if it clarifies the explanation, guides a decision or changes a check. A directory listing alone does none of these.
 
-## Discover the system
+Work from the repository root. A scaffold without authored entities is a starting point. For an existing model, see `ael skill show edit`. Questions, reviews and proposals stay read-only across skills. For a proposal, return the model in the conversation without initializing anything.
 
-1. **Start from users.** From the repository root, check `.ael/` for existing entities. If present, consult `ael skill show edit` within the original scope. Otherwise identify external users, callers and outcomes. Sketch responsibilities and state ownership.
-2. **Trace representative journeys.** For a new system use the agreed brief. Otherwise follow requests through code and tests. Compare boundaries with build units, imports and Git hotspots from `ael scan`. Narrow with `ael scan --path <prefix>`. Seek rationale in docs, comments and history.
+Use the first model to discuss what should change before anyone implements it. If someone asks for reload without restarting, show the proposed requirement, who can trigger reload and which readers see the new configuration. Ask what readers should see after rejection if the brief leaves it open. Keep proposed behavior distinct from what exists today.
 
-**For a proposal, stop here.** Return a proposed model spanning all four facets, supporting evidence and open questions without initializing or writing files.
+**Without source**, use the agreed brief for the model. Skip source discovery, code and test anchors, vet and pins. Compile and inspect the graph with `ael map` and `ael check </dev/null`, then report what awaits implementation.
 
-## Build the model
+## Reconstruct the system
 
-3. **Start the spec.** With authorization, run `ael init` if `.ael/kcl.mod` is missing. It creates no entities. Write `.ael/system.k` and split larger subsystems into `.ael/<subsystem>/*.k`.
+Use representative journeys to connect the four facets. Go deep where callers rely on an external commitment, consequences cross boundaries or a local rule hides a subtlety such as precedence or cancellation. Stop digging when the boundary, failure behavior, enforcement point and evidence are clear, or name what remains unknown.
 
-   Files form one graph via `ref.*` IDs and may import `ael*` and `ext.*`, never sibling subsystems.
+Check index blind spots early. When `ael scan` warns of a partial index, run `ael scan --section fidelity` and `ael features` to see unparsed files, unsupported languages, unresolved imports and language-pack limits so you compensate directly in source.
 
-**Without source files**, model the agreed brief. Skip ownership globs, import analysis and `ael vet`. Create no placeholder code or tests.
+**Intent.** Start from users and outcomes so accidental structure doesn't become a requirement. Read product docs, examples, schemas, CI jobs and public docstrings. Use `ael scan --symbols` to find overlooked entry points. Check hypotheses against code and tests. Preserve confirmed promises and report violations separately. For descriptive defaults, follow the implementation and flag stale examples.
 
-4. **Architecture.** Write a `Component` per responsibility. In `.ael/kcl.mod`, use `[ael] ignore` for vendored, generated and fixture paths. Matching tests stay indexed for `verifiers`. Use repo-relative globs with `/` even on Windows. Give each indexed production file one meaningful owner via `impl.Bind` and `code` globs. Logical parents need no globs.
-5. **Challenge the split.** Run `ael vet` immediately. Compare ownership with live imports and Git co-change. Redraw mistaken splits before declaring `uses` so accidental coupling stays visible. A one-way import alone cannot justify `forbids`. Supply a `reason` or a `per` decision, and check whether leaf foundation components intentionally forbid upward imports into application or runtime layers (especially where umbrella headers or flat packages make reverse edges easy). Add an `Interface` or `State` where a contract or lifecycle matters.
+**Architecture.** Sketch which components cooperate, which interfaces they share and who owns state. Compare them with build units, imports, cycles and co-change in `ael scan`. Use `ael scan --path <dir> --include-boundary-edges` for scoped subsystems and `ael scan --refs <target>` to follow re-exports, barrels and aliases. Which reverse dependency would make a supported use impossible? A one-way import alone cannot justify a prohibition.
 
-   On large repos, vet `.ael/system.k` ownership first, then coordinate authoring and IDs while available subagents conduct parallel read-only subsystem research.
+**Behavior.** Follow a request through success and failure in source. Locate the first visible change, acknowledgment and retry boundary. Challenge consequential guarantees.
 
-6. **Intent.** Use `Requirement` for external capabilities, `Constraint` for hard boundaries and `Invariant` for properties that must always hold. Give each invariant a `scope` and an entity in scope that `preserves` it.
-7. **Behavior.** Model boundary entry points as `Operation`s and paths where order or failure matters as `Flow`s. Who may write? When is success safe to report? What survives failure? Can callers retry? Use typed fields such as `reads`, `writes`, `calls`, `errors` and `when`, and declare `effects = { forbids = ["blocking", "io"] }` on event-loop, async or latency-critical hot paths where those effects would regress callers.
-8. **Reasoning.** Record each consequential `Decision` with `affects`, rationale and documented alternatives. State unverified premises as `Assumption`s. Leave unsourced reasons open.
+- **Bypass.** Can another entry point reach the same write without the guard? Use `ael scan --refs <target>` as an import-level lead across aliases and re-exports, then check same-package paths, trait or dynamic dispatch, callbacks and macros in source.
+- **Blind spot.** What plausible regression would escape the assertions? Use `ael scan --anchors --path <path>` and `ael scan --tests` to locate candidate test entries and macro suites. An import suggests a relationship. Trace whether the test exercises the path, then read the assertion to see which outcome it checks.
+- **Over-spec.** Would a correct alternative violate the wording? Keep the observable guarantee. Read error and cleanup paths directly to confirm ordering and state visibility on failure.
 
-**Without source files**, run `ael check --strict </dev/null` without bindings or a pin file. Resolve graph errors and warnings, leaving `spec/readonly` for human acceptance. Report deferred bindings and unavailable tests, then skip to step 11.
+**Reasoning, throughout.** Follow ADRs, comments, commits and reverts to the incident or constraint behind a choice. Give each `Decision` a sourced `rationale` and `affects`. Record documented `rejected_alternatives`, competing commitments as `Tradeoff` and external premises as `Assumption`. Leave unknown motives open.
 
-9. **Bind.** Find anchors with `ael scan --path <file> --anchors`. Read each test's assertions. What broken implementation would still pass? Keep `verifiers` for partial proof and name the missed regression in `gaps`. Omit the verifier only if it proves none of the claim.
+## Author the graph when requested
 
-## Verify and read back
+Run `ael init` if `.ael/kcl.mod` is missing. It auto-detects common vendored, generated and fixture paths into `[ael] ignore`; add globs with `ael init --ignore GLOB` or `[ael] ignore` in `.ael/kcl.mod`. Check `ael features` for compiled packs and language capabilities (enable packs with `ael init --pack security`) and `ael doc kcl.mod` for manifest options. Start in `.ael/system.k`. Subsystem files share one graph through `ref.*` IDs. Use `ael doc authoring` for worked examples or `ael doc Operation impl.Bind` for field details.
 
-10. **Check and pin.** Rerun `ael vet` and resolve divergences. Run `ael check --strict </dev/null`. Warnings fail, including a missing initial pin file when code or test bindings exist. Resolve other findings, run `ael pin`, review every delta and recheck strictly. Expect exit 0 for an uncommitted first spec. If the protected base contains `.ael/`, leave exit 3 (`spec/readonly`) for human acceptance. Run project tests separately. AEL checks bindings but neither runs tests nor proves prose.
+- Give production code meaningful `Component` owners. In `impl.Bind.code`, `impl.symbol` outranks `impl.file`, then the narrowest `impl.glob` wins. Keep re-export files owned. Run `ael vet` on draft ownership before declaring `uses` so accidental coupling stays visible. Give each `Forbid` a `reason` or governing `per`.
+- State each promise once. Link outcomes to `Requirement` with `satisfies`. Scope hard limits as `Constraint` (which requires `category`) and enduring properties as `Invariant` with an in-scope preserver. Source numeric bounds; give each `Measure` a `unit` and `scope`.
+- Model distinct caller contracts as `Operation`. Declare relevant `reads`, `writes`, `calls` and `effects`; use `effects = { forbids = ["blocking", "io"] }` when a hot path must stay free of a hazard. Explain recovery in `errors`. Scope conditional guarantees with `when`. Use `Flow` where order across operations matters.
+- Give each `Decision` a sourced `rationale` and non-empty `affects`.
 
-11. **Read as a newcomer.** Run `ael map`, `ael inspect --kind requirement` and `ael inspect --kind decision`. Check risky source paths with `ael contract <file>` where available. Could a newcomer explain the system and spot a costly mistake before editing? Report coverage by facet, gaps, deliberate omissions and at most eight open questions.
-12. **Offer to open the Workbench.** Finish by asking whether the user wants to view the spec in the Workbench: locally (`ael serve`), over Tailscale (`ael serve --tailscale`), or not now.
+## Bind only what the evidence supports
 
-## Example ledger spec
+Find exact anchors and candidate test verifiers with `ael scan --anchors --path <file-or-dir> --match <name>`. Bind the enforcing callable. For each code-bound operation, identify the test that checks it or describe the missing verification. Keep partial `verifiers` alongside specific `gaps`. A gap records missing verification. Report known defects separately. For a macro suite with no indexed test entry, put `impl.file` in `verifiers` with a `purpose` naming the assertion (never `@ael-label` in test-role files).
 
-The test asserts rejection but never reads the log. Keep the rejection evidence and record the possible partial write.
+Suppose the team agrees that rejection must leave the active configuration unchanged. The `config` component owns `src/config/**`, where `Config::reload` lives in `src/config/reload.rs`. The test checks the error but never reads back the configuration, so the invariant gets its own gap.
 
 ```kcl
 import ael
 import ael.impl
 import ael.ref
 
-ael.Requirement("balanced_postings") {
-    title = "Balanced postings"
-    statement = "The ledger accepts an entry only when debits equal credits."
+ael.Requirement("reload_without_restart") {
+    title = "Reload without restarting"
+    statement = "Operators can apply a new configuration to a running process."
 }
 
-ael.Decision("validate_in_ledger") {
-    title = "Validate in the ledger"
-    statement = "Balance validation lives in the ledger, so every transport passes through it."
-    rationale = "The next entry point would bypass a check in the API layer."
-    affects = [ref.component("ledger")]
-    rejected_alternatives = {validate_in_api = "Each transport would repeat the check."}
+ael.Invariant("keep_active_config") {
+    title = "Keep the active configuration"
+    statement = "After a rejected reload, readers still see the previous configuration."
+    scope = [ref.component("config")]
 }
 
-ael.Component("api") {
-    title = "API"
-    statement = "Translates requests into ledger operations."
-    uses = [ael.Use(ref.component("ledger")) {purpose = "Posts entries"}]
+ael.Component("config") {
+    title = "Configuration"
+    statement = "Loads, validates and publishes the active configuration."
 }
 
-ael.Component("ledger") {
-    title = "Ledger"
-    statement = "Owns posting rules and the entry log."
-    forbids = [ael.Forbid(ref.component("api")) {per = [ref.decision("validate_in_ledger")]}]
+ael.Operation(ref.component("config"), "reload") {
+    title = "Reload configuration"
+    statement = "Validates and applies a replacement configuration."
+    effects = ["io"]
+    errors = {invalid = "Reports invalid input so the caller can correct and retry."}
+    satisfies = [ref.requirement("reload_without_restart")]
+    preserves = [ref.invariant("keep_active_config")]
 }
 
-ael.Operation(ref.component("ledger"), "post_entry") {
-    title = "Post entry"
-    statement = "Appends one balanced entry, or rejects it and writes nothing."
-    errors = {unbalanced = "Nothing is written. The caller may correct and retry."}
-    satisfies = [ref.requirement("balanced_postings")]
+impl.Bind(ref.component("config")) {
+    code = [impl.glob("src/config/**")]
 }
 
-impl.Bind(ref.component("api")) {code = [impl.glob("src/api/**")]}
-impl.Bind(ref.component("ledger")) {code = [impl.glob("src/ledger/**")]}
-impl.Bind(ref.component("ledger").operation("post_entry")) {
-    code = [impl.symbol("post_entry")]
-    verifiers = [impl.symbol("rejects_unbalanced_entry")]
-    gaps = [impl.Gap {reason = "No test reads the log after a rejection, so a partial write would pass."}]
+impl.Bind(ref.component("config").operation("reload")) {
+    code = [impl.symbol("Config::reload", "src/config/reload.rs")]
+    verifiers = [impl.symbol("rejects_invalid_config", purpose = "Asserts an invalid-input error.")]
+}
+
+impl.Bind(ref.invariant("keep_active_config")) {
+    gaps = [impl.Gap {reason = "Publishing the rejected value before returning the error would escape the test."}]
 }
 ```
 
-With both symbols present, `ael pin` reports the operation's signature and verifier.
+## Check the model and explain it back
 
-```text
-ael pin: wrote .ael/ael.pins — 1 entities (1 signatures, 1 verifiers, 0 labels)
-```
+Review `ael vet` and `ael vet --section obligations` and run `ael check --strict </dev/null`. Resolve findings apart from `pin/needs-update` on a fresh spec and pending human review. For code or test anchors, run `ael pin`, inspect every delta and recheck strictly. Expect exit 0 for a fresh spec. When the base protects `.ael/`, leave exit 3 with only `spec/readonly` for human acceptance. Run affected project tests separately. AEL checks bindings without executing tests.
 
-Reference operations and states through their component. For recurring domain rules, define a repo-local subclass in `.ael/ext/*.k`. See `ael doc <Kind>` for fields and `ael doc authoring` for depth and stopping criteria.
-
-If the installed CLI differs, follow `ael skill show init`.
+Read `ael map`, `ael inspect --kind requirement` and, where source exists, `ael contract <file>` for a consequential path. Explain the journey back in plain language and identify an edit that would break a promise. Report consequential omissions, contradictions, verification gaps and test results.

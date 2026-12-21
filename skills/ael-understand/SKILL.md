@@ -1,47 +1,31 @@
 ---
 name: ael-understand
-description: Explain a system's purpose, architecture, behavior or rationale, assess change impact, or review a pull request against its AEL spec.
+description: Explain how a system works, its architecture and ownership, or why; trace change impact or review a code diff against AEL commitments (read-only).
 ---
 
-# Understand a system through its AEL spec
+# Build a shared understanding
 
-For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only scaffold files without `.k` specs.
+Give a human reader and the next agent a common account of what the system is for, how its parts cooperate, what users observe and why the design took this shape. Use the project's own terms. Pair them with stable AEL IDs and source locations so either reader can follow the same evidence.
 
-AEL connects intent, architecture, behavior and reasoning in a typed KCL graph in `.ael/`. Entities bind to source files, symbols and tests. `ael check` verifies relationships and bindings deterministically. It neither runs tests nor proves prose.
+Stay read-only across skills. If no authored spec exists, say so and answer from docs, code, tests and history without initializing anything. For an audit of the spec itself see `ael skill show edit`. For a first-spec proposal see `ael skill show init`.
 
-## Find the entities that answer the question
+## Start where the question starts
 
-1. Run `ael map` from the repository root for ownership, forbidden dependencies, constraints and system invariants. It omits requirements, decisions and flows.
+- **Orientation.** From the repository root, use `ael map` for responsibilities and boundaries. Use `ael inspect --kind requirement` to find the outcomes they serve. Walk a representative request from entry point through cooperating components to a visible result. Explain who owns the state and what the caller sees on failure. Show where a consequential design choice changed that journey.
+- **A design question.** Expand `ael inspect <id> --full` for linked entities and anchors. `ael history <id>` follows the authored entity. Compare its rationale, rejected alternatives and assumptions with ADRs and implementation history. Label inferred motives.
+- **A file or symbol.** `ael contract <file>` accepts multiple paths, planned files and specific symbols (`file#Type::method` or `--symbol`). Check the actual symbol's owner, governing rules, inline decisions, forbidden dependencies and effects, pins and verifiers. A shared file can have several owners.
+- **Live structure and consumers.** Use `ael scan` for repository structure, `ael scan --refs <target>` for incoming or outgoing imports and re-exports, and `ael scan --anchors` to locate exact declarations and linked test verifiers.
 
-   If there's no `.k` spec yet, report that. Stop there for a spec audit. For a first-spec proposal, follow `ael skill show init` read-only. Answer questions and review code using `ael scan` and primary sources (docs, code, tests, history) without initializing `.ael/`.
+## Test the explanation against the code
 
-2. Use `ael inspect --kind <kind>` to find starting IDs.
+Use `ael scan --refs <target>` to find production and test importers across aliases and barrels, then read the code and error paths directly. Use `ael scan --anchors` or `ael vet --section obligations` to locate runnable test verifiers. An import suggests a relationship. Even a test that calls the code may miss the outcome in question.
 
-   | Question | Facet | Kinds |
-   | --- | --- | --- |
-   | What must the system achieve? | Intent | `requirement`, `constraint`, `invariant`, `measure` |
-   | Who owns what? | Architecture | `component`, `interface`, `state` |
-   | What happens on failure? | Behavior | `operation`, `flow`, `config` |
-   | Why this design? | Reasoning | `decision`, `tradeoff`, `assumption` |
+Respect index honesty limits. Imports do not prove runtime invocation. Use `ael scan --section fidelity` for this repository's unparsed files and unresolved imports, and `ael features` for static language-pack limits such as same-package references, trait dispatch or macros. Compensate in source when an empty list could hide indirect paths.
 
-3. `ael inspect <id>` prints the entity and its direct relations. Pass `--full` (`--scope full`) for the 2-hop neighborhood and anchors. Read rejected alternatives and use `ael history <id>` for the commits behind a choice.
-4. Run `ael contract <file>` for the owner, forbidden imports, pinned signatures, governing entities and bound tests. Read the implementation and assertions wherever current behavior matters.
+For a proposed change, explain how the same journey would differ. Identify the commitments it preserves, the ones it challenges and the design choice behind the difference. To draft revised AEL claims, see `ael skill show edit` and keep the proposal read-only.
 
-## Review a change
+## Reviewing a patch
 
-For each affected path, including planned files, read its contract. Follow links in both directions to callers, state owners and verifiers. Trace failure paths and configuration gates.
+Compare the patch with callers' expectations. Use `ael diff --impact` for working-tree changes or `ael diff --base <merge-base> HEAD --impact` for a committed PR to trace changed symbols to obligations, verifiers, gaps, decisions, boundary crossings and unmodeled files. Check affected contracts on both sides of changed boundaries. Look for evidence behind weakened claims, removed anchors and repinned verifiers even if the diff succeeds. Where permitted, `ael check </dev/null` checks the working tree against its base.
 
-For a PR, run `ael check </dev/null` and `ael diff --base <merge-base> HEAD`. Check which invariants and decisions the changed entities affect. Look for evidence of changed intent behind each weakened or removed claim.
-
-## Answer
-
-Cite entity IDs and paths. Separate four kinds of evidence.
-
-- What `.ael/` declares.
-- What the code currently does.
-- What bound tests actually assert.
-- What remains unverified or uncertain, including declared `gaps` entries.
-
-Show both sides of any disagreement. Silence in a partial spec proves nothing.
-
-If the installed CLI differs, follow `ael skill show understand`.
+Lead with the answer or the most consequential finding. For a defect, give the trigger, affected caller and observable effect. Cite entity IDs and `file:line` locations. Keep declared promises, observed behavior, assertions and remaining uncertainty distinct. Say which tests actually ran. Show both sides of a discrepancy and what evidence would resolve it.
