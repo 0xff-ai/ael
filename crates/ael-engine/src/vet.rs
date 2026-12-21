@@ -1,8 +1,13 @@
 //! Compare the spec with live imports and Git co-change and flag modeling issues.
 
 mod evidence;
+mod obligations;
 use ael_model::views::contract::UnverifiedGap;
 pub use evidence::{FileEvidence, Question};
+pub use obligations::{
+    ObligationCodeAnchor, ObligationRow, ObligationStatus, ObligationVerifierKind,
+    ObligationVerifierRow,
+};
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +16,7 @@ use std::path::Path;
 use ael_ast::model::ImportRoute;
 use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, SymbolIndex, normalize_repo_path};
-use ael_model::{EntityKey, EntityKind, Graph, Workspace};
+use ael_model::{EntityKey, EntityKind, Graph, Pinfile, Workspace};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +32,7 @@ pub const DEFAULT_VET_LIMIT: usize = 20;
 
 /// Valid `--section` values for `ael vet`.
 pub const VET_SECTIONS: &[&str] = &[
+    "obligations",
     "gaps",
     "questions",
     "evidence",
@@ -47,6 +53,8 @@ pub const VET_SECTIONS: &[&str] = &[
 pub struct VetOptions {
     pub components: Vec<String>,
     pub section: Option<String>,
+    #[serde(default)]
+    pub statuses: Vec<ObligationStatus>,
     pub offset: usize,
     pub limit: usize,
     pub git_window: usize,
@@ -57,6 +65,7 @@ impl Default for VetOptions {
         Self {
             components: Vec::new(),
             section: None,
+            statuses: Vec::new(),
             offset: 0,
             limit: DEFAULT_VET_LIMIT,
             git_window: DEFAULT_GIT_WINDOW,
@@ -412,6 +421,8 @@ impl std::fmt::Display for DepthAdvisory {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct VetReport {
     pub empty_spec: bool,
+    #[serde(default)]
+    pub obligations: PagedSection<ObligationRow>,
     pub gaps: PagedSection<UnverifiedGap>,
     pub questions: PagedSection<Question>,
     pub evidence: PagedSection<FileEvidence>,
@@ -446,6 +457,7 @@ pub struct VetReport {
 pub fn normalize_vet_section(raw: &str) -> EngineResult<&'static str> {
     let normalized = raw.trim().to_ascii_lowercase();
     let name = match normalized.as_str() {
+        "claims" => "obligations",
         "multi_owned" => "multi-owned",
         "forbids" | "failing_forbids" => "failing-forbids",
         "one_way" | "one-way-edges" => "one-way",
@@ -562,6 +574,10 @@ impl SectionPages {
             extra_flags.push_str(" --component ");
             extra_flags.push_str(&quote(component));
         }
+        for status in &opts.statuses {
+            extra_flags.push_str(" --status ");
+            extra_flags.push_str(status.as_ref());
+        }
         if opts.git_window != DEFAULT_GIT_WINDOW {
             extra_flags.push_str(&format!(" --git-window {}", opts.git_window));
         }
@@ -653,6 +669,7 @@ impl VetReport {
         let unowned_count = unowned.len();
         Ok(Self {
             empty_spec: true,
+            obligations: PagedSection::default(),
             gaps: PagedSection::default(),
             questions: PagedSection::default(),
             evidence: PagedSection::default(),
@@ -689,6 +706,30 @@ impl VetReport {
         custom_ignore: &IgnoreFilter,
         ignored_files: usize,
         git: &GitBehaviorReport,
+        opts: &VetOptions,
+    ) -> EngineResult<Self> {
+        Self::build_with_pin(
+            ws,
+            bound,
+            index,
+            custom_ignore,
+            ignored_files,
+            git,
+            None,
+            opts,
+        )
+    }
+
+    /// Build a live reflexion report with optional pin state for obligation pin-drift reporting.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_pin(
+        ws: &Workspace,
+        bound: &BoundWorkspace<'_>,
+        index: &SymbolIndex,
+        custom_ignore: &IgnoreFilter,
+        ignored_files: usize,
+        git: &GitBehaviorReport,
+        pin: Option<&Pinfile>,
         opts: &VetOptions,
     ) -> EngineResult<Self> {
         let graph = &ws.graph;
@@ -1121,8 +1162,11 @@ impl VetReport {
 
         let review =
             evidence::Review::collect(bound, &focus_set, pages.selected == Some("questions"));
+        let obligation_rows =
+            obligations::collect_obligations(bound, pin, &focus_set, &opts.statuses);
         Ok(Self {
             empty_spec: false,
+            obligations: pages.page("obligations", obligation_rows),
             gaps: pages.page("gaps", review.gaps),
             questions: pages.page("questions", review.questions),
             evidence: pages.page("evidence", review.evidence),

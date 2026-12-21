@@ -12904,6 +12904,11 @@
         "required": ["language", "import_precision", "known_limits"],
         "type": "object"
       },
+      "AnchorPinStatus": {
+        "description": "Pin state for an anchored symbol or label in `ael scan --anchors`.",
+        "enum": ["unavailable", "match", "unpinned", "drifted"],
+        "type": "string"
+      },
       "BoundOp": {
         "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
@@ -13517,6 +13522,193 @@
         "required": ["file", "components"],
         "type": "object"
       },
+      "ObligationCodeAnchor": {
+        "additionalProperties": false,
+        "description": "Resolved or unresolved code realization anchor backing an obligation.",
+        "properties": {
+          "anchor": {
+            "type": "string"
+          },
+          "file": {
+            "type": ["string", "null"]
+          },
+          "line_start": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "non_callable_type": {
+            "default": false,
+            "type": "boolean"
+          },
+          "owner_entity": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "pin_state": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AnchorPinStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolved": {
+            "type": "boolean"
+          }
+        },
+        "required": ["owner_entity", "anchor", "resolved", "non_callable_type"],
+        "type": "object"
+      },
+      "ObligationRow": {
+        "additionalProperties": false,
+        "description": "One row in the per-claim evidence ledger (`ael vet --section obligations`).",
+        "properties": {
+          "assumes": {
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          },
+          "bounds": {
+            "items": {
+              "$ref": "#/$defs/ParsedBound"
+            },
+            "type": "array"
+          },
+          "code_anchors": {
+            "items": {
+              "$ref": "#/$defs/ObligationCodeAnchor"
+            },
+            "type": "array"
+          },
+          "entity": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/$defs/EntityKind"
+          },
+          "realized_by": {
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/ObligationStatus"
+          },
+          "status_note": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "verifiers": {
+            "items": {
+              "$ref": "#/$defs/ObligationVerifierRow"
+            },
+            "type": "array"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/$defs/ConfigGateSpec"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["entity", "kind", "title", "statement", "status", "status_note"],
+        "type": "object"
+      },
+      "ObligationStatus": {
+        "description": "Exhaustive evidence-linkage status for an obligation row.\n\nOrdered by audit precedence: `Broken` > `Missing` > `GapDeclared` > `Partial` > `BroadOnly` > `Linked`.",
+        "oneOf": [
+          {
+            "const": "broken",
+            "description": "Any anchor or verifier is unresolved, or an existing pin has drifted.",
+            "type": "string"
+          },
+          {
+            "const": "missing",
+            "description": "Missing code realization, or zero verifiers and zero declared gaps.",
+            "type": "string"
+          },
+          {
+            "const": "gap_declared",
+            "description": "Explicit declared `gaps` with zero verifiers.",
+            "type": "string"
+          },
+          {
+            "const": "partial",
+            "description": "At least one resolved verifier alongside explicit declared `gaps`.",
+            "type": "string"
+          },
+          {
+            "const": "broad_only",
+            "description": "Resolved verifiers with zero gaps, where all verifiers are whole-file/helper-only\nor an operation's code anchors point only to non-callable types.",
+            "type": "string"
+          },
+          {
+            "const": "linked",
+            "description": "Structurally linked to resolved code realization and at least one runnable test,\nlabel, or proof verifier with zero gaps (structural linkage only, not semantic proof).",
+            "type": "string"
+          }
+        ]
+      },
+      "ObligationVerifierKind": {
+        "description": "Classification of one bound verifier anchor.",
+        "enum": ["test_entry", "helper", "label", "file", "proof"],
+        "type": "string"
+      },
+      "ObligationVerifierRow": {
+        "additionalProperties": false,
+        "description": "Resolved or unresolved verifier backing an obligation.",
+        "properties": {
+          "anchor": {
+            "type": "string"
+          },
+          "file": {
+            "type": ["string", "null"]
+          },
+          "line_start": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "pin_state": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AnchorPinStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purpose": {
+            "type": ["string", "null"]
+          },
+          "resolved": {
+            "type": "boolean"
+          },
+          "verifier_kind": {
+            "$ref": "#/$defs/ObligationVerifierKind"
+          }
+        },
+        "required": ["anchor", "verifier_kind", "resolved"],
+        "type": "object"
+      },
       "PagedSection_ComponentCohesionRow": {
         "additionalProperties": false,
         "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
@@ -13699,6 +13891,41 @@
           "items": {
             "items": {
               "$ref": "#/$defs/MultiOwnedFile"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
+      "PagedSection_ObligationRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ObligationRow"
             },
             "type": "array"
           },
@@ -14262,6 +14489,15 @@
         "minimum": 0,
         "type": "integer"
       },
+      "obligations": {
+        "$ref": "#/$defs/PagedSection_ObligationRow",
+        "default": {
+          "items": [],
+          "limit": 0,
+          "offset": 0,
+          "total": 0
+        }
+      },
       "one_way_edges": {
         "$ref": "#/$defs/PagedSection_VetEdgeRow"
       },
@@ -14295,6 +14531,7 @@
     },
     "required": [
       "empty_spec",
+      "obligations",
       "gaps",
       "questions",
       "evidence",

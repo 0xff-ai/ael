@@ -1008,13 +1008,18 @@ impl Engine {
         }
         let ws = self.live.workspace().expect("workspace loaded");
         let bound = self.bound_live().with_path_ignore(&config.exclude);
-        let mut report = VetReport::build(
+        let pin = SpecDir::new(&self.config.repo_root)
+            .read_pins()
+            .ok()
+            .flatten();
+        let mut report = VetReport::build_with_pin(
             ws,
             &bound,
             index,
             &config.exclude,
             ignored_files,
             &git,
+            pin.as_ref(),
             opts,
         )?;
         report.fidelity = fidelity;

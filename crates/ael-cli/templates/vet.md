@@ -27,6 +27,28 @@ _Continue: `{{ cmd }}`_
 
 Clean: {{ clean.join(", ") }}
 {%- endif %}
+{%- if report.selected_section.as_deref() == Some("obligations") && report.obligations.total > 0 %}
+
+## Obligations ledger ({{ report.obligations.total }})
+{% for row in report.obligations.items %}
+- `{{ row.entity }}` [`{{ row.status }}`] — {{ row.statement }}
+  - Status note: {{ row.status_note }}
+  {%- if !row.code_anchors.is_empty() %}
+  - Code: {% for c in row.code_anchors %}`{{ c.anchor }}` ({% if !c.resolved %}unresolved{% else if c.non_callable_type %}non-callable type{% else %}resolved{% endif %}{% if let Some(pin) = c.pin_state %}, pin: {{ pin|fmt("{:?}") }}{% endif %}){% if !loop.last %}, {% endif %}{% endfor %}
+  {%- else %}
+  - Code: none
+  {%- endif %}
+  {%- if !row.verifiers.is_empty() %}
+  - Verifiers: {% for v in row.verifiers %}`{{ v.anchor }}` (`{{ v.verifier_kind }}`{% if !v.resolved %}, unresolved{% endif %}{% if let Some(pin) = v.pin_state %}, pin: {{ pin|fmt("{:?}") }}{% endif %}){% if !loop.last %}, {% endif %}{% endfor %}
+  {%- else %}
+  - Verifiers: none
+  {%- endif %}
+  {%- if !row.gaps.is_empty() %}
+  - Gaps: {{ row.gaps.join("; ") }}
+  {%- endif %}
+{%- endfor %}
+{{- pages::continuation(report.obligations, spaced = true) }}
+{%- endif %}
 {%- if self.show("questions") && report.questions.total > 0 %}
 
 ## Engineering questions (informational)

@@ -1942,6 +1942,70 @@ export const NeutralOneWayEdge = z.strictObject({
 });
 export type NeutralOneWayEdge = z.infer<typeof NeutralOneWayEdge>;
 
+export const ObligationCodeAnchor = z.strictObject({
+  anchor: z.string(),
+  file: z.string().nullable().optional(),
+  line_start: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
+  non_callable_type: z.boolean(),
+  owner_entity: EntityKey,
+  pin_state: z.union([AnchorPinStatus, z.null()]).optional(),
+  resolved: z.boolean(),
+});
+export type ObligationCodeAnchor = z.infer<typeof ObligationCodeAnchor>;
+
+export const ObligationStatus = z.enum([
+  'broken',
+  'missing',
+  'gap_declared',
+  'partial',
+  'broad_only',
+  'linked',
+]);
+export type ObligationStatus = z.infer<typeof ObligationStatus>;
+
+export const ObligationVerifierKind = z.enum(['test_entry', 'helper', 'label', 'file', 'proof']);
+export type ObligationVerifierKind = z.infer<typeof ObligationVerifierKind>;
+
+export const ObligationVerifierRow = z.strictObject({
+  anchor: z.string(),
+  file: z.string().nullable().optional(),
+  line_start: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
+  pin_state: z.union([AnchorPinStatus, z.null()]).optional(),
+  purpose: z.string().nullable().optional(),
+  resolved: z.boolean(),
+  verifier_kind: ObligationVerifierKind,
+});
+export type ObligationVerifierRow = z.infer<typeof ObligationVerifierRow>;
+
+export const ObligationRow = z.strictObject({
+  assumes: z.array(EntityKey).optional(),
+  bounds: z.array(ParsedBound).optional(),
+  code_anchors: z.array(ObligationCodeAnchor).optional(),
+  entity: EntityKey,
+  gaps: z.array(z.string()).optional(),
+  kind: EntityKind,
+  realized_by: z.array(EntityKey).optional(),
+  statement: z.string(),
+  status: ObligationStatus,
+  status_note: z.string(),
+  title: z.string(),
+  verifiers: z.array(ObligationVerifierRow).optional(),
+  when: z.array(ConfigGateSpec).optional(),
+});
+export type ObligationRow = z.infer<typeof ObligationRow>;
+
 export const PagedSection_BuildUnit = z.strictObject({
   items: z.array(BuildUnit),
   limit: z
@@ -2174,6 +2238,27 @@ export const PagedSection_NeutralOneWayEdge = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
 });
 export type PagedSection_NeutralOneWayEdge = z.infer<typeof PagedSection_NeutralOneWayEdge>;
+
+export const PagedSection_ObligationRow = z.strictObject({
+  items: z.array(ObligationRow),
+  limit: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  next_command: z.string().nullable().optional(),
+  offset: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type PagedSection_ObligationRow = z.infer<typeof PagedSection_ObligationRow>;
 
 export const Question = z.discriminatedUnion('rule', [
   z.strictObject({ entity: EntityKey, rule: z.literal('vet/no-transitions') }),
@@ -2684,6 +2769,7 @@ export const VetReport = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  obligations: PagedSection_ObligationRow,
   one_way_edges: PagedSection_VetEdgeRow,
   owned_files: z
     .number()

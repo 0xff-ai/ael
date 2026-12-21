@@ -252,6 +252,29 @@ impl HookEvent {
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
+enum CliObligationStatus {
+    Broken,
+    Missing,
+    BroadOnly,
+    GapDeclared,
+    Partial,
+    Linked,
+}
+
+impl From<CliObligationStatus> for ael_engine::ObligationStatus {
+    fn from(value: CliObligationStatus) -> Self {
+        match value {
+            CliObligationStatus::Broken => Self::Broken,
+            CliObligationStatus::Missing => Self::Missing,
+            CliObligationStatus::BroadOnly => Self::BroadOnly,
+            CliObligationStatus::GapDeclared => Self::GapDeclared,
+            CliObligationStatus::Partial => Self::Partial,
+            CliObligationStatus::Linked => Self::Linked,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
 enum CliRefsDirection {
     In,
     Out,
@@ -481,9 +504,12 @@ enum Commands {
         /// Focus edges, cohesion, and co-change on the named component(s) and immediate neighbors (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
-        /// Page into one truncated section (`coverage`, `multi-owned`, `agreements`, `divergences`, `absences`, `failing-forbids`, `one-way`, `cochange`, `cohesion`, `gaps`, `questions`, `evidence`). Select `questions` to include unconditioned configs.
+        /// Page into one truncated section (`obligations`, `coverage`, `multi-owned`, `agreements`, `divergences`, `absences`, `failing-forbids`, `one-way`, `cochange`, `cohesion`, `gaps`, `questions`, `evidence`). Select `questions` to include unconditioned configs.
         #[arg(long, value_name = "NAME")]
         section: Option<String>,
+        /// Filter `--section obligations` rows by evidence status (repeatable).
+        #[arg(long = "status", value_enum, value_name = "STATUS")]
+        statuses: Vec<CliObligationStatus>,
         /// Starting row offset within `--section`.
         #[arg(long, default_value_t = 0, requires = "section", value_name = "N")]
         offset: usize,
@@ -1075,6 +1101,7 @@ fn dispatch(
         Commands::Vet {
             components,
             section,
+            statuses,
             offset,
             limit,
             git_window,
@@ -1083,6 +1110,7 @@ fn dispatch(
             let request = VetOptions {
                 components,
                 section,
+                statuses: statuses.into_iter().map(Into::into).collect(),
                 offset,
                 limit,
                 git_window,

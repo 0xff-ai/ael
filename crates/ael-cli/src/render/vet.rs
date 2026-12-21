@@ -21,6 +21,7 @@ impl VetTemplate<'_> {
             clean.push("0 unowned or multi-owned files");
         }
         match r.selected_section.as_deref() {
+            Some("obligations") if r.obligations.total == 0 => clean.push("0 matching obligations"),
             Some("questions") if r.questions.total == 0 => clean.push("0 engineering questions"),
             Some("gaps") if r.gaps.total == 0 => clean.push("0 declared gaps"),
             Some("evidence") if r.evidence.total == 0 => clean.push("0 sole whole-file verifiers"),
