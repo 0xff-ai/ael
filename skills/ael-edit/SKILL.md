@@ -32,7 +32,7 @@ From the repository root, compare `ael map` with affected `ael contract <file>` 
 | The model omits an important journey | Connect the outcome, responsible components, behavior and documented rationale. Use `ael doc authoring` for examples. |
 | A tool upgrade changed the finding | Consult `ael doc rules`, `ael doc languages`, `ael doc schema` or `ael doc kcl.mod` before revising intent. |
 
-Use `ael vet` and `ael vet --section obligations` to prioritize missing, broad-only or broken evidence across promises. For missing or incomplete bindings, check the enforcing method and independently callable boundary paths with `ael scan --anchors`. Locate candidate runnable tests and read their assertions directly. A helper may contain assertions without running independently. A macro suite with no indexed test entry can use `impl.file` with a precise `purpose`. Check `ael scan --section fidelity` whenever a missing edge could reflect unparsed files or unresolved imports.
+Use `ael vet`, `ael vet --section obligations` (or `ael vet --section obligations --changed` after `ael diff --impact`, keeping unmodeled changed files in view) and `ael vet --section surfaces` to prioritize missing, broad-only, broken or overlooked boundary evidence across promises. For missing or incomplete bindings, reconcile the caller-facing public entry points, enforcing method and verifier entry point with `ael scan --anchors`. Locate candidate runnable tests and read their assertions directly. A helper may contain assertions without running independently. A macro suite with no indexed test entry can use `impl.file` with a precise `purpose`. Check `ael scan --section fidelity` whenever a missing edge could reflect unparsed or syntax-recovered files or unresolved imports.
 
 Reserve `impl.Gap` for missing verification of a requirement, constraint, invariant or operation. Report known defects separately. For an audit, finish with IDs, paths, evidence, consequences and the smallest remedy.
 
@@ -40,7 +40,7 @@ Reserve `impl.Gap` for missing verification of a requirement, constraint, invari
 
 Run `ael check </dev/null` before writing. If it already exits 3, identify pending protected changes. Stay read-only until the user resolves them or confirms work can proceed alongside them. Acceptance remains with the human reviewer.
 
-Capture the agreed change in the authorized spec revision before implementing it. Coordinate only approved edits to source and verifiers. Preserve IDs or repair every reference on rename. Follow `satisfies`, `preserves` and `when` through dependent claims. Update `Decision.affects` and rationale. Record a rejected alternative only when its cost is documented.
+Capture the agreed change in the authorized spec revision before implementing it. Coordinate only approved edits to source and verifiers. Preserve IDs or repair every reference on rename. Follow `satisfies`, `preserves` and `when` through dependent claims. Update `Decision.affects` and rationale. Record a rejected alternative only when its cost is documented. Reuse existing `.ael/ext/*.k` schemas before introducing a new one, and add an extension only when a concrete invalid declaration needs a deterministic `check:`.
 
 For staged migrations use `ael doc workflow`. A temporary `Change` can block new callers with `deprecates`. Give each waiver a reason and scope it to the entity charged with the rule. Remove the change file when the migration lands.
 

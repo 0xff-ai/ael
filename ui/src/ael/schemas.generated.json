@@ -607,11 +607,50 @@
             },
             "type": "array"
           },
+          "lowering_issue_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lowering_issue_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
+          "parse_failed_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parse_failed_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
           "partial": {
             "type": "boolean"
           },
           "scope": {
             "type": "string"
+          },
+          "syntax_recovered_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "syntax_recovered_samples": {
+            "items": {
+              "$ref": "#/$defs/SyntaxRecoverySample"
+            },
+            "type": "array"
           },
           "unparsed_files": {
             "format": "uint",
@@ -633,6 +672,9 @@
           "indexed_test_files",
           "ignored_files",
           "unparsed_files",
+          "parse_failed_files",
+          "syntax_recovered_files",
+          "lowering_issue_files",
           "import_resolution",
           "coverage_denominator_note"
         ],
@@ -738,6 +780,51 @@
           "ambiguous",
           "truncated",
           "unsupported"
+        ],
+        "type": "object"
+      },
+      "SyntaxRecoverySample": {
+        "additionalProperties": false,
+        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "properties": {
+          "error_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "type": "string"
+          },
+          "first_error_line": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "intersects_declaration_header": {
+            "type": "boolean"
+          },
+          "missing_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retained_declarations": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "first_error_line",
+          "error_nodes",
+          "missing_nodes",
+          "retained_declarations",
+          "intersects_declaration_header"
         ],
         "type": "object"
       },
@@ -1251,11 +1338,50 @@
             },
             "type": "array"
           },
+          "lowering_issue_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lowering_issue_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
+          "parse_failed_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parse_failed_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
           "partial": {
             "type": "boolean"
           },
           "scope": {
             "type": "string"
+          },
+          "syntax_recovered_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "syntax_recovered_samples": {
+            "items": {
+              "$ref": "#/$defs/SyntaxRecoverySample"
+            },
+            "type": "array"
           },
           "unparsed_files": {
             "format": "uint",
@@ -1277,6 +1403,9 @@
           "indexed_test_files",
           "ignored_files",
           "unparsed_files",
+          "parse_failed_files",
+          "syntax_recovered_files",
+          "lowering_issue_files",
           "import_resolution",
           "coverage_denominator_note"
         ],
@@ -1425,6 +1554,51 @@
           }
         },
         "required": ["file", "line"],
+        "type": "object"
+      },
+      "SyntaxRecoverySample": {
+        "additionalProperties": false,
+        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "properties": {
+          "error_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "type": "string"
+          },
+          "first_error_line": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "intersects_declaration_header": {
+            "type": "boolean"
+          },
+          "missing_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retained_declarations": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "first_error_line",
+          "error_nodes",
+          "missing_nodes",
+          "retained_declarations",
+          "intersects_declaration_header"
+        ],
         "type": "object"
       },
       "UnusedWaiver": {
@@ -4039,11 +4213,50 @@
             },
             "type": "array"
           },
+          "lowering_issue_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lowering_issue_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
+          "parse_failed_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parse_failed_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
           "partial": {
             "type": "boolean"
           },
           "scope": {
             "type": "string"
+          },
+          "syntax_recovered_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "syntax_recovered_samples": {
+            "items": {
+              "$ref": "#/$defs/SyntaxRecoverySample"
+            },
+            "type": "array"
           },
           "unparsed_files": {
             "format": "uint",
@@ -4065,6 +4278,9 @@
           "indexed_test_files",
           "ignored_files",
           "unparsed_files",
+          "parse_failed_files",
+          "syntax_recovered_files",
+          "lowering_issue_files",
           "import_resolution",
           "coverage_denominator_note"
         ],
@@ -4151,6 +4367,51 @@
           "ambiguous",
           "truncated",
           "unsupported"
+        ],
+        "type": "object"
+      },
+      "SyntaxRecoverySample": {
+        "additionalProperties": false,
+        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "properties": {
+          "error_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "type": "string"
+          },
+          "first_error_line": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "intersects_declaration_header": {
+            "type": "boolean"
+          },
+          "missing_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retained_declarations": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "first_error_line",
+          "error_nodes",
+          "missing_nodes",
+          "retained_declarations",
+          "intersects_declaration_header"
         ],
         "type": "object"
       },
@@ -11365,11 +11626,50 @@
             },
             "type": "array"
           },
+          "lowering_issue_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lowering_issue_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
+          "parse_failed_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parse_failed_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
           "partial": {
             "type": "boolean"
           },
           "scope": {
             "type": "string"
+          },
+          "syntax_recovered_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "syntax_recovered_samples": {
+            "items": {
+              "$ref": "#/$defs/SyntaxRecoverySample"
+            },
+            "type": "array"
           },
           "unparsed_files": {
             "format": "uint",
@@ -11391,6 +11691,9 @@
           "indexed_test_files",
           "ignored_files",
           "unparsed_files",
+          "parse_failed_files",
+          "syntax_recovered_files",
+          "lowering_issue_files",
           "import_resolution",
           "coverage_denominator_note"
         ],
@@ -11901,6 +12204,51 @@
           "is_macro_or_unindexed",
           "sample_symbols",
           "imports_prod"
+        ],
+        "type": "object"
+      },
+      "SyntaxRecoverySample": {
+        "additionalProperties": false,
+        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "properties": {
+          "error_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "type": "string"
+          },
+          "first_error_line": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "intersects_declaration_header": {
+            "type": "boolean"
+          },
+          "missing_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retained_declarations": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "first_error_line",
+          "error_nodes",
+          "missing_nodes",
+          "retained_declarations",
+          "intersects_declaration_header"
         ],
         "type": "object"
       }
@@ -14142,6 +14490,31 @@
         ],
         "type": "string"
       },
+      "EvidencePrecision": {
+        "description": "Orthogonal precision of direct verifier evidence, independent of declared gaps.",
+        "oneOf": [
+          {
+            "const": "none",
+            "description": "No direct verifier is bound.",
+            "type": "string"
+          },
+          {
+            "const": "broad_only",
+            "description": "Direct verifiers are only whole-file/helper anchors (or an operation's code anchors are\nsolely non-callable type symbols).",
+            "type": "string"
+          },
+          {
+            "const": "targeted",
+            "description": "Direct verifiers are all runnable test entries, labels, or proofs (and an operation's code\nanchors are callable).",
+            "type": "string"
+          },
+          {
+            "const": "mixed",
+            "description": "Direct evidence mixes broad and targeted verifier kinds.",
+            "type": "string"
+          }
+        ]
+      },
       "FailingForbidRow": {
         "additionalProperties": false,
         "description": "Declared `forbids` edge currently violated by live imports (exact `ael check` semantics).",
@@ -14386,11 +14759,50 @@
             },
             "type": "array"
           },
+          "lowering_issue_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lowering_issue_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
+          "parse_failed_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parse_failed_samples": {
+            "items": {
+              "$ref": "#/$defs/FidelitySample"
+            },
+            "type": "array"
+          },
           "partial": {
             "type": "boolean"
           },
           "scope": {
             "type": "string"
+          },
+          "syntax_recovered_files": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "syntax_recovered_samples": {
+            "items": {
+              "$ref": "#/$defs/SyntaxRecoverySample"
+            },
+            "type": "array"
           },
           "unparsed_files": {
             "format": "uint",
@@ -14412,6 +14824,9 @@
           "indexed_test_files",
           "ignored_files",
           "unparsed_files",
+          "parse_failed_files",
+          "syntax_recovered_files",
+          "lowering_issue_files",
           "import_resolution",
           "coverage_denominator_note"
         ],
@@ -14514,6 +14929,10 @@
           "entity": {
             "$ref": "#/$defs/EntityKey"
           },
+          "evidence_precision": {
+            "$ref": "#/$defs/EvidencePrecision",
+            "default": "none"
+          },
           "gaps": {
             "items": {
               "type": "string"
@@ -14528,6 +14947,22 @@
               "$ref": "#/$defs/EntityKey"
             },
             "type": "array"
+          },
+          "realizer_evidence": {
+            "items": {
+              "$ref": "#/$defs/RealizerEvidenceRow"
+            },
+            "type": "array"
+          },
+          "realizer_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RealizerCoverageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "statement": {
             "type": "string"
@@ -14554,11 +14989,19 @@
             "type": "array"
           }
         },
-        "required": ["entity", "kind", "title", "statement", "status", "status_note"],
+        "required": [
+          "entity",
+          "kind",
+          "title",
+          "statement",
+          "status",
+          "status_note",
+          "evidence_precision"
+        ],
         "type": "object"
       },
       "ObligationStatus": {
-        "description": "Exhaustive evidence-linkage status for an obligation row.\n\nOrdered by audit precedence: `Broken` > `Missing` > `GapDeclared` > `Partial` > `BroadOnly` > `Linked`.",
+        "description": "Exhaustive evidence-linkage status for an obligation row.\n\nOrdered by audit precedence: `Broken` > `Missing` > `GapDeclared` > `Partial` > `Indirect` > `BroadOnly` > `Linked`.",
         "oneOf": [
           {
             "const": "broken",
@@ -14578,6 +15021,11 @@
           {
             "const": "partial",
             "description": "At least one resolved verifier alongside explicit declared `gaps`.",
+            "type": "string"
+          },
+          {
+            "const": "indirect",
+            "description": "No direct verifier or gap on the requirement itself, but at least one operational or flow\nrealizer carries non-missing verification evidence (provenance is kept per realizer).",
             "type": "string"
           },
           {
@@ -14916,6 +15364,41 @@
         "required": ["total", "offset", "limit", "items"],
         "type": "object"
       },
+      "PagedSection_SurfaceGroupRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/SurfaceGroupRow"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
       "PagedSection_UnownedPrefixRow": {
         "additionalProperties": false,
         "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
@@ -15203,6 +15686,136 @@
           }
         ]
       },
+      "RealizerCoverageSummary": {
+        "additionalProperties": false,
+        "description": "Aggregate coverage summary over an obligation row's realizers.",
+        "properties": {
+          "component_only_realizers": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "covered_operational_realizers": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "realizers_with_broken_verifiers": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "realizers_with_gaps": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total_operational_realizers": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unverified_operational_realizers": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_operational_realizers",
+          "covered_operational_realizers",
+          "unverified_operational_realizers",
+          "realizers_with_gaps",
+          "realizers_with_broken_verifiers",
+          "component_only_realizers"
+        ],
+        "type": "object"
+      },
+      "RealizerEvidenceRow": {
+        "additionalProperties": false,
+        "description": "Provenance-preserving evidence snapshot for one realizing entity (`Operation`, `Flow`, or\n`Component`) of an obligation row.",
+        "properties": {
+          "code_anchors_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "entity": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "evidence_precision": {
+            "$ref": "#/$defs/EvidencePrecision"
+          },
+          "gap_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "has_broken_code": {
+            "type": "boolean"
+          },
+          "has_broken_verifier": {
+            "type": "boolean"
+          },
+          "is_component_only": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/$defs/EntityKind"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ObligationStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verifier_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "verifiers": {
+            "items": {
+              "$ref": "#/$defs/ObligationVerifierRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity",
+          "kind",
+          "is_component_only",
+          "status",
+          "evidence_precision",
+          "code_anchors_count",
+          "has_broken_code",
+          "has_broken_verifier",
+          "verifier_count",
+          "gap_count",
+          "verifiers",
+          "gaps"
+        ],
+        "type": "object"
+      },
       "ResolutionIssueCounts": {
         "additionalProperties": false,
         "description": "Deterministic per-snapshot import resolution counts across indexed production files.",
@@ -15251,6 +15864,165 @@
           "ambiguous",
           "truncated",
           "unsupported"
+        ],
+        "type": "object"
+      },
+      "SurfaceCandidateRow": {
+        "additionalProperties": false,
+        "description": "One unbound public callable suggested for operation modeling.",
+        "properties": {
+          "anchored_by": {
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          },
+          "file": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "line_start": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "qualified": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "receiver": {
+            "type": ["string", "null"]
+          },
+          "recipe": {
+            "type": ["string", "null"]
+          },
+          "tier": {
+            "$ref": "#/$defs/SurfaceTier"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "qualified",
+          "name",
+          "kind",
+          "line_start",
+          "visibility",
+          "tier",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "SurfaceGroupRow": {
+        "additionalProperties": false,
+        "description": "A group of surface candidates sharing `(component, receiver_or_file)`.",
+        "properties": {
+          "best_tier": {
+            "$ref": "#/$defs/SurfaceTier"
+          },
+          "candidate_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/$defs/SurfaceCandidateRow"
+            },
+            "type": "array"
+          },
+          "component": {
+            "type": "string"
+          },
+          "file": {
+            "type": ["string", "null"]
+          },
+          "group": {
+            "type": "string"
+          },
+          "receiver": {
+            "type": ["string", "null"]
+          },
+          "receiver_or_file": {
+            "type": "string"
+          },
+          "unbindable_count": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "component",
+          "group",
+          "receiver_or_file",
+          "best_tier",
+          "candidate_count",
+          "unbindable_count",
+          "candidates"
+        ],
+        "type": "object"
+      },
+      "SurfaceTier": {
+        "description": "Explainable priority tier for an unbound public surface candidate.",
+        "enum": ["api_family", "modeled_receiver", "anchored_file_receiver", "anchored_file_free"],
+        "type": "string"
+      },
+      "SyntaxRecoverySample": {
+        "additionalProperties": false,
+        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "properties": {
+          "error_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "type": "string"
+          },
+          "first_error_line": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "intersects_declaration_header": {
+            "type": "boolean"
+          },
+          "missing_nodes": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retained_declarations": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "first_error_line",
+          "error_nodes",
+          "missing_nodes",
+          "retained_declarations",
+          "intersects_declaration_header"
         ],
         "type": "object"
       },
@@ -15446,6 +16218,29 @@
       "selected_section": {
         "type": ["string", "null"]
       },
+      "surfaces": {
+        "$ref": "#/$defs/PagedSection_SurfaceGroupRow",
+        "default": {
+          "items": [],
+          "limit": 0,
+          "offset": 0,
+          "total": 0
+        }
+      },
+      "surfaces_candidate_count": {
+        "default": 0,
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "surfaces_unbindable_count": {
+        "default": 0,
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
+      },
       "unowned_files": {
         "format": "uint",
         "maximum": 18446744073709551615,
@@ -15459,6 +16254,9 @@
     "required": [
       "empty_spec",
       "obligations",
+      "surfaces",
+      "surfaces_candidate_count",
+      "surfaces_unbindable_count",
       "gaps",
       "questions",
       "evidence",

@@ -33,7 +33,7 @@ During routine coding, preserve `.ael/`, pinned signatures, protected `@ael-labe
 
 If a protected change is necessary, identify the affected IDs and smallest revision. With explicit authority to revise it, finish through `ael skill show edit`. Otherwise stop before that change.
 
-Run affected project tests separately, compare `ael diff --impact` against your actual Git diff to inspect touched obligations and any unmodeled or omitted paths, and compare `ael check </dev/null` with the baseline. Use `ael check --incremental </dev/null` to isolate new findings on a noisy base and `ael doc <rule>` to interpret them. Correct the cause and recheck. On exit 3, preserve pre-existing work, report pending human review and stop.
+Run affected project tests separately, compare `ael diff --impact` and `ael vet --section obligations --changed` against your actual Git diff to inspect touched obligations and any unmodeled or omitted paths (an empty changed-obligations result does not establish that unmodeled files are safe), and compare `ael check </dev/null` with the baseline. Use `ael check --incremental </dev/null` to isolate new findings on a noisy base and `ael doc <rule>` to interpret them. Correct the cause and recheck. On exit 3, preserve pre-existing work, report pending human review and stop.
 
 Report what changed for callers, tests actually run, baseline versus new findings and remaining uncertainty. AEL checks structure and bindings without executing tests.
 
