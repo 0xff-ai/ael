@@ -781,19 +781,7 @@ pub(crate) fn collect_obligations(
     touched: Option<&BTreeSet<EntityKey>>,
 ) -> Vec<ObligationRow> {
     let graph = bound.graph();
-    let subjects: BTreeSet<&EntityKey> = if focus.is_empty() {
-        graph.entities.keys().collect()
-    } else {
-        graph
-            .applicable_subjects(graph.entities.keys().filter(|key| {
-                graph
-                    .owning_component(key)
-                    .is_some_and(|owner| focus.contains(owner.id.as_str()))
-            }))
-            .into_iter()
-            .collect()
-    };
-
+    let subjects = super::focused_subjects(graph, focus);
     let mut rows = Vec::new();
     let mut cache: HashMap<EntityKey, CachedEvidence> = HashMap::new();
     const LEDGER_KINDS: [EntityKind; 4] = [

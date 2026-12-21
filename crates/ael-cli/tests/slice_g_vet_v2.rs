@@ -128,3 +128,101 @@ fn lower_tiers_share_the_remaining_budget_and_expand_on_demand() {
     let all = vet(&repo, &["--section", "surfaces", "--limit", "0"]);
     assert_eq!(all.matches("`Peer::other_").count(), 35);
 }
+
+fn review_repo() -> TestRepo {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("review", &[])
+        .write("src/db.ts", "export const db = 1;\n")
+        .write("src/util.ts", "export const util = 2;\n")
+        .write("loose.ts", "export const loose = 3;\n")
+        .write("tests/api.test.ts", "test('api', () => {});\n")
+        .spec("system.k", &kcl(r#"
+ael.Component("api") {
+    title = "API", statement = "Serves requests."
+    uses = [ref.component("util"), ref.component("quiet")]
+    forbids = [ref.component("db")]
+}
+ael.Component("db") { title = "DB", statement = "Storage." }
+ael.Component("util") { title = "Utilities", statement = "Shared code." }
+ael.Component("quiet") { title = "Quiet", statement = "No imports." }
+ael.Config(ref.component("api"), "unused") { title = "Unused", statement = "Unused.", set_at = "boot" }
+ael.Operation(ref.component("api"), "serve") { title = "Serve", statement = "Serves clients." }
+impl.Bind(ref.component("api")) { code = [impl.glob("src/api.ts")] }
+impl.Bind(ref.component("db")) { code = [impl.glob("src/db.ts")] }
+impl.Bind(ref.component("util")) { code = [impl.glob("src/util.ts")] }
+impl.Bind(ref.component("api").operation("serve")) {
+    code = [impl.symbol("serve", "src/api.ts")]
+    verifiers = [impl.file("tests/api.test.ts")]
+    gaps = [impl.Gap { reason = "Timeout path untested." }]
+}
+ael.Invariant("missing") { title = "Missing", statement = "No tests.", scope = [ref.component("api")] }
+"#));
+    for n in 0..6 {
+        repo.write("src/api.ts", &format!("import {{ db }} from './db';\nimport {{ util }} from './util';\nexport function serve() {{ return db + util + {n}; }}\nexport function serve_client() {{ return serve(); }}\n"))
+            .write("src/db.ts", &format!("export const db = {n};\n"));
+        repo.commit(&format!("revision {n}"));
+    }
+    repo
+}
+
+#[test]
+fn selected_sections_are_exact_projections_of_the_full_report() {
+    let sections: &[(&str, &[&str])] = &[
+        ("obligations", &["obligations"]),
+        ("gaps", &["gaps"]),
+        ("questions", &["questions", "advisories"]),
+        ("evidence", &["evidence"]),
+        (
+            "surfaces",
+            &[
+                "surfaces",
+                "surfaces_candidate_count",
+                "surfaces_unbindable_count",
+            ],
+        ),
+        (
+            "coverage",
+            &[
+                "unowned_prefixes",
+                "owned_files",
+                "unowned_files",
+                "multi_owned_files",
+                "multi_owned",
+            ],
+        ),
+        ("multi-owned", &["multi_owned", "multi_owned_files"]),
+        ("agreements", &["agreements"]),
+        ("divergences", &["divergences"]),
+        ("absences", &["absences"]),
+        ("failing-forbids", &["failing_forbids"]),
+        ("one-way", &["one_way_edges"]),
+        (
+            "cochange",
+            &["git", "cross_boundary_cochange", "prod_test_cochange"],
+        ),
+        ("cohesion", &["cohesion", "cycles"]),
+    ];
+    for repo in [review_repo(), TestRepo::non_git()] {
+        let full = json(&repo, &["--limit", "1"]);
+        for &(name, fields) in sections {
+            let selected = json(&repo, &["--section", name, "--limit", "1"]);
+            assert_eq!(selected["selected_section"], name);
+            for field in sections.iter().flat_map(|(_, fields)| *fields) {
+                if fields.contains(field) {
+                    assert!(full.get(field).is_some(), "{field}");
+                    assert_eq!(selected.get(field), full.get(field), "{name}.{field}");
+                } else {
+                    assert!(
+                        selected.get(field).is_none(),
+                        "{name} unexpectedly reports {field}"
+                    );
+                }
+            }
+        }
+        let md = vet(&repo, &["--section", "obligations"]);
+        assert!(
+            !md.contains("**Files:**") && !md.contains("**Git:**"),
+            "{md}"
+        );
+    }
+}

@@ -15,7 +15,7 @@ _Continue: `{{ cmd }}`_
 {% if let Some(fidelity) = report.fidelity %}{% if let Some(banner) = fidelity.warning_banner() %}
 {{ banner }}
 {% endif %}{% endif %}
-**Components:** {{ report.component_count }} | **Files:** {{ report.owned_files }} owned, {{ report.unowned_files }} unowned, {{ report.multi_owned_files }} multi-owned, {{ report.ignored_files }} ignored | **Git:** {{ super::git_status(report.git) }}{% if !report.focus_components.is_empty() %} | **Focus:** {{ report.focus_components.join(", ") }}{% endif %}
+**Components:** {{ report.component_count }}{% if self.show("coverage") %} | **Files:** {{ report.owned_files }} owned, {{ report.unowned_files }} unowned, {{ report.multi_owned_files }} multi-owned, {{ report.ignored_files }} ignored{% endif %}{% if self.show("cochange") %} | **Git:** {{ super::git_status(report.git) }}{% endif %}{% if !report.focus_components.is_empty() %} | **Focus:** {{ report.focus_components.join(", ") }}{% endif %}
 {%- if report.selected_section.is_none() %}
 {%- for advisory in report.advisories %}
 {%- if let DepthAdvisory::CatchallComponent { .. } = advisory %}

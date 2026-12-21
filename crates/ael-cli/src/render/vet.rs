@@ -62,8 +62,10 @@ impl VetTemplate<'_> {
     fn clean_sections(&self) -> Vec<&'static str> {
         let r = self.report;
         let mut clean = Vec::new();
-        if self.show_coverage() && r.unowned_prefixes.total == 0 && r.multi_owned.total == 0 {
+        if self.show("coverage") && r.unowned_prefixes.total == 0 && r.multi_owned.total == 0 {
             clean.push("0 unowned or multi-owned files");
+        } else if r.selected_section.as_deref() == Some("multi-owned") && r.multi_owned.total == 0 {
+            clean.push("0 multi-owned files");
         }
         match r.selected_section.as_deref() {
             Some("obligations") if r.obligations.total == 0 => clean.push("0 matching obligations"),

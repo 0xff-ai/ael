@@ -429,46 +429,122 @@ impl std::fmt::Display for DepthAdvisory {
     }
 }
 
-/// Full structured report for `ael vet`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct VetReport {
-    pub empty_spec: bool,
-    #[serde(default)]
-    pub obligations: PagedSection<ObligationRow>,
-    #[serde(default)]
-    pub surfaces: PagedSection<SurfaceGroupRow>,
-    #[serde(default)]
-    pub surfaces_candidate_count: usize,
-    #[serde(default)]
-    pub surfaces_unbindable_count: usize,
-    pub gaps: PagedSection<UnverifiedGap>,
-    pub questions: PagedSection<Question>,
-    pub evidence: PagedSection<FileEvidence>,
-    pub advisories: Vec<DepthAdvisory>,
-    pub has_c_files: bool,
-    pub component_count: usize,
-    pub owned_files: usize,
-    pub unowned_files: usize,
-    pub multi_owned_files: usize,
-    pub ignored_files: usize,
-    pub git: GitHistoryStatus,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub focus_components: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_section: Option<String>,
-    pub unowned_prefixes: PagedSection<UnownedPrefixRow>,
-    pub multi_owned: PagedSection<MultiOwnedFile>,
-    pub agreements: PagedSection<VetEdgeRow>,
-    pub divergences: PagedSection<VetEdgeRow>,
-    pub absences: PagedSection<DeclaredEdgeRow>,
-    pub failing_forbids: PagedSection<FailingForbidRow>,
-    pub one_way_edges: PagedSection<VetEdgeRow>,
-    pub cross_boundary_cochange: PagedSection<CrossBoundaryCoChangeRow>,
-    pub prod_test_cochange: Vec<ProdTestCoChangeRow>,
-    pub cohesion: PagedSection<ComponentCohesionRow>,
-    pub cycles: Vec<ComponentCycle>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fidelity: Option<IndexFidelity>,
+/// Section dependencies are shared by the request planner, collectors and wire projection.
+pub(crate) struct VetPlan<'a> {
+    selected: Option<&'a str>,
+}
+
+impl VetPlan<'_> {
+    fn includes(&self, section: &str) -> bool {
+        self.selected
+            .is_none_or(|s| s == section || (s == "coverage" && section == "multi-owned"))
+    }
+
+    fn imports(&self) -> bool {
+        matches!(
+            self.selected,
+            None | Some(
+                "agreements" | "divergences" | "absences" | "one-way" | "cochange" | "cohesion"
+            )
+        )
+    }
+}
+
+impl VetOptions {
+    /// Apply section selection before the session reads Git history or computes changed entities.
+    pub fn planned(&self) -> EngineResult<Self> {
+        let plan = VetPlan {
+            selected: self
+                .section
+                .as_deref()
+                .map(normalize_vet_section)
+                .transpose()?,
+        };
+        let mut opts = self.clone();
+        if !plan.includes("cochange") {
+            opts.git_window = 0;
+        }
+        opts.changed &= plan.includes("obligations");
+        Ok(opts)
+    }
+}
+
+// Keep the engine's directly accessible pages and the optional wire fields in one
+// declaration. Presence depends on the plan, never on a page's length or count.
+macro_rules! vet_report {
+    ($($section:literal => { $($field:ident: $ty:ty),+ $(,)? }),+ $(,)?) => {
+        #[derive(Debug, Clone, Default, PartialEq, Deserialize, schemars::JsonSchema)]
+        pub struct VetReport {
+            pub empty_spec: bool,
+            pub has_c_files: bool,
+            pub component_count: usize,
+            pub ignored_files: usize,
+            #[serde(default)]
+            pub focus_components: Vec<String>,
+            pub selected_section: Option<String>,
+            pub fidelity: Option<IndexFidelity>,
+            $($(#[serde(default)] pub $field: $ty,)+)+
+        }
+
+        impl Serialize for VetReport {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                #[derive(Serialize)]
+                struct Report<'a> {
+                    empty_spec: bool,
+                    has_c_files: bool,
+                    component_count: usize,
+                    ignored_files: usize,
+                    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+                    focus_components: &'a [String],
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    selected_section: Option<&'a str>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    fidelity: Option<&'a IndexFidelity>,
+                    $($(#[serde(skip_serializing_if = "Option::is_none")] $field: Option<&'a $ty>,)+)+
+                }
+                let plan = VetPlan { selected: self.selected_section.as_deref() };
+                Report {
+                    empty_spec: self.empty_spec,
+                    has_c_files: self.has_c_files,
+                    component_count: self.component_count,
+                    ignored_files: self.ignored_files,
+                    focus_components: &self.focus_components,
+                    selected_section: plan.selected,
+                    fidelity: self.fidelity.as_ref(),
+                    $($($field: plan.includes($section).then_some(&self.$field),)+)+
+                }.serialize(serializer)
+            }
+        }
+    };
+}
+
+vet_report! {
+    "obligations" => { obligations: PagedSection<ObligationRow> },
+    "surfaces" => {
+        surfaces: PagedSection<SurfaceGroupRow>,
+        surfaces_candidate_count: usize,
+        surfaces_unbindable_count: usize,
+    },
+    "gaps" => { gaps: PagedSection<UnverifiedGap> },
+    "questions" => { questions: PagedSection<Question>, advisories: Vec<DepthAdvisory> },
+    "evidence" => { evidence: PagedSection<FileEvidence> },
+    "coverage" => {
+        owned_files: usize,
+        unowned_files: usize,
+        unowned_prefixes: PagedSection<UnownedPrefixRow>,
+    },
+    "multi-owned" => { multi_owned_files: usize, multi_owned: PagedSection<MultiOwnedFile> },
+    "agreements" => { agreements: PagedSection<VetEdgeRow> },
+    "divergences" => { divergences: PagedSection<VetEdgeRow> },
+    "absences" => { absences: PagedSection<DeclaredEdgeRow> },
+    "failing-forbids" => { failing_forbids: PagedSection<FailingForbidRow> },
+    "one-way" => { one_way_edges: PagedSection<VetEdgeRow> },
+    "cochange" => {
+        git: GitHistoryStatus,
+        cross_boundary_cochange: PagedSection<CrossBoundaryCoChangeRow>,
+        prod_test_cochange: Vec<ProdTestCoChangeRow>,
+    },
+    "cohesion" => { cohesion: PagedSection<ComponentCohesionRow>, cycles: Vec<ComponentCycle> },
 }
 
 /// Normalize and validate `--section` for `ael vet`.
@@ -571,6 +647,7 @@ fn compare_observed_edges(a: &VetEdgeRow, b: &VetEdgeRow) -> std::cmp::Ordering 
         .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
 }
 
+#[derive(Clone)]
 pub(crate) struct SectionPages {
     pub(crate) command: &'static str,
     pub(crate) selected: Option<&'static str>,
@@ -592,6 +669,18 @@ impl SectionPages {
             extra_flags.push_str(" --component ");
             extra_flags.push_str(&quote(component));
         }
+        Ok(Self {
+            command: "ael vet",
+            selected,
+            offset: opts.offset,
+            limit: opts.limit,
+            extra_flags,
+        })
+    }
+
+    fn for_obligations(&self, opts: &VetOptions) -> Self {
+        let mut pages = self.clone();
+        let extra_flags = &mut pages.extra_flags;
         for status in &opts.statuses {
             extra_flags.push_str(" --status ");
             extra_flags.push_str(match status {
@@ -604,9 +693,6 @@ impl SectionPages {
                 ObligationStatus::Linked => "linked",
             });
         }
-        if opts.git_window != DEFAULT_GIT_WINDOW {
-            extra_flags.push_str(&format!(" --git-window {}", opts.git_window));
-        }
         if opts.changed {
             extra_flags.push_str(" --changed");
             if let Some(base) = &opts.base {
@@ -614,13 +700,7 @@ impl SectionPages {
                 extra_flags.push_str(&quote(base.as_str()));
             }
         }
-        Ok(Self {
-            command: "ael vet",
-            selected,
-            offset: opts.offset,
-            limit: opts.limit,
-            extra_flags,
-        })
+        pages
     }
 
     pub(crate) fn page<T>(&self, section: &str, rows: Vec<T>) -> PagedSection<T> {
@@ -678,6 +758,179 @@ fn has_transitive_includes(index: &SymbolIndex) -> bool {
     })
 }
 
+#[derive(Default)]
+struct ObservedImports {
+    direct_edges: BTreeMap<(String, String), DirectEdgeAcc>,
+    transitive_only: BTreeMap<(String, String), BTreeSet<String>>,
+    direct_file_links: BTreeSet<(String, String)>,
+    internal_edges_by_comp: BTreeMap<String, usize>,
+    external_edges_by_comp: BTreeMap<String, usize>,
+}
+
+impl ObservedImports {
+    fn collect(bound: &BoundWorkspace<'_>, plan: &VetPlan<'_>) -> Self {
+        let index = bound.index();
+        let mut observed = Self::default();
+        let parsed_files: Vec<&str> = index.parsed_files().collect();
+        let resolve_file = |file: &str| {
+            let has_transitive_includes = ael_langs::builtins()
+                .language_for_path(Path::new(file))
+                .is_some_and(|meta| meta.capabilities.has_transitive_includes);
+            let src_owners: Vec<&str> = bound
+                .primary_file_components(file)
+                .into_iter()
+                .map(|k| k.id.as_str())
+                .collect();
+            let mut links = Vec::new();
+            let mut span_hits = Vec::new();
+            for span in index.file_imports(file) {
+                let resolution = index.resolve_import(span);
+                let mut direct_target_comps: BTreeSet<&str> = if plan.selected == Some("cochange") {
+                    BTreeSet::new()
+                } else {
+                    bound
+                        .project_external_imports(resolution.direct_external(span))
+                        .into_keys()
+                        .map(|key| key.id.as_str())
+                        .collect()
+                };
+                let mut transitive_target_comps: BTreeSet<&str> = BTreeSet::new();
+
+                for (target, route) in resolution.reachable_files(span) {
+                    let target_file = normalize_repo_path(&target.file);
+                    if target_file == file {
+                        continue;
+                    }
+                    let is_transitive_c = route == ImportRoute::TransitiveInclude;
+                    if plan.includes("cochange") && !is_transitive_c {
+                        links.push(file_pair(file, &target_file));
+                    }
+                    if plan.selected == Some("cochange") {
+                        continue;
+                    }
+                    let dst_owners = bound.primary_file_components(&target_file);
+                    if dst_owners.is_empty() {
+                        continue;
+                    }
+                    for dst in dst_owners {
+                        if is_transitive_c {
+                            transitive_target_comps.insert(dst.id.as_str());
+                        } else {
+                            direct_target_comps.insert(dst.id.as_str());
+                        }
+                    }
+                }
+                if !src_owners.is_empty()
+                    && (!direct_target_comps.is_empty() || !transitive_target_comps.is_empty())
+                {
+                    span_hits.push((
+                        span.start_line(),
+                        direct_target_comps,
+                        transitive_target_comps,
+                    ));
+                }
+            }
+            (has_transitive_includes, src_owners, links, span_hits)
+        };
+        let per_file = crate::maybe_par_map(&parsed_files, |&file| (file, resolve_file(file)));
+
+        for (file, (has_transitive_includes, src_owners, links, span_hits)) in per_file {
+            observed.direct_file_links.extend(links);
+            for (line, direct_target_comps, transitive_target_comps) in span_hits {
+                for &src_id in &src_owners {
+                    for &dst_id in &direct_target_comps {
+                        if plan.includes("cohesion") {
+                            let counts = if dst_id == src_id {
+                                &mut observed.internal_edges_by_comp
+                            } else {
+                                &mut observed.external_edges_by_comp
+                            };
+                            *counts.entry(src_id.to_owned()).or_insert(0) += 1;
+                        }
+                        if dst_id == src_id {
+                            continue;
+                        }
+                        let entry = observed
+                            .direct_edges
+                            .entry((src_id.to_owned(), dst_id.to_owned()))
+                            .or_default();
+                        if plan.selected == Some("cohesion") {
+                            continue;
+                        }
+                        entry.files.insert(file.to_owned());
+                        entry.has_transitive_includes |= has_transitive_includes;
+                        let sample = format!("{file}:{line}");
+                        if entry.samples.len() < 3 && !entry.samples.contains(&sample) {
+                            entry.samples.push(sample);
+                        }
+                    }
+                    for &dst_id in &transitive_target_comps {
+                        if dst_id != src_id && !direct_target_comps.contains(dst_id) {
+                            observed
+                                .transitive_only
+                                .entry((src_id.to_owned(), dst_id.to_owned()))
+                                .or_default()
+                                .insert(file.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+
+        observed
+    }
+}
+
+fn focused_subjects<'a>(graph: &'a Graph, focus: &BTreeSet<String>) -> BTreeSet<&'a EntityKey> {
+    if focus.is_empty() {
+        graph.entities.keys().collect()
+    } else {
+        graph.applicable_subjects(graph.entities.keys().filter(|key| {
+            graph
+                .owning_component(key)
+                .is_some_and(|owner| focus.contains(owner.id.as_str()))
+        }))
+    }
+}
+
+fn failing_forbids(
+    ws: &Workspace,
+    bound: &BoundWorkspace<'_>,
+    touches_focus: impl Fn(&str, &str) -> bool,
+) -> Vec<FailingForbidRow> {
+    // Failing `forbids` (exact `ael check` semantics including active `Change` waivers!).
+    let mut forbid_groups: BTreeMap<(String, String), (usize, Vec<String>)> = BTreeMap::new();
+    for (from, to, loc) in bound.forbidden_import_violations(ws) {
+        if !touches_focus(&from, &to) {
+            continue;
+        }
+        let entry = forbid_groups.entry((from, to)).or_default();
+        entry.0 += 1;
+        let sample = format!("{}:{}", loc.file.display(), loc.line);
+        if entry.1.len() < 3 && !entry.1.contains(&sample) {
+            entry.1.push(sample);
+        }
+    }
+    let mut failing_forbids: Vec<FailingForbidRow> = forbid_groups
+        .into_iter()
+        .map(
+            |((from, to), (violation_count, samples))| FailingForbidRow {
+                from,
+                to,
+                violation_count,
+                samples,
+            },
+        )
+        .collect();
+    failing_forbids.sort_by(|a, b| {
+        Reverse(a.violation_count)
+            .cmp(&Reverse(b.violation_count))
+            .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
+    });
+
+    failing_forbids
+}
+
 impl VetReport {
     /// Build a vet report for an empty workspace (zero `.k` files or zero entities).
     pub(crate) fn build_empty_with_assets(
@@ -693,45 +946,29 @@ impl VetReport {
                 "unknown --component `{component}`: workspace has no declared components yet"
             )));
         }
-        let mut unowned: Vec<String> = index
-            .parsed_files()
-            .chain(assets)
-            .map(str::to_owned)
-            .collect();
-        unowned.sort();
-        let unowned_count = unowned.len();
-        Ok(Self {
+        let plan = VetPlan {
+            selected: pages.selected,
+        };
+        let mut report = Self {
             empty_spec: true,
-            obligations: PagedSection::default(),
-            surfaces: PagedSection::default(),
-            surfaces_candidate_count: 0,
-            surfaces_unbindable_count: 0,
-            gaps: PagedSection::default(),
-            questions: PagedSection::default(),
-            evidence: PagedSection::default(),
-            advisories: Vec::new(),
             has_c_files: has_transitive_includes(index),
-            component_count: 0,
-            owned_files: 0,
-            unowned_files: unowned_count,
-            multi_owned_files: 0,
             ignored_files,
-            git: git.status.clone(),
-            focus_components: Vec::new(),
             selected_section: pages.selected.map(str::to_owned),
-            unowned_prefixes: pages.page("coverage", rollup_unowned_prefixes(&unowned)),
-            multi_owned: PagedSection::default(),
-            agreements: PagedSection::default(),
-            divergences: PagedSection::default(),
-            absences: PagedSection::default(),
-            failing_forbids: PagedSection::default(),
-            one_way_edges: PagedSection::default(),
-            cross_boundary_cochange: PagedSection::default(),
-            prod_test_cochange: Vec::new(),
-            cohesion: PagedSection::default(),
-            cycles: Vec::new(),
-            fidelity: None,
-        })
+            ..Self::default()
+        };
+        if plan.includes("cochange") {
+            report.git = git.status.clone();
+        }
+        if plan.includes("coverage") {
+            let unowned = index
+                .parsed_files()
+                .chain(assets)
+                .map(str::to_owned)
+                .collect_vec();
+            report.unowned_files = unowned.len();
+            report.unowned_prefixes = pages.page("coverage", rollup_unowned_prefixes(&unowned));
+        }
+        Ok(report)
     }
 
     /// Build a live reflexion report comparing a compiled workspace against AST imports and Git.
@@ -812,15 +1049,23 @@ impl VetReport {
             }
         }
 
-        let assets = bound.tracked_asset_files(
-            &ws.settings.track_assets,
-            &IgnoreFilter::new(ws.settings.ignore.clone()),
-        )?;
+        let mut pages = SectionPages::for_vet(opts)?;
+        let plan = VetPlan {
+            selected: pages.selected,
+        };
+        let needs_owners =
+            plan.includes("multi-owned") || plan.includes("cohesion") || plan.includes("cochange");
+        let assets = if needs_owners {
+            bound.tracked_asset_files(
+                &ws.settings.track_assets,
+                &IgnoreFilter::new(ws.settings.ignore.clone()),
+            )?
+        } else {
+            Vec::new()
+        };
         if graph.entities.is_empty() {
             return Self::build_empty_with_assets(index, assets, ignored_files, git, opts);
         }
-
-        let pages = SectionPages::for_vet(opts)?;
 
         // Validate `--component` flags.
         let mut focus_set: BTreeSet<String> = BTreeSet::new();
@@ -835,294 +1080,243 @@ impl VetReport {
             focus_set.insert(id.to_owned());
         }
 
-        // Precompute component ancestors so parent/child nesting is distinguished from
-        // genuinely ambiguous sibling overlaps in `multi_owned`.
-        let ancestors_by_comp: BTreeMap<EntityKey, BTreeSet<EntityKey>> = component_keys
-            .values()
-            .map(|key| {
-                (
-                    key.clone(),
-                    graph.component_ancestors(key).into_iter().collect(),
-                )
-            })
-            .collect();
-        let has_unrelated_owners = |owners: &[EntityKey]| -> bool {
-            for (i, a) in owners.iter().enumerate() {
-                let a_anc = ancestors_by_comp.get(a);
-                for b in &owners[i + 1..] {
-                    let b_anc = ancestors_by_comp.get(b);
-                    let related = a_anc.is_some_and(|set| set.contains(b))
-                        || b_anc.is_some_and(|set| set.contains(a));
-                    if !related {
-                        return true;
-                    }
-                }
-            }
-            false
+        let mut report = Self {
+            has_c_files: has_transitive_includes(index),
+            component_count: component_keys.len(),
+            ignored_files,
+            selected_section: plan.selected.map(str::to_owned),
+            focus_components: focus_set.iter().cloned().collect(),
+            ..Self::default()
         };
-
-        // 1. Ownership coverage using Primary (most-specific) owners for file counts, edges,
-        //    cohesion, and co-change; `multi_owned` checks all matching owners and flags any file
-        //    owned by two or more components not related by `Component.parent`.
-        let mut file_owners: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut primary_owned_counts: BTreeMap<String, usize> = BTreeMap::new();
-        let mut owned_files = 0usize;
-        let mut unowned_list = Vec::new();
-        let mut multi_owned_all = Vec::new();
-        let tracked_files: BTreeSet<&str> = index.parsed_files().chain(assets).collect();
-        for file in tracked_files {
-            let owners: Vec<String> = bound
-                .primary_file_components(file)
-                .into_iter()
-                .map(|k| k.id.as_str().to_owned())
-                .collect();
-            if owners.is_empty() {
-                unowned_list.push(file.to_owned());
-            } else {
-                owned_files += 1;
-                for owner in &owners {
-                    *primary_owned_counts.entry(owner.clone()).or_insert(0) += 1;
-                }
-                let all_owners: Vec<EntityKey> =
-                    bound.file_components(file).into_iter().cloned().collect();
-                if all_owners.len() > 1 && has_unrelated_owners(&all_owners) {
-                    let all_ids: Vec<String> = all_owners
-                        .iter()
-                        .map(|k| k.id.as_str().to_owned())
-                        .collect();
-                    if focus_set.is_empty() || all_ids.iter().any(|o| focus_set.contains(o)) {
-                        multi_owned_all.push(MultiOwnedFile {
-                            file: file.to_owned(),
-                            components: all_ids,
-                        });
-                    }
-                }
-                file_owners.insert(file.to_owned(), owners);
+        if plan.includes("surfaces") {
+            let collection = surfaces::collect_surfaces(bound, custom_ignore, &focus_set);
+            (
+                report.surfaces,
+                report.surfaces_unbindable_count,
+                report.surfaces_candidate_count,
+            ) = surfaces::build_surfaces_page(index, collection, &pages, opts.compact);
+        }
+        if plan.includes("obligations") {
+            let rows =
+                obligations::collect_obligations(bound, pin, &focus_set, &opts.statuses, touched);
+            report.obligations = pages.for_obligations(opts).page("obligations", rows);
+        }
+        if plan.selected == Some("gaps") {
+            report.gaps = pages.page(
+                "gaps",
+                UnverifiedGap::collect(graph, focused_subjects(graph, &focus_set)),
+            );
+        } else if plan.includes("questions") || plan.includes("evidence") {
+            let review = evidence::Review::collect(bound, &focus_set, plan.includes("questions"));
+            if plan.includes("gaps") {
+                report.gaps = pages.page("gaps", review.gaps);
+            }
+            if plan.includes("questions") {
+                report.questions = pages.page("questions", review.questions);
+                report.advisories = review.advisories;
+            }
+            if plan.includes("evidence") {
+                report.evidence = pages.page("evidence", review.evidence);
             }
         }
-
-        // 2. Declared `uses` edges (with purpose).
-        let mut declared_uses: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
-        for (id, key) in &component_keys {
-            if let Some(cmp) = graph.entities.get(key).and_then(|e| e.as_component()) {
-                for use_spec in &cmp.uses {
-                    declared_uses.insert(
-                        (id.clone(), use_spec.target.key().id.as_str().to_owned()),
-                        use_spec.purpose.clone(),
-                    );
-                }
-            }
-        }
-
-        // 3. Observed imports (with C direct-include vs transitive separation).
-        let mut direct_edges: BTreeMap<(String, String), DirectEdgeAcc> = BTreeMap::new();
-        // Transitive-only C hits: (from, to) -> distinct importing files
-        let mut transitive_only: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
-        // Direct file-to-file import pairs (undirected) for co-change `has_import`
-        let mut direct_file_links: BTreeSet<(String, String)> = BTreeSet::new();
-        // Per-component internal vs external file-level import edges
-        let mut internal_edges_by_comp: BTreeMap<String, usize> = BTreeMap::new();
-        let mut external_edges_by_comp: BTreeMap<String, usize> = BTreeMap::new();
-
-        let parsed_files: Vec<&str> = index.parsed_files().collect();
-        let resolve_file = |file: &str| {
-            let has_transitive_includes = ael_langs::builtins()
-                .language_for_path(Path::new(file))
-                .is_some_and(|meta| meta.capabilities.has_transitive_includes);
-            let src_owners: Vec<&str> = bound
-                .primary_file_components(file)
-                .into_iter()
-                .map(|k| k.id.as_str())
-                .collect();
-            let mut links = Vec::new();
-            let mut span_hits = Vec::new();
-            for span in index.file_imports(file) {
-                let resolution = index.resolve_import(span);
-                let mut direct_target_comps: BTreeSet<&str> = bound
-                    .project_external_imports(resolution.direct_external(span))
-                    .into_keys()
-                    .map(|key| key.id.as_str())
-                    .collect();
-                let mut transitive_target_comps: BTreeSet<&str> = BTreeSet::new();
-
-                for (target, route) in resolution.reachable_files(span) {
-                    let target_file = normalize_repo_path(&target.file);
-                    if target_file == file {
-                        continue;
-                    }
-                    let is_transitive_c = route == ImportRoute::TransitiveInclude;
-                    if !is_transitive_c {
-                        links.push(file_pair(file, &target_file));
-                    }
-                    let dst_owners = bound.primary_file_components(&target_file);
-                    if dst_owners.is_empty() {
-                        continue;
-                    }
-                    for dst in dst_owners {
-                        if is_transitive_c {
-                            transitive_target_comps.insert(dst.id.as_str());
-                        } else {
-                            direct_target_comps.insert(dst.id.as_str());
-                        }
-                    }
-                }
-                if !src_owners.is_empty()
-                    && (!direct_target_comps.is_empty() || !transitive_target_comps.is_empty())
-                {
-                    span_hits.push((
-                        span.start_line(),
-                        direct_target_comps,
-                        transitive_target_comps,
-                    ));
-                }
-            }
-            (has_transitive_includes, src_owners, links, span_hits)
-        };
-        let per_file = crate::maybe_par_map(&parsed_files, |&file| (file, resolve_file(file)));
-
-        for (file, (has_transitive_includes, src_owners, links, span_hits)) in per_file {
-            direct_file_links.extend(links);
-            for (line, direct_target_comps, transitive_target_comps) in span_hits {
-                for &src_id in &src_owners {
-                    for &dst_id in &direct_target_comps {
-                        if dst_id == src_id {
-                            *internal_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
-                            continue;
-                        }
-                        // Skip ancestor/descendant self-containment if src and dst share the same file.
-                        *external_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
-                        let entry = direct_edges
-                            .entry((src_id.to_owned(), dst_id.to_owned()))
-                            .or_default();
-                        entry.files.insert(file.to_owned());
-                        entry.has_transitive_includes |= has_transitive_includes;
-                        let sample = format!("{file}:{line}");
-                        if entry.samples.len() < 3 && !entry.samples.contains(&sample) {
-                            entry.samples.push(sample);
-                        }
-                    }
-                    for &dst_id in &transitive_target_comps {
-                        if dst_id != src_id && !direct_target_comps.contains(dst_id) {
-                            transitive_only
-                                .entry((src_id.to_owned(), dst_id.to_owned()))
-                                .or_default()
-                                .insert(file.to_owned());
-                        }
-                    }
-                }
-            }
-        }
-
         // Helper for `--component` focus filter: include rows touching any focused component.
         let touches_focus = |from: &str, to: &str| -> bool {
             focus_set.is_empty() || focus_set.contains(from) || focus_set.contains(to)
         };
-        let mut focus_neighborhood: BTreeSet<String> = focus_set.clone();
-        if !focus_set.is_empty() {
-            for (from, to) in direct_edges.keys().chain(declared_uses.keys()) {
-                if focus_set.contains(from) {
-                    focus_neighborhood.insert(to.clone());
+        if plan.includes("failing-forbids") {
+            report.failing_forbids =
+                pages.page("failing-forbids", failing_forbids(ws, bound, touches_focus));
+        }
+        let mut file_owners = BTreeMap::new();
+        let mut primary_owned_counts = BTreeMap::new();
+        if needs_owners {
+            // Precompute component ancestors so parent/child nesting is distinguished from
+            // genuinely ambiguous sibling overlaps in `multi_owned`.
+            let ancestors_by_comp: BTreeMap<EntityKey, BTreeSet<EntityKey>> = component_keys
+                .values()
+                .filter(|_| plan.includes("multi-owned"))
+                .map(|key| {
+                    (
+                        key.clone(),
+                        graph.component_ancestors(key).into_iter().collect(),
+                    )
+                })
+                .collect();
+            let has_unrelated_owners = |owners: &[EntityKey]| -> bool {
+                for (i, a) in owners.iter().enumerate() {
+                    let a_anc = ancestors_by_comp.get(a);
+                    for b in &owners[i + 1..] {
+                        let b_anc = ancestors_by_comp.get(b);
+                        let related = a_anc.is_some_and(|set| set.contains(b))
+                            || b_anc.is_some_and(|set| set.contains(a));
+                        if !related {
+                            return true;
+                        }
+                    }
                 }
-                if focus_set.contains(to) {
-                    focus_neighborhood.insert(from.clone());
+                false
+            };
+
+            let mut owned_files = 0usize;
+            let mut unowned_list = Vec::new();
+            let mut multi_owned_all = Vec::new();
+            let tracked_files: BTreeSet<&str> = index.parsed_files().chain(assets).collect();
+            for file in tracked_files {
+                let owners: Vec<String> = bound
+                    .primary_file_components(file)
+                    .into_iter()
+                    .map(|k| k.id.as_str().to_owned())
+                    .collect();
+                if owners.is_empty() {
+                    if plan.includes("coverage") {
+                        unowned_list.push(file.to_owned());
+                    }
+                    continue;
+                }
+                owned_files += 1;
+                if plan.includes("cohesion") {
+                    for owner in &owners {
+                        *primary_owned_counts.entry(owner.clone()).or_insert(0) += 1;
+                    }
+                }
+                if plan.includes("multi-owned") {
+                    let all_owners: Vec<EntityKey> =
+                        bound.file_components(file).into_iter().cloned().collect();
+                    if all_owners.len() > 1 && has_unrelated_owners(&all_owners) {
+                        let all_ids: Vec<String> = all_owners
+                            .iter()
+                            .map(|k| k.id.as_str().to_owned())
+                            .collect();
+                        if focus_set.is_empty() || all_ids.iter().any(|o| focus_set.contains(o)) {
+                            multi_owned_all.push(MultiOwnedFile {
+                                file: file.to_owned(),
+                                components: all_ids,
+                            });
+                        }
+                    }
+                }
+                if plan.includes("cochange") {
+                    file_owners.insert(file, owners[0].clone());
+                }
+            }
+
+            if plan.includes("coverage") {
+                report.owned_files = owned_files;
+                report.unowned_files = unowned_list.len();
+                report.unowned_prefixes =
+                    pages.page("coverage", rollup_unowned_prefixes(&unowned_list));
+            }
+            if plan.includes("multi-owned") {
+                report.multi_owned_files = multi_owned_all.len();
+                report.multi_owned = pages.page("multi-owned", multi_owned_all);
+            }
+        }
+        if !plan.imports() {
+            return Ok(report);
+        }
+
+        // Declared `uses` edges (with purpose).
+        let mut declared_uses: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
+        if plan.selected != Some("cochange") {
+            for (id, key) in &component_keys {
+                if let Some(cmp) = graph.entities.get(key).and_then(|e| e.as_component()) {
+                    for use_spec in &cmp.uses {
+                        declared_uses.insert(
+                            (id.clone(), use_spec.target.key().id.as_str().to_owned()),
+                            use_spec.purpose.clone(),
+                        );
+                    }
                 }
             }
         }
-
-        // 4. Agreements, Divergences, Absences.
+        let ObservedImports {
+            direct_edges,
+            transitive_only,
+            direct_file_links,
+            internal_edges_by_comp,
+            external_edges_by_comp,
+        } = ObservedImports::collect(bound, &plan);
+        // Agreements, Divergences, Absences.
         let mut agreements = Vec::new();
         let mut divergences = Vec::new();
         let mut absences = Vec::new();
 
-        for ((from, to), purpose) in &declared_uses {
-            if !touches_focus(from, to) {
-                continue;
-            }
-            let transitive = transitive_only
-                .get(&(from.clone(), to.clone()))
-                .map_or(0, BTreeSet::len);
-            if let Some(acc) = direct_edges.get(&(from.clone(), to.clone())) {
-                agreements.push(acc.row(from, to, transitive));
-            } else {
-                absences.push(DeclaredEdgeRow {
-                    from: from.clone(),
-                    to: to.clone(),
-                    transitive,
-                    purpose: purpose.clone(),
-                });
-            }
-        }
-
-        for ((from, to), acc) in &direct_edges {
-            if !touches_focus(from, to) {
-                continue;
-            }
-            if !declared_uses.contains_key(&(from.clone(), to.clone())) {
+        if plan.includes("agreements") || plan.includes("absences") {
+            for ((from, to), purpose) in &declared_uses {
+                if !touches_focus(from, to) {
+                    continue;
+                }
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
                     .map_or(0, BTreeSet::len);
-                divergences.push(acc.row(from, to, transitive));
+                if let Some(acc) = direct_edges.get(&(from.clone(), to.clone())) {
+                    if plan.includes("agreements") {
+                        agreements.push(acc.row(from, to, transitive));
+                    }
+                } else if plan.includes("absences") {
+                    absences.push(DeclaredEdgeRow {
+                        from: from.clone(),
+                        to: to.clone(),
+                        transitive,
+                        purpose: purpose.clone(),
+                    });
+                }
             }
         }
-
+        if plan.includes("divergences") || plan.includes("one-way") {
+            for ((from, to), acc) in &direct_edges {
+                if !touches_focus(from, to) {
+                    continue;
+                }
+                if !declared_uses.contains_key(&(from.clone(), to.clone())) {
+                    let transitive = transitive_only
+                        .get(&(from.clone(), to.clone()))
+                        .map_or(0, BTreeSet::len);
+                    divergences.push(acc.row(from, to, transitive));
+                }
+            }
+        }
         agreements.sort_by(compare_observed_edges);
         divergences.sort_by(compare_observed_edges);
 
-        // 5. Failing `forbids` (exact `ael check` semantics including active `Change` waivers!).
-        let mut forbid_groups: BTreeMap<(String, String), (usize, Vec<String>)> = BTreeMap::new();
-        for (from, to, loc) in bound.forbidden_import_violations(ws) {
-            if !touches_focus(&from, &to) {
-                continue;
-            }
-            let entry = forbid_groups.entry((from, to)).or_default();
-            entry.0 += 1;
-            let sample = format!("{}:{}", loc.file.display(), loc.line);
-            if entry.1.len() < 3 && !entry.1.contains(&sample) {
-                entry.1.push(sample);
-            }
+        if plan.includes("one-way") {
+            // Neutral one-way edges (internal components only — external deps are leaf packages).
+            let one_way_edges = divergences
+                .iter()
+                .filter(|edge| {
+                    !external_components.contains(&edge.from)
+                        && !external_components.contains(&edge.to)
+                        && !direct_edges.contains_key(&(edge.to.clone(), edge.from.clone()))
+                })
+                .cloned()
+                .collect();
+
+            report.one_way_edges = pages.page("one-way", one_way_edges);
         }
-        let mut failing_forbids: Vec<FailingForbidRow> = forbid_groups
-            .into_iter()
-            .map(
-                |((from, to), (violation_count, samples))| FailingForbidRow {
-                    from,
-                    to,
-                    violation_count,
-                    samples,
-                },
-            )
-            .collect();
-        failing_forbids.sort_by(|a, b| {
-            Reverse(a.violation_count)
-                .cmp(&Reverse(b.violation_count))
-                .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
-        });
-
-        // 6. Neutral one-way edges (internal components only — external deps are leaf packages).
-        let one_way_edges = divergences
-            .iter()
-            .filter(|edge| {
-                !external_components.contains(&edge.from)
-                    && !external_components.contains(&edge.to)
-                    && !direct_edges.contains_key(&(edge.to.clone(), edge.from.clone()))
-            })
-            .cloned()
-            .collect();
-
-        // 7. Cross-boundary Git co-change (prod-to-prod + prod-to-test).
-        let mut cross_boundary_cochange = Vec::new();
-        let mut prod_test_by_comp: BTreeMap<String, Vec<ProdTestCoChangeRow>> = BTreeMap::new();
-        if git.status.has_usable_history() {
-            for pair in &git.cochanges {
-                let a_is_prod = index.contains_file(&pair.file_a);
-                let b_is_prod = index.contains_file(&pair.file_b);
-                if a_is_prod && b_is_prod {
-                    let owners_a = file_owners.get(&pair.file_a);
-                    let owners_b = file_owners.get(&pair.file_b);
-                    if let (Some(oa), Some(ob)) = (owners_a, owners_b) {
-                        let comp_a = &oa[0];
-                        let comp_b = &ob[0];
-                        if comp_a != comp_b && touches_focus(comp_a, comp_b) {
+        if plan.includes("agreements") {
+            report.agreements = pages.page("agreements", agreements);
+        }
+        if plan.includes("absences") {
+            report.absences = pages.page("absences", absences);
+        }
+        if plan.includes("divergences") {
+            report.divergences = pages.page("divergences", divergences);
+        }
+        if plan.includes("cochange") {
+            // Cross-boundary Git co-change (prod-to-prod + prod-to-test).
+            let mut cross_boundary_cochange = Vec::new();
+            let mut prod_test_by_comp: BTreeMap<String, Vec<ProdTestCoChangeRow>> = BTreeMap::new();
+            if git.status.has_usable_history() {
+                for pair in &git.cochanges {
+                    let a_is_prod = index.contains_file(&pair.file_a);
+                    let b_is_prod = index.contains_file(&pair.file_b);
+                    if a_is_prod && b_is_prod {
+                        let owners_a = file_owners.get(pair.file_a.as_str());
+                        let owners_b = file_owners.get(pair.file_b.as_str());
+                        if let (Some(comp_a), Some(comp_b)) = (owners_a, owners_b)
+                            && comp_a != comp_b
+                            && touches_focus(comp_a, comp_b)
+                        {
                             let file_key = file_pair(&pair.file_a, &pair.file_b);
                             let has_import = direct_file_links.contains(&file_key);
                             cross_boundary_cochange.push(CrossBoundaryCoChangeRow {
@@ -1135,132 +1329,117 @@ impl VetReport {
                                 has_import,
                             });
                         }
-                    }
-                } else if a_is_prod != b_is_prod {
-                    let (prod, test) = if a_is_prod {
-                        (&pair.file_a, &pair.file_b)
-                    } else {
-                        (&pair.file_b, &pair.file_a)
-                    };
-                    if is_cochanged_test_candidate(test, custom_ignore, index)
-                        && let Some(owners) = file_owners.get(prod)
-                        && (focus_set.is_empty() || focus_set.contains(&owners[0]))
-                    {
-                        let comp = &owners[0];
-                        prod_test_by_comp.entry(comp.clone()).or_default().push(
-                            ProdTestCoChangeRow {
-                                component: comp.clone(),
-                                prod_file: prod.clone(),
-                                test_file: test.clone(),
-                                shared_commits: pair.shared_commits,
-                                jaccard: pair.jaccard,
-                            },
-                        );
+                    } else if a_is_prod != b_is_prod {
+                        let (prod, test) = if a_is_prod {
+                            (&pair.file_a, &pair.file_b)
+                        } else {
+                            (&pair.file_b, &pair.file_a)
+                        };
+                        if is_cochanged_test_candidate(test, custom_ignore, index)
+                            && let Some(comp) = file_owners.get(prod.as_str())
+                            && (focus_set.is_empty() || focus_set.contains(comp))
+                        {
+                            prod_test_by_comp.entry(comp.clone()).or_default().push(
+                                ProdTestCoChangeRow {
+                                    component: comp.clone(),
+                                    prod_file: prod.clone(),
+                                    test_file: test.clone(),
+                                    shared_commits: pair.shared_commits,
+                                    jaccard: pair.jaccard,
+                                },
+                            );
+                        }
                     }
                 }
             }
-        }
-        // `has_import = false` listed FIRST!
-        cross_boundary_cochange.sort_by(|a, b| {
-            a.has_import
-                .cmp(&b.has_import)
-                .then_with(|| Reverse(a.shared_commits).cmp(&Reverse(b.shared_commits)))
-                .then_with(|| b.jaccard.total_cmp(&a.jaccard))
-                .then_with(|| (&a.file_a, &a.file_b).cmp(&(&b.file_a, &b.file_b)))
-        });
-        let mut prod_test_cochange = Vec::new();
-        for (_, mut rows) in prod_test_by_comp {
-            rows.sort_by(|a, b| {
-                Reverse(a.shared_commits)
-                    .cmp(&Reverse(b.shared_commits))
+            // `has_import = false` listed FIRST!
+            cross_boundary_cochange.sort_by(|a, b| {
+                a.has_import
+                    .cmp(&b.has_import)
+                    .then_with(|| Reverse(a.shared_commits).cmp(&Reverse(b.shared_commits)))
                     .then_with(|| b.jaccard.total_cmp(&a.jaccard))
+                    .then_with(|| (&a.file_a, &a.file_b).cmp(&(&b.file_a, &b.file_b)))
             });
-            prod_test_cochange.extend(rows.into_iter().take(2));
-        }
-
-        // 8. Component cohesion, fan-in/fan-out, instability, and Tarjan SCC cycles (internal only).
-        let dependencies = DependencyGraph::new(&internal_components, direct_edges.keys());
-        let mut cycle_members: BTreeSet<String> = BTreeSet::new();
-        let mut cycles = Vec::new();
-        for (scc, crossing_edges) in dependencies.cycles() {
-            if !focus_set.is_empty() && !scc.iter().any(|c| focus_set.contains(c)) {
-                continue;
+            let mut prod_test_cochange = Vec::new();
+            for (_, mut rows) in prod_test_by_comp {
+                rows.sort_by(|a, b| {
+                    Reverse(a.shared_commits)
+                        .cmp(&Reverse(b.shared_commits))
+                        .then_with(|| b.jaccard.total_cmp(&a.jaccard))
+                });
+                prod_test_cochange.extend(rows.into_iter().take(2));
             }
-            cycle_members.extend(scc.iter().cloned());
-            cycles.push(ComponentCycle {
-                components: scc,
-                crossing_edges,
-            });
-        }
 
-        let mut cohesion_rows = Vec::new();
-        for id in &internal_components {
-            if !focus_set.is_empty() && !focus_neighborhood.contains(id) {
-                continue;
+            report.git = git.status.clone();
+            if opts.git_window != DEFAULT_GIT_WINDOW {
+                pages
+                    .extra_flags
+                    .push_str(&format!(" --git-window {}", opts.git_window));
             }
-            let owned = primary_owned_counts.get(id).copied().unwrap_or(0);
-            let e_in = internal_edges_by_comp.get(id).copied().unwrap_or(0);
-            let e_out = external_edges_by_comp.get(id).copied().unwrap_or(0);
-            let cohesion = (e_in + e_out > 0).then(|| round_hundredths(e_in, e_in + e_out));
-            let (fan_in, fan_out) = dependencies.degrees(id);
-            let instability = instability(fan_in, fan_out);
-            cohesion_rows.push(ComponentCohesionRow {
-                component: id.clone(),
-                owned_files: owned,
-                internal_edges: e_in,
-                external_edges: e_out,
-                cohesion,
-                fan_in,
-                fan_out,
-                instability,
-                in_cycle: cycle_members.contains(id),
-            });
+            report.cross_boundary_cochange = pages.page("cochange", cross_boundary_cochange);
+            report.prod_test_cochange = prod_test_cochange;
         }
-        cohesion_rows.sort_by(|a, b| {
-            Reverse(a.external_edges)
-                .cmp(&Reverse(b.external_edges))
-                .then_with(|| a.component.cmp(&b.component))
-        });
+        if plan.includes("cohesion") {
+            let mut focus_neighborhood: BTreeSet<String> = focus_set.clone();
+            if !focus_set.is_empty() {
+                for (from, to) in direct_edges.keys().chain(declared_uses.keys()) {
+                    if focus_set.contains(from) {
+                        focus_neighborhood.insert(to.clone());
+                    }
+                    if focus_set.contains(to) {
+                        focus_neighborhood.insert(from.clone());
+                    }
+                }
+            }
 
-        let review =
-            evidence::Review::collect(bound, &focus_set, pages.selected == Some("questions"));
-        let obligation_rows =
-            obligations::collect_obligations(bound, pin, &focus_set, &opts.statuses, touched);
-        let surface_collection = surfaces::collect_surfaces(bound, custom_ignore, &focus_set);
-        let (surfaces_page, surfaces_unbindable_count, surfaces_candidate_count) =
-            surfaces::build_surfaces_page(bound.index(), surface_collection, &pages, opts.compact);
-        Ok(Self {
-            empty_spec: false,
-            obligations: pages.page("obligations", obligation_rows),
-            surfaces: surfaces_page,
-            surfaces_candidate_count,
-            surfaces_unbindable_count,
-            gaps: pages.page("gaps", review.gaps),
-            questions: pages.page("questions", review.questions),
-            evidence: pages.page("evidence", review.evidence),
-            advisories: review.advisories,
-            has_c_files: has_transitive_includes(index),
-            component_count: component_keys.len(),
-            owned_files,
-            unowned_files: unowned_list.len(),
-            multi_owned_files: multi_owned_all.len(),
-            ignored_files,
-            git: git.status.clone(),
-            focus_components: focus_set.into_iter().collect(),
-            selected_section: pages.selected.map(str::to_owned),
-            unowned_prefixes: pages.page("coverage", rollup_unowned_prefixes(&unowned_list)),
-            multi_owned: pages.page("multi-owned", multi_owned_all),
-            agreements: pages.page("agreements", agreements),
-            divergences: pages.page("divergences", divergences),
-            absences: pages.page("absences", absences),
-            failing_forbids: pages.page("failing-forbids", failing_forbids),
-            one_way_edges: pages.page("one-way", one_way_edges),
-            cross_boundary_cochange: pages.page("cochange", cross_boundary_cochange),
-            prod_test_cochange,
-            cohesion: pages.page("cohesion", cohesion_rows),
-            cycles,
-            fidelity: None,
-        })
+            // Component cohesion, fan-in/fan-out, instability, and Tarjan SCC cycles (internal only).
+            let dependencies = DependencyGraph::new(&internal_components, direct_edges.keys());
+            let mut cycle_members: BTreeSet<String> = BTreeSet::new();
+            let mut cycles = Vec::new();
+            for (scc, crossing_edges) in dependencies.cycles() {
+                if !focus_set.is_empty() && !scc.iter().any(|c| focus_set.contains(c)) {
+                    continue;
+                }
+                cycle_members.extend(scc.iter().cloned());
+                cycles.push(ComponentCycle {
+                    components: scc,
+                    crossing_edges,
+                });
+            }
+
+            let mut cohesion_rows = Vec::new();
+            for id in &internal_components {
+                if !focus_set.is_empty() && !focus_neighborhood.contains(id) {
+                    continue;
+                }
+                let owned = primary_owned_counts.get(id).copied().unwrap_or(0);
+                let e_in = internal_edges_by_comp.get(id).copied().unwrap_or(0);
+                let e_out = external_edges_by_comp.get(id).copied().unwrap_or(0);
+                let cohesion = (e_in + e_out > 0).then(|| round_hundredths(e_in, e_in + e_out));
+                let (fan_in, fan_out) = dependencies.degrees(id);
+                let instability = instability(fan_in, fan_out);
+                cohesion_rows.push(ComponentCohesionRow {
+                    component: id.clone(),
+                    owned_files: owned,
+                    internal_edges: e_in,
+                    external_edges: e_out,
+                    cohesion,
+                    fan_in,
+                    fan_out,
+                    instability,
+                    in_cycle: cycle_members.contains(id),
+                });
+            }
+            cohesion_rows.sort_by(|a, b| {
+                Reverse(a.external_edges)
+                    .cmp(&Reverse(b.external_edges))
+                    .then_with(|| a.component.cmp(&b.component))
+            });
+
+            report.cohesion = pages.page("cohesion", cohesion_rows);
+            report.cycles = cycles;
+        }
+        Ok(report)
     }
 }
 
