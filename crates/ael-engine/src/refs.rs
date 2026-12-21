@@ -14,6 +14,7 @@ use ael_ast::{
     TypeOnlyOrigin, normalize_repo_path,
 };
 use ael_model::ImportPrecisionKind;
+use ael_model::views::ObservedImportersSummaryDto;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -373,6 +374,135 @@ fn match_symbol_precision(
     None
 }
 
+/// Resolve a contract symbol query across production and verification spans.
+///
+/// Exact qualified names win over suffix matches (`::name`, `.name`, or bare name).
+/// Returns deterministic, deduplicated spans for ambiguity reporting.
+pub(crate) fn resolve_contract_symbol<'a>(
+    index: &'a SymbolIndex,
+    file: Option<&str>,
+    name: &str,
+) -> Vec<&'a SymbolSpan> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let mut spans: Vec<&SymbolSpan> = Vec::new();
+    let mut push = |span: &'a SymbolSpan| {
+        if span.as_decl().is_none() {
+            return;
+        }
+        if !spans
+            .iter()
+            .any(|known| known.file == span.file && known.bytes == span.bytes)
+        {
+            spans.push(span);
+        }
+    };
+    if let Some(file) = file {
+        for span in index
+            .file_all_spans(file)
+            .iter()
+            .chain(index.file_verification_spans(file))
+        {
+            push(span);
+        }
+    } else {
+        let mut files: Vec<&str> = index.parsed_files().collect();
+        files.extend(index.verification_files());
+        files.sort_unstable();
+        files.dedup();
+        for file in files {
+            for span in index
+                .file_all_spans(file)
+                .iter()
+                .chain(index.file_verification_spans(file))
+            {
+                push(span);
+            }
+        }
+    }
+    let exact: Vec<&SymbolSpan> = spans
+        .iter()
+        .copied()
+        .filter(|span| span.qualified == name || span.canonical_name().as_ref() == name)
+        .collect();
+    let matches = if !exact.is_empty() {
+        exact
+    } else {
+        spans
+            .into_iter()
+            .filter(|span| {
+                let qualified = span.qualified.as_str();
+                let canonical = span.canonical_name();
+                let suffix = |text: &str| {
+                    text == name
+                        || text
+                            .strip_suffix(name)
+                            .is_some_and(|prefix| prefix.ends_with("::") || prefix.ends_with('.'))
+                };
+                span.name == name || suffix(qualified) || suffix(canonical.as_ref())
+            })
+            .collect()
+    };
+    let mut matches = matches;
+    matches.sort_by(|a, b| {
+        (a.file.as_str(), a.qualified.as_str(), a.start_line()).cmp(&(
+            b.file.as_str(),
+            b.qualified.as_str(),
+            b.start_line(),
+        ))
+    });
+    matches
+}
+
+/// Import-level consumer summary for one resolved symbol (or file when `span` is `None`).
+pub(crate) fn observed_importers_summary(
+    index: &SymbolIndex,
+    bound: Option<&BoundWorkspace<'_>>,
+    ignore: &IgnoreFilter,
+    file: &str,
+    span: Option<&SymbolSpan>,
+) -> ObservedImportersSummaryDto {
+    let opts = RefsScanOptions {
+        target: match span {
+            Some(span) => format!("{file}#{}", span.qualified),
+            None => file.to_owned(),
+        },
+        direction: RefsDirection::In,
+        offset: 0,
+        limit: 0,
+    };
+    let resolved = match span {
+        Some(span) => ResolvedTarget::Symbol(span),
+        None => ResolvedTarget::File(file.to_owned()),
+    };
+    let report = build_refs_report_resolved(index, bound, ignore, &opts, resolved).ok();
+    let mut samples = Vec::new();
+    let (production_count, test_count) = report.as_ref().map_or((0, 0), |report| {
+        for row in report
+            .incoming_production
+            .items
+            .iter()
+            .chain(&report.incoming_tests.items)
+        {
+            if samples.len() < 5 {
+                samples.push(format!("{}:{}", row.file, row.line));
+            }
+        }
+        (
+            report.incoming_production.total,
+            report.incoming_tests.total,
+        )
+    });
+    ObservedImportersSummaryDto {
+        production_count,
+        test_count,
+        samples,
+        note: "Import-level only; does not prove runtime invocation.".to_owned(),
+    }
+}
+
 /// Build an honest import-level reference report for `opts.target`.
 pub(crate) fn build_refs_report(
     index: &SymbolIndex,
@@ -381,6 +511,16 @@ pub(crate) fn build_refs_report(
     opts: &RefsScanOptions,
 ) -> EngineResult<RefsScanReport> {
     let resolved = resolve_target(index, &opts.target)?;
+    build_refs_report_resolved(index, bound, ignore, opts, resolved)
+}
+
+fn build_refs_report_resolved(
+    index: &SymbolIndex,
+    bound: Option<&BoundWorkspace<'_>>,
+    ignore: &IgnoreFilter,
+    opts: &RefsScanOptions,
+    resolved: ResolvedTarget<'_>,
+) -> EngineResult<RefsScanReport> {
     let (target_file, target_decl) = match resolved {
         ResolvedTarget::File(ref f) => (f.clone(), None),
         ResolvedTarget::Symbol(span) => (span.file.to_string(), Some(span)),

@@ -623,6 +623,7 @@ pub(crate) fn collect_obligations(
     pin: Option<&Pinfile>,
     focus: &BTreeSet<String>,
     status_filter: &[ObligationStatus],
+    touched: Option<&BTreeSet<EntityKey>>,
 ) -> Vec<ObligationRow> {
     let graph = bound.graph();
     let subjects: BTreeSet<&EntityKey> = if focus.is_empty() {
@@ -641,6 +642,11 @@ pub(crate) fn collect_obligations(
     let mut rows = Vec::new();
     for key in subjects {
         if !EntityKind::OBLIGATIONS.contains(&key.kind) {
+            continue;
+        }
+        if let Some(touched) = touched
+            && !touched.contains(key)
+        {
             continue;
         }
         let Some(entity) = graph.entities.get(key) else {

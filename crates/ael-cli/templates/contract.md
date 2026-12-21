@@ -40,6 +40,18 @@
 {%- for note in contract.notes %}
 > {{ note.message }}
 {%- endfor %}
+{%- if let Some(target) = contract.target_symbol %}
+
+## Target symbol: `{{ target.symbol }}`
+- File: `{{ target.file }}` ({{ target.kind }}, L{{ target.lines[0] }}-{{ target.lines[1] }}{% if target.is_test_entry %}, test entry{% endif %})
+- Owners: {% if target.owners.is_empty() %}none resolved{% else %}{% for owner in target.owners %}{% if !loop.first %}, {% endif %}`{{ owner }}`{% endfor %}{% endif %}
+- Direct entities: {% if target.direct_entities.is_empty() %}none{% else %}{% for entity in target.direct_entities %}{% if !loop.first %}, {% endif %}`{{ entity }}`{% endfor %}{% endif %}
+- Direct verifiers: {% if target.direct_verifiers.is_empty() %}none{% else %}{% for verifier in target.direct_verifiers %}{% if !loop.first %}; {% endif %}`{{ verifier.target }}` ({{ verifier.entity }}, {{ verifier.kind }}{% if let Some(pin) = verifier.pin_state %}, {{ pin.label() }}{% endif %}){% endfor %}{% endif %}
+- Observed importers: {{ target.observed_importers.production_count }} production, {{ target.observed_importers.test_count }} test — {{ target.observed_importers.note }}
+{%- if !target.observed_importers.samples.is_empty() %}
+  - Samples: {{ target.observed_importers.samples|join(", ") }}
+{%- endif %}
+{%- endif %}
 
 ## This file
 {%- if contract.anchors.is_empty() && contract.code_bindings.is_empty() && contract.symbol_owners.is_empty() && contract.operations.is_empty() && local.rules.is_empty() && local.tests.is_empty() %}
@@ -156,10 +168,11 @@ No matching component.
 {%- endif %}
 {%- if !contract.decisions.is_empty() %}
 
-**Decisions** {% for decision in contract.decisions -%}
-  {% if !loop.first %}, {% endif -%}
-  `{{ decision.entity }}`{% if full %} (via `{{ decision.via }}`){% endif %}
-{%- endfor %}. See `ael history <id>`.
+**Decisions**
+{%- for decision in contract.decisions %}
+- `{{ decision.entity }}`{% if let Some(title) = decision.title %} — {{ title }}{% endif %}{% if let Some(statement) = decision.statement %} — {{ statement }}{% endif %}{% if full %} (via `{{ decision.via }}`){% endif %}
+{%- endfor %}
+Full rationale: `ael inspect --full <id>` or `ael history <id>`.
 {%- endif %}
 {%- if !contract.also_in_scope.is_empty() %}
 

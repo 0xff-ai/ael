@@ -201,6 +201,7 @@ impl<'a> ContractObligations<'a> {
             constraints: self.rules.constraints.into_values().collect(),
             assumptions: self.rules.assumptions,
             also_in_scope: super::AlsoInScopeDto::default(),
+            target_symbol: None,
         };
         contract.also_in_scope = contract.related_entities(
             self.graph,

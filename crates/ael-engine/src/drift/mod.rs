@@ -8,7 +8,7 @@ mod pipeline;
 mod workspace;
 
 pub use self::git_drift::{PinnedChange, PinnedChangeKind, PinnedChangeStatus};
-pub(crate) use self::pin::signature_hash;
+pub(crate) use self::pin::{find_pinned_symbol, signature_hash};
 pub(crate) use self::workspace::PrecedentCache;
 pub use self::workspace::{CodeDriftComparer, DriftBase};
 

@@ -58,6 +58,10 @@ pub struct VetOptions {
     pub offset: usize,
     pub limit: usize,
     pub git_window: usize,
+    #[serde(default)]
+    pub changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<crate::git::GitRev>,
 }
 
 impl Default for VetOptions {
@@ -69,6 +73,8 @@ impl Default for VetOptions {
             offset: 0,
             limit: DEFAULT_VET_LIMIT,
             git_window: DEFAULT_GIT_WINDOW,
+            changed: false,
+            base: None,
         }
     }
 }
@@ -581,6 +587,13 @@ impl SectionPages {
         if opts.git_window != DEFAULT_GIT_WINDOW {
             extra_flags.push_str(&format!(" --git-window {}", opts.git_window));
         }
+        if opts.changed {
+            extra_flags.push_str(" --changed");
+            if let Some(base) = &opts.base {
+                extra_flags.push_str(" --base ");
+                extra_flags.push_str(&quote(base.as_str()));
+            }
+        }
         Ok(Self {
             command: "ael vet",
             selected,
@@ -731,6 +744,32 @@ impl VetReport {
         git: &GitBehaviorReport,
         pin: Option<&Pinfile>,
         opts: &VetOptions,
+    ) -> EngineResult<Self> {
+        Self::build_with_pin_and_touched(
+            ws,
+            bound,
+            index,
+            custom_ignore,
+            ignored_files,
+            git,
+            pin,
+            opts,
+            None,
+        )
+    }
+
+    /// Build a live reflexion report with optional touched-entity filtering (`--changed`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_pin_and_touched(
+        ws: &Workspace,
+        bound: &BoundWorkspace<'_>,
+        index: &SymbolIndex,
+        custom_ignore: &IgnoreFilter,
+        ignored_files: usize,
+        git: &GitBehaviorReport,
+        pin: Option<&Pinfile>,
+        opts: &VetOptions,
+        touched: Option<&BTreeSet<EntityKey>>,
     ) -> EngineResult<Self> {
         let graph = &ws.graph;
 
@@ -1163,7 +1202,7 @@ impl VetReport {
         let review =
             evidence::Review::collect(bound, &focus_set, pages.selected == Some("questions"));
         let obligation_rows =
-            obligations::collect_obligations(bound, pin, &focus_set, &opts.statuses);
+            obligations::collect_obligations(bound, pin, &focus_set, &opts.statuses, touched);
         Ok(Self {
             empty_spec: false,
             obligations: pages.page("obligations", obligation_rows),

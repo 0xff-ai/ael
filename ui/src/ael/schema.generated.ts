@@ -439,6 +439,7 @@ export const BoundVerifierDto = z.strictObject({
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer')
     .nullable(),
+  pin_state: z.union([PinState, z.null()]).optional(),
   purpose: z.string().nullable().optional(),
   target: z.string(),
 });
@@ -1200,7 +1201,12 @@ export const CrossBoundaryCoChangeRow = z.strictObject({
 });
 export type CrossBoundaryCoChangeRow = z.infer<typeof CrossBoundaryCoChangeRow>;
 
-export const DecisionRefDto = z.strictObject({ entity: z.string(), via: z.string() });
+export const DecisionRefDto = z.strictObject({
+  entity: z.string(),
+  statement: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
+  via: z.string(),
+});
 export type DecisionRefDto = z.infer<typeof DecisionRefDto>;
 
 export const DeclaredEdgeRow = z.strictObject({
@@ -1247,8 +1253,186 @@ export type DepthAdvisory = z.infer<typeof DepthAdvisory>;
 export const DepthAdvisoryDoc = z.strictObject({ slug: z.string(), statement: z.string() });
 export type DepthAdvisoryDoc = z.infer<typeof DepthAdvisoryDoc>;
 
+export const ImportEdgeChangeKind = z.enum(['added', 'removed']);
+export type ImportEdgeChangeKind = z.infer<typeof ImportEdgeChangeKind>;
+
+export const ImportEdgeDeclaredStatus = z.enum([
+  'allowed_uses',
+  'forbidden',
+  'undeclared',
+  'no_spec',
+]);
+export type ImportEdgeDeclaredStatus = z.infer<typeof ImportEdgeDeclaredStatus>;
+
+export const ImportEdgeDelta = z.strictObject({
+  change: ImportEdgeChangeKind,
+  declared_status: ImportEdgeDeclaredStatus,
+  from: z.string(),
+  samples: z.array(z.string()).optional(),
+  to: z.string(),
+});
+export type ImportEdgeDelta = z.infer<typeof ImportEdgeDelta>;
+
 export const GitRev = z.string();
 export type GitRev = z.infer<typeof GitRev>;
+
+export const ImpactFileClass = z.enum([
+  'owned',
+  'unmodeled',
+  'test',
+  'ignored',
+  'spec',
+  'non_source',
+]);
+export type ImpactFileClass = z.infer<typeof ImpactFileClass>;
+
+export const ImpactChangeStatus = z.enum(['added', 'modified', 'deleted', 'renamed']);
+export type ImpactChangeStatus = z.infer<typeof ImpactChangeStatus>;
+
+export const ImpactFileRow = z.strictObject({
+  class: ImpactFileClass,
+  old_path: z.string().nullable().optional(),
+  owners: z.array(z.string()).optional(),
+  path: z.string(),
+  status: ImpactChangeStatus,
+});
+export type ImpactFileRow = z.infer<typeof ImpactFileRow>;
+
+export const DiffTarget = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('worktree') }),
+  z.strictObject({ kind: z.literal('revision'), rev: GitRev }),
+]);
+export type DiffTarget = z.infer<typeof DiffTarget>;
+
+export const ImpactSpecState = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('both_compiled') }),
+  z.strictObject({ state: z.literal('added') }),
+  z.strictObject({ state: z.literal('removed') }),
+  z.strictObject({ state: z.literal('none') }),
+  z.strictObject({
+    base_errors: z.array(z.string()),
+    head_errors: z.array(z.string()),
+    state: z.literal('partial_compile'),
+  }),
+]);
+export type ImpactSpecState = z.infer<typeof ImpactSpecState>;
+
+export const ImpactHonesty = z.strictObject({
+  degraded_notes: z.array(z.string()).optional(),
+  fidelity: z.union([IndexFidelity, z.null()]).optional(),
+  importers_note: z.string(),
+  signature_method: z.string(),
+  spec_state: ImpactSpecState,
+});
+export type ImpactHonesty = z.infer<typeof ImpactHonesty>;
+
+export const ImpactSymbolChangeKind = z.enum([
+  'added',
+  'deleted',
+  'signature_changed',
+  'body_changed',
+]);
+export type ImpactSymbolChangeKind = z.infer<typeof ImpactSymbolChangeKind>;
+
+export const ImpactEdgeOrigin = z.enum([
+  'declared_code',
+  'declared_preserves',
+  'declared_satisfies',
+  'declared_verifier',
+  'declared_gap',
+  'declared_decision',
+  'observed_importers',
+  'pin',
+  'component_scope',
+]);
+export type ImpactEdgeOrigin = z.infer<typeof ImpactEdgeOrigin>;
+
+export const ImpactEvidenceEdge = z.strictObject({
+  detail: z.string().nullable().optional(),
+  origin: ImpactEdgeOrigin,
+  target: z.string(),
+});
+export type ImpactEvidenceEdge = z.infer<typeof ImpactEvidenceEdge>;
+
+export const ImpactEvidenceChain = z.strictObject({
+  edges: z.array(ImpactEvidenceEdge),
+  statement: z.string().nullable().optional(),
+  target: z.string(),
+  title: z.string().nullable().optional(),
+});
+export type ImpactEvidenceChain = z.infer<typeof ImpactEvidenceChain>;
+
+export const ObservedImportersSummaryDto = z.strictObject({
+  note: z.string(),
+  production_count: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  samples: z.array(z.string()).optional(),
+  test_count: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type ObservedImportersSummaryDto = z.infer<typeof ObservedImportersSummaryDto>;
+
+export const ImpactSymbolChange = z.strictObject({
+  body_changed: z.boolean(),
+  change: ImpactSymbolChangeKind,
+  component_scope_obligations: z.array(ImpactEvidenceChain).optional(),
+  direct_obligations: z.array(ImpactEvidenceChain).optional(),
+  evidence: z.array(ImpactEvidenceEdge).optional(),
+  file: z.string(),
+  kind: z.string(),
+  lines: z
+    .array(
+      z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+    )
+    .min(2)
+    .max(2),
+  observed_importers: z.union([ObservedImportersSummaryDto, z.null()]).optional(),
+  old_lines: z
+    .array(
+      z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+    )
+    .min(2)
+    .max(2)
+    .nullable()
+    .optional(),
+  old_path: z.string().nullable().optional(),
+  signature_changed: z.boolean(),
+  symbol: z.string(),
+});
+export type ImpactSymbolChange = z.infer<typeof ImpactSymbolChange>;
+
+export const UnmodeledChangeKind = z.enum(['unowned_file', 'unanchored_symbol', 'no_spec']);
+export type UnmodeledChangeKind = z.infer<typeof UnmodeledChangeKind>;
+
+export const UnmodeledChangeRow = z.strictObject({
+  file: z.string(),
+  kind: UnmodeledChangeKind,
+  reason: z.string(),
+  symbol: z.string().nullable().optional(),
+});
+export type UnmodeledChangeRow = z.infer<typeof UnmodeledChangeRow>;
+
+export const DiffImpactReport = z.strictObject({
+  added_import_edges: z.array(ImportEdgeDelta).optional(),
+  base: GitRev,
+  files: z.array(ImpactFileRow).optional(),
+  has_breaking_changes: z.boolean(),
+  has_broken_anchors: z.boolean(),
+  has_forbidden_edge_additions: z.boolean(),
+  head: DiffTarget,
+  honesty: ImpactHonesty,
+  paths: z.array(z.string()).optional(),
+  removed_import_edges: z.array(ImportEdgeDelta).optional(),
+  symbols: z.array(ImpactSymbolChange).optional(),
+  unmodeled_changes: z.array(UnmodeledChangeRow).optional(),
+});
+export type DiffImpactReport = z.infer<typeof DiffImpactReport>;
 
 export const FieldChange = z.strictObject({
   after: jsonValue,
@@ -1296,12 +1480,6 @@ export const GapChange = z.strictObject({
   key: EntityKey,
 });
 export type GapChange = z.infer<typeof GapChange>;
-
-export const DiffTarget = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('worktree') }),
-  z.strictObject({ kind: z.literal('revision'), rev: GitRev }),
-]);
-export type DiffTarget = z.infer<typeof DiffTarget>;
 
 export const PinnedChangeKind = z.enum(['signature', 'verifier_symbol', 'verifier_file', 'label']);
 export type PinnedChangeKind = z.infer<typeof PinnedChangeKind>;
@@ -1555,6 +1733,24 @@ export const SymbolOwnerDto = z.strictObject({
 });
 export type SymbolOwnerDto = z.infer<typeof SymbolOwnerDto>;
 
+export const SymbolContractFocusDto = z.strictObject({
+  direct_entities: z.array(z.string()).optional(),
+  direct_verifiers: z.array(BoundVerifierDto).optional(),
+  file: z.string(),
+  is_test_entry: z.boolean(),
+  kind: z.string(),
+  lines: z
+    .array(
+      z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+    )
+    .min(2)
+    .max(2),
+  observed_importers: ObservedImportersSummaryDto,
+  owners: z.array(z.string()).optional(),
+  symbol: z.string(),
+});
+export type SymbolContractFocusDto = z.infer<typeof SymbolContractFocusDto>;
+
 export const UnverifiedGap = z.strictObject({
   entity: z.string(),
   partial: z.boolean(),
@@ -1582,6 +1778,7 @@ export const EditContract = z.strictObject({
   owners: z.array(OwnerRef),
   ownership: OwnershipOutcome,
   symbol_owners: z.array(SymbolOwnerDto).optional(),
+  target_symbol: z.union([SymbolContractFocusDto, z.null()]).optional(),
   tests: z.array(z.string()).optional(),
   under_test: z.array(z.string()).optional(),
   unverified_gaps: z.array(UnverifiedGap).optional(),
@@ -1594,6 +1791,7 @@ export const ItemErrorCode = z.enum([
   'outside_repo',
   'invalid_path',
   'unknown_target',
+  'ambiguous_target',
   'workspace_error',
 ]);
 export type ItemErrorCode = z.infer<typeof ItemErrorCode>;

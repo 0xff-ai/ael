@@ -35,8 +35,8 @@ use serde_json::Value;
 
 use crate::daemon::client::{ClientError, DaemonPaths, ensure_daemon, stop_existing_daemon};
 use crate::daemon::protocol::{
-    ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffRequest,
-    CliHistoryRequest, CliMapRequest, CliPinRequest, CliRefsScanRequest, CliRpc,
+    ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffImpactRequest,
+    CliDiffRequest, CliHistoryRequest, CliMapRequest, CliPinRequest, CliRefsScanRequest, CliRpc,
     CliScanJsonlRequest, CliScanRequest, CliShowRequest, DaemonInfo, ScanPath,
 };
 use crate::daemon::{
@@ -129,11 +129,14 @@ struct ContractArgs {
     /// Expand the Markdown contract with titles, rationale and navigation.
     #[arg(long)]
     full: bool,
-    /// Repository files or directories, existing or not yet created. `-` reads a list from stdin,
-    /// such as the output of `ael check --ndjson`. A JSON object names its file in `file`,
-    /// `path` or `loc.file`.
-    #[arg(required = true, value_name = "FILE")]
+    /// Repository files, directories, or `FILE#SYMBOL` targets, existing or not yet created.
+    /// `-` reads a list from stdin, such as the output of `ael check --ndjson`. A JSON object names
+    /// its file in `file`, `path` or `loc.file`.
+    #[arg(required_unless_present = "symbols", value_name = "FILE")]
     files: Vec<String>,
+    /// Focus one symbol by qualified or bare name (repeatable; searches production and test spans).
+    #[arg(long = "symbol", value_name = "NAME")]
+    symbols: Vec<String>,
     #[command(flatten)]
     stdin: StdinArgs,
     #[command(flatten)]
@@ -428,6 +431,12 @@ enum Commands {
         /// Also write the GitHub comment to FILE (empty for a clean comparison).
         #[arg(long, value_name = "FILE", conflicts_with = "pr_comment")]
         pr_comment_out: Option<PathBuf>,
+        /// Report source/import/test impact across both snapshots (works without `.ael/`).
+        #[arg(long, conflicts_with_all = ["pr_comment", "pr_comment_out"])]
+        impact: bool,
+        /// With `--impact`, restrict to a file or directory prefix (repeatable).
+        #[arg(long = "path", requires = "impact", value_name = "FILE")]
+        paths: Vec<String>,
     },
     /// Stream live architecture check results as the workspace changes.
     Watch(watch::WatchArgs),
@@ -519,6 +528,12 @@ enum Commands {
         /// Max recent first-parent commits for cross-boundary co-change (`0` disables Git signals).
         #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
         git_window: usize,
+        /// Filter `--section obligations` to entities touched by the working tree vs `--base`.
+        #[arg(long)]
+        changed: bool,
+        /// Base revision for `--changed` [default: HEAD].
+        #[arg(long, env = "AEL_BASE", value_name = "REV", requires = "changed")]
+        base: Option<GitRev>,
         #[command(flatten)]
         output: OutputArgs,
     },
@@ -666,7 +681,16 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                 ),
                 Commands::Contract(args) => {
                     for file in &mut args.files {
-                        if file != "-" {
+                        if file == "-" {
+                            continue;
+                        }
+                        if Path::new(file).exists() {
+                            rebase(file)?;
+                        } else if let Some((path, symbol)) = file.split_once('#') {
+                            let mut path = path.to_owned();
+                            rebase(&mut path)?;
+                            *file = format!("{path}#{symbol}");
+                        } else {
                             rebase(file)?;
                         }
                     }
@@ -992,7 +1016,19 @@ fn dispatch(
             json,
             pr_comment,
             pr_comment_out,
+            impact,
+            paths,
         } => {
+            if impact {
+                let request = CliDiffImpactRequest { base, head, paths };
+                let report = call_or_local(root, use_daemon, &request)?;
+                write_report(out, json, false, &report, || {
+                    ael_engine::render_diff_impact_markdown(&report)
+                })?;
+                return Ok(exit_from_bool(
+                    !(fail_on_breaking && report.has_breaking_changes),
+                ));
+            }
             let report = call_or_local(root, use_daemon, &CliDiffRequest { base, head })?;
             if let Some(path) = pr_comment_out {
                 std::fs::write(path, render::pr_comment(&report))?;
@@ -1105,6 +1141,8 @@ fn dispatch(
             offset,
             limit,
             git_window,
+            changed,
+            base,
             output,
         } => {
             let request = VetOptions {
@@ -1114,6 +1152,8 @@ fn dispatch(
                 offset,
                 limit,
                 git_window,
+                changed,
+                base,
             };
             let report = call_or_local(root, use_daemon, &request)?;
             write_report(out, output.json, output.pretty, &report, || {
@@ -1199,25 +1239,56 @@ fn contract(
     let ContractArgs {
         full,
         files,
+        symbols,
         stdin,
         output,
     } = args;
-    let mut paths = expand_stdin(files, stdin.stdin_format, true)?;
+    let files = expand_stdin(files, stdin.stdin_format, true)?;
     let canonical_root = root.canonicalize().ok();
     let mut seen = HashSet::new();
     // Keep the first spelling for item errors. The engine resolves filesystem aliases and validates
-    // confinement, while this key collapses lexical aliases before serializing the request.
-    paths.retain(|path| {
-        seen.insert(
-            ael_engine::lexical_path_key(canonical_root.as_deref(), path)
-                .ok_or_else(|| path.clone()),
-        )
-    });
-    let request = CliContractsRequest { paths };
+    // confinement, while this key collapses lexical aliases and `(path, symbol)` duplicates before
+    // serializing the request.
+    let mut paths = Vec::new();
+    for raw in files {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = contract_target_key(canonical_root.as_deref(), &raw);
+        if seen.insert(key) {
+            paths.push(raw);
+        }
+    }
+    let mut deduped_symbols = Vec::new();
+    let mut seen_symbols = HashSet::new();
+    for raw in symbols {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen_symbols.insert(trimmed.to_owned()) {
+            deduped_symbols.push(raw);
+        }
+    }
+    let request = CliContractsRequest {
+        paths,
+        symbols: deduped_symbols,
+    };
     let batch = call_or_local(root, use_daemon, &request)?;
     write_report(out, output.json, output.pretty, &batch, || {
         render::contract(&batch, full)
     })?;
+    if batch.items.len() == 1
+        && let Some(EditContractItem::Error { error, .. }) = batch.items.first()
+        && matches!(
+            error.code,
+            ItemErrorCode::UnknownTarget | ItemErrorCode::AmbiguousTarget
+        )
+    {
+        eprintln!("error: {}", error.message);
+        return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
+    }
     let errors = batch.items.iter().filter_map(|item| match item {
         EditContractItem::Error { file, .. } => Some(file.as_str()),
         EditContractItem::Ok { .. } => None,
@@ -1228,6 +1299,24 @@ fn contract(
         batch.items.len(),
         "edit contracts",
     ))
+}
+
+fn contract_target_key(root: Option<&Path>, raw: &str) -> String {
+    let literal = {
+        let path = Path::new(raw);
+        let candidate = match root {
+            Some(root) if !path.is_absolute() => root.join(path),
+            _ => path.to_path_buf(),
+        };
+        candidate.symlink_metadata().is_ok()
+    };
+    if literal || !raw.contains('#') {
+        let path = ael_engine::lexical_path_key(root, raw).unwrap_or_else(|| raw.to_owned());
+        return format!("P:{path}");
+    }
+    let (path, symbol) = raw.split_once('#').expect("contains #");
+    let path = ael_engine::lexical_path_key(root, path).unwrap_or_else(|| path.to_owned());
+    format!("S:{path}#{}", symbol.trim())
 }
 
 fn inspect(

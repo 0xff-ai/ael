@@ -4,9 +4,9 @@ use std::{fmt, path::PathBuf};
 
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
-    CheckOptions, CheckReport, ContextOptions, ContextScope, DiffReport, DiffTarget,
-    EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport, PinReport, RepoScan,
-    ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
+    CheckOptions, CheckReport, ContextOptions, ContextScope, DiffImpactReport, DiffReport,
+    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport,
+    PinReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -160,6 +160,28 @@ impl CliRpc for CliDiffRequest {
     }
 }
 
+/// Request body for `POST /_cli/diff_impact`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CliDiffImpactRequest {
+    pub(crate) base: GitRev,
+    pub(crate) head: Option<GitRev>,
+    #[serde(default)]
+    pub(crate) paths: Vec<String>,
+}
+
+impl CliRpc for CliDiffImpactRequest {
+    const PATH: &'static str = "/_cli/diff_impact";
+    type Response = DiffImpactReport;
+
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<DiffImpactReport> {
+        let head = self
+            .head
+            .clone()
+            .map_or(DiffTarget::Worktree, DiffTarget::Revision);
+        engine.diff_impact(&self.base, &head, &self.paths)
+    }
+}
+
 /// Request body for `POST /_cli/show`: `ael inspect --kind`, or `ael inspect --all` when `kind`
 /// is absent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,6 +207,8 @@ impl CliRpc for CliShowRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CliContractsRequest {
     pub(crate) paths: Vec<String>,
+    #[serde(default)]
+    pub(crate) symbols: Vec<String>,
 }
 
 impl CliRpc for CliContractsRequest {
@@ -192,7 +216,7 @@ impl CliRpc for CliContractsRequest {
     type Response = EditContractBatch;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<EditContractBatch> {
-        engine.edit_contracts(&self.paths)
+        engine.edit_contracts_with_symbols(&self.paths, &self.symbols)
     }
 }
 

@@ -55,6 +55,7 @@ pub use fidelity::{
 pub(crate) mod git;
 pub(crate) mod history;
 pub(crate) mod ignore;
+pub(crate) mod impact;
 pub(crate) mod manifests;
 pub(crate) mod map;
 pub(crate) mod reference;
@@ -94,6 +95,12 @@ pub use crate::history::{
     HistoryReport, ProvenanceEvent,
 };
 pub use crate::ignore::{collect_auto_ignores, init_workspace_with_auto_ignores};
+pub use crate::impact::{
+    DiffImpactReport, ImpactChangeStatus, ImpactEdgeOrigin, ImpactEvidenceChain,
+    ImpactEvidenceEdge, ImpactFileClass, ImpactFileRow, ImpactHonesty, ImpactSpecState,
+    ImpactSymbolChange, ImpactSymbolChangeKind, ImportEdgeChangeKind, ImportEdgeDeclaredStatus,
+    ImportEdgeDelta, UnmodeledChangeKind, UnmodeledChangeRow, render_diff_impact_markdown,
+};
 pub use crate::manifests::{BuildUnit, CodeOwnerRule, ManifestFacts};
 pub use crate::map::MapReport;
 pub use crate::reference::{
