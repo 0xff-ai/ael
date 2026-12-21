@@ -436,3 +436,23 @@ impl.Bind(ref.component("core").operation("work")) {
     assert_eq!(rows[0]["link_kind"], "direct_import");
     assert_eq!(rows[0]["bound_by"][0]["id"], "core::work");
 }
+
+#[test]
+fn batch_test_files_use_the_same_verification_scope_as_path_lookups() {
+    let repo = fixture();
+    repo.write("src/lib.rs", "pub fn api() {}\n");
+    repo.write(
+        "tests/check.rs",
+        "struct Fixture;\nfn helper() {}\n#[test] fn outcome() { helper(); }\n",
+    );
+    let file = "tests/check.rs";
+    let path = scan(&repo, &["--path", file]);
+    let batch = scan(
+        &repo,
+        &["--target", file, "--target", "tests/check.rs#Fixture"],
+    );
+    let rows = &batch["targets"][0]["declarations"];
+    assert_eq!(rows, &path["declarations"]["items"]);
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert_eq!(batch["targets"][1]["status"], "not_found");
+}

@@ -781,20 +781,34 @@ fn is_exact(span: &SymbolSpan, name: &str) -> bool {
     name_rank(span, name).is_some_and(|rank| rank <= 1)
 }
 
+fn file_spans<'a>(index: &'a SymbolIndex, file: &str) -> &'a [SymbolSpan] {
+    if index.contains_file(file) {
+        index.file(file)
+    } else {
+        index.file_verification_spans(file)
+    }
+}
+
+fn rank_declarations(decls: &mut [&SymbolSpan], name: Option<&str>) {
+    decls.sort_by_key(|s| {
+        (
+            name.and_then(|n| name_rank(s, n)),
+            !s.kind().is_callable(),
+            s.file.as_str(),
+            !s.is_public(),
+            s.bytes.start,
+            &s.qualified,
+        )
+    });
+}
+
 pub(crate) fn exact_matches<'a>(index: &'a SymbolIndex, name: &str) -> Vec<&'a SymbolSpan> {
     let mut hits: Vec<_> = index
         .resolve(name)
         .chain(index.resolve_verification_target_in(None, name))
         .filter(|s| s.as_decl().is_some() && is_exact(s, name))
         .collect();
-    hits.sort_by_key(|s| {
-        (
-            name_rank(s, name),
-            !s.kind().is_callable(),
-            s.file.as_str(),
-            s.bytes.start,
-        )
-    });
+    rank_declarations(&mut hits, Some(name));
     hits.dedup_by(|a, b| same_declaration(a, b));
     hits
 }
@@ -814,8 +828,7 @@ fn recovery(
     let leaf = name.rsplit([':', '.']).next().expect("symbol name");
     let nearby = rank_recipes(
         leaf,
-        index
-            .file_all_spans(file)
+        file_spans(index, file)
             .iter()
             .filter(|s| s.as_decl().is_some() && s.name != leaf)
             .map(|s| (s.name.as_str(), &s.qualified)),
@@ -866,17 +879,19 @@ impl<'a> Target<'a> {
             return invalid;
         };
         let decls = match (&file, name) {
-            (Some(path), name) => index
-                .file_all_spans(path.as_str())
-                .iter()
-                .filter(|s| {
-                    s.as_decl().is_some()
-                        && match name {
-                            Some(n) => is_exact(s, n),
-                            None => !s.is_test() || !index.contains_file(path.as_str()),
-                        }
-                })
-                .collect(),
+            (Some(path), name) => {
+                let production = index.contains_file(path.as_str());
+                let mut hits: Vec<_> = file_spans(index, path.as_str())
+                    .iter()
+                    .filter(|s| s.as_decl().is_some())
+                    .filter(|s| match name {
+                        Some(n) => is_exact(s, n),
+                        None => !production || !s.is_test(),
+                    })
+                    .collect();
+                rank_declarations(&mut hits, name);
+                hits
+            }
             (None, Some(name)) => exact_matches(index, name),
             (None, None) => unreachable!(),
         };
@@ -899,10 +914,13 @@ impl<'a> Target<'a> {
         }
     }
 
-    pub(crate) fn sources(&self) -> impl Iterator<Item = &'a str> + '_ {
+    pub(crate) fn sources<'s>(
+        &'s self,
+        index: &'s SymbolIndex,
+    ) -> impl Iterator<Item = &'a str> + 's {
         self.decls
             .iter()
-            .filter(|s| !s.is_test())
+            .filter(|s| !s.is_test() && index.contains_file(s.file.as_str()))
             .map(|s| s.file.as_str())
     }
 }
@@ -921,7 +939,7 @@ pub(crate) fn batch_report(
     let mut counts = Vec::new();
     for query in queries {
         files.extend(query.decls.iter().map(|s| s.file.as_str()));
-        let sources: BTreeSet<_> = query.sources().collect();
+        let sources: BTreeSet<_> = query.sources(index).collect();
         let tests = evidence.entry(sources).or_insert_with_key(|sources| {
             std::rc::Rc::new(linked_verifiers(index, links, sources, &[], opts, true))
         });
@@ -1006,11 +1024,7 @@ pub(crate) fn select_anchors<'a>(
             continue;
         }
         let prod = index.contains_file(file);
-        let spans = if prod {
-            index.file(file)
-        } else {
-            index.file_verification_spans(file)
-        };
+        let spans = file_spans(index, file);
         if name.is_none()
             && index.role(file) == Some(ael_ast::Role::Test)
             && !spans.iter().any(|s| s.as_decl().is_some() && s.is_test())
@@ -1212,16 +1226,7 @@ pub(crate) fn build_anchor_scan_report(
             true
         }
     });
-    decls.sort_by_key(|s| {
-        (
-            name.and_then(|n| name_rank(s, n)),
-            !s.kind().is_callable(),
-            s.file.as_str(),
-            !s.is_public(),
-            s.bytes.start,
-            &s.qualified,
-        )
-    });
+    rank_declarations(&mut decls, name);
     labels.sort_by_key(|l| (l.file.as_str(), l.line, &l.tag));
     let suites: Vec<_> = suites.into_iter().collect();
     let bound_symbols = symbol_bound_by_map(bound, pin);

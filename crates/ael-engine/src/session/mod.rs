@@ -1577,7 +1577,7 @@ impl Engine {
                 .iter()
                 .map(|spec| Target::resolve(&index, &snapshot.files, spec))
                 .collect();
-            let sources = queries.iter().flat_map(Target::sources).collect();
+            let sources = queries.iter().flat_map(|q| q.sources(&index)).collect();
             let links = self.anchor_links(&index, &sources, &config.exclude, true, opts.git_window);
             let bound = loaded.then(|| self.bound_live());
             let bindings = symbol_bound_by_map(bound.as_ref(), pin.as_ref());
