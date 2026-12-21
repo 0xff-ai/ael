@@ -11,7 +11,7 @@ Audits, reviews and proposals stay read-only across skills. If no authored spec 
 
 ## Shape a request before implementation
 
-Express the change in the system's terms and stable IDs. Show what callers experience today, what should change and why. Trace the effect on owners, interfaces and guarantees. Offer wording a maintainer can accept or correct.
+Use stable IDs to show what changes for callers, who owns it and why. For each consequential operation, state which condition wins, what the caller observes, and what state survives failure. Qualify guarantees by mode. Put each behavioral fact and coverage gap in one authoritative place.
 
 For “reload without restarting,” offer a concrete proposal that makes the timing choice visible.
 
@@ -21,7 +21,7 @@ Does the user need even in-flight requests to switch? Resolve choices like this 
 
 ## Diagnose the disagreement
 
-From the repository root, compare `ael map` with affected `ael contract <file>` or `ael contract <file#symbol>` results. Trace the promise through `ael inspect <id> --full` and `ael history <id>`. Use `ael diff --impact` locally or `ael diff --base <merge-base> HEAD --impact` for a committed PR. Read the underlying edits, especially removed anchors, unmodeled changed files and changed assertions.
+Batch affected paths and symbols in `ael contract <file> <file#symbol>` and IDs in `ael inspect <id> <id>`. Use `ael map` for unfamiliar boundaries, `--full` on inspect for missing evidence and `ael history <id>` for rationale. Compare `ael diff --impact` or `ael diff --base <merge-base> HEAD --impact` with the edits, especially removed anchors, unmodeled files and changed assertions.
 
 | Evidence | Response |
 | --- | --- |
@@ -32,7 +32,7 @@ From the repository root, compare `ael map` with affected `ael contract <file>` 
 | The model omits an important journey | Connect the outcome, responsible components, behavior and documented rationale. Use `ael doc authoring` for examples. |
 | A tool upgrade changed the finding | Consult `ael doc rules`, `ael doc languages`, `ael doc schema` or `ael doc kcl.mod` before revising intent. |
 
-Use `ael vet`, `ael vet --section obligations` (or `ael vet --section obligations --changed` after `ael diff --impact`, keeping unmodeled changed files in view) and `ael vet --section surfaces` to prioritize missing, broad-only, broken or overlooked boundary evidence across promises. For missing or incomplete bindings, reconcile the caller-facing public entry points, enforcing method and verifier entry point with `ael scan --anchors`. Locate candidate runnable tests and read their assertions directly. A helper may contain assertions without running independently. A macro suite with no indexed test entry can use `impl.file` with a precise `purpose`. Check `ael scan --section fidelity` whenever a missing edge could reflect unparsed or syntax-recovered files or unresolved imports.
+Use `ael vet`, `ael vet --section obligations` and `ael vet --section surfaces` to prioritize missing, broad, broken or overlooked evidence. After `ael diff --impact`, narrow obligations with `--changed` and review unmodeled files separately. Reconcile caller, implementation and verifier entry points with `ael scan --anchors --path <path>`. Read runnable tests and assertions. A helper may never run independently. For a macro suite without an indexed entry, use `impl.file` with a precise `purpose`. Check `ael scan --section fidelity` when parsing or import resolution could hide an edge.
 
 Reserve `impl.Gap` for missing verification of a requirement, constraint, invariant or operation. Report known defects separately. For an audit, finish with IDs, paths, evidence, consequences and the smallest remedy.
 
@@ -40,7 +40,7 @@ Reserve `impl.Gap` for missing verification of a requirement, constraint, invari
 
 Run `ael check </dev/null` before writing. If it already exits 3, identify pending protected changes. Stay read-only until the user resolves them or confirms work can proceed alongside them. Acceptance remains with the human reviewer.
 
-Capture the agreed change in the authorized spec revision before implementing it. Coordinate only approved edits to source and verifiers. Preserve IDs or repair every reference on rename. Follow `satisfies`, `preserves` and `when` through dependent claims. Update `Decision.affects` and rationale. Record a rejected alternative only when its cost is documented. Reuse existing `.ael/ext/*.k` schemas before introducing a new one, and add an extension only when a concrete invalid declaration needs a deterministic `check:`.
+Revise the authorized spec before implementation. Coordinate approved source and verifier edits. Preserve IDs or repair every reference on rename. Follow `satisfies`, `preserves` and `when` through dependent claims. Update `Decision.affects` and rationale. Record rejected alternatives with documented costs. Reuse `.ael/ext/*.k` schemas. Extend only to reject a concrete invalid declaration with a deterministic `check:`.
 
 For staged migrations use `ael doc workflow`. A temporary `Change` can block new callers with `deprecates`. Give each waiver a reason and scope it to the entity charged with the rule. Remove the change file when the migration lands.
 
