@@ -1,18 +1,36 @@
 use std::fmt::Write as _;
 
-use ael_engine::{DepthAdvisory, Question, SurfaceTier, VetReport};
+use ael_engine::{
+    AnchorPinStatus, DepthAdvisory, ObligationRow, ObligationStatus, Question, SurfaceTier,
+    VetReport,
+};
 use askama::Template;
 
-/// Render the vet report as compact Markdown.
 #[must_use]
-pub fn vet(report: &VetReport) -> String {
-    super::render_with_newline(VetTemplate { report })
+pub fn vet<'a>(view: impl Into<VetTemplate<'a>>) -> String {
+    super::render_with_newline(view.into())
 }
 
 #[derive(Template)]
 #[template(path = "vet.md", escape = "none")]
-struct VetTemplate<'a> {
+pub struct VetTemplate<'a> {
     report: &'a VetReport,
+    full: bool,
+}
+
+impl<'a> From<&'a VetReport> for VetTemplate<'a> {
+    fn from(report: &'a VetReport) -> Self {
+        Self {
+            report,
+            full: false,
+        }
+    }
+}
+
+impl<'a> From<(&'a VetReport, bool)> for VetTemplate<'a> {
+    fn from((report, full): (&'a VetReport, bool)) -> Self {
+        Self { report, full }
+    }
 }
 
 impl VetTemplate<'_> {
@@ -54,7 +72,12 @@ impl VetTemplate<'_> {
         }
         if let Some(command) = &page.next_command {
             let omitted = self.report.surfaces_candidate_count - shown;
-            let _ = write!(out, "\n\n{omitted} omitted. Expand with `{command}`.");
+            let _ = write!(
+                out,
+                "\n\n{omitted} omitted. Continue with `{command} --full`."
+            );
+        } else if !self.full && shown > 0 {
+            out.push_str("\n\n_Add `--full` for paste-ready recipes._");
         }
         out
     }
@@ -125,15 +148,55 @@ impl VetTemplate<'_> {
     }
 }
 
-fn obligation_combined_status_label(row: &ael_engine::ObligationRow) -> Option<&'static str> {
-    matches!(
-        (row.status, row.evidence_precision),
-        (
-            ael_engine::ObligationStatus::Partial,
-            ael_engine::EvidencePrecision::BroadOnly
+fn compact_obligation(row: &ObligationRow) -> String {
+    let count = row.verifiers.len();
+    let noun = if count == 1 { "verifier" } else { "verifiers" };
+    let mut line = format!(
+        "- `{}` [{} | {}] {count} {noun}",
+        row.entity, row.status, row.evidence_precision
+    );
+    if matches!(
+        row.status,
+        ObligationStatus::Missing | ObligationStatus::Broken | ObligationStatus::Indirect
+    ) {
+        let _ = write!(line, " — {}", row.status_note);
+    }
+    for gap in &row.gaps {
+        let _ = write!(line, " — gap: {gap}");
+    }
+    for (anchor, resolved, pin) in row
+        .code_anchors
+        .iter()
+        .map(|c| (&c.anchor, c.resolved, c.pin_state))
+        .chain(
+            row.verifiers
+                .iter()
+                .map(|v| (&v.anchor, v.resolved, v.pin_state)),
         )
-    )
-    .then_some("partial | broad_only")
+    {
+        if !resolved {
+            let _ = write!(line, " — unresolved `{anchor}`");
+        } else if pin == Some(AnchorPinStatus::Drifted) {
+            let _ = write!(line, " — drifted `{anchor}`");
+        }
+    }
+    if let Some(summary) = &row.realizer_summary
+        && row.status != ObligationStatus::Indirect
+    {
+        for (total, issue) in [
+            (summary.unverified_operational_realizers, "unverified"),
+            (summary.realizers_with_gaps, "with gaps"),
+            (
+                summary.realizers_with_broken_verifiers,
+                "with broken verifiers",
+            ),
+        ] {
+            if total > 0 {
+                let _ = write!(line, " — realizers: {total} {issue}");
+            }
+        }
+    }
+    line
 }
 
 fn question(row: &Question) -> String {

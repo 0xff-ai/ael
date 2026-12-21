@@ -754,11 +754,13 @@ pub(super) fn build_surfaces_page<'a>(
                     tier: candidate.tier,
                     receiver: candidate.receiver,
                     reason: candidate.reason,
-                    recipe: Some(code_recipe_for_span_with_file_fallback(
-                        index,
-                        span,
-                        &candidate.file_recipe_name,
-                    )),
+                    recipe: (!compact).then(|| {
+                        code_recipe_for_span_with_file_fallback(
+                            index,
+                            span,
+                            &candidate.file_recipe_name,
+                        )
+                    }),
                     anchored_by: candidate.anchored_by,
                 }
             })

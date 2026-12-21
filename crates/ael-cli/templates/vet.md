@@ -27,11 +27,16 @@ _Continue: `{{ cmd }}`_
 
 Clean: {{ clean.join(", ") }}
 {%- endif %}
-{%- if report.selected_section.as_deref() == Some("obligations") && report.obligations.total > 0 %}
+{%- if report.selected_section.as_deref() == Some("obligations") %}
 
 ## Obligations ledger ({{ report.obligations.total }})
+
+**Status**{% for (status, count) in report.status_counts %} {{ status }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
+**Precision**{% for (precision, count) in report.precision_counts %} {{ precision }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
+**Omitted**{% for (status, count) in report.omitted_status_counts %} {{ status }} {{ count }}{% if !loop.last %} ·{% endif %}{% endfor %}
 {% for row in report.obligations.items %}
-- `{{ row.entity }}` {% if let Some(label) = self::obligation_combined_status_label(row) %}[{{ label }}]{% else %}[`{{ row.status }}`]{% endif %} — {{ row.statement }}
+{%- if full %}
+- `{{ row.entity }}` [{{ row.status }} | {{ row.evidence_precision }}] — {{ row.statement }}
   - Status note: {{ row.status_note }}
   {%- if !row.code_anchors.is_empty() %}
   - Code: {% for c in row.code_anchors %}`{{ c.anchor }}` ({% if !c.resolved %}unresolved{% else if c.non_callable_type %}non-callable type{% else %}resolved{% endif %}{% if let Some(pin) = c.pin_state %}, pin: {{ pin|fmt("{:?}") }}{% endif %}){% if !loop.last %}, {% endif %}{% endfor %}
@@ -55,8 +60,18 @@ Clean: {{ clean.join(", ") }}
     - `{{ realizer.entity }}` (`{{ realizer.kind }}`): {% if let Some(status) = realizer.status %}`{{ status }}`{% else %}component-only{% endif %} | precision `{{ realizer.evidence_precision }}` | {{ realizer.verifier_count }} verifier(s), {{ realizer.gap_count }} gap(s), {{ realizer.code_anchors_count }} code anchor(s){% if realizer.has_broken_code %}, broken code{% endif %}{% if realizer.has_broken_verifier %}, broken verifier{% endif %}{% if realizer.is_component_only %}, component-only{% endif %}
   {%- endfor %}
   {%- endif %}
+{%- else %}
+{{ self::compact_obligation(row) }}
+{%- endif %}
 {%- endfor %}
-{{- pages::continuation(report.obligations, spaced = true) }}
+{%- if !full && report.obligations.total > 0 %}
+
+_Add `--full` to expand verifier and code anchors._
+{%- endif %}
+{%- if let Some(command) = report.obligations.next_command %}
+
+_Continue: `{{ command }}{% if full %} --full{% endif %}`_
+{%- endif %}
 {%- endif %}
 {%- if self.show("questions") && report.questions.total > 0 %}
 

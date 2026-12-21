@@ -34,6 +34,7 @@ use crate::bound::{AnchorResolution, BoundWorkspace};
     Deserialize,
     strum::Display,
     strum::AsRefStr,
+    strum::EnumIter,
     JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
@@ -73,6 +74,7 @@ pub enum ObligationStatus {
     Deserialize,
     strum::Display,
     strum::AsRefStr,
+    strum::EnumIter,
     JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +91,31 @@ pub enum EvidencePrecision {
     Targeted,
     /// Direct evidence mixes broad and targeted verifier kinds.
     Mixed,
+}
+
+impl super::VetReport {
+    /// Count all matching rows, including both sides of an offset page.
+    pub(super) fn set_obligations(
+        &mut self,
+        pages: &super::SectionPages,
+        rows: Vec<ObligationRow>,
+    ) {
+        use strum::IntoEnumIterator as _;
+        self.status_counts = ObligationStatus::iter().map(|s| (s, 0)).collect();
+        self.precision_counts = EvidencePrecision::iter().map(|p| (p, 0)).collect();
+        for row in &rows {
+            *self.status_counts.get_mut(&row.status).unwrap() += 1;
+            *self
+                .precision_counts
+                .get_mut(&row.evidence_precision)
+                .unwrap() += 1;
+        }
+        self.obligations = pages.page("obligations", rows);
+        self.omitted_status_counts = self.status_counts.clone();
+        for row in &self.obligations.items {
+            *self.omitted_status_counts.get_mut(&row.status).unwrap() -= 1;
+        }
+    }
 }
 
 /// Classification of one bound verifier anchor.

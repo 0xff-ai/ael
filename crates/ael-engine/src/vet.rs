@@ -519,7 +519,12 @@ macro_rules! vet_report {
 }
 
 vet_report! {
-    "obligations" => { obligations: PagedSection<ObligationRow> },
+    "obligations" => {
+        obligations: PagedSection<ObligationRow>,
+        status_counts: BTreeMap<ObligationStatus, usize>,
+        precision_counts: BTreeMap<EvidencePrecision, usize>,
+        omitted_status_counts: BTreeMap<ObligationStatus, usize>,
+    },
     "surfaces" => {
         surfaces: PagedSection<SurfaceGroupRow>,
         surfaces_candidate_count: usize,
@@ -956,6 +961,9 @@ impl VetReport {
             selected_section: pages.selected.map(str::to_owned),
             ..Self::default()
         };
+        if plan.includes("obligations") {
+            report.set_obligations(&pages, Vec::new());
+        }
         if plan.includes("cochange") {
             report.git = git.status.clone();
         }
@@ -1099,7 +1107,7 @@ impl VetReport {
         if plan.includes("obligations") {
             let rows =
                 obligations::collect_obligations(bound, pin, &focus_set, &opts.statuses, touched);
-            report.obligations = pages.for_obligations(opts).page("obligations", rows);
+            report.set_obligations(&pages.for_obligations(opts), rows);
         }
         if plan.selected == Some("gaps") {
             report.gaps = pages.page(

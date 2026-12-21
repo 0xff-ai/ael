@@ -524,6 +524,9 @@ enum Commands {
         /// Page into one truncated section (`obligations`, `surfaces`, `coverage`, `multi-owned`, `agreements`, `divergences`, `absences`, `failing-forbids`, `one-way`, `cochange`, `cohesion`, `gaps`, `questions`, `evidence`).
         #[arg(long, value_name = "NAME")]
         section: Option<String>,
+        /// Expand obligation evidence and complete surface groups in Markdown.
+        #[arg(long)]
+        full: bool,
         /// Filter `--section obligations` rows by evidence status (repeatable).
         #[arg(long = "status", value_enum, value_name = "STATUS")]
         statuses: Vec<CliObligationStatus>,
@@ -1151,6 +1154,7 @@ fn dispatch(
             Ok(ExitCode::SUCCESS)
         }
         Commands::Vet {
+            full,
             components,
             section,
             statuses,
@@ -1162,7 +1166,7 @@ fn dispatch(
             output,
         } => {
             let request = VetOptions {
-                compact: !output.json,
+                compact: !output.json && !full,
                 components,
                 section,
                 statuses: statuses.into_iter().map(Into::into).collect(),
@@ -1174,7 +1178,7 @@ fn dispatch(
             };
             let report = call_or_local(root, use_daemon, &request)?;
             write_report(out, output.json, output.pretty, &report, || {
-                render::vet(&report)
+                render::vet((&report, full))
             })?;
             Ok(ExitCode::SUCCESS)
         }

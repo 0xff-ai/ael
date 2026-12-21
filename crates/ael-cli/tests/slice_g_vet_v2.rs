@@ -120,6 +120,7 @@ fn lower_tiers_share_the_remaining_budget_and_expand_on_demand() {
     let repo = crowded_api(0, 35);
     let md = vet(&repo, &["--section", "surfaces"]);
     assert_eq!(md.matches("`Peer::other_").count(), 3);
+    assert!(!md.contains("impl.symbol(") && md.contains("--full"));
     assert!(md.find("`serve_client`").unwrap() < md.find("`Peer::other_0`").unwrap());
     assert_eq!(md.matches("same identifier family").count(), 2);
     assert!(md.contains("32 omitted"));
@@ -168,7 +169,15 @@ ael.Invariant("missing") { title = "Missing", statement = "No tests.", scope = [
 #[test]
 fn selected_sections_are_exact_projections_of_the_full_report() {
     let sections: &[(&str, &[&str])] = &[
-        ("obligations", &["obligations"]),
+        (
+            "obligations",
+            &[
+                "obligations",
+                "status_counts",
+                "precision_counts",
+                "omitted_status_counts",
+            ],
+        ),
         ("gaps", &["gaps"]),
         ("questions", &["questions", "advisories"]),
         ("evidence", &["evidence"]),
@@ -225,4 +234,118 @@ fn selected_sections_are_exact_projections_of_the_full_report() {
             "{md}"
         );
     }
+}
+
+#[test]
+fn ledger_counts_every_status_and_precision_before_paging() {
+    let repo = review_repo();
+    let all = json(&repo, &["--section", "obligations", "--limit", "0"]);
+    let page = json(
+        &repo,
+        &["--section", "obligations", "--limit", "1", "--offset", "1"],
+    );
+    assert_eq!(
+        all["status_counts"],
+        serde_json::json!({
+            "broken": 0, "missing": 1, "gap_declared": 0, "partial": 1,
+            "indirect": 0, "broad_only": 0, "linked": 0
+        })
+    );
+    assert_eq!(
+        all["precision_counts"],
+        serde_json::json!({
+            "none": 1, "broad_only": 1, "targeted": 0, "mixed": 0
+        })
+    );
+    assert_eq!(page["status_counts"], all["status_counts"]);
+    assert_eq!(page["precision_counts"], all["precision_counts"]);
+    assert_eq!(page["omitted_status_counts"]["missing"], 1);
+    assert_eq!(page["omitted_status_counts"]["partial"], 0);
+    assert!(
+        all["omitted_status_counts"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|count| count == 0)
+    );
+    let filtered = json(&repo, &["--section", "obligations", "--status", "partial"]);
+    assert_eq!(filtered["status_counts"]["missing"], 0);
+    assert_eq!(filtered["precision_counts"]["broad_only"], 1);
+    let md = vet(&repo, &["--section", "obligations", "--limit", "1"]);
+    let (header, _) = md.split_once("`invariant.missing`").unwrap();
+    assert!(header.contains("partial 1") && header.contains("broad_only 1"));
+    let omitted = header
+        .lines()
+        .find(|line| line.contains("Omitted"))
+        .unwrap();
+    assert!(omitted.contains("partial 1") && omitted.contains("missing 0"));
+}
+
+#[test]
+fn compact_rows_keep_exceptions_and_full_expands_the_evidence() {
+    let repo = review_repo();
+    repo.spec("broken.k", &kcl(r#"
+ael.Invariant("broken") { title = "Broken", statement = "Bad link.", scope = [ref.component("api")] }
+impl.Bind(ref.invariant("broken")) {
+    verifiers = [impl.file("tests/absent.ts")]
+    gaps = [impl.Gap { reason = "Recovery untested." }]
+}
+"#));
+    let md = vet(&repo, &["--section", "obligations"]);
+    let partial = md
+        .lines()
+        .find(|line| line.contains("`operation.api::serve`"))
+        .unwrap();
+    assert!(
+        partial.contains("[partial | broad_only]")
+            && partial.contains("1 verifier")
+            && partial.contains("Timeout path untested.")
+    );
+    let broken = md
+        .lines()
+        .find(|line| line.contains("`invariant.broken`"))
+        .unwrap();
+    assert!(
+        broken.contains("tests/absent.ts")
+            && broken.contains("unresolved")
+            && broken.contains("Recovery untested."),
+        "{md}"
+    );
+    assert!(!md.contains("tests/api.test.ts"));
+    assert!(md.contains("--full"));
+    let full = vet(&repo, &["--section", "obligations", "--full"]);
+    assert!(full.contains("tests/api.test.ts") && full.contains("Timeout path untested."));
+    let first = vet(
+        &repo,
+        &["--section", "obligations", "--full", "--limit", "1"],
+    );
+    assert!(
+        first
+            .lines()
+            .any(|line| line.contains("--offset 1") && line.contains("--full"))
+    );
+    let structured = json(&repo, &["--section", "obligations"]);
+    assert_eq!(
+        structured,
+        json(&repo, &["--section", "obligations", "--full"])
+    );
+    assert!(
+        structured["obligations"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["verifiers"][0]["file"] == "tests/api.test.ts")
+    );
+    let surfaces = vet(&crowded_api(0, 35), &["--section", "surfaces", "--full"]);
+    assert_eq!(surfaces.matches("`Peer::other_").count(), 35);
+    assert!(surfaces.contains("impl.symbol("));
+    let full_page = vet(
+        &crowded_api(0, 35),
+        &["--section", "surfaces", "--full", "--limit", "1"],
+    );
+    assert!(
+        full_page
+            .lines()
+            .any(|line| line.contains("--offset 1") && line.contains("--full"))
+    );
 }
