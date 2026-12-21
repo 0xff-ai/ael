@@ -110,7 +110,7 @@ fn anchors_scans_past_20_files_and_distinguishes_runnable_helpers_and_macro_suit
 }
 
 #[test]
-fn anchors_ranks_public_callables_first_and_handles_visibility_exact_and_recovery() {
+fn anchors_rank_public_callables_first_and_keep_exact_lookups_scoped() {
     // Public methods at bottom of file appear ahead of 25 private fields.
     let ts = TestRepo::non_git();
     ts.write("package.json", "{ \"name\": \"order\" }\n");
@@ -136,7 +136,7 @@ fn anchors_ranks_public_callables_first_and_handles_visibility_exact_and_recover
     );
 
     // Browsing ranks exact > qualified > substring, keeps private visible, hides pub(crate) with hint;
-    // `--exact` finds restricted names and dot/package aliases; misses surface file-qualified recovery.
+    // `--exact` finds restricted names and dot/package aliases.
     let repo = rust_repo("rank");
     repo.write(
         "src/lib.rs",
@@ -184,11 +184,15 @@ fn anchors_ranks_public_callables_first_and_handles_visibility_exact_and_recover
 
     let miss = anchors_json(&repo, &["--path", "src/lib.rs", "--exact", "add_route"]);
     assert_eq!(miss["declarations"]["total"], 0);
-    assert_eq!(
-        miss["recovery"]["elsewhere_exact"][0]["recipe"],
-        "impl.symbol(\"add_route\", file=\"src/other.rs\")"
+    assert!(miss.get("recovery").is_none());
+    let batch = anchors_json(
+        &repo,
+        &["--target", "src/lib.rs#add_route", "--target", "add_route"],
     );
-    assert_eq!(miss["recovery"]["nearby_names"][0], "add_routes");
+    let targets = &batch["targets"];
+    assert_eq!(targets[0]["status"], "not_found");
+    assert!(targets[0].get("recovery").is_none());
+    assert_eq!(targets[1]["declarations"][0]["file"], "src/other.rs");
 }
 
 #[test]

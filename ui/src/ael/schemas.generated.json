@@ -332,26 +332,6 @@
         "enum": ["unavailable", "match", "unpinned", "drifted"],
         "type": "string"
       },
-      "AnchorRecovery": {
-        "additionalProperties": false,
-        "description": "Suggestions for a scoped miss, separate from the requested declarations.",
-        "properties": {
-          "elsewhere_exact": {
-            "items": {
-              "$ref": "#/$defs/AnchorDeclRow"
-            },
-            "type": "array"
-          },
-          "nearby_names": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["elsewhere_exact", "nearby_names"],
-        "type": "object"
-      },
       "AnchorResolutionStatus": {
         "description": "Uniqueness of an indexed declaration for `impl.symbol(...)` binding.",
         "enum": ["unique", "ambiguous", "unbindable"],
@@ -371,16 +351,6 @@
           },
           "file_recipe": {
             "type": ["string", "null"]
-          },
-          "recovery": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/AnchorRecovery"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "status": {
             "$ref": "#/$defs/AnchorTargetStatus"
@@ -948,16 +918,6 @@
           "type": "string"
         },
         "type": "array"
-      },
-      "recovery": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/AnchorRecovery"
-          },
-          {
-            "type": "null"
-          }
-        ]
       },
       "scope": {
         "type": "string"

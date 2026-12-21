@@ -72,10 +72,10 @@ pub use target::{ResolvedTarget, TargetSpec, lexical_path_key};
 pub(crate) mod vet;
 
 pub use crate::anchor_recipe::{
-    AnchorBindingKind, AnchorDeclRow, AnchorLabelRow, AnchorPinStatus, AnchorRecovery,
-    AnchorResolutionStatus, AnchorScanOptions, AnchorScanReport, AnchorTargetResult,
-    AnchorTargetStatus, AnchorTestCandidates, AnchorVerifierRow, BoundByEntry, LinkKind,
-    MacroTestSuiteRow, render_anchor_scan_markdown,
+    AnchorBindingKind, AnchorDeclRow, AnchorLabelRow, AnchorPinStatus, AnchorResolutionStatus,
+    AnchorScanOptions, AnchorScanReport, AnchorTargetResult, AnchorTargetStatus,
+    AnchorTestCandidates, AnchorVerifierRow, BoundByEntry, LinkKind, MacroTestSuiteRow,
+    render_anchor_scan_markdown,
 };
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::context::{

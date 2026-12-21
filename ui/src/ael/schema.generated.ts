@@ -226,12 +226,6 @@ export const AnchorLabelRow = z.strictObject({
 });
 export type AnchorLabelRow = z.infer<typeof AnchorLabelRow>;
 
-export const AnchorRecovery = z.strictObject({
-  elsewhere_exact: z.array(AnchorDeclRow),
-  nearby_names: z.array(z.string()),
-});
-export type AnchorRecovery = z.infer<typeof AnchorRecovery>;
-
 export const PagedSection_AnchorDeclRow = z.strictObject({
   items: z.array(AnchorDeclRow),
   limit: z
@@ -412,7 +406,6 @@ export const AnchorTargetResult = z.strictObject({
   declarations: z.array(AnchorDeclRow),
   error: z.string().nullable().optional(),
   file_recipe: z.string().nullable().optional(),
-  recovery: z.union([AnchorRecovery, z.null()]).optional(),
   status: AnchorTargetStatus,
   target: z.string(),
   verifiers: z.array(AnchorVerifierRow),
@@ -479,7 +472,6 @@ export const AnchorScanReport = z.strictObject({
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
   owners: z.array(z.string()).optional(),
-  recovery: z.union([AnchorRecovery, z.null()]).optional(),
   scope: z.string(),
   targets: z.array(AnchorTargetResult).optional(),
   test_candidates: AnchorTestCandidates,

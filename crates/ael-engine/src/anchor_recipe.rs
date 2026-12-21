@@ -381,13 +381,6 @@ pub struct AnchorTestCandidates {
     pub macro_suites_total: usize,
 }
 
-/// Suggestions for a scoped miss, separate from the requested declarations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct AnchorRecovery {
-    pub elsewhere_exact: Vec<AnchorDeclRow>,
-    pub nearby_names: Vec<String>,
-}
-
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, strum::Display,
 )]
@@ -409,8 +402,6 @@ pub struct AnchorTargetResult {
     pub declarations: Vec<AnchorDeclRow>,
     pub verifiers: Vec<AnchorVerifierRow>,
     pub verifiers_remaining: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery: Option<AnchorRecovery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -435,8 +426,6 @@ pub struct AnchorScanReport {
     pub declarations: PagedSection<AnchorDeclRow>,
     #[serde(default)]
     pub hidden_internal_declarations: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery: Option<AnchorRecovery>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<AnchorLabelRow>,
     #[serde(default)]
@@ -568,7 +557,6 @@ impl AnchorDeclRow {
         index: &SymbolIndex,
         span: &SymbolSpan,
         bindings: &SymbolBindings,
-        require_file: bool,
     ) -> AnchorDeclRow {
         let all_files = BTreeSet::new();
         let (scope, matches) = if span.is_test() || !index.contains_file(span.file.as_str()) {
@@ -582,11 +570,7 @@ impl AnchorDeclRow {
                 index.resolve(&span.name).collect(),
             )
         };
-        let recipe = if require_file {
-            scope.file_symbol_recipe(index, span)
-        } else {
-            scope.recipe(index, span)
-        };
+        let recipe = scope.recipe(index, span);
         let colliding_files: Vec<_> = matches
             .into_iter()
             .filter(|other| !same_declaration(other, span))
@@ -835,65 +819,11 @@ fn exact_matches<'a>(index: &'a SymbolIndex, name: &str) -> Vec<&'a SymbolSpan> 
     hits
 }
 
-impl AnchorRecovery {
-    fn render(&self, out: &mut String) {
-        if !self.elsewhere_exact.is_empty() {
-            out.push_str("# exact matches elsewhere:\n");
-            for row in &self.elsewhere_exact {
-                let _ = writeln!(
-                    out,
-                    "# {}:{} ({}) {}",
-                    row.file,
-                    row.line_start,
-                    row.visibility,
-                    row.recipe.as_deref().unwrap_or("(unbindable)")
-                );
-            }
-        }
-        if !self.nearby_names.is_empty() {
-            let _ = writeln!(out, "# nearby names: {}", self.nearby_names.join(", "));
-        }
-    }
-
-    fn find(
-        index: &SymbolIndex,
-        file: &str,
-        name: &str,
-        bindings: &SymbolBindings,
-        include_internal: bool,
-    ) -> AnchorRecovery {
-        let elsewhere_exact = exact_matches(index, name)
-            .into_iter()
-            .filter(|s| s.file.as_str() != file)
-            .take(5)
-            .map(|s| AnchorDeclRow::from_span(index, s, bindings, true))
-            .collect();
-        let leaf = name.rsplit([':', '.']).next().expect("symbol name");
-        let nearby = rank_recipes(
-            leaf,
-            file_spans(index, file)
-                .iter()
-                .filter(|s| {
-                    s.as_decl().is_some()
-                        && s.name != leaf
-                        && (include_internal || !s.is_restricted())
-                })
-                .map(|s| (s.name.as_str(), &s.qualified)),
-            |qualified| Some((false, qualified.clone())),
-        );
-        AnchorRecovery {
-            elsewhere_exact,
-            nearby_names: nearby,
-        }
-    }
-}
-
 pub(crate) struct Target<'a> {
     spec: &'a str,
     non_ast: Option<String>,
     status: AnchorTargetStatus,
     decls: Vec<&'a SymbolSpan>,
-    miss: Option<(String, &'a str)>,
 }
 
 // A hash can be part of a filename or a private method. Prefer an
@@ -922,7 +852,6 @@ impl<'a> Target<'a> {
             status: InvalidTarget,
             non_ast: None,
             decls: Vec::new(),
-            miss: None,
         };
         if spec.trim().is_empty() {
             return invalid;
@@ -979,17 +908,12 @@ impl<'a> Target<'a> {
             _ if name.is_none() => Resolved,
             _ => Ambiguous,
         };
-        let miss = if status == NotFound {
-            file.zip(name).map(|(f, n)| (f.to_string(), n))
-        } else {
-            None
-        };
+
         Self {
             spec,
             non_ast: None,
             status,
             decls,
-            miss,
         }
     }
 
@@ -1047,14 +971,10 @@ pub(crate) fn batch_report(
             file_recipe: query.non_ast.as_deref().map(file_recipe),
             declarations: decls
                 .iter()
-                .map(|s| AnchorDeclRow::from_span(index, s, bindings, false))
+                .map(|s| AnchorDeclRow::from_span(index, s, bindings))
                 .collect(),
             verifiers: visible.iter().map(|v| v.row(index, bindings)).collect(),
             verifiers_remaining,
-            recovery: query
-                .miss
-                .as_ref()
-                .map(|(file, name)| AnchorRecovery::find(index, file, name, bindings, true)),
             error: match query.status {
                 AnchorTargetStatus::InvalidTarget => {
                     Some("expected a repository file, file#symbol or symbol".to_owned())
@@ -1253,25 +1173,7 @@ impl<'a> AnchorSelection<'a> {
             .sort_by_key(|l| (l.file.as_str(), l.line, &l.tag));
         let suites: Vec<_> = self.suites.into_iter().collect();
         let bound_symbols = SymbolBindings::build(bound, pin);
-        let recovery = match (name, self.scope) {
-            (Some(n), [file])
-                if self.decls.is_empty()
-                    && self.hidden_internal_declarations == 0
-                    && verifiers.is_empty()
-                    && self.labels.is_empty()
-                    && opts.path.is_some()
-                    && scope_label == *file =>
-            {
-                Some(AnchorRecovery::find(
-                    index,
-                    file,
-                    n,
-                    &bound_symbols,
-                    opts.internal || opts.exact,
-                ))
-            }
-            _ => None,
-        };
+
         let mut page = Window::new(opts);
         let non_ast_recipes = page
             .take(&self.non_ast)
@@ -1285,7 +1187,7 @@ impl<'a> AnchorSelection<'a> {
             items: page
                 .take(&self.decls)
                 .iter()
-                .map(|s| AnchorDeclRow::from_span(index, s, &bound_symbols, false))
+                .map(|s| AnchorDeclRow::from_span(index, s, &bound_symbols))
                 .collect(),
             next_command: None,
         };
@@ -1330,7 +1232,6 @@ impl<'a> AnchorSelection<'a> {
             non_ast_recipes,
             declarations,
             hidden_internal_declarations: self.hidden_internal_declarations,
-            recovery,
             labels,
             labels_total,
             test_candidates,
@@ -1493,9 +1394,6 @@ impl AnchorScanReport {
             if result.verifiers_remaining > 0 {
                 let _ = writeln!(out, "# +{} more verifiers", result.verifiers_remaining);
             }
-            if let Some(recovery) = &result.recovery {
-                recovery.render(out);
-            }
         }
     }
 
@@ -1516,9 +1414,7 @@ impl AnchorScanReport {
         } else if self.total == 0 {
             out.push_str("# no matching indexed declaration\n");
         }
-        if let Some(recovery) = &self.recovery {
-            recovery.render(&mut out);
-        }
+
         for recipe in &self.non_ast_recipes {
             let _ = writeln!(out, "{recipe}");
         }
@@ -1667,9 +1563,6 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         }
     }
 
-    if let Some(recovery) = &report.recovery {
-        recovery.render(&mut out);
-    }
     if !report.labels.is_empty() {
         out.push_str("\n# labels:\n");
         for lbl in &report.labels {
