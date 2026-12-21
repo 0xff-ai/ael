@@ -158,3 +158,79 @@ fn matched_production_symbols_keep_bounded_unfiltered_evidence() {
     );
     assert!(rest["next_command"].is_null());
 }
+
+#[test]
+fn narrow_lookups_use_history_only_as_fallback_or_when_requested() {
+    let mut repo = fixture();
+    for i in 0..6 {
+        repo.write(
+            "src/lib.rs",
+            &format!("pub fn connect() -> i32 {{ {i} }}\n"),
+        );
+        repo.write("tests/history.tcl", &format!("test connect_{i} {{}}\n"));
+        repo.commit(&format!("revision {i}"));
+    }
+    let args = ["--path", "src/lib.rs", "--exact", "connect"];
+    let fallback = scan(&repo, &args);
+    assert_eq!(
+        fallback["test_candidates"]["verifiers"][0]["link_kind"],
+        "cochange"
+    );
+    repo.write(
+        "tests/check.rs",
+        "use demo::connect;\n#[test] fn works() { connect(); }\n",
+    );
+    let ast = scan(&repo, &args);
+    assert_eq!(ast["test_candidates"]["verifiers_total"], 1);
+    let explicit = scan(&repo, &[&args[..], &["--git-window", "300"]].concat());
+    assert_eq!(explicit["test_candidates"]["verifiers_total"], 2);
+    assert_eq!(
+        explicit["test_candidates"]["verifiers"][0]["link_kind"],
+        "direct_import"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_daemon_replaces_links_when_an_import_moves() {
+    let repo = fixture();
+    repo.with_kcl_mod("demo", &[]);
+    repo.write("src/lib.rs", "pub mod one;\npub mod two;\n");
+    for module in ["one", "two"] {
+        repo.write(&format!("src/{module}.rs"), "pub fn api() {}\n");
+    }
+    let daemon = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ael"))
+            .current_dir(repo.root())
+            .env_remove("AEL_NO_DAEMON")
+            .env("AEL_REQUIRE_DAEMON", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    for imported in ["one", "two"] {
+        repo.write(
+            "tests/check.rs",
+            &format!("use demo::{imported}::api;\n#[test] fn works() {{ api(); }}\n"),
+        );
+        for module in ["one", "two"] {
+            let path = format!("src/{module}.rs");
+            let args = ["--path", &path, "--exact", "api"];
+            let local = scan(&repo, &args);
+            let output = daemon(&[&["scan", "--anchors", "--json"][..], &args].concat());
+            let warm: Value = serde_json::from_slice(&output).unwrap();
+            assert_eq!(warm, local);
+            assert_eq!(
+                local["test_candidates"]["verifiers_total"],
+                u64::from(module == imported)
+            );
+        }
+    }
+    daemon(&["serve", "--stop"]);
+}

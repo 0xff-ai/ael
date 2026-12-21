@@ -355,7 +355,7 @@ impl ScanPath {
         internal: bool,
         offset: usize,
         limit: usize,
-        git_window: usize,
+        git_window: Option<usize>,
     ) -> Option<CliAnchorScanRequest> {
         self.anchors.then(|| CliAnchorScanRequest {
             options: ael_engine::AnchorScanOptions {

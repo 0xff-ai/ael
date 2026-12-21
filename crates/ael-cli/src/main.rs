@@ -504,8 +504,8 @@ enum Commands {
         #[arg(long, requires = "path")]
         include_boundary_edges: bool,
         /// Max recent first-parent commits for churn/co-change (`0` = off).
-        #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
-        git_window: usize,
+        #[arg(long, value_name = "N")]
+        git_window: Option<usize>,
         /// Print structured JSON report.
         #[arg(long, conflicts_with = "jsonl")]
         json: bool,
@@ -1236,7 +1236,7 @@ fn dispatch(
                 internal,
                 tests,
                 include_boundary_edges,
-                git_window,
+                git_window: git_window.unwrap_or(DEFAULT_GIT_WINDOW),
             };
             if jsonl {
                 let request = CliScanJsonlRequest { options };

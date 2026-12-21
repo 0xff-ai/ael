@@ -9,7 +9,6 @@ use serde_json::Value;
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::fidelity::IndexFidelity;
-use crate::git::DEFAULT_GIT_WINDOW;
 use crate::scan::DEFAULT_SCAN_LIMIT;
 use crate::shell::quote;
 use crate::vet::PagedSection;
@@ -210,13 +209,7 @@ pub(crate) fn recipe_guidance(candidates: &[String]) -> String {
     format!("\n    near: {}\n    fix: {first}", candidates.join(", "))
 }
 
-/// Context about tests linked to a target file for `ael scan --anchors`.
-#[derive(Debug, Default)]
-pub(crate) struct AnchorTestLinks {
-    pub importing_tests: Vec<String>,
-    pub cochanged_tests: Vec<String>,
-    pub sibling_tests: Vec<String>,
-}
+pub(crate) type AnchorTestLinks = BTreeMap<String, BTreeMap<String, LinkKind>>;
 
 /// Options controlling structured `ael scan --anchors`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,16 +226,12 @@ pub struct AnchorScanOptions {
     pub offset: usize,
     #[serde(default = "default_anchor_limit")]
     pub limit: usize,
-    #[serde(default = "default_anchor_git_window")]
-    pub git_window: usize,
+    #[serde(default)]
+    pub git_window: Option<usize>,
 }
 
 const fn default_anchor_limit() -> usize {
     DEFAULT_SCAN_LIMIT
-}
-
-const fn default_anchor_git_window() -> usize {
-    DEFAULT_GIT_WINDOW
 }
 
 impl Default for AnchorScanOptions {
@@ -254,7 +243,7 @@ impl Default for AnchorScanOptions {
             internal: false,
             offset: 0,
             limit: DEFAULT_SCAN_LIMIT,
-            git_window: DEFAULT_GIT_WINDOW,
+            git_window: None,
         }
     }
 }
@@ -634,8 +623,8 @@ impl AnchorScanOptions {
         if self.internal {
             cmd.push_str(" --internal");
         }
-        if self.git_window != DEFAULT_GIT_WINDOW {
-            let _ = write!(cmd, " --git-window {}", self.git_window);
+        if let Some(window) = self.git_window {
+            let _ = write!(cmd, " --git-window {window}");
         }
         let _ = write!(cmd, " --offset {next_offset} --limit {}", self.limit);
         cmd
@@ -739,26 +728,26 @@ fn recovery(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_anchor_scan_report(
-    index: &SymbolIndex,
-    bound: Option<&BoundWorkspace<'_>>,
-    pin: Option<&Pinfile>,
-    target_files: &[String],
-    scope_label: String,
-    owners: Vec<String>,
-    unbound_symbols: Vec<String>,
-    test_links_by_file: &BTreeMap<String, AnchorTestLinks>,
+pub(crate) struct AnchorSelection<'a> {
+    decls: Vec<&'a SymbolSpan>,
+    labels: Vec<&'a ael_ast::LabelSpan>,
+    non_ast: Vec<&'a String>,
+    suites: BTreeSet<&'a str>,
+    hidden_internal_declarations: usize,
+    pub sources: BTreeSet<&'a str>,
+    linked: bool,
+}
+
+pub(crate) fn select_anchors<'a>(
+    index: &'a SymbolIndex,
+    target_files: &'a [String],
     opts: &AnchorScanOptions,
-    fidelity: Option<IndexFidelity>,
-) -> AnchorScanReport {
+) -> AnchorSelection<'a> {
     let mut decls = Vec::new();
     let mut hidden_internal_declarations = 0;
     let mut labels = Vec::new();
     let mut non_ast = Vec::new();
-    let mut verifiers = Vec::new();
     let mut suites = BTreeSet::new();
-    let mut linked_files = BTreeMap::new();
     let name = opts.match_name.as_deref().filter(|s| !s.is_empty());
     let matches = |s: &SymbolSpan| {
         name.is_none_or(|n| name_rank(s, n).is_some_and(|r| !opts.exact || r <= 1))
@@ -809,14 +798,59 @@ pub(crate) fn build_anchor_scan_report(
         }));
     }
 
+    let linked = name.is_some() && !selected.is_empty();
+    if !linked && (name.is_none() || target_files.len() == 1) {
+        selected.extend(
+            target_files
+                .iter()
+                .filter(|f| index.contains_file(f))
+                .map(String::as_str),
+        );
+    }
+    AnchorSelection {
+        decls,
+        labels,
+        non_ast,
+        suites,
+        hidden_internal_declarations,
+        sources: selected,
+        linked,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_anchor_scan_report(
+    index: &SymbolIndex,
+    bound: Option<&BoundWorkspace<'_>>,
+    pin: Option<&Pinfile>,
+    target_files: &[String],
+    scope_label: String,
+    owners: Vec<String>,
+    unbound_symbols: Vec<String>,
+    selection: AnchorSelection<'_>,
+    test_links_by_file: &AnchorTestLinks,
+    opts: &AnchorScanOptions,
+    fidelity: Option<IndexFidelity>,
+) -> AnchorScanReport {
+    let AnchorSelection {
+        mut decls,
+        mut labels,
+        non_ast,
+        mut suites,
+        hidden_internal_declarations,
+        sources,
+        linked,
+    } = selection;
+    let mut verifiers = Vec::new();
+    let mut linked_files = BTreeMap::new();
+    let name = opts.match_name.as_deref().filter(|s| !s.is_empty());
+    let matches = |s: &SymbolSpan| {
+        name.is_none_or(|n| name_rank(s, n).is_some_and(|r| !opts.exact || r <= 1))
+    };
     // Links are file-level evidence. A matched production declaration selects
     // the file's tests regardless of their names. With no production hit a
     // scoped query can still look up a test by its own name.
-    let linked = name.is_some() && !selected.is_empty();
-    for file in target_files {
-        if linked && !selected.contains(file.as_str()) {
-            continue;
-        }
+    for file in sources {
         if index.contains_file(file) {
             verifiers.extend(
                 index
@@ -831,17 +865,10 @@ pub(crate) fn build_anchor_scan_report(
             );
         }
         if let Some(links) = test_links_by_file.get(file) {
-            for (kind, files) in [
-                (LinkKind::DirectImport, &links.importing_tests),
-                (LinkKind::Sibling, &links.sibling_tests),
-                (LinkKind::Cochange, &links.cochanged_tests),
-            ] {
-                for test in files {
-                    // In-scope test files already contribute their declarations directly.
-                    if linked || target_files.binary_search(test).is_err() {
-                        let best = linked_files.entry(test.as_str()).or_insert(kind);
-                        *best = (*best).min(kind);
-                    }
+            for (test, &kind) in links {
+                if linked || target_files.binary_search(test).is_err() {
+                    let best = linked_files.entry(test.as_str()).or_insert(kind);
+                    *best = (*best).min(kind);
                 }
             }
         }
