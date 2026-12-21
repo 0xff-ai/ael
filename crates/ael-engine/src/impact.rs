@@ -733,27 +733,15 @@ fn matches_path_filter(change: &RawFileChange, filters: &[String]) -> bool {
 }
 
 fn decl_spans<'a>(index: &'a SymbolIndex, file: &str) -> Vec<&'a SymbolSpan> {
-    let mut spans = Vec::new();
-    for span in index
+    let mut seen = BTreeSet::new();
+    index
         .file_all_spans(file)
         .iter()
         .chain(index.file_verification_spans(file))
-    {
-        if span.as_decl().is_none() {
-            continue;
-        }
-        if !spans
-            .iter()
-            .any(|known: &&SymbolSpan| known.file == span.file && known.bytes == span.bytes)
-        {
-            spans.push(span);
-        }
-    }
-    spans
-}
-
-fn span_key(span: &SymbolSpan) -> String {
-    span.canonical_name().into_owned()
+        .filter(|span| {
+            span.as_decl().is_some() && seen.insert((&span.file, span.bytes.start, span.bytes.end))
+        })
+        .collect()
 }
 
 fn is_test_span(side: &ImpactSide<'_, '_, '_>, file: &str, span: &SymbolSpan) -> bool {
@@ -1299,20 +1287,6 @@ fn build_symbol_evidence(
     }
 }
 
-fn declaration_groups<'a>(
-    index: &'a SymbolIndex,
-    file: &str,
-) -> BTreeMap<String, Vec<&'a SymbolSpan>> {
-    let mut groups: BTreeMap<String, Vec<&'a SymbolSpan>> = BTreeMap::new();
-    for span in decl_spans(index, file) {
-        groups.entry(span_key(span)).or_default().push(span);
-    }
-    for spans in groups.values_mut() {
-        spans.sort_by_key(|span| (span.start_line(), span.end_line()));
-    }
-    groups
-}
-
 #[allow(clippy::too_many_arguments)]
 fn symbol_change_row(
     change: &RawFileChange,
@@ -1364,96 +1338,60 @@ fn analyze_changed_symbols(
         return Vec::new();
     }
     let (old_file, new_file) = change.paths();
-    let before_groups = old_file
-        .map(|file| declaration_groups(before.index, file))
-        .unwrap_or_default();
-    let after_groups = new_file
-        .map(|file| declaration_groups(after.index, file))
-        .unwrap_or_default();
-    let keys: BTreeSet<String> = before_groups
-        .keys()
-        .chain(after_groups.keys())
-        .cloned()
-        .collect();
-    let mut rows = Vec::new();
-    for key in keys {
-        let before_list = before_groups.get(&key).cloned().unwrap_or_default();
-        let after_list = after_groups.get(&key).cloned().unwrap_or_default();
-        let mut before_used = vec![false; before_list.len()];
-        let mut after_used = vec![false; after_list.len()];
-        let mut pairs: Vec<(&SymbolSpan, &SymbolSpan)> = Vec::new();
-        let mut after_by_sig: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (idx, span) in after_list.iter().enumerate() {
-            let sig_key = crate::drift::signature_hash(span, CURRENT_PIN_SCHEME)
-                .unwrap_or_else(|| span.signature().unwrap_or_default().to_owned());
-            after_by_sig.entry(sig_key).or_default().push(idx);
+    let mut groups: BTreeMap<_, [Vec<&SymbolSpan>; 2]> = BTreeMap::new();
+    for (side, (index, file)) in [(before.index, old_file), (after.index, new_file)]
+        .into_iter()
+        .enumerate()
+    {
+        let Some(file) = file else { continue };
+        for span in decl_spans(index, file) {
+            groups.entry(span.canonical_name()).or_default()[side].push(span);
         }
-        for (bidx, old) in before_list.iter().enumerate() {
-            let sig_key = crate::drift::signature_hash(old, CURRENT_PIN_SCHEME)
-                .unwrap_or_else(|| old.signature().unwrap_or_default().to_owned());
-            if let Some(candidates) = after_by_sig.get(&sig_key)
-                && let Some(&aidx) = candidates.iter().find(|&&idx| !after_used[idx])
-            {
-                after_used[aidx] = true;
-                before_used[bidx] = true;
-                pairs.push((*old, after_list[aidx]));
+    }
+    let old_path = old_file.unwrap_or(&change.path);
+    let new_path = new_file.unwrap_or(&change.path);
+    let old_bytes = old_file
+        .and_then(|file| before_bytes.get(file))
+        .map(Vec::as_slice);
+    let new_bytes = new_file
+        .and_then(|file| after_bytes.get(file))
+        .map(Vec::as_slice);
+    let signature = |span: &SymbolSpan| {
+        crate::drift::signature_hash(span, CURRENT_PIN_SCHEME)
+            .unwrap_or_else(|| span.signature().unwrap_or_default().to_owned())
+    };
+    let mut rows = Vec::new();
+    for [mut before_list, mut after_list] in groups.into_values() {
+        for spans in [&mut before_list, &mut after_list] {
+            spans.sort_by_key(|span| (span.start_line(), span.end_line()));
+        }
+        let mut pairs = Vec::new();
+        let mut before_rem = Vec::new();
+        let mut after_used = vec![false; after_list.len()];
+        let mut after_by_sig: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+        // Pop equal signatures in source order.
+        for (idx, span) in after_list.iter().enumerate().rev() {
+            after_by_sig.entry(signature(span)).or_default().push(idx);
+        }
+        for old in before_list {
+            if let Some(idx) = after_by_sig.get_mut(&signature(old)).and_then(Vec::pop) {
+                after_used[idx] = true;
+                pairs.push((old, after_list[idx]));
+            } else {
+                before_rem.push(old);
             }
         }
-        let mut before_rem: Vec<&SymbolSpan> = before_list
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, span)| (!before_used[idx]).then_some(*span))
-            .collect();
-        let mut after_rem: Vec<&SymbolSpan> = after_list
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, span)| (!after_used[idx]).then_some(*span))
+        let mut after_rem: Vec<_> = after_list
+            .into_iter()
+            .zip(after_used)
+            .filter_map(|(span, used)| (!used).then_some(span))
             .collect();
         if before_rem.len() == 1 && after_rem.len() == 1 {
             pairs.push((before_rem.pop().unwrap(), after_rem.pop().unwrap()));
         }
-        let old_path = old_file.unwrap_or(change.path.as_str());
-        let new_path = new_file.unwrap_or(change.path.as_str());
         let ambiguous = !before_rem.is_empty() && !after_rem.is_empty();
-        if ambiguous {
-            for old in before_rem.drain(..) {
-                rows.push(symbol_change_row(
-                    change,
-                    before,
-                    old_path,
-                    old,
-                    ImpactSymbolChangeKind::Ambiguous,
-                    false,
-                    false,
-                    Some([old.start_line(), old.end_line()]),
-                    before_verifiers,
-                    before_importers,
-                ));
-            }
-            for new in after_rem.drain(..) {
-                rows.push(symbol_change_row(
-                    change,
-                    after,
-                    new_path,
-                    new,
-                    ImpactSymbolChangeKind::Ambiguous,
-                    false,
-                    false,
-                    None,
-                    after_verifiers,
-                    after_importers,
-                ));
-            }
-        }
-
         for (old, new) in pairs {
             let sig_changed = signature_changed(old, new);
-            let old_bytes = old_file
-                .and_then(|file| before_bytes.get(file))
-                .map(Vec::as_slice);
-            let new_bytes = new_file
-                .and_then(|file| after_bytes.get(file))
-                .map(Vec::as_slice);
             let body_changed =
                 compare_declaration_bodies(old, new, old_bytes, new_bytes, sig_changed);
             if !sig_changed && !body_changed {
@@ -1484,7 +1422,11 @@ fn analyze_changed_symbols(
                 before,
                 old_path,
                 old,
-                ImpactSymbolChangeKind::Deleted,
+                if ambiguous {
+                    ImpactSymbolChangeKind::Ambiguous
+                } else {
+                    ImpactSymbolChangeKind::Deleted
+                },
                 false,
                 false,
                 Some([old.start_line(), old.end_line()]),
@@ -1498,7 +1440,11 @@ fn analyze_changed_symbols(
                 after,
                 new_path,
                 new,
-                ImpactSymbolChangeKind::Added,
+                if ambiguous {
+                    ImpactSymbolChangeKind::Ambiguous
+                } else {
+                    ImpactSymbolChangeKind::Added
+                },
                 false,
                 false,
                 None,

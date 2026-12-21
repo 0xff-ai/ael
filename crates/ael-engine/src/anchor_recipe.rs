@@ -456,37 +456,36 @@ pub(crate) fn symbol_bound_by_map(
         return BTreeMap::new();
     };
     for (entity, binding) in &bound.graph().impl_bindings {
-        let code_files = bound.owned_files_for_entity(entity);
-        for anchor in &binding.code {
-            let ael_model::CodeRef::Symbol(sym_ref) = anchor else {
-                continue;
+        let mut record = |scope: AnchorScope<'_>, reference: &SymbolRef| {
+            let (AnchorResolution::Unique(span), _) = scope.resolve(bound.index(), reference)
+            else {
+                return;
             };
-            let (res, _) = AnchorResolution::resolve_scoped_ref(bound.index(), code_files, sym_ref);
-            if let AnchorResolution::Unique(span) = res {
-                let pin_state = crate::drift::pin::compare_code_symbol_pin(pin, entity, span);
-                map.entry((span.file.to_string(), span.bytes.start, span.bytes.end))
-                    .or_default()
-                    .insert(BoundByEntry {
-                        entity: entity.clone(),
-                        kind: AnchorBindingKind::Code,
-                        pin_state,
-                    });
-            }
+            let (kind, pin_state) = match scope {
+                AnchorScope::Code(_) => (
+                    AnchorBindingKind::Code,
+                    crate::drift::pin::compare_code_symbol_pin(pin, entity, span),
+                ),
+                AnchorScope::Verification => (
+                    AnchorBindingKind::Verifier,
+                    crate::drift::pin::compare_verifier_symbol_pin(pin, entity, span),
+                ),
+            };
+            map.entry((span.file.to_string(), span.bytes.start, span.bytes.end))
+                .or_default()
+                .insert(BoundByEntry {
+                    entity: entity.clone(),
+                    kind,
+                    pin_state,
+                });
+        };
+        let scope = AnchorScope::Code(bound.owned_files_for_entity(entity));
+        for symbol in binding.symbol_refs() {
+            record(scope, symbol);
         }
         for verifier in &binding.verifiers {
-            let ael_model::VerifierRef::Symbol(sym_ref) = verifier else {
-                continue;
-            };
-            let (res, _) = AnchorResolution::resolve_verification(bound.index(), sym_ref);
-            if let AnchorResolution::Unique(span) = res {
-                let pin_state = crate::drift::pin::compare_verifier_symbol_pin(pin, entity, span);
-                map.entry((span.file.to_string(), span.bytes.start, span.bytes.end))
-                    .or_default()
-                    .insert(BoundByEntry {
-                        entity: entity.clone(),
-                        kind: AnchorBindingKind::Verifier,
-                        pin_state,
-                    });
+            if let ael_model::VerifierRef::Symbol(symbol) = verifier {
+                record(AnchorScope::Verification, symbol);
             }
         }
     }
@@ -504,44 +503,30 @@ pub(crate) fn label_bound_by_map(
         return BTreeMap::new();
     };
     for (entity, binding) in &bound.graph().impl_bindings {
-        let files = bound.owned_files_for_entity(entity);
-        for anchor in &binding.code {
-            let ael_model::CodeRef::Label(lbl) = anchor else {
-                continue;
-            };
-            let matches = bound.index().resolve_label(files, &lbl.tag);
-            if !matches.is_empty() {
-                let pin_state =
-                    crate::drift::pin::compare_label_pin(pin, entity, &lbl.tag, &matches);
-                for span in matches {
-                    map.entry((span.file.to_string(), lbl.tag.clone()))
-                        .or_default()
-                        .insert(BoundByEntry {
-                            entity: entity.clone(),
-                            kind: AnchorBindingKind::Code,
-                            pin_state,
-                        });
-                }
+        let mut record = |kind, files: &BTreeSet<String>, tag: &str| {
+            let matches = bound.index().resolve_label(files, tag);
+            let pin_state = crate::drift::pin::compare_label_pin(pin, entity, tag, &matches);
+            for span in matches {
+                map.entry((span.file.to_string(), tag.to_owned()))
+                    .or_default()
+                    .insert(BoundByEntry {
+                        entity: entity.clone(),
+                        kind,
+                        pin_state,
+                    });
             }
+        };
+        let files = bound.owned_files_for_entity(entity);
+        for label in binding.code_label_refs() {
+            record(AnchorBindingKind::Code, files, &label.tag);
         }
         for verifier in &binding.verifiers {
-            let ael_model::VerifierRef::Label(lbl) = verifier else {
-                continue;
-            };
-            let scoped = bound.verifier_scoped_files(entity);
-            let matches = bound.index().resolve_label(&scoped, &lbl.tag);
-            if !matches.is_empty() {
-                let pin_state =
-                    crate::drift::pin::compare_label_pin(pin, entity, &lbl.tag, &matches);
-                for span in matches {
-                    map.entry((span.file.to_string(), lbl.tag.clone()))
-                        .or_default()
-                        .insert(BoundByEntry {
-                            entity: entity.clone(),
-                            kind: AnchorBindingKind::Verifier,
-                            pin_state,
-                        });
-                }
+            if let ael_model::VerifierRef::Label(label) = verifier {
+                record(
+                    AnchorBindingKind::Verifier,
+                    &bound.verifier_scoped_files(entity),
+                    &label.tag,
+                );
             }
         }
     }
