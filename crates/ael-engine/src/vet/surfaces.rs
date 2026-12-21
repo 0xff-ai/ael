@@ -307,41 +307,21 @@ fn tokenize_identifier(name: &str) -> Vec<String> {
     tokens
 }
 
-fn is_token_prefix(short: &[String], long: &[String]) -> bool {
-    short.len() <= long.len() && long[..short.len()] == *short
-}
-
-fn is_subsequence(short: &[String], long: &[String]) -> bool {
-    let mut idx = 0usize;
-    for token in long {
-        if idx < short.len() && short[idx] == *token {
-            idx += 1;
-        }
-    }
-    idx == short.len()
-}
-
 fn family_match(candidate: &[String], bound: &[String]) -> bool {
-    if candidate.is_empty() || bound.is_empty() {
-        return false;
-    }
-    if is_token_prefix(candidate, bound) || is_token_prefix(bound, candidate) {
-        return true;
-    }
-    let common = candidate
-        .iter()
-        .zip(bound)
-        .take_while(|(a, b)| a == b)
-        .count();
-    if common < 2 {
-        return false;
-    }
     let (short, long) = if candidate.len() <= bound.len() {
         (candidate, bound)
     } else {
         (bound, candidate)
     };
-    is_subsequence(short, long)
+    if short.len() < 2 {
+        return !short.is_empty() && long.starts_with(short);
+    }
+    // Beyond a shared two-token prefix, allow extra tokens between matches.
+    let mut rest = long[2..].iter();
+    short[..2] == long[..2]
+        && short[2..]
+            .iter()
+            .all(|token| rest.any(|item| item == token))
 }
 
 fn is_c_family(span: &SymbolSpan) -> bool {

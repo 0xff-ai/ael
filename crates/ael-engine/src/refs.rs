@@ -268,8 +268,7 @@ fn alias_for_import(imp: &SymbolSpan, imported_name: &str) -> Option<String> {
 
 fn match_symbol_precision(
     imp: &SymbolSpan,
-    resolution: &ael_ast::ImportResolution,
-    target_file: &str,
+    names: Option<&BTreeSet<String>>,
     decl: &SymbolSpan,
     supports_symbol_imports: bool,
     has_transitive_includes: bool,
@@ -285,7 +284,6 @@ fn match_symbol_precision(
             RefPrecision::FileFallback
         });
     }
-    let names = resolution.names.get(target_file);
     let (mention, precise) = if decl.kind() == SymbolKind::Method {
         let (parent, _) = decl.qualified.rsplit_once("::")?;
         let leaf = parent.rsplit("::").next().unwrap();
@@ -314,71 +312,62 @@ fn match_symbol_precision(
     })
 }
 
-#[derive(Clone)]
-struct ImporterSite {
-    source_file: String,
-    line: usize,
+/// Production files include inline tests. Standalone tests may also be ignored by the workspace.
+fn import_sources(index: &SymbolIndex) -> impl Iterator<Item = (&str, bool, &[SymbolSpan])> {
+    let tests: BTreeSet<_> = index
+        .verification_files()
+        .chain(index.test_role_files())
+        .filter(|file| !index.contains_file(file))
+        .collect();
+    index
+        .parsed_files()
+        .map(|file| (file, false, index.file(file)))
+        .chain(
+            tests
+                .into_iter()
+                .map(|file| (file, true, index.file_verification_imports(file))),
+        )
+}
+
+struct ImporterSite<'a> {
+    source_file: &'a str,
     is_test: bool,
-    imp: SymbolSpan,
-    resolution: ael_ast::ImportResolution,
+    imp: &'a SymbolSpan,
+    names: Option<BTreeSet<String>>,
     route: ImportRoute,
     file_supports_symbol: bool,
     file_has_transitive_includes: bool,
 }
 
 /// Reverse import-site map built once per snapshot for bounded importer summaries.
-pub(crate) struct ImporterIndex {
-    sites: BTreeMap<String, Vec<ImporterSite>>,
-    same_file_tests: BTreeMap<String, (usize, usize)>,
+pub(crate) struct ImporterIndex<'a> {
+    sites: BTreeMap<String, Vec<ImporterSite<'a>>>,
     issues: ResolutionIssueCounts,
 }
 
-impl ImporterIndex {
+impl<'a> ImporterIndex<'a> {
     /// Scan every indexed import once, keyed by resolved destination file.
     #[must_use]
-    pub(crate) fn build(index: &SymbolIndex) -> Self {
-        let mut sites: BTreeMap<String, Vec<ImporterSite>> = BTreeMap::new();
-        let mut same_file_tests: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    pub(crate) fn build(index: &'a SymbolIndex) -> Self {
+        let mut sites: BTreeMap<String, Vec<ImporterSite<'a>>> = BTreeMap::new();
         let mut issues = ResolutionIssueCounts::default();
-        let mut prod_files: Vec<&str> = index.parsed_files().collect();
-        prod_files.sort_unstable();
-        let test_files: BTreeSet<&str> = index
-            .verification_files()
-            .chain(index.test_role_files())
-            .filter(|f| !index.contains_file(f))
-            .collect();
-        let files = prod_files
-            .into_iter()
-            .map(|f| (f, false))
-            .chain(test_files.into_iter().map(|f| (f, true)));
-        for (file, standalone_test) in files {
+        for (file, standalone_test, spans) in import_sources(index) {
             let (file_supports_symbol, file_has_transitive_includes) =
                 file_import_caps(index, file);
-            let spans: &[SymbolSpan] = if standalone_test {
-                index.file_verification_imports(file)
-            } else {
-                let inline_entries = index.file_test_entries(file);
-                if let Some(first_test) = inline_entries.first() {
-                    same_file_tests.insert(
-                        file.to_owned(),
-                        (inline_entries.len(), first_test.start_line()),
-                    );
-                }
-                index.file(file)
-            };
             for imp in spans.iter().filter(|s| s.is_import()) {
                 let outcome = index.resolve_import_for_scan_outcome(imp);
                 issues.record_outcome(imp, &outcome);
                 for (dest, route) in outcome.resolution.reachable_files(imp) {
+                    let target = normalize_repo_path(&dest.file);
+                    let names = outcome.resolution.names.get(target.as_ref()).cloned();
                     sites
-                        .entry(normalize_repo_path(&dest.file).into_owned())
+                        .entry(target.into_owned())
                         .or_default()
                         .push(ImporterSite {
-                            source_file: file.to_owned(),
-                            line: imp.start_line(),
+                            source_file: file,
                             is_test: standalone_test || imp.is_test(),
-                            imp: imp.clone(),
-                            resolution: outcome.resolution.clone(),
+                            imp,
+                            names,
                             route,
                             file_supports_symbol,
                             file_has_transitive_includes,
@@ -386,11 +375,7 @@ impl ImporterIndex {
                 }
             }
         }
-        Self {
-            sites,
-            same_file_tests,
-            issues,
-        }
+        Self { sites, issues }
     }
 
     /// Bounded summary of import-level consumers for one symbol or file.
@@ -439,9 +424,8 @@ impl ImporterIndex {
                 }
                 if let Some(decl) = target_decl
                     && match_symbol_precision(
-                        &site.imp,
-                        &site.resolution,
-                        target_file,
+                        site.imp,
+                        site.names.as_ref(),
                         decl,
                         target_supports_symbol && site.file_supports_symbol,
                         site.file_has_transitive_includes,
@@ -451,7 +435,7 @@ impl ImporterIndex {
                 {
                     continue;
                 }
-                let key = (site.source_file.clone(), site.line, site.is_test);
+                let key = (site.source_file, site.imp.start_line(), site.is_test);
                 if !seen.insert(key) {
                     continue;
                 }
@@ -461,22 +445,23 @@ impl ImporterIndex {
                     production_count += 1;
                 }
                 if samples.len() < 5 {
-                    samples.push(format!("{}:{}", site.source_file, site.line));
+                    samples.push(format!("{}:{}", site.source_file, site.imp.start_line()));
                 }
             }
         }
-        if let Some((_count, first_line)) = self.same_file_tests.get(target_file) {
+        if index.contains_file(target_file)
+            && let Some(first) = index
+                .file_verification_spans(target_file)
+                .iter()
+                .find(|span| span.is_test_entry())
+        {
             test_count += 1;
             if samples.len() < 5 {
-                samples.push(format!("{target_file}:{first_line}"));
+                samples.push(format!("{target_file}:{}", first.start_line()));
             }
         }
         let partial = self.issues.any_issues();
-        let availability = if partial {
-            Some("partial".to_owned())
-        } else {
-            Some("available".to_owned())
-        };
+        let availability = if partial { "partial" } else { "available" };
         let mut note = "Import-level only — does not prove runtime invocation, trait/dynamic dispatch, macros, or out-of-repo consumers.".to_owned();
         if partial {
             note.push_str(" Resolution issues were observed; counts are a lower bound.");
@@ -487,7 +472,7 @@ impl ImporterIndex {
             test_count,
             samples,
             note,
-            availability,
+            availability: Some(availability.to_owned()),
         }
     }
 }
@@ -581,20 +566,12 @@ fn build_refs_report_resolved(
     let mut outgoing = Vec::new();
 
     if matches!(opts.direction, RefsDirection::In | RefsDirection::Both) && !unsupported_language {
-        // Standalone test files (including ignored test-role files, labeled explicitly).
-        let test_files: BTreeSet<&str> = index
-            .verification_files()
-            .chain(index.test_role_files())
-            .filter(|f| !index.contains_file(f))
-            .collect();
-        let sources = index.parsed_files().map(|file| (file, false));
-        let tests = test_files.into_iter().map(|file| (file, true));
-        for (file, standalone_test) in sources.chain(tests) {
+        for (file, standalone_test, spans) in import_sources(index) {
             let (file_supports_symbol, file_has_transitive) = file_import_caps(index, file);
-            let (spans, file_owners) = if standalone_test {
-                (index.file_verification_imports(file), Vec::new())
+            let file_owners = if standalone_test {
+                Vec::new()
             } else {
-                (index.file(file), owners_for_file(bound, file))
+                owners_for_file(bound, file)
             };
             let is_ignored_test = standalone_test && ignore.is_ignored(file);
             for imp in spans.iter().filter(|span| span.is_import()) {
@@ -613,8 +590,7 @@ fn build_refs_report_resolved(
                     let matched = match target_decl {
                         Some(decl) => match_symbol_precision(
                             imp,
-                            &outcome.resolution,
-                            &dest.file,
+                            outcome.resolution.names.get(&dest.file),
                             decl,
                             target_supports_symbol && file_supports_symbol,
                             file_has_transitive,

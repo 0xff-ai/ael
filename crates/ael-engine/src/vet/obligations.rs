@@ -241,16 +241,14 @@ fn realizing_entities(graph: &Graph, key: &EntityKey) -> Vec<EntityKey> {
         EntityKind::Operation => {
             set.insert(key.clone());
         }
-        EntityKind::Requirement => {
+        EntityKind::Requirement | EntityKind::Invariant => {
+            let relation = if key.kind == EntityKind::Requirement {
+                EdgeRel::Satisfies
+            } else {
+                EdgeRel::Preserves
+            };
             for edge in graph.incoming(key) {
-                if edge.rel == EdgeRel::Satisfies {
-                    set.insert(edge.src.clone());
-                }
-            }
-        }
-        EntityKind::Invariant => {
-            for edge in graph.incoming(key) {
-                if edge.rel == EdgeRel::Preserves {
+                if edge.rel == relation {
                     set.insert(edge.src.clone());
                 }
             }
@@ -303,95 +301,71 @@ fn is_proof_file(path: &str) -> bool {
     )
 }
 
-fn code_anchor_pin(
-    pin: Option<&Pinfile>,
-    owner: &EntityKey,
-    code: &CodeRef,
-    span: Option<&ael_ast::SymbolSpan>,
-    label_spans: &[&ael_ast::LabelSpan],
-) -> Option<AnchorPinStatus> {
-    if owner.kind == EntityKind::Component {
-        return None;
-    }
-    match code {
-        CodeRef::Symbol(_) => {
-            let span = span?;
-            crate::drift::pin::compare_code_symbol_pin(pin, owner, span)
-        }
-        CodeRef::Label(lbl) => {
-            if label_spans.is_empty() {
-                return None;
-            }
-            crate::drift::pin::compare_label_pin(pin, owner, &lbl.tag, label_spans)
-        }
-        CodeRef::File(_) | CodeRef::Glob(_) | CodeRef::Package(_) => None,
-    }
-}
-
 fn collect_code_anchors(
     bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
-    realizers: &[EntityKey],
+    owner: &EntityKey,
 ) -> Vec<ObligationCodeAnchor> {
-    let graph = bound.graph();
+    let Some(binding) = bound.graph().impl_bindings.get(owner) else {
+        return Vec::new();
+    };
     let index = bound.index();
     let mut rows = Vec::new();
-    for owner in realizers {
-        let Some(binding) = graph.impl_bindings.get(owner) else {
-            continue;
+    let scoped_files = bound.owned_files_for_entity(owner);
+    for code in &binding.code {
+        let (file, line_start, resolved, non_callable_type, pin_state) = match code {
+            CodeRef::Symbol(sym_ref) => {
+                match AnchorResolution::resolve_scoped_ref(index, scoped_files, sym_ref).0 {
+                    AnchorResolution::Unique(span) => (
+                        Some(span.file.to_string()),
+                        Some(span.start_line()),
+                        true,
+                        !span.kind().is_callable(),
+                        crate::drift::pin::compare_code_symbol_pin(pin, owner, span),
+                    ),
+                    _ => (sym_ref.file.clone(), None, false, false, None),
+                }
+            }
+            CodeRef::Label(lbl) => {
+                let matches = index.resolve_label(scoped_files, &lbl.tag);
+                match matches.first() {
+                    Some(span) => (
+                        Some(span.file.to_string()),
+                        Some(span.line),
+                        true,
+                        false,
+                        if owner.kind == EntityKind::Component {
+                            None
+                        } else {
+                            crate::drift::pin::compare_label_pin(pin, owner, &lbl.tag, &matches)
+                        },
+                    ),
+                    None => (None, None, false, false, None),
+                }
+            }
+            CodeRef::File(f) => {
+                let path = normalize_repo_path(&f.path);
+                let resolved = bound.repo_files().contains(path.as_ref());
+                (Some(path.into_owned()), None, resolved, false, None)
+            }
+            CodeRef::Glob(g) => (
+                Some(g.pattern.clone()),
+                None,
+                bound.repo_files().any_match(&g.pattern),
+                false,
+                None,
+            ),
+            CodeRef::Package(_) => (None, None, true, false, None),
         };
-        let scoped_files = bound.owned_files_for_entity(owner);
-        for code in &binding.code {
-            let (file, line_start, resolved, non_callable_type, pin_state) = match code {
-                CodeRef::Symbol(sym_ref) => {
-                    match AnchorResolution::resolve_scoped_ref(index, scoped_files, sym_ref).0 {
-                        AnchorResolution::Unique(span) => (
-                            Some(span.file.to_string()),
-                            Some(span.start_line()),
-                            true,
-                            !span.kind().is_callable(),
-                            code_anchor_pin(pin, owner, code, Some(span), &[]),
-                        ),
-                        _ => (sym_ref.file.clone(), None, false, false, None),
-                    }
-                }
-                CodeRef::Label(lbl) => {
-                    let matches = index.resolve_label(scoped_files, &lbl.tag);
-                    match matches.first() {
-                        Some(span) => (
-                            Some(span.file.to_string()),
-                            Some(span.line),
-                            true,
-                            false,
-                            code_anchor_pin(pin, owner, code, None, &matches),
-                        ),
-                        None => (None, None, false, false, None),
-                    }
-                }
-                CodeRef::File(f) => {
-                    let path = normalize_repo_path(&f.path);
-                    let resolved = bound.repo_files().contains(path.as_ref());
-                    (Some(path.into_owned()), None, resolved, false, None)
-                }
-                CodeRef::Glob(g) => (
-                    Some(g.pattern.clone()),
-                    None,
-                    bound.repo_files().any_match(&g.pattern),
-                    false,
-                    None,
-                ),
-                CodeRef::Package(_) => (None, None, true, false, None),
-            };
-            rows.push(ObligationCodeAnchor {
-                owner_entity: owner.clone(),
-                anchor: format_code_ref(code),
-                file,
-                line_start,
-                resolved,
-                non_callable_type,
-                pin_state,
-            });
-        }
+        rows.push(ObligationCodeAnchor {
+            owner_entity: owner.clone(),
+            anchor: format_code_ref(code),
+            file,
+            line_start,
+            resolved,
+            non_callable_type,
+            pin_state,
+        });
     }
     rows
 }
@@ -450,16 +424,11 @@ fn collect_verifiers(
                 } else {
                     ObligationVerifierKind::File
                 };
-                let pin_state = resolved
-                    .then(|| {
-                        crate::drift::pin::compare_verifier_file_pin(
-                            bound,
-                            pin,
-                            entity,
-                            path.as_ref(),
-                        )
-                    })
-                    .flatten();
+                let pin_state = if resolved {
+                    crate::drift::pin::compare_verifier_file_pin(bound, pin, entity, &path)
+                } else {
+                    None
+                };
                 (Some(path.into_owned()), None, kind, resolved, pin_state)
             }
         };
@@ -484,22 +453,16 @@ fn compute_evidence_precision(
     if verifiers.is_empty() {
         return EvidencePrecision::None;
     }
-    let has_broad_verifier = verifiers.iter().any(|v| {
-        matches!(
-            v.verifier_kind,
-            ObligationVerifierKind::File
-                | ObligationVerifierKind::Helper
-                | ObligationVerifierKind::Unknown
-        )
-    });
-    let has_targeted_verifier = verifiers.iter().any(|v| {
+    let targeted = |v: &ObligationVerifierRow| {
         matches!(
             v.verifier_kind,
             ObligationVerifierKind::TestEntry
                 | ObligationVerifierKind::Label
                 | ObligationVerifierKind::Proof
         )
-    });
+    };
+    let has_targeted_verifier = verifiers.iter().any(targeted);
+    let has_broad_verifier = !verifiers.iter().all(targeted);
     let op_code_all_non_callable = kind == EntityKind::Operation
         && !code_anchors.is_empty()
         && code_anchors.iter().all(|c| c.non_callable_type);
@@ -523,7 +486,7 @@ fn classify_obligation(
     gaps: &[String],
     requirement_context: Option<&RequirementRealizerContext<'_>>,
 ) -> (ObligationStatus, String) {
-    // 1. Broken: unresolved anchor/verifier OR drifted pin (fresh Unpinned is NOT broken).
+    // Broken: unresolved anchor/verifier OR drifted pin (fresh Unpinned is NOT broken).
     let has_unresolved =
         code_anchors.iter().any(|c| !c.resolved) || verifiers.iter().any(|v| !v.resolved);
     let has_drifted = code_anchors
@@ -549,20 +512,16 @@ fn classify_obligation(
         && missing_evidence
         && let Some(ctx) = requirement_context
     {
-        let (operational_count, broken_count) = ctx
+        let operational_count = ctx.summary.total_operational_realizers;
+        let broken_count = ctx
             .evidence
             .iter()
-            .filter(|r| matches!(r.kind, EntityKind::Operation | EntityKind::Flow))
-            .fold((0usize, 0usize), |(total, broken), r| {
-                let is_broken = r.has_broken_code
-                    || r.has_broken_verifier
-                    || r.status == Some(ObligationStatus::Broken);
-                (total + 1, broken + usize::from(is_broken))
-            });
-        if operational_count > 0
-            && ctx.summary.covered_operational_realizers == 0
-            && broken_count > 0
-        {
+            .filter(|r| {
+                matches!(r.kind, EntityKind::Operation | EntityKind::Flow)
+                    && r.status == Some(ObligationStatus::Broken)
+            })
+            .count();
+        if ctx.summary.covered_operational_realizers == 0 && broken_count > 0 {
             let note = if broken_count == operational_count {
                 format!(
                     "no direct evidence; all {broken_count} operational realizer(s) have broken verification evidence"
@@ -576,13 +535,12 @@ fn classify_obligation(
         }
     }
 
-    // 2. Missing: missing code realization OR zero verifiers and zero gaps. For requirements,
+    // Missing: missing code realization OR zero verifiers and zero gaps. For requirements,
     //    zero direct verifiers/gaps with covered operational/flow realizers is Indirect instead.
     let missing_code = code_anchors.is_empty();
-    let has_indirect_evidence = kind == EntityKind::Requirement
-        && missing_evidence
-        && requirement_context.is_some_and(|ctx| ctx.summary.covered_operational_realizers > 0);
-    if missing_code || (missing_evidence && !has_indirect_evidence) {
+    let indirect = requirement_context
+        .filter(|ctx| missing_evidence && ctx.summary.covered_operational_realizers > 0);
+    if missing_code || (missing_evidence && indirect.is_none()) {
         let note = if missing_code && missing_evidence {
             "no code realization and no verifier or declared gap"
         } else if missing_code {
@@ -600,30 +558,23 @@ fn classify_obligation(
         return (ObligationStatus::Missing, note.to_owned());
     }
 
-    // 3. GapDeclared: explicit gaps, zero verifiers.
-    if verifiers.is_empty() && !gaps.is_empty() {
-        return (
-            ObligationStatus::GapDeclared,
-            "explicit verification gap declared; no bound verifier".to_owned(),
-        );
+    if !gaps.is_empty() {
+        return if verifiers.is_empty() {
+            (
+                ObligationStatus::GapDeclared,
+                "explicit verification gap declared; no bound verifier".to_owned(),
+            )
+        } else {
+            (
+                ObligationStatus::Partial,
+                "partial verifier coverage alongside explicit gap(s)".to_owned(),
+            )
+        };
     }
 
-    // 4. Partial: at least one resolved verifier alongside explicit gaps.
-    if !verifiers.is_empty() && !gaps.is_empty() {
-        return (
-            ObligationStatus::Partial,
-            "partial verifier coverage alongside explicit gap(s)".to_owned(),
-        );
-    }
-
-    // 5. Indirect: requirement with no direct verifier/gap but covered operational/flow
+    // Indirect: requirement with no direct verifier/gap but covered operational/flow
     //    realizer evidence (provenance remains on `realizer_evidence`).
-    if kind == EntityKind::Requirement
-        && verifiers.is_empty()
-        && gaps.is_empty()
-        && let Some(ctx) = requirement_context
-        && ctx.summary.covered_operational_realizers > 0
-    {
+    if let Some(ctx) = indirect {
         let summary = ctx.summary;
         let mut note = format!(
             "Evidence through {}/{} operational realizers ({} unverified, {} with gaps)",
@@ -647,7 +598,7 @@ fn classify_obligation(
         return (ObligationStatus::Indirect, note);
     }
 
-    // 6. BroadOnly: zero gaps, but all verifiers are whole-file/helper-only OR an Operation
+    // BroadOnly: zero gaps, but all verifiers are whole-file/helper-only OR an Operation
     //    is anchored solely to non-callable type/module symbols.
     let verifiers_all_broad = verifiers.iter().all(|v| {
         matches!(
@@ -670,7 +621,7 @@ fn classify_obligation(
         return (ObligationStatus::BroadOnly, note.to_owned());
     }
 
-    // 7. Linked: structurally bound to resolved code realization and runnable/label/proof verifier.
+    // Linked: structurally bound to resolved code realization and runnable/label/proof verifier.
     (
         ObligationStatus::Linked,
         "structurally linked to code and verifier (tests not executed; not semantic proof)"
@@ -678,38 +629,10 @@ fn classify_obligation(
     )
 }
 
-#[derive(Debug, Clone, Default)]
 struct CachedEvidence {
     code_anchors: Vec<ObligationCodeAnchor>,
     verifiers: Vec<ObligationVerifierRow>,
     gaps: Vec<String>,
-}
-
-fn cache_evidence(
-    bound: &BoundWorkspace<'_>,
-    pin: Option<&Pinfile>,
-    cache: &mut HashMap<EntityKey, CachedEvidence>,
-    key: &EntityKey,
-) {
-    if cache.contains_key(key) {
-        return;
-    }
-    let code_anchors = collect_code_anchors(bound, pin, std::slice::from_ref(key));
-    let verifiers = collect_verifiers(bound, pin, key);
-    let gaps = bound
-        .graph()
-        .impl_bindings
-        .get(key)
-        .map(|b| b.gaps.iter().map(|g| g.reason.clone()).collect())
-        .unwrap_or_default();
-    cache.insert(
-        key.clone(),
-        CachedEvidence {
-            code_anchors,
-            verifiers,
-            gaps,
-        },
-    );
 }
 
 /// Collect the obligations evidence ledger across all four obligation kinds (`Requirement`,
@@ -744,27 +667,28 @@ pub(crate) fn collect_obligations(
             continue;
         };
         let realized_by = realizing_entities(graph, key);
-        for realizer in &realized_by {
-            cache_evidence(bound, pin, &mut cache, realizer);
+        for owner in realized_by.iter().chain([key]) {
+            cache
+                .entry(owner.clone())
+                .or_insert_with(|| CachedEvidence {
+                    code_anchors: collect_code_anchors(bound, pin, owner),
+                    verifiers: collect_verifiers(bound, pin, owner),
+                    gaps: graph
+                        .impl_bindings
+                        .get(owner)
+                        .map(|b| b.gaps.iter().map(|g| g.reason.clone()).collect())
+                        .unwrap_or_default(),
+                });
         }
-        cache_evidence(bound, pin, &mut cache, key);
-
-        // Direct code anchors remain the union across realizing entities (existing behavior),
-        // while verifiers and gaps stay strictly direct to `key`.
+        // Code is shared across realizers. Verifiers and gaps belong to the obligation itself.
         let mut code_anchors = Vec::new();
-        for realizer in &realized_by {
-            if let Some(evidence) = cache.get(realizer) {
-                code_anchors.extend(evidence.code_anchors.iter().cloned());
-            }
-        }
-        let key_evidence = cache.get(key).cloned().unwrap_or_default();
-        let verifiers = key_evidence.verifiers;
-        let gaps = key_evidence.gaps;
-
-        let realizer_evidence: Vec<RealizerEvidenceRow> = realized_by
+        let verifiers = &cache[key].verifiers;
+        let gaps = &cache[key].gaps;
+        let realizer_evidence: Vec<_> = realized_by
             .iter()
-            .filter_map(|realizer| {
-                let evidence = cache.get(realizer)?;
+            .map(|realizer| {
+                let evidence = &cache[realizer];
+                code_anchors.extend_from_slice(&evidence.code_anchors);
                 let kind = realizer.kind;
                 let is_component_only = kind == EntityKind::Component;
                 let status = (!is_component_only).then(|| {
@@ -787,7 +711,7 @@ pub(crate) fn collect_obligations(
                     .verifiers
                     .iter()
                     .any(|v| !v.resolved || v.pin_state == Some(AnchorPinStatus::Drifted));
-                Some(RealizerEvidenceRow {
+                RealizerEvidenceRow {
                     entity: realizer.clone(),
                     kind,
                     is_component_only,
@@ -800,7 +724,7 @@ pub(crate) fn collect_obligations(
                     gap_count: evidence.gaps.len(),
                     verifiers: evidence.verifiers.clone(),
                     gaps: evidence.gaps.clone(),
-                })
+                }
             })
             .collect();
 
@@ -824,7 +748,7 @@ pub(crate) fn collect_obligations(
                 total_operational_realizers,
                 covered_operational_realizers,
                 unverified_operational_realizers: total_operational_realizers
-                    .saturating_sub(covered_operational_realizers),
+                    - covered_operational_realizers,
                 realizers_with_gaps: realizer_evidence.iter().filter(|r| r.gap_count > 0).count(),
                 realizers_with_broken_verifiers: realizer_evidence
                     .iter()
@@ -847,12 +771,12 @@ pub(crate) fn collect_obligations(
             None
         };
 
-        let evidence_precision = compute_evidence_precision(key.kind, &code_anchors, &verifiers);
+        let evidence_precision = compute_evidence_precision(key.kind, &code_anchors, verifiers);
         let (status, status_note) = classify_obligation(
             key.kind,
             &code_anchors,
-            &verifiers,
-            &gaps,
+            verifiers,
+            gaps,
             requirement_context.as_ref(),
         );
         if !status_filter.is_empty() && !status_filter.contains(&status) {
@@ -878,8 +802,8 @@ pub(crate) fn collect_obligations(
             assumes,
             realized_by,
             code_anchors,
-            verifiers,
-            gaps,
+            verifiers: verifiers.clone(),
+            gaps: gaps.clone(),
             evidence_precision,
             realizer_evidence,
             realizer_summary,

@@ -178,7 +178,7 @@ struct ContractWorkspace<'b, 'a> {
     root: Option<PathBuf>,
     ignore: IgnoreFilter,
     forbidden_origins: ForbiddenOrigins,
-    importers: std::cell::OnceCell<ImporterIndex>,
+    importers: std::cell::OnceCell<ImporterIndex<'a>>,
 }
 
 struct FileAnchors<'a> {
@@ -441,9 +441,11 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             PathState::Prospective => ownership == OwnershipOutcome::Owned,
         };
         let FileAnchors { anchors, mut local } = self.anchors(file, focus);
-        let symbol_ownership = (state != PathState::Directory && kind != FileKind::Irrelevant)
-            .then(|| collect_symbol_ownership(bound, file))
-            .flatten();
+        let mut symbols = if state == PathState::Directory || kind == FileKind::Irrelevant {
+            SymbolOwnership::default()
+        } else {
+            collect_symbol_ownership(bound, file)
+        };
         let focus_is_test = focus.is_some_and(|span| {
             span.is_test() || bound.index().role(file) == Some(Role::Test) || kind == FileKind::Test
         });
@@ -585,22 +587,17 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                     .file_refs(key)
                     .into_iter()
                     .find(|claim| normalize_repo_path(&claim.path).as_ref() == file);
-                let symbol_claim = symbol_ownership
-                    .as_ref()
-                    .filter(|_| glob.is_none())
-                    .and_then(|ownership| ownership.by_owner.get(key));
                 if let Some(file_claim) = file_claim {
                     owner.claim = OwnerClaim::File;
                     owner.file = Some(file.to_owned());
-                    if let Some(purpose) = &file_claim.purpose {
-                        owner.purpose = Some(purpose.clone());
-                    }
-                } else if let Some((symbols, purposes)) = symbol_claim {
+                    owner.purpose = file_claim.purpose.clone().or(owner.purpose);
+                } else if glob.is_none()
+                    && let Some((names, purposes)) = symbols.by_owner.remove(key)
+                {
                     owner.claim = OwnerClaim::Symbol;
-                    owner.symbols.clone_from(symbols);
+                    owner.symbols = names;
                     if owner.purpose.is_none() && !purposes.is_empty() {
-                        owner.purpose =
-                            Some(purposes.iter().cloned().collect::<Vec<_>>().join("; "));
+                        owner.purpose = Some(purposes.into_iter().collect::<Vec<_>>().join("; "));
                     }
                 }
                 Some((key, owner))
@@ -625,30 +622,17 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         };
 
         let mut notes = contract_notes(graph, &owners, ownership);
-        if let Some(ownership) = &symbol_ownership
-            && !ownership.unbound.is_empty()
-        {
-            let noun = if ownership.unbound.len() == 1 {
-                "declaration"
-            } else {
-                "declarations"
-            };
-            let names = ownership
-                .unbound
-                .iter()
-                .map(|symbol| format!("`{symbol}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
+        if !symbols.unbound.is_empty() {
+            let plural = if symbols.unbound.len() == 1 { "" } else { "s" };
+            let names = symbols.unbound.join("`, `");
             notes.push(ContractNoteDto {
                 code: ContractNoteCode::UnboundSymbols,
                 message: format!(
-                    "Unclaimed production {noun}: {names}. `ael check` reports `bind/unbound-symbol`."
+                    "Unclaimed production declaration{plural}: `{names}`. `ael check` reports `bind/unbound-symbol`."
                 ),
             });
         }
-        let mut symbol_owners = symbol_ownership
-            .map(|ownership| ownership.entries)
-            .unwrap_or_default();
+        let mut symbol_owners = symbols.entries;
         if let Some(span) = focus {
             symbol_owners.retain(|entry| span.canonical_name_eq(&entry.symbol));
         }
@@ -901,6 +885,8 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         verifiers
     }
 }
+
+#[derive(Default)]
 struct SymbolOwnership<'a> {
     entries: Vec<SymbolOwnerDto>,
     unbound: Vec<String>,
@@ -908,13 +894,10 @@ struct SymbolOwnership<'a> {
     by_owner: BTreeMap<&'a EntityKey, (Vec<String>, BTreeSet<String>)>,
 }
 
-/// Per-declaration ownership of a file with explicit `impl.symbol(...)` claims, in file order.
-fn collect_symbol_ownership<'a>(
-    bound: &BoundWorkspace<'a>,
-    file: &str,
-) -> Option<SymbolOwnership<'a>> {
+/// All production declarations in file order, including unclaimed ones, for files with symbol claims.
+fn claimed_file_declarations<'a>(bound: &BoundWorkspace<'a>, file: &str) -> Vec<&'a SymbolSpan> {
     if bound.file_all_symbol_owners(file).is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut declarations: Vec<&SymbolSpan> = bound
         .index()
@@ -923,18 +906,20 @@ fn collect_symbol_ownership<'a>(
         .filter(|span| span.as_decl().is_some() && span.is_production())
         .collect();
     declarations.sort_by_key(|span| (span.start_line(), span.end_line(), &span.qualified));
-    let mut entries = Vec::with_capacity(declarations.len());
-    let mut by_owner: BTreeMap<&'a EntityKey, (Vec<String>, BTreeSet<String>)> = BTreeMap::new();
-    let mut unbound_spans: Vec<&SymbolSpan> = Vec::new();
-    for &span in &declarations {
+    declarations
+}
+
+fn collect_symbol_ownership<'a>(bound: &BoundWorkspace<'a>, file: &str) -> SymbolOwnership<'a> {
+    let mut result = SymbolOwnership::default();
+    let mut unbound = Vec::new();
+    for span in claimed_file_declarations(bound, file) {
         let owners = bound.symbol_owners(span);
         let bindings = bound.concrete_bindings(span);
         let mut purposes = Vec::new();
         for &owner in &owners {
-            let (symbols, owner_purposes) = by_owner.entry(owner).or_default();
+            let (symbols, owner_purposes) = result.by_owner.entry(owner).or_default();
             symbols.push(span.qualified.clone());
-            let purpose = bindings.and_then(|binding| binding.purpose_for(owner));
-            if let Some(purpose) = purpose {
+            if let Some(purpose) = bindings.and_then(|binding| binding.purpose_for(owner)) {
                 if !purposes.contains(&purpose) {
                     purposes.push(purpose.clone());
                 }
@@ -942,37 +927,33 @@ fn collect_symbol_ownership<'a>(
             }
         }
         if owners.is_empty() {
-            unbound_spans.push(span);
+            unbound.push(span);
         }
-        entries.push(SymbolOwnerDto {
+        result.entries.push(SymbolOwnerDto {
             symbol: span.qualified.clone(),
             lines: [span.start_line(), span.end_line()],
             owners: owners.iter().map(ToString::to_string).collect(),
             purpose: (!purposes.is_empty()).then(|| purposes.join("; ")),
         });
     }
-    // Report only outermost unbound declarations; their members are unbound with them.
-    let unbound = unbound_spans
+    result.unbound = outermost_names(&unbound);
+    result
+}
+
+/// Members of an unbound declaration are unbound with it.
+fn outermost_names(spans: &[&SymbolSpan]) -> Vec<String> {
+    spans
         .iter()
-        .filter(|&&span| {
-            !unbound_spans
-                .iter()
-                .any(|&outer| !std::ptr::eq(outer, span) && outer.contains_member(span))
-        })
+        .filter(|span| !spans.iter().any(|outer| outer.contains_member(span)))
         .map(|span| span.qualified.clone())
-        .collect();
-    Some(SymbolOwnership {
-        entries,
-        unbound,
-        by_owner,
-    })
+        .collect()
 }
 
 /// Unbound top-level production declarations in files with explicit symbol claims.
 pub(crate) fn unbound_symbols(bound: &BoundWorkspace<'_>, file: &str) -> Vec<String> {
-    collect_symbol_ownership(bound, file)
-        .map(|ownership| ownership.unbound)
-        .unwrap_or_default()
+    let mut declarations = claimed_file_declarations(bound, file);
+    declarations.retain(|span| bound.symbol_owners(span).is_empty());
+    outermost_names(&declarations)
 }
 
 fn verifier_pin_state(

@@ -742,30 +742,34 @@ impl RepoScan {
             (Some(_), true) => "within --path + boundary-crossing".to_owned(),
         };
 
-        // Full repo file->group map when `--include-boundary-edges` is requested under `--path`.
-        let all_file_to_group: Option<BTreeMap<&str, String>> =
-            (edges && scope.path_prefix.is_some() && opts.include_boundary_edges).then(|| {
-                index
-                    .parsed_files()
-                    .map(|f| (f, resolved_mode.label(f, manifests)))
-                    .collect()
-            });
+        // Keep scoped files first so their import sites lead the boundary edge samples.
+        let boundary_scope = scope.path_prefix.is_some() && opts.include_boundary_edges;
+        let mut import_files = std::borrow::Cow::Borrowed(scope.files.as_slice());
+        if edges && boundary_scope {
+            for file in index
+                .parsed_files()
+                .filter(|file| !scope.set.contains(file))
+            {
+                file_to_group.insert(file, resolved_mode.label(file, manifests));
+                import_files.to_mut().push(file);
+            }
+        }
 
         // Directed group-to-group imports (file-level; direct-include only on C),
         // undirected direct file links for co-change `has_import`, and raw external imports per group.
-        let mut group_edges: BTreeMap<(String, String), (BTreeSet<String>, Vec<String>)> =
-            BTreeMap::new();
+        let mut group_edges: BTreeMap<(String, String), Vec<&str>> = BTreeMap::new();
         let mut direct_file_links: BTreeSet<(String, String)> = BTreeSet::new();
         let mut group_externals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
         let resolve_file = |file: &str| {
+            let in_scope = !boundary_scope || scope.set.contains(file);
             let src_grp = &file_to_group[file];
             let mut externals = Vec::new();
             let mut links = Vec::new();
-            let mut dst_groups = Vec::new();
+            let mut dst_groups = BTreeSet::new();
             for span in index.file_imports(file) {
                 let res = index.resolve_import_for_scan(span);
-                if wants("external") {
+                if in_scope && wants("external") {
                     for ext in res.direct_external(span) {
                         externals.push(ext.import.specifier().to_owned());
                     }
@@ -775,27 +779,28 @@ impl RepoScan {
                 }
                 for target in res.direct_files(span) {
                     let target_file = normalize_repo_path(&target.file);
-                    if target_file == file {
+                    if target_file == file
+                        || (!in_scope && !scope.set.contains(target_file.as_ref()))
+                    {
                         continue;
                     }
-                    if wants("cochange") {
+                    if in_scope && wants("cochange") {
                         links.push(file_pair(file, &target_file));
                     }
                     if !edges {
                         continue;
                     }
-                    let lookup = all_file_to_group.as_ref().unwrap_or(&file_to_group);
-                    if let Some(dst_grp) = lookup.get(target_file.as_ref())
+                    if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
                         && dst_grp != src_grp
                     {
-                        dst_groups.push(dst_grp.as_str());
+                        dst_groups.insert(dst_grp.as_str());
                     }
                 }
             }
             (src_grp.as_str(), externals, links, dst_groups)
         };
         let per_file = if imports {
-            crate::maybe_par_map(&scope.files, |&file| (file, resolve_file(file)))
+            crate::maybe_par_map(&import_files, |&file| (file, resolve_file(file)))
         } else {
             Vec::new()
         };
@@ -809,49 +814,10 @@ impl RepoScan {
             }
             direct_file_links.extend(links);
             for dst_grp in dst_groups {
-                let entry = group_edges
+                group_edges
                     .entry((src_grp.to_owned(), dst_grp.to_owned()))
-                    .or_default();
-                entry.0.insert(file.to_owned());
-                if entry.1.len() < 3 && !entry.1.iter().any(|s| s == file) {
-                    entry.1.push(file.to_owned());
-                }
-            }
-        }
-
-        // Also capture incoming boundary-crossing edges from outside `--path` when requested.
-        if let Some(all_map) = &all_file_to_group {
-            let outside_files: Vec<&str> = index
-                .parsed_files()
-                .filter(|f| !scope.set.contains(f))
-                .collect();
-            let incoming = crate::maybe_par_map(&outside_files, |&file| {
-                let src_grp = &all_map[file];
-                let mut hit_dsts = Vec::new();
-                for span in index.file_imports(file) {
-                    let res = index.resolve_import_for_scan(span);
-                    for target in res.direct_files(span) {
-                        let target_file = normalize_repo_path(&target.file);
-                        if scope.set.contains(target_file.as_ref())
-                            && let Some(dst_grp) = file_to_group.get(target_file.as_ref())
-                            && dst_grp != src_grp
-                        {
-                            hit_dsts.push(dst_grp.as_str());
-                        }
-                    }
-                }
-                (file, src_grp.as_str(), hit_dsts)
-            });
-            for (file, src_grp, hit_dsts) in incoming {
-                for dst_grp in hit_dsts {
-                    let entry = group_edges
-                        .entry((src_grp.to_owned(), dst_grp.to_owned()))
-                        .or_default();
-                    entry.0.insert(file.to_owned());
-                    if entry.1.len() < 3 && !entry.1.iter().any(|s| s == file) {
-                        entry.1.push(file.to_owned());
-                    }
-                }
+                    .or_default()
+                    .push(file);
             }
         }
 
@@ -920,19 +886,20 @@ impl RepoScan {
             // Neutral one-way edges. When boundary-crossing edges are requested under `--path`,
             // report every cross-boundary direction even when the pair is reciprocal (the reverse
             // endpoint may live outside the scoped group set).
-            let boundary_scope = scope.path_prefix.is_some() && opts.include_boundary_edges;
-            let scope_groups: BTreeSet<&str> = group_files.keys().map(String::as_str).collect();
-            for ((from, to), (files, samples)) in &group_edges {
+            for ((from, to), files) in &group_edges {
                 let reciprocal = group_edges.contains_key(&(to.clone(), from.clone()));
                 let crosses_boundary = boundary_scope
-                    && (!scope_groups.contains(from.as_str())
-                        || !scope_groups.contains(to.as_str()));
+                    && (!group_files.contains_key(from) || !group_files.contains_key(to));
                 if !reciprocal || crosses_boundary {
                     one_way.push(NeutralOneWayEdge {
                         from: from.clone(),
                         to: to.clone(),
                         importing_files: files.len(),
-                        samples: samples.clone(),
+                        samples: files
+                            .iter()
+                            .take(3)
+                            .map(|file| (*file).to_owned())
+                            .collect(),
                         precision: edge_precision,
                     });
                 }
