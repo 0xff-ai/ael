@@ -391,3 +391,21 @@ fn overview_shares_one_budget_and_surfaces_actionable_exceptions_once() {
         assert!(!md.contains("Peer::other_") && !md.contains("impl.symbol("));
     }
 }
+
+#[test]
+fn lower_tier_groups_get_a_first_preview_before_any_get_a_second() {
+    let repo = crowded_api(0, 35);
+    let code = std::fs::read_to_string(repo.root().join("src/lib.rs")).unwrap();
+    repo.write(
+        "src/lib.rs",
+        &format!("{code}\npub fn unrelated_entry() {{}}\n"),
+    );
+    // Seven family members leave two preview slots for a receiver and a free function.
+    let md = vet(&repo, &["--section", "surfaces", "--limit", "9"]);
+    assert!(
+        md.contains("`Peer::other_0`") && md.contains("`unrelated_entry`"),
+        "{md}"
+    );
+    assert!(!md.contains("`Peer::other_1`"));
+    assert!(md.contains("34 omitted"));
+}

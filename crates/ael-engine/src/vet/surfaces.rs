@@ -660,12 +660,12 @@ fn preview_counts(groups: &[SurfaceGroup<'_>], limit: usize) -> Vec<usize> {
     use SurfaceTier::*;
     let mut counts: Vec<_> = groups.iter().map(SurfaceGroup::family_count).collect();
     let mut remaining = limit.saturating_sub(counts.iter().sum());
-    for tier in [
-        Tier2ModeledReceiver,
-        Tier3AnchoredFileReceiver,
-        Tier4AnchoredFileFree,
-    ] {
-        for pass in 0..3 {
+    for pass in 0..3 {
+        for tier in [
+            Tier2ModeledReceiver,
+            Tier3AnchoredFileReceiver,
+            Tier4AnchoredFileFree,
+        ] {
             for (group, count) in groups.iter().zip(&mut counts) {
                 if remaining == 0 {
                     return counts;
