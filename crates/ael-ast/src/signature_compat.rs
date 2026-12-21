@@ -91,56 +91,22 @@ pub struct Reason {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReasonKind {
-    AsyncChanged {
-        now_async: bool,
-    },
-    RequiredParameterAdded {
-        name: String,
-    },
-    OptionalParameterAdded {
-        name: String,
-    },
-    OptionalPositionalShiftsVarArgs {
-        name: String,
-    },
-    OptionalPositionalInserted {
-        name: String,
-    },
-    ParameterRemoved {
-        name: String,
-    },
+    AsyncChanged { now_async: bool },
+    RequiredParameterAdded { name: String },
+    OptionalParameterAdded { name: String },
+    OptionalPositionalShiftsVarArgs { name: String },
+    OptionalPositionalInserted { name: String },
+    ParameterRemoved { name: String },
     PositionalOrderChanged,
-    PositionalOnlyRenamed {
-        from: String,
-        to: String,
-    },
-    ParameterRenamed {
-        from: String,
-        to: String,
-    },
-    ParameterRenamedIntoVarKeyword {
-        from: String,
-        to: String,
-    },
-    KindWidened {
-        name: String,
-    },
-    KindNarrowed {
-        name: String,
-        to: ParamKind,
-    },
-    DefaultAdded {
-        name: String,
-    },
-    DefaultRemoved {
-        name: String,
-    },
-    DefaultChanged {
-        name: String,
-    },
-    AnnotationChanged {
-        name: String,
-    },
+    PositionalOnlyRenamed { from: String, to: String },
+    ParameterRenamed { from: String, to: String },
+    ParameterRenamedIntoVarKeyword { from: String, to: String },
+    KindWidened { name: String },
+    KindNarrowed { name: String, to: ParamKind },
+    DefaultAdded { name: String },
+    DefaultRemoved { name: String },
+    DefaultChanged { name: String },
+    AnnotationChanged { name: String },
     VarPositionalAdded,
     VarPositionalRemoved,
     VarKeywordAdded,
@@ -408,23 +374,23 @@ fn compare_named_params(
     }
 }
 
-fn check_positional_order(
-    named_before: &[&Param],
-    named_after: &[&Param],
+fn check_positional_order<'a>(
+    named_before: &[&'a Param],
+    named_after: &[&'a Param],
     push: &mut impl FnMut(Compatibility, ReasonKind),
 ) {
-    let positional_in = |params: &[&Param]| -> BTreeSet<&str> {
+    let positional_in = |params: &[&'a Param]| -> BTreeSet<&'a str> {
         params
             .iter()
             .filter(|p| p.kind.accepts_position())
             .map(|p| p.name.as_str())
             .collect()
     };
-    let common: BTreeSet<&str> = positional_in(named_before)
+    let common: BTreeSet<&'a str> = positional_in(named_before)
         .intersection(&positional_in(named_after))
         .copied()
         .collect();
-    let order = |params: &[&Param]| -> Vec<&str> {
+    let order = |params: &[&'a Param]| -> Vec<&'a str> {
         params
             .iter()
             .filter(|p| p.kind.accepts_position() && common.contains(p.name.as_str()))

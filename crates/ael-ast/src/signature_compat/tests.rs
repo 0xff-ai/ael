@@ -301,5 +301,8 @@ fn kind_narrowed_message_names_the_broken_call_form() {
     .to_string();
 
     assert!(to_kw.contains("positional callers fail"), "{to_kw}");
-    assert!(to_pos.contains("keyword callers using `a=` fail"), "{to_pos}");
+    assert!(
+        to_pos.contains("keyword callers using `a=` fail"),
+        "{to_pos}"
+    );
 }
