@@ -828,6 +828,7 @@ impl SymbolIndex {
                             && item.role == other.role
                             && item.lowered.flags == other.lowered.flags
                             && item.lowered.issues == other.lowered.issues
+                            && item.lowered.parse_recovery == other.lowered.parse_recovery
                     })
                 })
                 && self.probes == before.probes
@@ -1290,6 +1291,34 @@ impl SymbolIndex {
                 .lowered
                 .flags
                 .contains(FileFlags::RECOVERED_SYNTAX_ERROR)
+                .then_some(file.as_str())
+        })
+    }
+
+    /// Recovery evidence for `file` when its tree-sitter parse reported `has_error()`.
+    pub fn parse_recovery_summary(&self, file: &str) -> Option<ParseRecoverySummary> {
+        self.sources
+            .get(normalize_repo_path(file).as_ref())
+            .and_then(|source| source.lowered.parse_recovery)
+    }
+
+    /// Recovery evidence for every indexed file whose parse reported `has_error()`.
+    pub fn parse_recovery_summaries(&self) -> impl Iterator<Item = (&str, ParseRecoverySummary)> {
+        self.sources.iter().filter_map(|(file, source)| {
+            source
+                .lowered
+                .parse_recovery
+                .map(|summary| (file.as_str(), summary))
+        })
+    }
+
+    /// Indexed files where tree-sitter returned no syntax tree at all.
+    pub fn parse_failed_files(&self) -> impl Iterator<Item = &str> {
+        self.sources.iter().filter_map(|(file, source)| {
+            source
+                .lowered
+                .flags
+                .contains(FileFlags::PARSE_FAILED)
                 .then_some(file.as_str())
         })
     }

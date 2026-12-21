@@ -51,6 +51,7 @@ pub use features::{
 pub(crate) mod fidelity;
 pub use fidelity::{
     ActiveLanguageLimit, DisabledLanguageRow, FidelitySample, IndexFidelity, ResolutionIssueCounts,
+    SyntaxRecoverySample,
 };
 pub(crate) mod git;
 pub(crate) mod history;

@@ -39,7 +39,7 @@ pub use crate::paths::{
 };
 pub use crate::query::parse_tree;
 pub use crate::repo_files::{RepoFileKind, RepoFiles};
-pub use crate::resolve::{ProbeStatus, Role};
+pub use crate::resolve::{FileFlags, ParseRecoverySummary, ProbeStatus, Role};
 pub use crate::source::{
     ContentId, DirSource, LoweringCache, RegularFileProbe, SourceEntry, SourceSet,
 };

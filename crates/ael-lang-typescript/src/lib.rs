@@ -119,6 +119,7 @@ ael_ast::define_kind_ids! {
         import_statement,
         export_statement,
         import_require_clause,
+        import_type,
         call_expression,
         identifier,
         type_identifier,
@@ -166,6 +167,7 @@ struct TsExtractor<'a> {
     src: &'a str,
     require_scopes: RequireScopes,
     functions: BTreeSet<String>,
+    local_exports: BTreeSet<String>,
     out: SpanBuilder<'a>,
 }
 
@@ -173,7 +175,9 @@ impl<'a> TsExtractor<'a> {
     fn emit_import(&mut self, node: Node<'_>, source_node: Node<'_>, form: ImportForm) {
         let is_module_call = form != ImportForm::Statement;
         let is_require = form == ImportForm::RequireCall;
+        let is_import_type = node.kind_id() == self.ids.import_type;
         if is_module_call
+            && !is_import_type
             && source_node.parent().and_then(NodeExt::first_named) != Some(source_node)
         {
             return;
@@ -192,7 +196,9 @@ impl<'a> TsExtractor<'a> {
         let display = normalized
             .as_ref()
             .map_or_else(|| spec.clone(), ToString::to_string);
-        let type_only = if is_module_call {
+        let type_only = if is_import_type {
+            true
+        } else if is_module_call {
             !is_require && is_ts_import_type(node)
         } else {
             ts_statement_is_type_only(node, self.src)
@@ -256,6 +262,10 @@ impl<'a> TsExtractor<'a> {
                 if let Some(source_node) = node.field_kind("source", ids.string) {
                     self.emit_import(node, source_node, ImportForm::Statement);
                 }
+            } else if kind_id == ids.import_type {
+                if let Some(source_node) = node.field_kind("source", ids.string) {
+                    self.emit_import(node, source_node, ImportForm::DynamicImport);
+                }
             } else if kind_id == ids.call_expression
                 && let Some(func) = node.child_by_field_name("function")
                 && let Some(args) = node.child_by_field_name("arguments")
@@ -291,6 +301,7 @@ impl<'a> TsExtractor<'a> {
             return;
         };
         let name = name_node.text(self.src);
+        let exported = exported || self.local_exports.contains(name);
         if kind == DeclKind::Function {
             self.functions.insert(name.to_owned());
         }
@@ -336,6 +347,7 @@ impl<'a> TsExtractor<'a> {
                 continue;
             };
             let name = name_node.text(self.src);
+            let exported = exported || self.local_exports.contains(name);
             let val = child.child_by_field_name("value");
             let (kind, body) = if let Some(value) =
                 val.and_then(|v| ts_callable_initializer(v, self.src, &self.functions))
@@ -410,14 +422,15 @@ fn extract_symbols(
     let mut out = SpanBuilder::new(syntax, path, parts.join("::"), source);
     let path_is_test = is_ts_test_path(&path.to_string_lossy());
     out.test_verifiers_only = path_is_test;
+    let root = tree.root_node();
     let mut extractor = TsExtractor {
         ids,
         src: source,
         require_scopes: RequireScopes::default(),
         functions: BTreeSet::new(),
+        local_exports: ts_local_exported_names(root, source),
         out,
     };
-    let root = tree.root_node();
 
     for stmt in root.named_child_iter() {
         let kind_id = stmt.kind_id();
@@ -614,6 +627,56 @@ impl<'a> ImportResolveCtx<'a> {
             issue: resolver.issue,
         }
     }
+}
+
+/// Locally declared source identifiers exported by value or type-only export lists or a local
+/// `export default Foo`. Re-exports from another module and re-exported imports are excluded.
+fn ts_local_exported_names(root: Node<'_>, src: &str) -> BTreeSet<String> {
+    let mut imported = BTreeSet::new();
+    let mut declared = BTreeSet::new();
+    for node in root.named_child_iter() {
+        if node.kind() == "import_statement" {
+            for binding in ts_imports(node, src).bindings {
+                imported.insert(binding.name);
+            }
+            continue;
+        }
+        let declaration = node.child_by_field_name("declaration").unwrap_or(node);
+        for name in ts_decl_names(declaration, src) {
+            declared.insert(name.to_owned());
+        }
+    }
+
+    let mut exported = BTreeSet::new();
+    for node in root
+        .named_child_iter()
+        .filter(|node| node.kind() == "export_statement")
+    {
+        if ts_module_source(node, src).is_some() {
+            continue;
+        }
+        if let Some(TypeScriptExports::Named(names)) = ts_exports(node, src) {
+            for export in names {
+                if let Some(source) = export.source
+                    && declared.contains(&source)
+                    && !imported.contains(&source)
+                {
+                    exported.insert(source);
+                }
+            }
+        } else if has_keyword(node, src, "default")
+            && let Some(value) = node
+                .child_by_field_name("value")
+                .map(unwrap_transparent_ts_expr)
+                .filter(|value| value.kind() == "identifier")
+        {
+            let name = value.text(src);
+            if declared.contains(name) && !imported.contains(name) {
+                exported.insert(name.to_owned());
+            }
+        }
+    }
+    exported
 }
 
 fn named_binding(node: Node<'_>, src: &str) -> Option<Binding> {
@@ -843,7 +906,6 @@ impl TypeScriptModule {
                     .map(unwrap_transparent_ts_expr)
                     .filter(|value| value.kind() == "identifier")
                     .map(|value| value.text(src))
-                    .filter(|name| imports.contains_key(*name))
                     .or_else(|| ts_decl_names(node.child_by_field_name("declaration")?, src).next())
                     .map(str::to_owned);
                 module.export_binding(

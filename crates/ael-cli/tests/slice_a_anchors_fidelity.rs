@@ -737,6 +737,164 @@ fn ts_fidelity_uses_positive_asset_allowlist_and_verifies_ignored_target_exists(
 }
 
 #[test]
+fn fidelity_three_way_split_and_ts_clean_parses_with_export_list_visibility() {
+    // 3-way fidelity split: recovered syntax error vs independent lowering issue (invalid UTF-8).
+    let repo = TestRepo::new();
+    repo.write("package.json", "{\"name\":\"web\"}\n");
+    repo.write(
+        "src/recovered.ts",
+        "export function kept(): number {\n  return 1;\n}\nexport function broken( {\n  const x = ;\n}\nexport function after(): void {}\n",
+    );
+    repo.write_bytes("src/lossy.ts", b"// caf\xe9\nexport const lossy = 1;\n");
+    let report = run_json(
+        repo.root(),
+        &["scan", "--section", "fidelity", "--json"],
+        false,
+    );
+    assert_eq!(report["fidelity"]["parse_failed_files"], 0, "{report:#}");
+    assert_eq!(
+        report["fidelity"]["syntax_recovered_files"], 1,
+        "{report:#}"
+    );
+    assert_eq!(report["fidelity"]["lowering_issue_files"], 1, "{report:#}");
+    assert_eq!(report["fidelity"]["unparsed_files"], 2, "{report:#}");
+    assert_eq!(report["fidelity"]["partial"], true);
+    let samples = report["fidelity"]["syntax_recovered_samples"]
+        .as_array()
+        .unwrap();
+    assert_eq!(samples.len(), 1, "{samples:?}");
+    assert_eq!(samples[0]["file"], "src/recovered.ts");
+    assert_eq!(samples[0]["first_error_line"], 4);
+    assert_eq!(samples[0]["error_nodes"], 3);
+    assert_eq!(samples[0]["missing_nodes"], 0);
+    assert_eq!(samples[0]["retained_declarations"], 1);
+    assert_eq!(samples[0]["intersects_declaration_header"], false);
+    let lowering = report["fidelity"]["lowering_issue_samples"]
+        .as_array()
+        .unwrap();
+    assert!(
+        lowering
+            .iter()
+            .any(|sample| sample["file"] == "src/lossy.ts"),
+        "{lowering:?}"
+    );
+
+    let md = run(repo.root(), &["scan", "--section", "fidelity"], false);
+    assert!(md.status.success());
+    let md = String::from_utf8_lossy(&md.stdout);
+    assert!(md.contains("1 syntax-recovered file(s)"), "{md}");
+    assert!(md.contains("1 lowering issue file(s)"), "{md}");
+    assert!(md.contains("src/recovered.ts:4"), "{md}");
+    assert!(
+        md.contains("3 error node(s), 1 declarations retained"),
+        "{md}"
+    );
+    assert!(md.contains("### Syntax-recovered files"), "{md}");
+    assert!(md.contains("### Lowering issue samples"), "{md}");
+
+    // Clean parse of the three TS grammar regression constructs plus local export visibility.
+    let clean = TestRepo::new();
+    clean.write("package.json", "{\"name\":\"clean-ts\"}\n");
+    clean.write(
+        "src/overloads.ts",
+        "interface A {\n  <T>(x: T): T\n  <T>(): T\n}\nexport interface AfterOverloads {}\nexport function afterFn(): void {}\n",
+    );
+    clean.write("src/types.ts", "export interface Foo { x: number; }\n");
+    clean.write("src/facade.ts", "export type * from './types';\n");
+    clean.write(
+        "src/Prefs.tsx",
+        "export default function Prefs() { return <h3>Date & Time</h3> }",
+    );
+    clean.write(
+        "src/hono.ts",
+        "class Hono {\n  request() {}\n  #dispatch() {}\n  private _basePath = '';\n  protected helper() {}\n}\nexport { Hono as HonoBase };\n",
+    );
+    let clean_report = run_json(
+        clean.root(),
+        &["scan", "--section", "fidelity", "--json"],
+        false,
+    );
+    assert_eq!(
+        clean_report["fidelity"]["parse_failed_files"], 0,
+        "{clean_report:#}"
+    );
+    assert_eq!(
+        clean_report["fidelity"]["syntax_recovered_files"], 0,
+        "{clean_report:#}"
+    );
+    assert_eq!(
+        clean_report["fidelity"]["lowering_issue_files"], 0,
+        "{clean_report:#}"
+    );
+    assert_eq!(
+        clean_report["fidelity"]["unparsed_files"], 0,
+        "{clean_report:#}"
+    );
+    assert_eq!(
+        clean_report["fidelity"]["partial"], false,
+        "{clean_report:#}"
+    );
+
+    let anchors = run_json(
+        clean.root(),
+        &["scan", "--anchors", "--path", "src", "--json"],
+        false,
+    );
+    let declarations = anchors["declarations"]["items"].as_array().unwrap();
+    let find_decl = |file: &str, qualified: &str| {
+        declarations
+            .iter()
+            .find(|row| row["file"] == file && row["qualified"] == qualified)
+            .unwrap_or_else(|| panic!("missing {file} {qualified} in {declarations:?}"))
+    };
+    let after_interface = find_decl("src/overloads.ts", "AfterOverloads");
+    assert_eq!(
+        (
+            after_interface["line_start"].as_u64(),
+            after_interface["line_end"].as_u64()
+        ),
+        (Some(5), Some(5))
+    );
+    assert_eq!(after_interface["visibility"], "pub");
+    let after_fn = find_decl("src/overloads.ts", "afterFn");
+    assert_eq!(
+        (
+            after_fn["line_start"].as_u64(),
+            after_fn["line_end"].as_u64()
+        ),
+        (Some(6), Some(6))
+    );
+    assert_eq!(after_fn["visibility"], "pub");
+
+    let prefs_src = "export default function Prefs() { return <h3>Date & Time</h3> }";
+    let prefs = find_decl("src/Prefs.tsx", "Prefs");
+    let expected_start = prefs_src.find("function Prefs").unwrap();
+    assert_eq!(prefs["byte_start"].as_u64(), Some(expected_start as u64));
+    assert_eq!(prefs["byte_end"].as_u64(), Some(prefs_src.len() as u64));
+    assert_eq!(
+        (prefs["line_start"].as_u64(), prefs["line_end"].as_u64()),
+        (Some(1), Some(1))
+    );
+
+    assert_eq!(find_decl("src/hono.ts", "Hono")["visibility"], "pub");
+    assert_eq!(
+        find_decl("src/hono.ts", "Hono::request")["visibility"],
+        "pub"
+    );
+    for private_member in ["Hono::#dispatch", "Hono::_basePath", "Hono::helper"] {
+        assert_ne!(
+            find_decl("src/hono.ts", private_member)["visibility"],
+            "pub",
+            "{private_member} must remain non-public"
+        );
+    }
+    assert!(
+        declarations.iter().all(|row| row["name"] != "HonoBase"),
+        "export alias must preserve declaration identity"
+    );
+}
+
+#[test]
 fn anchors_surface_hidden_internal_declarations_hint() {
     let repo = TestRepo::new();
     repo.write(

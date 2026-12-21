@@ -21,6 +21,17 @@ pub struct FidelitySample {
     pub detail: String,
 }
 
+/// Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SyntaxRecoverySample {
+    pub file: String,
+    pub first_error_line: usize,
+    pub error_nodes: usize,
+    pub missing_nodes: usize,
+    pub retained_declarations: usize,
+    pub intersects_declaration_header: bool,
+}
+
 /// Source language present in non-ignored repository files whose adapter is compiled but disabled.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DisabledLanguageRow {
@@ -60,6 +71,18 @@ pub struct IndexFidelity {
     pub unparsed_files: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unparsed_samples: Vec<FidelitySample>,
+    #[serde(default)]
+    pub parse_failed_files: usize,
+    #[serde(default)]
+    pub syntax_recovered_files: usize,
+    #[serde(default)]
+    pub lowering_issue_files: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parse_failed_samples: Vec<FidelitySample>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lowering_issue_samples: Vec<FidelitySample>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub syntax_recovered_samples: Vec<SyntaxRecoverySample>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_languages: Vec<DisabledLanguageRow>,
     pub import_resolution: ResolutionIssueCounts,
@@ -120,25 +143,62 @@ impl IndexFidelity {
             })
             .collect();
 
-        let mut unparsed_files = 0usize;
+        let mut affected_files = BTreeSet::new();
         let mut unparsed_samples = Vec::new();
-        let mut seen_unparsed = BTreeSet::new();
+        let mut lowering_issue_files = BTreeSet::new();
+        let mut lowering_issue_samples = Vec::new();
         for issue in index.lower_issues() {
-            seen_unparsed.insert(issue.file.to_string());
-            unparsed_files += 1;
+            let file = issue.file.to_string();
+            lowering_issue_files.insert(file.clone());
+            affected_files.insert(file.clone());
+            if lowering_issue_samples.len() < MAX_FIDELITY_SAMPLES {
+                lowering_issue_samples.push(FidelitySample {
+                    file: file.clone(),
+                    line: None,
+                    detail: issue.message.clone(),
+                });
+            }
             if unparsed_samples.len() < MAX_FIDELITY_SAMPLES {
                 unparsed_samples.push(FidelitySample {
-                    file: issue.file.to_string(),
+                    file,
                     line: None,
                     detail: issue.message.clone(),
                 });
             }
         }
-        for file in index.recovered_parse_files() {
-            if !seen_unparsed.insert(file.to_owned()) {
-                continue;
+        let lowering_issue_files = lowering_issue_files.len();
+        let mut parse_failed_files = 0usize;
+        let mut parse_failed_samples = Vec::new();
+        for file in index.parse_failed_files() {
+            parse_failed_files += 1;
+            affected_files.insert(file.to_owned());
+            let sample = FidelitySample {
+                file: file.to_owned(),
+                line: None,
+                detail: "Tree-sitter returned no syntax tree".to_owned(),
+            };
+            if parse_failed_samples.len() < MAX_FIDELITY_SAMPLES {
+                parse_failed_samples.push(sample.clone());
             }
-            unparsed_files += 1;
+            if unparsed_samples.len() < MAX_FIDELITY_SAMPLES {
+                unparsed_samples.push(sample);
+            }
+        }
+        let mut syntax_recovered_files = 0usize;
+        let mut syntax_recovered_samples = Vec::new();
+        for (file, summary) in index.parse_recovery_summaries() {
+            syntax_recovered_files += 1;
+            affected_files.insert(file.to_owned());
+            if syntax_recovered_samples.len() < MAX_FIDELITY_SAMPLES {
+                syntax_recovered_samples.push(SyntaxRecoverySample {
+                    file: file.to_owned(),
+                    first_error_line: summary.first_error_line,
+                    error_nodes: summary.error_nodes,
+                    missing_nodes: summary.missing_nodes,
+                    retained_declarations: summary.retained_declarations,
+                    intersects_declaration_header: summary.intersects_declaration_header,
+                });
+            }
             if unparsed_samples.len() < MAX_FIDELITY_SAMPLES {
                 unparsed_samples.push(FidelitySample {
                     file: file.to_owned(),
@@ -147,6 +207,7 @@ impl IndexFidelity {
                 });
             }
         }
+        let unparsed_files = affected_files.len();
 
         let mut import_resolution = ResolutionIssueCounts::default();
         let mut issue_samples = Vec::new();
@@ -249,6 +310,12 @@ impl IndexFidelity {
             ignored_files,
             unparsed_files,
             unparsed_samples,
+            parse_failed_files,
+            syntax_recovered_files,
+            lowering_issue_files,
+            parse_failed_samples,
+            lowering_issue_samples,
+            syntax_recovered_samples,
             disabled_languages,
             import_resolution,
             issue_samples,
@@ -264,7 +331,26 @@ impl IndexFidelity {
             return None;
         }
         let mut parts = Vec::new();
-        if self.unparsed_files > 0 {
+        if self.parse_failed_files > 0 {
+            parts.push(format!("{} failed parse(s)", self.parse_failed_files));
+        }
+        if self.syntax_recovered_files > 0 {
+            parts.push(format!(
+                "{} syntax-recovered file(s)",
+                self.syntax_recovered_files
+            ));
+        }
+        if self.lowering_issue_files > 0 {
+            parts.push(format!(
+                "{} lowering issue file(s)",
+                self.lowering_issue_files
+            ));
+        }
+        if self.parse_failed_files == 0
+            && self.syntax_recovered_files == 0
+            && self.lowering_issue_files == 0
+            && self.unparsed_files > 0
+        {
             parts.push(format!("{} unparsed file(s)", self.unparsed_files));
         }
         if !self.disabled_languages.is_empty() {

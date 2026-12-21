@@ -16,8 +16,8 @@ use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
 use crate::model::{
     LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan, TypeOnlyOrigin,
 };
-use crate::query::{extract_comment_labels_from_tree, parse_tree};
-use crate::resolve::{FileFlags, LowerIssue, ResolutionOutcome, Role};
+use crate::query::{NodeExt, extract_comment_labels_from_tree, parse_tree};
+use crate::resolve::{FileFlags, LowerIssue, ParseRecoverySummary, ResolutionOutcome, Role};
 
 /// Static descriptor for a language pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +74,7 @@ pub struct ParsedFile {
     pub spans: Arc<[SymbolSpan]>,
     pub labels: Arc<[LabelSpan]>,
     pub issues: Vec<LowerIssue>,
+    pub parse_recovery: Option<ParseRecoverySummary>,
     pub data: Arc<dyn Any + Send + Sync>,
 }
 
@@ -422,20 +423,26 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
             message: "Invalid UTF-8 bytes were replaced during source analysis".into(),
         });
     }
+    let mut parse_recovery = None;
     let (mut spans, labels, data) = if let Some(tree) = parse_tree(&lang.grammar(path), &source) {
-        if tree.root_node().has_error() {
+        let has_error = tree.root_node().has_error();
+        if has_error {
             flags.insert(FileFlags::RECOVERED_SYNTAX_ERROR);
         }
         let extracted = lang.extract(file, &source, &tree);
         flags.insert(extracted.flags);
         let labels =
             extract_comment_labels_from_tree(tree.root_node(), path, &source, lang.syntax());
+        if has_error {
+            parse_recovery = Some(parse_recovery_summary(
+                tree.root_node(),
+                &source,
+                &extracted.spans,
+            ));
+        }
         (extracted.spans, labels, extracted.data)
     } else {
-        issues.push(LowerIssue {
-            file: file.clone(),
-            message: "Tree-sitter returned no syntax tree".into(),
-        });
+        flags.insert(FileFlags::PARSE_FAILED);
         (Vec::new(), Vec::new(), L::FileData::default())
     };
     for span in &mut spans {
@@ -453,8 +460,81 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
         spans: spans.into(),
         labels: labels.into(),
         issues,
+        parse_recovery,
         data: Arc::new(data),
     }
+}
+
+fn parse_recovery_summary(
+    root: tree_sitter::Node<'_>,
+    source: &str,
+    spans: &[SymbolSpan],
+) -> ParseRecoverySummary {
+    let mut first_error_line = 0usize;
+    let mut error_nodes = 0usize;
+    let mut missing_nodes = 0usize;
+    let mut error_ranges = Vec::new();
+    root.walk_preorder(|node| {
+        let is_error = node.is_error();
+        let is_missing = node.is_missing();
+        if is_error || is_missing {
+            let line = node.start_position().row + 1;
+            if first_error_line == 0 || line < first_error_line {
+                first_error_line = line;
+            }
+            if is_error {
+                error_nodes += 1;
+            }
+            if is_missing {
+                missing_nodes += 1;
+            }
+            error_ranges.push((node.start_byte(), node.end_byte()));
+        }
+        true
+    });
+    if first_error_line == 0 {
+        first_error_line = 1;
+    }
+    let decls: Vec<_> = spans
+        .iter()
+        .filter(|span| span.as_decl().is_some())
+        .collect();
+    let retained_declarations = decls.len();
+    let intersects_declaration_header = decls.iter().any(|span| {
+        let header = declaration_header_range(source, span);
+        error_ranges
+            .iter()
+            .any(|&(start, end)| byte_ranges_overlap(start, end, header.0, header.1))
+    });
+    ParseRecoverySummary {
+        first_error_line,
+        error_nodes,
+        missing_nodes,
+        retained_declarations,
+        intersects_declaration_header,
+    }
+}
+
+fn declaration_header_range(source: &str, span: &SymbolSpan) -> (usize, usize) {
+    let start = span.bytes.start.min(source.len());
+    let end = span.bytes.end.min(source.len()).max(start);
+    let Some(slice) = source.get(start..end) else {
+        return (start, end);
+    };
+    let boundary = slice
+        .find(['{', ';'])
+        .map_or(end, |offset| start + offset + 1);
+    (start, boundary)
+}
+
+fn byte_ranges_overlap(a_start: usize, a_end: usize, b_start: usize, b_end: usize) -> bool {
+    if a_start == a_end {
+        return b_start <= a_start && a_start <= b_end;
+    }
+    if b_start == b_end {
+        return a_start <= b_start && b_start <= a_end;
+    }
+    a_start < b_end && b_start < a_end
 }
 
 /// Builder for constructing a [`Registry`] from independent language and project-model packs.
