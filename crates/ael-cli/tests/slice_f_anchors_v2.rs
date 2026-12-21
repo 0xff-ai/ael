@@ -456,3 +456,101 @@ fn batch_test_files_use_the_same_verification_scope_as_path_lookups() {
     assert_eq!(rows.as_array().unwrap().len(), 2);
     assert_eq!(batch["targets"][1]["status"], "not_found");
 }
+
+#[test]
+fn discovery_indexes_method_leaves_without_permitting_bare_method_bindings() {
+    let repo = fixture();
+    repo.write(
+        "src/lib.rs",
+        "pub struct Job;\nimpl Job { pub fn start(&self) {} }\n",
+    );
+    repo.write("src/other.rs", "pub fn unrelated() {}\n");
+    let exact = scan(&repo, &["--exact", "start"]);
+    assert_eq!(exact["declarations"]["items"][0]["qualified"], "Job::start");
+    let batch = scan(
+        &repo,
+        &["--target", "start", "--target", "src/other.rs#start"],
+    );
+    assert_eq!(batch["targets"][0]["status"], "resolved");
+    assert_eq!(
+        batch["targets"][0]["declarations"][0]["recipe"],
+        "impl.symbol(\"Job::start\", file=\"src/lib.rs\")"
+    );
+    assert_eq!(
+        batch["targets"][1]["recovery"]["elsewhere_exact"][0]["qualified"],
+        "Job::start"
+    );
+}
+
+#[test]
+fn exact_queries_accept_dot_and_package_aliases() {
+    let repo = TestRepo::new();
+    repo.write("src/jobs.ts", "export class Job { start() {} }\n");
+    repo.write("jobs/store.go", "package storage\nfunc Open() {}\n");
+    for (name, qualified) in [("Job.start", "Job::start"), ("storage::Open", "Open")] {
+        let exact = scan(&repo, &["--exact", name]);
+        assert_eq!(
+            exact["declarations"]["items"][0]["qualified"], qualified,
+            "{name}"
+        );
+        let batch = scan(&repo, &["--target", name]);
+        assert_eq!(batch["targets"][0]["status"], "resolved");
+    }
+}
+
+#[test]
+fn scoped_exact_preserves_the_full_inventory_and_owners_even_on_misses() {
+    let repo = fixture();
+    repo.write("src/lib.rs", "pub fn run() {}\n");
+    repo.write("src/other.rs", "pub fn other() {}\n");
+    repo.write("tests/check.rs", "#[test] fn check() {}\n");
+    repo.with_kcl_mod("demo", &[]).spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("core") { title = "Core", statement = "Runs core work." }
+ael.Component("other") { title = "Other", statement = "Runs other work." }
+impl.Bind(ref.component("core")) { code = [impl.file("src/lib.rs")] }
+impl.Bind(ref.component("other")) { code = [impl.file("src/other.rs")] }
+"#,
+        ),
+    );
+    for name in ["run", "missing"] {
+        let dir = scan(&repo, &["--path", "src", "--exact", name]);
+        assert_eq!(dir["files_scanned"], 2);
+        assert_eq!(
+            dir["owners"],
+            serde_json::json!(["component.core", "component.other"])
+        );
+        let all = scan(&repo, &["--exact", name]);
+        assert_eq!(all["files_scanned"], 3);
+        assert_eq!(all["owners"], dir["owners"]);
+    }
+}
+
+#[test]
+fn sibling_evidence_survives_direct_imports_and_suppresses_history_fallback() {
+    let mut repo = TestRepo::new();
+    for i in 0..6 {
+        repo.write(
+            "src/store.ts",
+            &format!("export function open() {{ return {i} }}\n"),
+        );
+        repo.write("tests/history.tcl", &format!("test store_{i} {{}}\n"));
+        repo.commit(&format!("revision {i}"));
+    }
+    repo.write("src/store.test.ts", "test('sibling', () => {});\n");
+    let sibling = scan(&repo, &["--target", "open"]);
+    let rows = sibling["targets"][0]["verifiers"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["link_kind"], "sibling");
+    repo.write(
+        "tests/integration.test.ts",
+        "import {open} from '../src/store';\ntest('direct', () => open());\n",
+    );
+    let both = scan(&repo, &["--exact", "open"]);
+    let rows = both["test_candidates"]["verifiers"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["link_kind"], "direct_import");
+    assert_eq!(rows[1]["link_kind"], "sibling");
+}

@@ -1491,16 +1491,14 @@ impl Engine {
                     .importing(&paths, file)
                     .map(|test| (test.to_owned(), LinkKind::DirectImport)),
             );
+            for test in sibling_test_files(index, file) {
+                tests.entry(test).or_insert(LinkKind::Sibling);
+            }
             let has_ast = !tests.is_empty()
                 || index
                     .file(file)
                     .iter()
                     .any(ael_ast::SymbolSpan::is_test_entry);
-            if !narrow || !has_ast {
-                for test in sibling_test_files(index, file) {
-                    tests.entry(test).or_insert(LinkKind::Sibling);
-                }
-            }
             if !narrow || !has_ast || window.is_some() {
                 history.insert(file);
             }
@@ -1583,36 +1581,21 @@ impl Engine {
             let bindings = symbol_bound_by_map(bound.as_ref(), pin.as_ref());
             return Ok(batch_report(&index, opts, &queries, &links, &bindings));
         }
-        let (target_files, scope_label, is_single_file) = match scoped_path {
+        let (scope_files, scope_label, is_single_file): (Vec<String>, _, _) = match scoped_path {
             Some((file, false)) => (vec![file.clone()], file, true),
             scope => {
                 let prefix = scope.map(|(path, _)| path);
-                let in_scope = |file: &&str| {
-                    prefix.as_ref().is_none_or(|p| {
-                        file.strip_prefix(p)
-                            .is_some_and(|rest| rest.starts_with('/'))
+                let files = index
+                    .all_indexed_files()
+                    .map(|(f, _)| f)
+                    .filter(|file| {
+                        prefix.as_ref().is_none_or(|p| {
+                            file.strip_prefix(p)
+                                .is_some_and(|rest| rest.starts_with('/'))
+                        })
                     })
-                };
-                let files = if let Some(name) = opts.match_name.as_deref().filter(|_| opts.exact) {
-                    let symbols = crate::anchor_recipe::exact_matches(&index, name);
-                    let labels = index.resolve_label(&BTreeSet::new(), name);
-                    symbols
-                        .iter()
-                        .map(|s| s.file.as_str())
-                        .chain(labels.iter().map(|l| l.file.as_str()))
-                        .filter(in_scope)
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect()
-                } else {
-                    index
-                        .all_indexed_files()
-                        .map(|(f, _)| f)
-                        .filter(in_scope)
-                        .map(str::to_owned)
-                        .collect()
-                };
+                    .map(str::to_owned)
+                    .collect();
                 (
                     files,
                     prefix.unwrap_or_else(|| "repo-wide".to_owned()),
@@ -1620,7 +1603,30 @@ impl Engine {
                 )
             }
         };
-        let selection = crate::anchor_recipe::select_anchors(&index, &target_files, opts);
+        // Name postings narrow declaration work, but scope metadata and
+        // in-scope verifier deduplication describe the whole requested prefix.
+        let candidates;
+        let target_files = if !is_single_file
+            && opts.exact
+            && let Some(name) = opts.match_name.as_deref()
+        {
+            let symbols = crate::anchor_recipe::exact_matches(&index, name);
+            let labels = index.resolve_label(&BTreeSet::new(), name);
+            let hits: BTreeSet<_> = symbols
+                .iter()
+                .map(|s| s.file.as_str())
+                .chain(labels.iter().map(|l| l.file.as_str()))
+                .collect();
+            candidates = scope_files
+                .iter()
+                .filter(|file| hits.contains(file.as_str()))
+                .cloned()
+                .collect();
+            &candidates
+        } else {
+            &scope_files
+        };
+        let selection = crate::anchor_recipe::select_anchors(&index, target_files, opts);
         let links = self.anchor_links(
             &index,
             &selection.sources,
@@ -1632,7 +1638,7 @@ impl Engine {
         let bound = bound.as_ref();
         let mut owners_set = BTreeSet::new();
         let mut unbound_set = BTreeSet::new();
-        for file in &target_files {
+        for file in &scope_files {
             if let Some(bound) = bound
                 && (!is_single_file
                     || index.contains_file(file)
@@ -1658,7 +1664,7 @@ impl Engine {
             &index,
             bound,
             pin.as_ref(),
-            &target_files,
+            &scope_files,
             scope_label,
             owners_set.into_iter().collect(),
             unbound_set.into_iter().collect(),

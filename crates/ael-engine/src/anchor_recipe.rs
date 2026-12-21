@@ -699,7 +699,13 @@ impl AnchorScanOptions {
         self.match_name
             .as_deref()
             .filter(|n| !n.is_empty())
-            .is_none_or(|name| name_rank(span, name).is_some_and(|rank| !self.exact || rank <= 1))
+            .is_none_or(|name| {
+                if self.exact {
+                    is_exact(span, name)
+                } else {
+                    name_rank(span, name).is_some()
+                }
+            })
     }
 
     fn continuation(&self, next_offset: usize) -> String {
@@ -760,14 +766,15 @@ impl Verifier<'_> {
 const VERIFIER_PREVIEW: usize = 5;
 
 fn name_rank(span: &SymbolSpan, name: &str) -> Option<u8> {
-    if span.qualified == name {
+    if span.qualified == name || (span.name != name && span.matches_anchor(name)) {
         Some(0)
     } else if span.name == name {
         Some(1)
-    } else if span
-        .qualified
-        .strip_suffix(name)
-        .is_some_and(|p| p.ends_with("::") || p.ends_with('.'))
+    } else if span.matches_package_anchor(name)
+        || span
+            .qualified
+            .strip_suffix(name)
+            .is_some_and(|p| p.ends_with("::") || p.ends_with('.'))
     {
         Some(2)
     } else if span.qualified.contains(name) || span.name.contains(name) {
@@ -778,7 +785,7 @@ fn name_rank(span: &SymbolSpan, name: &str) -> Option<u8> {
 }
 
 fn is_exact(span: &SymbolSpan, name: &str) -> bool {
-    name_rank(span, name).is_some_and(|rank| rank <= 1)
+    span.name == name || span.matches_anchor(name) || span.matches_package_anchor(name)
 }
 
 fn file_spans<'a>(index: &'a SymbolIndex, file: &str) -> &'a [SymbolSpan] {
@@ -804,8 +811,7 @@ fn rank_declarations(decls: &mut [&SymbolSpan], name: Option<&str>) {
 
 pub(crate) fn exact_matches<'a>(index: &'a SymbolIndex, name: &str) -> Vec<&'a SymbolSpan> {
     let mut hits: Vec<_> = index
-        .resolve(name)
-        .chain(index.resolve_verification_target_in(None, name))
+        .exact_name_candidates(name)
         .filter(|s| s.as_decl().is_some() && is_exact(s, name))
         .collect();
     rank_declarations(&mut hits, Some(name));

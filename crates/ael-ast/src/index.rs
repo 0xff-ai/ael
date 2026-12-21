@@ -60,7 +60,11 @@ impl IndexedItem for SymbolSpan {
         let names = if self.is_import() {
             Vec::new()
         } else {
-            self.anchor_suffixes()
+            let mut keys = self.anchor_suffixes();
+            if !keys.contains(&self.name) {
+                keys.push(self.name.clone());
+            }
+            keys
         };
         names
             .into_iter()
@@ -1457,6 +1461,17 @@ impl SymbolIndex {
             .flat_map(|file| self.file_labels(file))
             .filter(|label| label.tag == tag)
             .collect()
+    }
+
+    /// Candidates for exact discovery, including method leaves that do not
+    /// bind on their own. Callers must check spelling and deduplicate spans
+    /// present in both the production and verification indexes.
+    pub fn exact_name_candidates<'a>(
+        &'a self,
+        name: &str,
+    ) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
+        let key = canonicalize_dot_lookup_key(Cow::Borrowed(name));
+        self.spans.named(&key).chain(self.verification.named(&key))
     }
 
     pub fn resolve<'a>(&'a self, anchor: &str) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
