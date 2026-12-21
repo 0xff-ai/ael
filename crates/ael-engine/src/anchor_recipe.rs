@@ -1,11 +1,18 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
 use ael_ast::{SymbolIndex, SymbolSpan};
-use ael_model::SymbolRef;
+use ael_model::{EntityKey, EntityKind, Pinfile, SymbolRef};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::bound::AnchorResolution;
+use crate::bound::{AnchorResolution, BoundWorkspace};
+use crate::fidelity::IndexFidelity;
+use crate::git::DEFAULT_GIT_WINDOW;
+use crate::scan::DEFAULT_SCAN_LIMIT;
+use crate::shell::quote;
+use crate::vet::PagedSection;
 
 #[derive(Clone, Copy)]
 pub(crate) enum AnchorScope<'a> {
@@ -169,143 +176,833 @@ pub(crate) struct AnchorTestLinks {
     pub sibling_tests: Vec<String>,
 }
 
-pub(crate) fn render_scan(
+/// Options controlling structured `ael scan --anchors`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnchorScanOptions {
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub match_name: Option<String>,
+    #[serde(default)]
+    pub internal: bool,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default = "default_anchor_limit")]
+    pub limit: usize,
+    #[serde(default = "default_anchor_git_window")]
+    pub git_window: usize,
+}
+
+const fn default_anchor_limit() -> usize {
+    DEFAULT_SCAN_LIMIT
+}
+
+const fn default_anchor_git_window() -> usize {
+    DEFAULT_GIT_WINDOW
+}
+
+impl Default for AnchorScanOptions {
+    fn default() -> Self {
+        Self {
+            path: None,
+            match_name: None,
+            internal: false,
+            offset: 0,
+            limit: DEFAULT_SCAN_LIMIT,
+            git_window: DEFAULT_GIT_WINDOW,
+        }
+    }
+}
+
+/// Role of an existing spec binding referencing a symbol or label.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorBindingKind {
+    Code,
+    Verifier,
+}
+
+/// Pin state for an anchored symbol or label in `ael scan --anchors`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorPinStatus {
+    Unavailable,
+    Match,
+    Unpinned,
+    Drifted,
+}
+
+/// Existing entity binding referencing an indexed declaration or label.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+pub struct BoundByEntry {
+    pub entity: EntityKey,
+    pub kind: AnchorBindingKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_state: Option<AnchorPinStatus>,
+}
+
+/// Uniqueness of an indexed declaration for `impl.symbol(...)` binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorResolutionStatus {
+    Unique,
+    Ambiguous,
+    Unbindable,
+}
+
+/// One indexed declaration candidate returned by `ael scan --anchors`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AnchorDeclRow {
+    pub file: String,
+    pub qualified: String,
+    pub name: String,
+    pub kind: String,
+    pub line_start: usize,
+    pub line_end: usize,
+    pub byte_start: usize,
+    pub byte_end: usize,
+    pub visibility: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    pub is_test_entry: bool,
+    pub resolution_status: AnchorResolutionStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colliding_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bound_by: Vec<BoundByEntry>,
+}
+
+/// One `@ael-label` anchor candidate in scope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AnchorLabelRow {
+    pub file: String,
+    pub tag: String,
+    pub line_start: usize,
+    pub line_end: usize,
+    pub recipe: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bound_by: Vec<BoundByEntry>,
+}
+
+/// One individual test verifier candidate linked to the scoped target(s).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TestCandidateEntry {
+    pub file: String,
+    pub qualified: String,
+    pub line_start: usize,
+    pub is_test_entry: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bound_by: Vec<BoundByEntry>,
+}
+
+/// Test-role file with zero indexed test entries (e.g. macro-generated test suites).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MacroTestSuiteRow {
+    pub file: String,
+    pub note: String,
+    pub recipe: String,
+}
+
+/// Candidate test verifiers grouped by the evidence linking them to the queried target(s).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AnchorTestCandidates {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline_tests: Vec<TestCandidateEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub importing_tests: Vec<TestCandidateEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cochanged_tests: Vec<TestCandidateEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sibling_tests: Vec<TestCandidateEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bound_verifiers: Vec<TestCandidateEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub macro_suites: Vec<MacroTestSuiteRow>,
+}
+
+/// Structured, paginated report returned by `ael scan --anchors`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AnchorScanReport {
+    pub scope: String,
+    pub files_scanned: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owners: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unbound_symbols: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub non_ast_recipes: Vec<String>,
+    pub declarations: PagedSection<AnchorDeclRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<AnchorLabelRow>,
+    pub test_candidates: AnchorTestCandidates,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fidelity: Option<IndexFidelity>,
+}
+
+/// Collect reverse lookup from `(file, byte_start, byte_end)` to entities binding that symbol.
+pub(crate) fn symbol_bound_by_map(
+    bound: Option<&BoundWorkspace<'_>>,
+    pin: Option<&Pinfile>,
+) -> BTreeMap<(String, usize, usize), Vec<BoundByEntry>> {
+    let mut map: BTreeMap<(String, usize, usize), BTreeSet<BoundByEntry>> = BTreeMap::new();
+    let Some(bound) = bound else {
+        return BTreeMap::new();
+    };
+    for (entity, binding) in &bound.graph().impl_bindings {
+        let code_files = bound.owned_files_for_entity(entity);
+        for anchor in &binding.code {
+            let ael_model::CodeRef::Symbol(sym_ref) = anchor else {
+                continue;
+            };
+            let (res, _) = AnchorResolution::resolve_scoped_ref(bound.index(), code_files, sym_ref);
+            if let AnchorResolution::Unique(span) = res {
+                let pin_state = pin_state_for_entity(pin, entity, &sym_ref.name, span, false);
+                map.entry((span.file.to_string(), span.bytes.start, span.bytes.end))
+                    .or_default()
+                    .insert(BoundByEntry {
+                        entity: entity.clone(),
+                        kind: AnchorBindingKind::Code,
+                        pin_state,
+                    });
+            }
+        }
+        for verifier in &binding.verifiers {
+            let ael_model::VerifierRef::Symbol(sym_ref) = verifier else {
+                continue;
+            };
+            let (res, _) = AnchorResolution::resolve_verification(bound.index(), sym_ref);
+            if let AnchorResolution::Unique(span) = res {
+                let pin_state = pin_state_for_entity(pin, entity, &sym_ref.name, span, true);
+                map.entry((span.file.to_string(), span.bytes.start, span.bytes.end))
+                    .or_default()
+                    .insert(BoundByEntry {
+                        entity: entity.clone(),
+                        kind: AnchorBindingKind::Verifier,
+                        pin_state,
+                    });
+            }
+        }
+    }
+    map.into_iter()
+        .map(|(k, v)| (k, v.into_iter().collect()))
+        .collect()
+}
+
+pub(crate) fn label_bound_by_map(
+    bound: Option<&BoundWorkspace<'_>>,
+    pin: Option<&Pinfile>,
+) -> BTreeMap<(String, String), Vec<BoundByEntry>> {
+    let mut map: BTreeMap<(String, String), BTreeSet<BoundByEntry>> = BTreeMap::new();
+    let Some(bound) = bound else {
+        return BTreeMap::new();
+    };
+    for (entity, binding) in &bound.graph().impl_bindings {
+        let files = bound.owned_files_for_entity(entity);
+        for anchor in &binding.code {
+            let ael_model::CodeRef::Label(lbl) = anchor else {
+                continue;
+            };
+            let matches = bound.index().resolve_label(files, &lbl.tag);
+            if matches.len() == 1 {
+                let span = matches[0];
+                let pin_state = label_pin_state(pin, entity, &lbl.tag, span);
+                map.entry((span.file.to_string(), lbl.tag.clone()))
+                    .or_default()
+                    .insert(BoundByEntry {
+                        entity: entity.clone(),
+                        kind: AnchorBindingKind::Code,
+                        pin_state,
+                    });
+            }
+        }
+        for verifier in &binding.verifiers {
+            let ael_model::VerifierRef::Label(lbl) = verifier else {
+                continue;
+            };
+            let matches = bound.index().resolve_label(files, &lbl.tag);
+            if matches.len() == 1 {
+                let span = matches[0];
+                let pin_state = label_pin_state(pin, entity, &lbl.tag, span);
+                map.entry((span.file.to_string(), lbl.tag.clone()))
+                    .or_default()
+                    .insert(BoundByEntry {
+                        entity: entity.clone(),
+                        kind: AnchorBindingKind::Verifier,
+                        pin_state,
+                    });
+            }
+        }
+    }
+    map.into_iter()
+        .map(|(k, v)| (k, v.into_iter().collect()))
+        .collect()
+}
+
+fn pin_state_for_entity(
+    pin: Option<&Pinfile>,
+    entity: &EntityKey,
+    symbol: &str,
+    span: &SymbolSpan,
+    is_verifier: bool,
+) -> Option<AnchorPinStatus> {
+    let Some(pin) = pin else {
+        return Some(AnchorPinStatus::Unavailable);
+    };
+    if !is_verifier && entity.kind == EntityKind::Component {
+        return None;
+    }
+    let pinned_entity = pin.entities.get(entity);
+    if is_verifier {
+        let Some(entry) = pinned_entity.and_then(|e| e.verifier_symbols.get(symbol)) else {
+            return Some(AnchorPinStatus::Unpinned);
+        };
+        let sig_hash = crate::drift::signature_hash(span, pin.scheme);
+        let body_hash = span.body_hash().map(str::to_owned);
+        Some(if entry.file != span.file.as_str() {
+            AnchorPinStatus::Unpinned
+        } else if entry.signature_hash != sig_hash || entry.body_hash != body_hash {
+            AnchorPinStatus::Drifted
+        } else {
+            AnchorPinStatus::Match
+        })
+    } else {
+        let Some(entry) = pinned_entity.and_then(|e| e.signatures.get(symbol)) else {
+            return Some(AnchorPinStatus::Unpinned);
+        };
+        let hash = crate::drift::signature_hash(span, pin.scheme);
+        Some(if entry.file != span.file.as_str() {
+            AnchorPinStatus::Unpinned
+        } else if entry.signature_hash != hash {
+            AnchorPinStatus::Drifted
+        } else {
+            AnchorPinStatus::Match
+        })
+    }
+}
+
+fn label_pin_state(
+    pin: Option<&Pinfile>,
+    entity: &EntityKey,
+    tag: &str,
+    span: &ael_ast::LabelSpan,
+) -> Option<AnchorPinStatus> {
+    let Some(pin) = pin else {
+        return Some(AnchorPinStatus::Unavailable);
+    };
+    let Some(entry) = pin.entities.get(entity).and_then(|e| e.labels.get(tag)) else {
+        return Some(AnchorPinStatus::Unpinned);
+    };
+    Some(
+        if span
+            .scope_hash
+            .as_deref()
+            .is_some_and(|hash| entry.scope_hashes.iter().any(|h| h == hash))
+        {
+            AnchorPinStatus::Match
+        } else {
+            AnchorPinStatus::Drifted
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_anchor_scan_report(
     index: &SymbolIndex,
-    file: &str,
-    name: Option<&str>,
-    include_internal: bool,
-    owners: &[String],
-    unbound: &[String],
-    test_links: &AnchorTestLinks,
-) -> String {
-    let owner = if owners.is_empty() {
+    bound: Option<&BoundWorkspace<'_>>,
+    pin: Option<&Pinfile>,
+    target_files: &[String],
+    scope_label: String,
+    owners: Vec<String>,
+    unbound_symbols: Vec<String>,
+    test_links_by_file: &BTreeMap<String, AnchorTestLinks>,
+    opts: &AnchorScanOptions,
+    fidelity: Option<IndexFidelity>,
+) -> AnchorScanReport {
+    let bound_symbols = symbol_bound_by_map(bound, pin);
+    let bound_labels = label_bound_by_map(bound, pin);
+    let all_files = BTreeSet::new();
+
+    let mut decl_rows = Vec::new();
+    let mut label_rows = Vec::new();
+    let mut non_ast_recipes = Vec::new();
+    let mut inline_tests = Vec::new();
+    let mut importing_test_files = BTreeSet::new();
+    let mut cochanged_test_files = BTreeSet::new();
+    let mut sibling_test_files = BTreeSet::new();
+    let mut seen_inline = BTreeSet::new();
+    let mut seen_bound_verifiers = BTreeSet::new();
+    let mut bound_verifiers = Vec::new();
+
+    let match_name = opts.match_name.as_deref().filter(|s| !s.is_empty());
+
+    for file in target_files {
+        if ael_langs::builtins()
+            .language_for_path(Path::new(file))
+            .is_none()
+        {
+            non_ast_recipes.push(file_recipe(file));
+            continue;
+        }
+        let is_prod = index.contains_file(file);
+        let (scope, spans) = if is_prod {
+            (AnchorScope::Code(&all_files), index.file(file))
+        } else {
+            (
+                AnchorScope::Verification,
+                index.file_verification_spans(file),
+            )
+        };
+
+        for span in spans.iter().filter(|span| span.as_decl().is_some()) {
+            if is_prod && span.is_test() {
+                if match_name.is_none_or(|n| span.qualified.contains(n) || span.name.contains(n))
+                    && seen_inline.insert((file.clone(), span.bytes.start, span.bytes.end))
+                {
+                    let key = (span.file.to_string(), span.bytes.start, span.bytes.end);
+                    let bound_by = bound_symbols.get(&key).cloned().unwrap_or_default();
+                    let entry = TestCandidateEntry {
+                        file: file.clone(),
+                        qualified: span.qualified.clone(),
+                        line_start: span.start_line(),
+                        is_test_entry: span.is_test_entry(),
+                        recipe: AnchorScope::Verification.recipe(index, span),
+                        bound_by: bound_by.clone(),
+                    };
+                    if bound_by
+                        .iter()
+                        .any(|b| b.kind == AnchorBindingKind::Verifier)
+                        && seen_bound_verifiers.insert(key)
+                    {
+                        bound_verifiers.push(entry.clone());
+                    }
+                    inline_tests.push(entry);
+                }
+                continue;
+            }
+            if is_prod && !opts.internal && span.is_restricted() {
+                continue;
+            }
+            if match_name.is_some_and(|n| !span.qualified.contains(n) && !span.name.contains(n)) {
+                continue;
+            }
+
+            let recipe = scope.recipe(index, span);
+            let bare_matches: Vec<&SymbolSpan> = if is_prod {
+                index.resolve(&span.name).collect()
+            } else {
+                index.resolve_verification_target_in(None, &span.name)
+            };
+            let colliding_files: Vec<String> = bare_matches
+                .iter()
+                .filter(|&&other| !std::ptr::eq(other, span))
+                .map(|other| format!("{}:{}", other.file, other.start_line()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let resolution_status = match (&recipe, colliding_files.is_empty()) {
+                (Some(_), true) => AnchorResolutionStatus::Unique,
+                (Some(_), false) => AnchorResolutionStatus::Ambiguous,
+                (None, _) => AnchorResolutionStatus::Unbindable,
+            };
+            let visibility = if span.is_test() {
+                "test"
+            } else if span.is_public() {
+                "pub"
+            } else if span.is_restricted() {
+                "internal"
+            } else {
+                "private"
+            }
+            .to_owned();
+
+            let key = (span.file.to_string(), span.bytes.start, span.bytes.end);
+            let bound_by = bound_symbols.get(&key).cloned().unwrap_or_default();
+
+            decl_rows.push(AnchorDeclRow {
+                file: file.clone(),
+                qualified: span.qualified.clone(),
+                name: span.name.clone(),
+                kind: format!("{:?}", span.kind()).to_ascii_lowercase(),
+                line_start: span.start_line(),
+                line_end: span.end_line(),
+                byte_start: span.bytes.start,
+                byte_end: span.bytes.end,
+                visibility,
+                signature: span.signature().map(str::to_owned),
+                is_test_entry: span.is_test_entry(),
+                resolution_status,
+                colliding_files,
+                recipe,
+                bound_by,
+            });
+        }
+
+        for label in index.file_labels(file) {
+            if match_name.is_none_or(|n| label.tag.contains(n)) {
+                let bound_by = bound_labels
+                    .get(&(file.clone(), label.tag.clone()))
+                    .cloned()
+                    .unwrap_or_default();
+                label_rows.push(AnchorLabelRow {
+                    file: file.clone(),
+                    tag: label.tag.clone(),
+                    line_start: label.line,
+                    line_end: label.line,
+                    recipe: format!("impl.label({})", quoted(&label.tag)),
+                    bound_by,
+                });
+            }
+        }
+
+        if let Some(links) = test_links_by_file.get(file) {
+            for tf in &links.importing_tests {
+                if tf != file {
+                    importing_test_files.insert(tf.clone());
+                }
+            }
+            for tf in &links.cochanged_tests {
+                if tf != file {
+                    cochanged_test_files.insert(tf.clone());
+                }
+            }
+            for tf in &links.sibling_tests {
+                if tf != file {
+                    sibling_test_files.insert(tf.clone());
+                }
+            }
+        }
+    }
+
+    decl_rows.sort_by(|a, b| {
+        (&a.file, a.line_start, a.byte_start, &a.qualified).cmp(&(
+            &b.file,
+            b.line_start,
+            b.byte_start,
+            &b.qualified,
+        ))
+    });
+    label_rows
+        .sort_by(|a, b| (&a.file, a.line_start, &a.tag).cmp(&(&b.file, b.line_start, &b.tag)));
+
+    let mut macro_suites_map: BTreeMap<String, MacroTestSuiteRow> = BTreeMap::new();
+    let expand_test_files = |files: &BTreeSet<String>,
+                             macro_suites: &mut BTreeMap<String, MacroTestSuiteRow>,
+                             bound_verifiers: &mut Vec<TestCandidateEntry>,
+                             seen_bound: &mut BTreeSet<(String, usize, usize)>|
+     -> Vec<TestCandidateEntry> {
+        let mut out = Vec::new();
+        for tf in files {
+            let entries = index.file_test_entries(tf);
+            if entries.is_empty() {
+                if index.role(tf) == Some(ael_ast::Role::Test) {
+                    macro_suites
+                        .entry(tf.clone())
+                        .or_insert_with(|| MacroTestSuiteRow {
+                            file: tf.clone(),
+                            note: "0 indexed test entries (macro-generated or unindexed suite); bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
+                            recipe: format!(
+                                "impl.file({}, purpose = \"<name the assertion>\")",
+                                quoted(tf)
+                            ),
+                        });
+                } else {
+                    // Non-AST test files (e.g. `.tcl`, `.sh`) have no indexed symbols; surface
+                    // their exact `impl.file(...)` recipe directly in the linked test group.
+                    out.push(TestCandidateEntry {
+                        file: tf.clone(),
+                        qualified: tf.clone(),
+                        line_start: 1,
+                        is_test_entry: false,
+                        recipe: Some(file_recipe(tf)),
+                        bound_by: Vec::new(),
+                    });
+                }
+                continue;
+            }
+            for span in entries {
+                let key = (span.file.to_string(), span.bytes.start, span.bytes.end);
+                let bound_by = bound_symbols.get(&key).cloned().unwrap_or_default();
+                let entry = TestCandidateEntry {
+                    file: tf.clone(),
+                    qualified: span.qualified.clone(),
+                    line_start: span.start_line(),
+                    is_test_entry: true,
+                    recipe: AnchorScope::Verification.recipe(index, span),
+                    bound_by: bound_by.clone(),
+                };
+                if bound_by
+                    .iter()
+                    .any(|b| b.kind == AnchorBindingKind::Verifier)
+                    && seen_bound.insert(key)
+                {
+                    bound_verifiers.push(entry.clone());
+                }
+                out.push(entry);
+            }
+        }
+        out.sort_by(|a, b| {
+            (&a.file, a.line_start, &a.qualified).cmp(&(&b.file, b.line_start, &b.qualified))
+        });
+        out
+    };
+
+    // Also inspect any directly queried Role::Test files with zero indexed test entries.
+    for file in target_files {
+        if index.role(file) == Some(ael_ast::Role::Test) && index.file_test_entries(file).is_empty()
+        {
+            macro_suites_map
+                .entry(file.clone())
+                .or_insert_with(|| MacroTestSuiteRow {
+                    file: file.clone(),
+                    note: "0 indexed test entries (macro-generated or unindexed suite); bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
+                    recipe: format!(
+                        "impl.file({}, purpose = \"<name the assertion>\")",
+                        quoted(file)
+                    ),
+                });
+        }
+    }
+
+    let importing_tests = expand_test_files(
+        &importing_test_files,
+        &mut macro_suites_map,
+        &mut bound_verifiers,
+        &mut seen_bound_verifiers,
+    );
+    let cochanged_tests = expand_test_files(
+        &cochanged_test_files,
+        &mut macro_suites_map,
+        &mut bound_verifiers,
+        &mut seen_bound_verifiers,
+    );
+    let sibling_tests = expand_test_files(
+        &sibling_test_files,
+        &mut macro_suites_map,
+        &mut bound_verifiers,
+        &mut seen_bound_verifiers,
+    );
+    inline_tests.sort_by(|a, b| {
+        (&a.file, a.line_start, &a.qualified).cmp(&(&b.file, b.line_start, &b.qualified))
+    });
+    bound_verifiers.sort_by(|a, b| {
+        (&a.file, a.line_start, &a.qualified).cmp(&(&b.file, b.line_start, &b.qualified))
+    });
+
+    let declarations = PagedSection::paginate_with_command(
+        decl_rows,
+        opts.offset,
+        opts.limit,
+        |next_offset, limit| {
+            let mut cmd = String::from("ael scan --anchors");
+            if let Some(p) = opts.path.as_deref().filter(|s| !s.is_empty()) {
+                let _ = write!(cmd, " --path {}", quote(p));
+            }
+            if let Some(m) = opts.match_name.as_deref().filter(|s| !s.is_empty()) {
+                let _ = write!(cmd, " --match {}", quote(m));
+            }
+            if opts.internal {
+                cmd.push_str(" --internal");
+            }
+            if opts.git_window != DEFAULT_GIT_WINDOW {
+                let _ = write!(cmd, " --git-window {}", opts.git_window);
+            }
+            let _ = write!(cmd, " --offset {next_offset} --limit {limit}");
+            cmd
+        },
+    );
+
+    AnchorScanReport {
+        scope: scope_label,
+        files_scanned: target_files.len(),
+        owners,
+        unbound_symbols,
+        non_ast_recipes,
+        declarations,
+        labels: label_rows,
+        test_candidates: AnchorTestCandidates {
+            inline_tests,
+            importing_tests,
+            cochanged_tests,
+            sibling_tests,
+            bound_verifiers,
+            macro_suites: macro_suites_map.into_values().collect(),
+        },
+        fidelity,
+    }
+}
+
+/// Render a structured [`AnchorScanReport`] as compact Markdown.
+#[must_use]
+pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
+    let mut out = String::new();
+    if let Some(banner) = report
+        .fidelity
+        .as_ref()
+        .and_then(IndexFidelity::warning_banner)
+    {
+        let _ = writeln!(out, "{banner}\n");
+    }
+    let owner = if report.owners.is_empty() {
         "unavailable".to_owned()
     } else {
-        owners.join(", ")
+        report.owners.join(", ")
     };
-    let mut out = format!("owner: {owner}\n");
-    if !unbound.is_empty() {
-        out.push_str(&format!(
-            "unbound symbols (bind/unbound-symbol): {}\n",
-            unbound.join(", ")
-        ));
-    }
-    if ael_langs::builtins()
-        .language_for_path(Path::new(file))
-        .is_none()
-    {
-        out.push_str(&format!("{}  # non-AST file\n", file_recipe(file)));
-        return out;
-    }
-
-    let all_files = BTreeSet::new(); // An empty code scope resolves bare names repo-wide.
-    let is_prod = index.contains_file(file);
-    let (scope, spans) = if is_prod {
-        (AnchorScope::Code(&all_files), index.file(file))
-    } else {
-        (
-            AnchorScope::Verification,
-            index.file_verification_spans(file),
-        )
-    };
-    let mut recipes = BTreeSet::new();
-    let mut inline_test_recipes = BTreeSet::new();
-    let mut matched = false;
-    for span in spans.iter().filter(|span| span.as_decl().is_some()) {
-        if is_prod && span.is_test() {
-            // Surface inline `#[cfg(test)]` functions strictly as test symbol recipes, never as
-            // whole-file `impl.file` self-bindings.
-            if name.is_none_or(|n| span.qualified.contains(n))
-                && let Some(recipe) = AnchorScope::Verification.recipe(index, span)
-            {
-                inline_test_recipes.insert(recipe);
-            }
-            continue;
-        }
-        if is_prod && !include_internal && span.is_restricted() {
-            continue;
-        }
-        if name.is_none_or(|n| span.qualified.contains(n)) {
-            matched = true;
-            if let Some(recipe) = scope.recipe(index, span) {
-                recipes.insert(recipe);
-            }
-        }
-    }
-    if recipes.is_empty() {
-        let reason = if matched {
-            "indexed matches are ambiguous"
+    let _ = writeln!(
+        out,
+        "Scope: {} ({} file{} scanned, showing {}-{} of {} declarations)",
+        report.scope,
+        report.files_scanned,
+        if report.files_scanned == 1 { "" } else { "s" },
+        if report.declarations.items.is_empty() {
+            0
         } else {
-            "no matching indexed declaration"
-        };
-        out.push_str(&format!("# {reason}\n"));
+            report.declarations.offset + 1
+        },
+        report.declarations.offset + report.declarations.items.len(),
+        report.declarations.total
+    );
+    let _ = writeln!(out, "owner: {owner}");
+    if !report.unbound_symbols.is_empty() {
+        let _ = writeln!(
+            out,
+            "unbound symbols (bind/unbound-symbol): {}",
+            report.unbound_symbols.join(", ")
+        );
+    }
+    for recipe in &report.non_ast_recipes {
+        let _ = writeln!(out, "{recipe}  # non-AST file");
+    }
+
+    if report.declarations.items.is_empty() {
+        if report.non_ast_recipes.is_empty() {
+            out.push_str("# no matching indexed declaration\n");
+        }
     } else {
-        for recipe in recipes {
-            out.push_str(&recipe);
-            out.push('\n');
+        out.push_str("\n# declarations:\n");
+        for row in &report.declarations.items {
+            let status = match row.resolution_status {
+                AnchorResolutionStatus::Unique => "unique".to_owned(),
+                AnchorResolutionStatus::Ambiguous => {
+                    format!(
+                        "ambiguous (collides with {})",
+                        row.colliding_files.join(", ")
+                    )
+                }
+                AnchorResolutionStatus::Unbindable => "unbindable".to_owned(),
+            };
+            let sig = row
+                .signature
+                .as_deref()
+                .map(|s| format!("  {s}"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "- {}:{} {} `{}` ({}){sig}",
+                row.file, row.line_start, row.kind, row.qualified, row.visibility
+            );
+            let mut meta = vec![format!("status: {status}")];
+            if row.is_test_entry {
+                meta.push("candidate test entry".to_owned());
+            }
+            if !row.bound_by.is_empty() {
+                let bindings: Vec<String> = row
+                    .bound_by
+                    .iter()
+                    .map(|b| {
+                        let kind = match b.kind {
+                            AnchorBindingKind::Code => "code",
+                            AnchorBindingKind::Verifier => "verifier",
+                        };
+                        match b.pin_state {
+                            Some(pin) => format!("{} ({kind}, pin: {pin:?})", b.entity),
+                            None => format!("{} ({kind})", b.entity),
+                        }
+                    })
+                    .collect();
+                meta.push(format!("bound by: {}", bindings.join(", ")));
+            }
+            let _ = writeln!(out, "  {}", meta.join(" | "));
+            if let Some(recipe) = &row.recipe {
+                let _ = writeln!(out, "  {recipe}");
+            }
+        }
+        if let Some(next) = &report.declarations.next_command {
+            let _ = writeln!(out, "\nNext page: `{next}`");
         }
     }
 
-    // Labels in this file.
-    let mut label_recipes = BTreeSet::new();
-    for label in index.file_labels(file) {
-        if name.is_none_or(|n| label.tag.contains(n)) {
-            label_recipes.insert(format!("impl.label({})", quoted(&label.tag)));
-        }
-    }
-    if !label_recipes.is_empty() {
-        out.push_str("# labels:\n");
-        for recipe in label_recipes {
-            out.push_str(&recipe);
-            out.push('\n');
+    if !report.labels.is_empty() {
+        out.push_str("\n# labels:\n");
+        for lbl in &report.labels {
+            let _ = writeln!(out, "{}  # {}:{}", lbl.recipe, lbl.file, lbl.line_start);
         }
     }
 
-    // Inline test symbols in a production file (never whole-file self-binding).
-    if is_prod {
-        for span in index
-            .file_verification_spans(file)
-            .iter()
-            .filter(|span| span.is_test())
-        {
-            if name.is_none_or(|n| span.qualified.contains(n))
-                && let Some(recipe) = AnchorScope::Verification.recipe(index, span)
-            {
-                inline_test_recipes.insert(recipe);
-            }
+    let write_test_group = |out: &mut String,
+                            title: &str,
+                            entries: &[TestCandidateEntry],
+                            show_file_fallback: bool| {
+        if entries.is_empty() {
+            return;
         }
-    }
-    if !inline_test_recipes.is_empty() {
-        out.push_str("# inline test symbols:\n");
-        for recipe in inline_test_recipes {
-            out.push_str(&recipe);
-            out.push('\n');
-        }
-    }
-
-    // External tests importing, co-changing with, or sibling to this file (never `file` itself).
-    if !test_links.importing_tests.is_empty() {
-        out.push_str("# importing tests:\n");
-        for tf in &test_links.importing_tests {
-            if tf != file {
-                out.push_str(&format!("{}\n", file_recipe(tf)));
+        let _ = writeln!(out, "\n# {title}:");
+        let mut seen_files = BTreeSet::new();
+        for entry in entries {
+            if show_file_fallback && seen_files.insert(entry.file.as_str()) {
+                let _ = writeln!(out, "{}  # linked test file", file_recipe(&entry.file));
             }
+            let kind_note = if entry.is_test_entry {
+                "candidate test"
+            } else {
+                "test-role helper / file"
+            };
+            let recipe = entry.recipe.as_deref().unwrap_or("(ambiguous)");
+            let _ = writeln!(
+                out,
+                "- {}:{} `{}` [{kind_note}] -> {recipe}",
+                entry.file, entry.line_start, entry.qualified
+            );
         }
-    }
-    if !test_links.cochanged_tests.is_empty() {
-        out.push_str("# co-changed tests:\n");
-        for tf in &test_links.cochanged_tests {
-            if tf != file {
-                out.push_str(&format!("{}\n", file_recipe(tf)));
-            }
-        }
-    }
-    if !test_links.sibling_tests.is_empty() {
-        out.push_str("# sibling tests:\n");
-        for tf in &test_links.sibling_tests {
-            if tf != file {
-                out.push_str(&format!("{}\n", file_recipe(tf)));
-            }
+    };
+    write_test_group(
+        &mut out,
+        "inline test symbols",
+        &report.test_candidates.inline_tests,
+        false,
+    );
+    write_test_group(
+        &mut out,
+        "importing tests",
+        &report.test_candidates.importing_tests,
+        true,
+    );
+    write_test_group(
+        &mut out,
+        "co-changed tests",
+        &report.test_candidates.cochanged_tests,
+        true,
+    );
+    write_test_group(
+        &mut out,
+        "sibling tests",
+        &report.test_candidates.sibling_tests,
+        true,
+    );
+    if !report.test_candidates.macro_suites.is_empty() {
+        out.push_str("\n# macro / unindexed test suites:\n");
+        for suite in &report.test_candidates.macro_suites {
+            let _ = writeln!(out, "- {} — {}", suite.file, suite.note);
+            let _ = writeln!(out, "  {}", suite.recipe);
         }
     }
     out

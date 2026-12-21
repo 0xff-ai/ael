@@ -1,6 +1,8 @@
 {% import "pagination.md" as pages -%}
 # AEL scan ({{ report.file_count }} files, {{ report.total_lines }} LOC, grouped by `{{ report.group_by }}`{% if let Some(p) = report.path_prefix %}, path `{{ p }}`{% endif %})
-
+{% if let Some(fidelity) = report.fidelity %}{% if let Some(banner) = fidelity.warning_banner() %}
+{{ banner }}
+{% endif %}{% endif %}
 **Languages:** {% if report.languages.is_empty() %}none{% else %}{{ report.languages.join(", ") }}{% endif %} | **Public:** {{ report.public_type_count }} types, {{ report.public_fn_count }} fns | **Git:** {{ super::git_status(report.git) }}
 {% if let Some(summary) = report.ignore_summary %}
 **Ignores:** {{ summary }}
@@ -24,7 +26,7 @@
 {%- endif %}
 
 {%- if self.show("groups") %}
-## Groups ({{ report.groups.total }}, file-level{% if report.has_c_files %}, direct-include on C{% endif %})
+## Groups ({{ report.groups.total }}, file-level{% if report.has_c_files %}, direct-include on C{% endif %}{% if let Some(es) = report.edge_scope %}, edges: {{ es }}{% endif %})
 {% if report.groups.items.is_empty() %}
 None.
 {% else %}
@@ -106,11 +108,47 @@ None.
 {% if ts.items.is_empty() %}
 None.
 {% else %}
-| Test file | Tests | Samples | Imports production |
-| --- | ---: | --- | --- |
+| Test file | Entries | Symbols | Samples / guidance | Imports production |
+| --- | ---: | ---: | --- | --- |
 {%- for row in ts.items %}
-| `{{ row.test_file }}` | {{ row.test_symbols }} | {{ row.sample_symbols.join(", ") }} | {% if row.imports_prod.is_empty() %}—{% else %}{{ row.imports_prod.join(", ") }}{% endif %} |
+| `{{ row.test_file }}` | {{ row.test_entries }} | {{ row.test_symbols }} | {% if row.is_macro_or_unindexed %}macro/unindexed — bind via `{{ row.recommended_recipe.as_deref().unwrap_or("") }}`{% else %}{{ row.sample_symbols.join(", ") }}{% endif %} | {% if row.imports_prod.is_empty() %}—{% else %}{{ row.imports_prod.join(", ") }}{% endif %} |
 {%- endfor %}
 {{- pages::continuation(ts, spaced = true) }}
 {% endif %}
+{%- endif %}
+
+{%- if report.selected_section.as_deref() == Some("fidelity") && let Some(fidelity) = report.fidelity %}
+## Index fidelity (`{{ fidelity.scope }}`, partial: `{{ fidelity.partial }}`)
+
+- **Files:** {{ fidelity.indexed_production_files }} indexed prod | {{ fidelity.indexed_test_files }} indexed test | {{ fidelity.ignored_files }} ignored | {{ fidelity.unparsed_files }} unparsed
+- **Import resolution:** {{ fidelity.import_resolution.resolved_symbol }} symbol, {{ fidelity.import_resolution.resolved_file }} file | {{ fidelity.import_resolution.unresolved_internal }} unresolved internal | {{ fidelity.import_resolution.ambiguous }} ambiguous | {{ fidelity.import_resolution.truncated }} truncated | {{ fidelity.import_resolution.unsupported }} unsupported
+- **Coverage note:** {{ fidelity.coverage_denominator_note }}
+{%- if !fidelity.disabled_languages.is_empty() %}
+
+### Disabled compiled languages
+{%- for d in fidelity.disabled_languages %}
+- `{{ d.feature_gate }}` ({{ d.language }}): {{ d.file_count }} file(s)
+{%- endfor %}
+{%- endif %}
+{%- if !fidelity.unparsed_samples.is_empty() %}
+
+### Unparsed file samples
+{%- for s in fidelity.unparsed_samples %}
+- `{{ s.file }}` — {{ s.detail }}
+{%- endfor %}
+{%- endif %}
+{%- if !fidelity.issue_samples.is_empty() %}
+
+### Import resolution issue samples
+{%- for s in fidelity.issue_samples %}
+- `{{ s.file }}`{% if let Some(l) = s.line %}:{{ l }}{% endif %} — {{ s.detail }}
+{%- endfor %}
+{%- endif %}
+{%- if !fidelity.language_limits.is_empty() %}
+
+### Active language limits
+{%- for l in fidelity.language_limits %}
+- `{{ l.language }}` (`{{ l.import_precision }}`): {{ l.known_limits.join("; ") }}
+{%- endfor %}
+{%- endif %}
 {%- endif %}

@@ -30,17 +30,22 @@ pub fn check(report: &CheckReport) -> String {
     render_findings(
         heading,
         report.evaluated(),
+        report
+            .fidelity
+            .as_ref()
+            .and_then(ael_engine::IndexFidelity::warning_banner),
         &report.diagnostics().iter().collect::<Vec<_>>(),
     )
 }
 
 pub(crate) fn error_reason(heading: String, errors: Vec<&AgentDiagnostic>) -> String {
-    render_findings(format!("{heading}."), None, &errors)
+    render_findings(format!("{heading}."), None, None, &errors)
 }
 
 fn render_findings(
     heading: String,
     eval: Option<&EvaluatedCheck>,
+    fidelity_banner: Option<String>,
     findings: &[&AgentDiagnostic],
 ) -> String {
     // Only a resolved forbidden boundary carries decisions selected from its policy.
@@ -53,6 +58,7 @@ fn render_findings(
     super::render_with_newline(CheckTemplate {
         heading,
         eval,
+        fidelity_banner,
         decisions,
         diagnostics: diagnostic_text_views(findings),
     })
@@ -63,6 +69,7 @@ fn render_findings(
 struct CheckTemplate<'a> {
     heading: String,
     eval: Option<&'a EvaluatedCheck>,
+    fidelity_banner: Option<String>,
     diagnostics: Vec<DiagnosticTextView<'a>>,
     decisions: BTreeMap<&'a EntityKey, &'a GoverningDecision>,
 }

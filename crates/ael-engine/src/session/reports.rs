@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::drift::CoverageSummary;
+use crate::fidelity::IndexFidelity;
 use crate::git::GitRev;
 
 /// Configuration for constructing an [`crate::Engine`] session.
@@ -143,6 +144,9 @@ pub struct CheckReport {
     /// Counts of the diagnostics the base already had, omitted by `--incremental`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known: Option<KnownFindings>,
+    /// Deterministic repo-wide index fidelity summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fidelity: Option<IndexFidelity>,
 }
 
 /// Diagnostics left out of a [`CheckReport`] because the base already had them.

@@ -150,22 +150,53 @@ pub fn render_languages() -> String {
         "# Languages\n\nAEL parses these languages with Tree-sitter. A file's extension picks its language.\n",
     );
     for meta in ael_langs::builtins().languages() {
-        let extensions = code_list(meta.extensions.iter().map(|ext| format!(".{ext}")));
-        let label_forms = code_list(meta.label_comment_forms);
-        let separator = if meta.accepts_dot_anchor_separator {
-            "`::` or `.`"
-        } else {
-            "`::`"
-        };
-        let _ = writeln!(out, "\n## {}\n", meta.display_name);
-        let _ = writeln!(out, "- Extensions: {extensions}");
-        let _ = writeln!(out, "- Label comments: {label_forms}");
-        let _ = writeln!(out, "- Symbol separator: {separator}");
-        for note in meta.notes {
-            let _ = writeln!(out, "- {note}");
-        }
+        render_language_section(&mut out, meta);
     }
     out
+}
+
+/// Render capability and syntax reference for a single language by id (e.g. `rust` or `lang:rust`).
+#[must_use]
+pub fn render_language(id: &str) -> Option<String> {
+    let bare = id.strip_prefix("lang:").unwrap_or(id);
+    let meta = ael_langs::builtins()
+        .languages()
+        .find(|meta| meta.id.as_str().eq_ignore_ascii_case(bare))?;
+    let mut out = String::new();
+    render_language_section(&mut out, meta);
+    Some(out)
+}
+
+fn render_language_section(out: &mut String, meta: &'static ael_ast::LanguageMeta) {
+    let extensions = code_list(meta.extensions.iter().map(|ext| format!(".{ext}")));
+    let label_forms = code_list(meta.label_comment_forms);
+    let separator = if meta.accepts_dot_anchor_separator {
+        "`::` or `.`"
+    } else {
+        "`::`"
+    };
+    let caps = crate::features::language_capabilities(meta.id.as_str(), meta.capabilities);
+    let _ = writeln!(out, "\n## {}\n", meta.display_name);
+    let _ = writeln!(out, "- Feature id: `lang:{}`", meta.id);
+    let _ = writeln!(out, "- Extensions: {extensions}");
+    let _ = writeln!(out, "- Label comments: {label_forms}");
+    let _ = writeln!(out, "- Symbol separator: {separator}");
+    let _ = writeln!(
+        out,
+        "- Import resolution: `{}` (re-export forwarding: {}, flat namespace: {})",
+        caps.import_precision, caps.reexport_forwarding, caps.flat_namespace
+    );
+    let _ = writeln!(
+        out,
+        "- Test entry detection: `{}`",
+        caps.test_entry_detection
+    );
+    if !caps.known_limits.is_empty() {
+        let _ = writeln!(out, "- Known limits: {}", caps.known_limits.join("; "));
+    }
+    for note in meta.notes {
+        let _ = writeln!(out, "- {note}");
+    }
 }
 
 fn ensure_trailing_newline(text: &str) -> String {

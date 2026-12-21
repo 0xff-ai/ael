@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
+use crate::fidelity::IndexFidelity;
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
@@ -28,6 +29,7 @@ pub const DEFAULT_SCAN_LIMIT: usize = 15;
 /// Valid `--section` values for `ael scan`.
 pub const SCAN_SECTIONS: &[&str] = &[
     "units", "groups", "one-way", "external", "hotspots", "cochange", "symbols", "tests",
+    "fidelity",
 ];
 
 /// Grouping granularity for `ael scan`.
@@ -110,6 +112,8 @@ pub struct ScanOptions {
     pub internal: bool,
     #[serde(default)]
     pub tests: bool,
+    #[serde(default)]
+    pub include_boundary_edges: bool,
     #[serde(default = "default_git_window")]
     pub git_window: usize,
 }
@@ -133,6 +137,7 @@ impl Default for ScanOptions {
             symbols: false,
             internal: false,
             tests: false,
+            include_boundary_edges: false,
             git_window: DEFAULT_GIT_WINDOW,
         }
     }
@@ -214,6 +219,7 @@ pub fn normalize_scan_section(raw: &str) -> EngineResult<&'static str> {
         "cochange" | "co-change" => Ok("cochange"),
         "symbols" => Ok("symbols"),
         "tests" => Ok("tests"),
+        "fidelity" => Ok("fidelity"),
         other => Err(EngineError::InvalidInput(format!(
             "unknown --section `{other}`; expected one of: {}",
             SCAN_SECTIONS.join(", ")
@@ -300,6 +306,12 @@ pub struct ScanSymbolRow {
 pub struct ScanTestLinkRow {
     pub test_file: String,
     pub test_symbols: usize,
+    #[serde(default)]
+    pub test_entries: usize,
+    #[serde(default)]
+    pub is_macro_or_unindexed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_recipe: Option<String>,
     pub sample_symbols: Vec<String>,
     pub imports_prod: Vec<String>,
 }
@@ -310,6 +322,8 @@ pub struct RepoScan {
     pub group_by: ScanGroupBy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_section: Option<String>,
     pub languages: Vec<String>,
@@ -338,6 +352,8 @@ pub struct RepoScan {
     pub symbols: Option<PagedSection<ScanSymbolRow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<PagedSection<ScanTestLinkRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fidelity: Option<IndexFidelity>,
 }
 
 fn matches_prefix(file: &str, prefix: Option<&str>) -> bool {
@@ -372,6 +388,9 @@ impl ScanOptions {
         }
         if self.tests {
             out.push_str(" --tests");
+        }
+        if self.include_boundary_edges {
+            out.push_str(" --include-boundary-edges");
         }
         if self.git_window != DEFAULT_GIT_WINDOW {
             out.push_str(&format!(" --git-window {}", self.git_window));
@@ -476,17 +495,24 @@ fn with_generated_note(summary: Option<String>, generated: usize) -> Option<Stri
 
 /// Discover verification-only test files that import a given production file (never self-pairing
 /// and never treating production files that happen to contain inline `#[cfg(test)]` as test files).
+/// Includes `Role::Test` files even when they contain zero indexed test entries (e.g. macro suites).
 pub(crate) fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String, BTreeSet<String>> {
     let mut by_test: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for test_file in index.verification_files() {
+    let candidate_files: BTreeSet<&str> = index
+        .verification_files()
+        .chain(index.test_role_files())
+        .collect();
+    for test_file in candidate_files {
         // Production files with inline `#[cfg(test)]` are NOT external verifiers for other files.
         if index.contains_file(test_file) {
             continue;
         }
-        let has_test = index
-            .file_verification_spans(test_file)
-            .iter()
-            .any(SymbolSpan::is_test);
+        let is_test_role = index.role(test_file) == Some(ael_ast::Role::Test);
+        let has_test = is_test_role
+            || index
+                .file_verification_spans(test_file)
+                .iter()
+                .any(SymbolSpan::is_test);
         if !has_test {
             continue;
         }
@@ -605,6 +631,21 @@ impl RepoScan {
             }
         }
 
+        let edge_scope = match (scope.path_prefix.as_deref(), opts.include_boundary_edges) {
+            (None, _) => "repo-wide".to_owned(),
+            (Some(_), false) => "within --path".to_owned(),
+            (Some(_), true) => "within --path + boundary-crossing".to_owned(),
+        };
+
+        // Full repo file->group map when `--include-boundary-edges` is requested under `--path`.
+        let all_file_to_group: Option<BTreeMap<&str, String>> =
+            (scope.path_prefix.is_some() && opts.include_boundary_edges).then(|| {
+                index
+                    .parsed_files()
+                    .map(|f| (f, resolved_mode.label(f, manifests)))
+                    .collect()
+            });
+
         // Directed group-to-group imports (file-level; direct-include only on C),
         // undirected direct file links for co-change `has_import`, and raw external imports per group.
         let mut group_edges: BTreeMap<(String, String), (BTreeSet<String>, Vec<String>)> =
@@ -628,7 +669,8 @@ impl RepoScan {
                         continue;
                     }
                     links.push(file_pair(file, &target_file));
-                    if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
+                    let lookup = all_file_to_group.as_ref().unwrap_or(&file_to_group);
+                    if let Some(dst_grp) = lookup.get(target_file.as_ref())
                         && dst_grp != src_grp
                     {
                         dst_groups.push(dst_grp.as_str());
@@ -654,6 +696,42 @@ impl RepoScan {
                 entry.0.insert(file.to_owned());
                 if entry.1.len() < 3 && !entry.1.iter().any(|s| s == file) {
                     entry.1.push(file.to_owned());
+                }
+            }
+        }
+
+        // Also capture incoming boundary-crossing edges from outside `--path` when requested.
+        if let Some(all_map) = &all_file_to_group {
+            let outside_files: Vec<&str> = index
+                .parsed_files()
+                .filter(|f| !scope.set.contains(f))
+                .collect();
+            let incoming = crate::maybe_par_map(&outside_files, |&file| {
+                let src_grp = &all_map[file];
+                let mut hit_dsts = Vec::new();
+                for span in index.file_imports(file) {
+                    let res = index.resolve_import_for_scan(span);
+                    for target in res.direct_files(span) {
+                        let target_file = normalize_repo_path(&target.file);
+                        if scope.set.contains(target_file.as_ref())
+                            && let Some(dst_grp) = file_to_group.get(target_file.as_ref())
+                            && dst_grp != src_grp
+                        {
+                            hit_dsts.push(dst_grp.as_str());
+                        }
+                    }
+                }
+                (file, src_grp.as_str(), hit_dsts)
+            });
+            for (file, src_grp, hit_dsts) in incoming {
+                for dst_grp in hit_dsts {
+                    let entry = group_edges
+                        .entry((src_grp.to_owned(), dst_grp.to_owned()))
+                        .or_default();
+                    entry.0.insert(file.to_owned());
+                    if entry.1.len() < 3 && !entry.1.iter().any(|s| s == file) {
+                        entry.1.push(file.to_owned());
+                    }
                 }
             }
         }
@@ -889,13 +967,20 @@ impl RepoScan {
         let tests = if opts.tests || pages.selected == Some("tests") {
             let links = test_to_prod_import_links(index);
             let mut rows = Vec::new();
-            for test_file in index.verification_files() {
+            let all_test_files: BTreeSet<&str> = index
+                .verification_files()
+                .chain(index.test_role_files())
+                .collect();
+            for test_file in all_test_files {
+                let is_test_role = index.role(test_file) == Some(ael_ast::Role::Test);
                 let test_spans: Vec<&SymbolSpan> = index
                     .file_verification_spans(test_file)
                     .iter()
                     .filter(|s| s.is_test())
                     .collect();
-                if test_spans.is_empty() {
+                let test_entries = index.file_test_entries(test_file).len();
+                let is_macro_or_unindexed = is_test_role && test_entries == 0;
+                if test_spans.is_empty() && !is_macro_or_unindexed {
                     continue;
                 }
                 let linked_prods: Vec<String> = links
@@ -916,9 +1001,18 @@ impl RepoScan {
                     .take(3)
                     .map(|s| s.canonical_name().into_owned())
                     .collect();
+                let recommended_recipe = is_macro_or_unindexed.then(|| {
+                    format!(
+                        "impl.file({}, purpose = \"<name the assertion>\")",
+                        serde_json::Value::String(test_file.to_owned())
+                    )
+                });
                 rows.push(ScanTestLinkRow {
                     test_file: test_file.to_owned(),
                     test_symbols: test_spans.len(),
+                    test_entries,
+                    is_macro_or_unindexed,
+                    recommended_recipe,
                     sample_symbols,
                     imports_prod: linked_prods,
                 });
@@ -926,6 +1020,7 @@ impl RepoScan {
             rows.sort_by(|a, b| {
                 Reverse(a.imports_prod.len())
                     .cmp(&Reverse(b.imports_prod.len()))
+                    .then_with(|| Reverse(a.test_entries).cmp(&Reverse(b.test_entries)))
                     .then_with(|| Reverse(a.test_symbols).cmp(&Reverse(b.test_symbols)))
                     .then_with(|| a.test_file.cmp(&b.test_file))
             });
@@ -949,6 +1044,7 @@ impl RepoScan {
         Ok(Self {
             group_by: resolved_mode,
             path_prefix: scope.path_prefix,
+            edge_scope: Some(edge_scope),
             selected_section: pages.selected.map(str::to_owned),
             languages: languages_set.into_iter().collect(),
             file_count: scope.files.len(),
@@ -970,6 +1066,7 @@ impl RepoScan {
             cochanges: pages.page("cochange", cochanges),
             symbols,
             tests,
+            fidelity: None,
         })
     }
 }

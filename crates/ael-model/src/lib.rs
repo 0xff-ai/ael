@@ -5,7 +5,10 @@ pub mod diagnostics;
 pub mod diff;
 pub mod entity;
 mod features;
-pub use features::{FeatureGate, FeatureKind, FeatureSpec, Maturity};
+pub use features::{
+    FeatureGate, FeatureKind, FeatureSpec, ImportPrecisionKind, LanguageCapabilitySummary,
+    Maturity, TestEntryDetectionKind,
+};
 pub mod graph;
 pub mod paths;
 pub mod pin;

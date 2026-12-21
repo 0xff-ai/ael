@@ -352,6 +352,7 @@ impl Engine {
                 diagnostics: Diagnostic::enrich_standalone(diags),
             },
             known: None,
+            fidelity: None,
         };
 
         // `--allow-spec-edit` accepts a `.ael/` change against the base and nothing else.
@@ -556,6 +557,11 @@ impl Engine {
             doc: "ael doc kcl.mod".into(),
         }));
         let coverage_label = bound.coverage_label();
+        let fidelity = Some(crate::fidelity::IndexFidelity::compute(
+            index,
+            Some(bound.repo_files()),
+            &config.exclude,
+        ));
 
         Ok(CheckReport {
             strict: opts.strict,
@@ -574,6 +580,7 @@ impl Engine {
                 total_verifiers,
             })),
             known: None,
+            fidelity,
         })
     }
 
@@ -984,16 +991,24 @@ impl Engine {
         let all_files = self.git_behavior_files(&config.exclude);
         let git = self.cached_git_behavior(&all_files, opts.git_window);
         let index = self.live.index().expect("live index loaded");
+        let fidelity = Some(crate::fidelity::IndexFidelity::compute(
+            index,
+            Some(&self.live.snapshot().files),
+            &config.exclude,
+        ));
         let ignored_files = self.live.ignored_source_count();
         if !has_k_files {
             let graph = ael_model::Graph::default();
             let bound = BoundWorkspace::try_new(&self.config.repo_root, &graph, index)?;
             let assets = bound.tracked_asset_files(&config.track_assets, &config.exclude)?;
-            return VetReport::build_empty_with_assets(index, assets, ignored_files, &git, opts);
+            let mut report =
+                VetReport::build_empty_with_assets(index, assets, ignored_files, &git, opts)?;
+            report.fidelity = fidelity;
+            return Ok(report);
         }
         let ws = self.live.workspace().expect("workspace loaded");
         let bound = self.bound_live().with_path_ignore(&config.exclude);
-        VetReport::build(
+        let mut report = VetReport::build(
             ws,
             &bound,
             index,
@@ -1001,7 +1016,9 @@ impl Engine {
             ignored_files,
             &git,
             opts,
-        )
+        )?;
+        report.fidelity = fidelity;
+        Ok(report)
     }
 
     /// Build a bounded, neutral repository scan with grouping, paging, Git churn/co-change,
@@ -1010,10 +1027,20 @@ impl Engine {
     /// # Errors
     /// Returns an error if `.ael/kcl.mod` exists and cannot be parsed, or `--section` is invalid.
     pub fn scan_report(&mut self, opts: &ScanOptions) -> EngineResult<RepoScan> {
-        self.with_scan_inputs(opts.git_window, |root, index, git, bound, ignores| {
-            let manifests = ManifestFacts::from_index(root, index);
-            RepoScan::build(index, &manifests, git, bound, ignores.patterns(), opts)
-        })
+        self.with_scan_inputs(
+            opts.git_window,
+            |root, index, repo_files, git, bound, ignores| {
+                let manifests = ManifestFacts::from_index(root, index);
+                let mut report =
+                    RepoScan::build(index, &manifests, git, bound, ignores.patterns(), opts)?;
+                report.fidelity = Some(crate::fidelity::IndexFidelity::compute(
+                    index,
+                    Some(repo_files),
+                    ignores,
+                ));
+                Ok(report)
+            },
+        )
     }
 
     /// Stream normalized relational rows (`--jsonl`) for ad-hoc agent slicing.
@@ -1021,7 +1048,7 @@ impl Engine {
     /// # Errors
     /// Returns an error if `.ael/kcl.mod` exists and cannot be parsed.
     pub fn scan_jsonl(&mut self, opts: &ScanOptions) -> EngineResult<String> {
-        self.with_scan_inputs(opts.git_window, |root, index, git, bound, _| {
+        self.with_scan_inputs(opts.git_window, |root, index, _, git, bound, _| {
             let manifests = ManifestFacts::from_index(root, index);
             Ok(render_scan_jsonl(index, &manifests, git, bound, opts))
         })
@@ -1041,6 +1068,7 @@ impl Engine {
         render: impl FnOnce(
             &Path,
             &SymbolIndex,
+            &ael_ast::RepoFiles,
             &GitBehaviorReport,
             Option<&BoundWorkspace<'_>>,
             &IgnoreFilter,
@@ -1059,17 +1087,180 @@ impl Engine {
         let all_files = self.git_behavior_files(&config.exclude);
         let git = self.cached_git_behavior(&all_files, git_window);
         let index = self.live.index().expect("live index loaded");
+        let repo_files = &self.live.snapshot().files;
         let bound = loaded.then(|| self.bound_live());
         render(
             &self.config.repo_root,
             index,
+            repo_files,
             &git,
             bound.as_ref(),
             &config.exclude,
         )
     }
 
-    /// Render paste-ready anchors for an existing repository file or small directory prefix.
+    /// Build a structured, paginated anchor and verifier discovery report (`ael scan --anchors`).
+    ///
+    /// Scans all matching files under `--path` (or repo-wide when `--path` is omitted) before
+    /// paginating, eliminating silent directory truncation.
+    ///
+    /// # Errors
+    /// Returns an error if `--path` escapes or does not exist in the repository, or if
+    /// `.ael/kcl.mod` cannot be parsed.
+    pub fn scan_anchors_report(
+        &mut self,
+        opts: &crate::anchor_recipe::AnchorScanOptions,
+    ) -> EngineResult<crate::anchor_recipe::AnchorScanReport> {
+        let root = &self.config.repo_root;
+        let dir = DirSource::new(root);
+        let scoped_path = match opts
+            .path
+            .as_deref()
+            .map(|p| p.trim_end_matches('/'))
+            .filter(|p| !p.is_empty() && *p != ".")
+        {
+            Some(raw) => {
+                let path = RepoPath::parse_normalized(raw)
+                    .map_err(|e| EngineError::InvalidInput(e.to_string()))?;
+                let is_dir = dir
+                    .dir_exists(&path)
+                    .map_err(|e| EngineError::InvalidInput(e.to_string()))?;
+                if !is_dir && !dir.is_regular_file(&path).map_err(EngineError::Io)? {
+                    return Err(EngineError::InvalidInput(format!(
+                        "expected a repository file or directory: {path}"
+                    )));
+                }
+                Some((path.to_string(), is_dir))
+            }
+            None => None,
+        };
+
+        let pin = SpecDir::new(&self.config.repo_root)
+            .read_pins()
+            .ok()
+            .flatten();
+        self.with_scan_inputs(
+            opts.git_window,
+            |_, index, repo_files, git, bound, custom_ignore_filter| {
+                let (target_files, scope_label, is_single_file): (Vec<String>, String, bool) =
+                    match &scoped_path {
+                        Some((norm, false)) => (vec![norm.clone()], norm.clone(), true),
+                        Some((norm, true)) => {
+                            let mut matched: Vec<String> = index
+                                .all_indexed_files()
+                                .map(|(f, _)| f)
+                                .filter(|f| {
+                                    *f == norm.as_str()
+                                        || f.strip_prefix(norm.as_str())
+                                            .is_some_and(|rest| rest.starts_with('/'))
+                                })
+                                .map(str::to_owned)
+                                .collect();
+                            matched.sort();
+                            (matched, norm.clone(), false)
+                        }
+                        None => {
+                            let mut matched: Vec<String> = index
+                                .all_indexed_files()
+                                .map(|(f, _)| f.to_owned())
+                                .collect();
+                            matched.sort();
+                            (matched, "repo-wide".to_owned(), false)
+                        }
+                    };
+
+                let test_imports = test_to_prod_import_links(index);
+                let mut prod_to_importing_tests: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                for (test_file, prods) in test_imports {
+                    for prod in prods {
+                        prod_to_importing_tests
+                            .entry(prod)
+                            .or_default()
+                            .push(test_file.clone());
+                    }
+                }
+
+                let mut owners_set = BTreeSet::new();
+                let mut unbound_set = BTreeSet::new();
+                let mut test_links_by_file = BTreeMap::new();
+                for file in &target_files {
+                    if let Some(bound) = bound
+                        && (!is_single_file
+                            || index.contains_file(file)
+                            || index.verification_files().any(|f| f == file))
+                    {
+                        for owner in bound.file_components(file) {
+                            owners_set.insert(owner.to_string());
+                        }
+                    }
+                    if is_single_file
+                        && index.contains_file(file)
+                        && let Some(bound) = bound
+                    {
+                        unbound_set.extend(crate::contract::unbound_symbols(bound, file));
+                    }
+                    let importing_tests = prod_to_importing_tests
+                        .get(file)
+                        .cloned()
+                        .unwrap_or_default();
+                    let sibling_tests = sibling_test_files(index, file);
+                    let mut cochanged_tests = Vec::new();
+                    if git.status.has_usable_history() {
+                        for pair in &git.cochanges {
+                            if &pair.file_a == file
+                                && !index.contains_file(&pair.file_b)
+                                && is_cochanged_test_candidate(
+                                    &pair.file_b,
+                                    custom_ignore_filter,
+                                    index,
+                                )
+                            {
+                                cochanged_tests.push(pair.file_b.clone());
+                            } else if &pair.file_b == file
+                                && !index.contains_file(&pair.file_a)
+                                && is_cochanged_test_candidate(
+                                    &pair.file_a,
+                                    custom_ignore_filter,
+                                    index,
+                                )
+                            {
+                                cochanged_tests.push(pair.file_a.clone());
+                            }
+                        }
+                    }
+                    test_links_by_file.insert(
+                        file.clone(),
+                        crate::anchor_recipe::AnchorTestLinks {
+                            importing_tests,
+                            cochanged_tests,
+                            sibling_tests,
+                        },
+                    );
+                }
+
+                let fidelity = Some(crate::fidelity::IndexFidelity::compute(
+                    index,
+                    Some(repo_files),
+                    custom_ignore_filter,
+                ));
+
+                Ok(crate::anchor_recipe::build_anchor_scan_report(
+                    index,
+                    bound,
+                    pin.as_ref(),
+                    &target_files,
+                    scope_label,
+                    owners_set.into_iter().collect(),
+                    unbound_set.into_iter().collect(),
+                    &test_links_by_file,
+                    opts,
+                    fidelity,
+                ))
+            },
+        )
+    }
+
+    /// Render paste-ready anchors for an existing repository file or directory prefix.
     ///
     /// # Errors
     /// Returns an error if the path is outside the workspace, does not exist, or if the
@@ -1081,118 +1272,15 @@ impl Engine {
         include_internal: bool,
         git_window: usize,
     ) -> EngineResult<String> {
-        let root = &self.config.repo_root;
-        let dir = DirSource::new(root);
-        let path = RepoPath::parse_normalized(path.trim_end_matches('/'))
-            .map_err(|e| EngineError::InvalidInput(e.to_string()))?;
-        let is_dir = dir
-            .dir_exists(&path)
-            .map_err(|e| EngineError::InvalidInput(e.to_string()))?;
-        if !is_dir && !dir.is_regular_file(&path).map_err(EngineError::Io)? {
-            return Err(EngineError::InvalidInput(format!(
-                "expected a repository file or directory: {path}"
-            )));
-        }
-        let norm = path.to_string();
-
-        self.with_scan_inputs(git_window, |_, index, git, bound, custom_ignore_filter| {
-            let target_files: Vec<String> = if is_dir {
-                let mut matched: Vec<String> = index
-                    .parsed_files()
-                    .filter(|f| {
-                        *f == norm.as_str()
-                            || f.strip_prefix(norm.as_str())
-                                .is_some_and(|rest| rest.starts_with('/'))
-                    })
-                    .map(str::to_owned)
-                    .collect();
-                matched.sort();
-                matched.truncate(20);
-                matched
-            } else {
-                vec![norm]
-            };
-
-            let test_imports = test_to_prod_import_links(index);
-            let mut prod_to_importing_tests: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            for (test_file, prods) in test_imports {
-                for prod in prods {
-                    prod_to_importing_tests
-                        .entry(prod)
-                        .or_default()
-                        .push(test_file.clone());
-                }
-            }
-
-            let mut rendered = String::new();
-            for (i, file) in target_files.iter().enumerate() {
-                if is_dir {
-                    if i > 0 {
-                        rendered.push('\n');
-                    }
-                    rendered.push_str(&format!("# {file}\n"));
-                }
-                // Unindexed files must not acquire owners from fallback glob matches.
-                let owners: Vec<String> = bound
-                    .filter(|_| {
-                        is_dir
-                            || index.contains_file(file)
-                            || index.verification_files().any(|f| f == file)
-                    })
-                    .into_iter()
-                    .flat_map(|bound| bound.file_components(file))
-                    .map(ToString::to_string)
-                    .collect();
-                let unbound: Vec<String> = bound
-                    .filter(|_| !is_dir && index.contains_file(file))
-                    .map(|bound| crate::contract::unbound_symbols(bound, file))
-                    .unwrap_or_default();
-                let importing_tests = prod_to_importing_tests
-                    .get(file)
-                    .cloned()
-                    .unwrap_or_default();
-                let sibling_tests = sibling_test_files(index, file);
-                let mut cochanged_tests = Vec::new();
-                if git.status.has_usable_history() {
-                    for pair in &git.cochanges {
-                        if &pair.file_a == file
-                            && !index.contains_file(&pair.file_b)
-                            && is_cochanged_test_candidate(
-                                &pair.file_b,
-                                custom_ignore_filter,
-                                index,
-                            )
-                        {
-                            cochanged_tests.push(pair.file_b.clone());
-                        } else if &pair.file_b == file
-                            && !index.contains_file(&pair.file_a)
-                            && is_cochanged_test_candidate(
-                                &pair.file_a,
-                                custom_ignore_filter,
-                                index,
-                            )
-                        {
-                            cochanged_tests.push(pair.file_a.clone());
-                        }
-                    }
-                }
-                let links = crate::anchor_recipe::AnchorTestLinks {
-                    importing_tests,
-                    cochanged_tests,
-                    sibling_tests,
-                };
-                rendered.push_str(&crate::anchor_recipe::render_scan(
-                    index,
-                    file,
-                    name,
-                    include_internal,
-                    &owners,
-                    &unbound,
-                    &links,
-                ));
-            }
-            Ok(rendered)
-        })
+        let report = self.scan_anchors_report(&crate::anchor_recipe::AnchorScanOptions {
+            path: Some(path.to_owned()),
+            match_name: name.map(str::to_owned),
+            internal: include_internal,
+            offset: 0,
+            limit: 0,
+            git_window,
+        })?;
+        Ok(crate::anchor_recipe::render_anchor_scan_markdown(&report))
     }
 
     /// Recompute and atomically write `.ael/ael.pins` for all currently bound `code` symbol

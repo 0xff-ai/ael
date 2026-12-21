@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
+use crate::fidelity::IndexFidelity;
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::is_cochanged_test_candidate;
 use crate::shell::quote;
@@ -97,17 +98,27 @@ impl<T> PagedSection<T> {
         continuation_prefix: &str,
         extra_flags: &str,
     ) -> Self {
+        Self::paginate_with_command(all, offset, limit, |next_offset, limit| {
+            format!(
+                "{continuation_prefix} --section {} --offset {next_offset} --limit {limit}{extra_flags}",
+                quote(section)
+            )
+        })
+    }
+
+    #[must_use]
+    pub fn paginate_with_command(
+        all: Vec<T>,
+        offset: usize,
+        limit: usize,
+        build_next: impl FnOnce(usize, usize) -> String,
+    ) -> Self {
         let total = all.len();
         let start = offset.min(total);
         let count = if limit == 0 { total } else { limit };
         let items: Vec<_> = all.into_iter().skip(start).take(count).collect();
         let next_offset = start + items.len();
-        let next_command = (next_offset < total).then(|| {
-            format!(
-                "{continuation_prefix} --section {} --offset {next_offset} --limit {limit}{extra_flags}",
-                quote(section)
-            )
-        });
+        let next_command = (next_offset < total).then(|| build_next(next_offset, limit));
         Self {
             total,
             offset: start,
@@ -427,6 +438,8 @@ pub struct VetReport {
     pub prod_test_cochange: Vec<ProdTestCoChangeRow>,
     pub cohesion: PagedSection<ComponentCohesionRow>,
     pub cycles: Vec<ComponentCycle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fidelity: Option<IndexFidelity>,
 }
 
 /// Normalize and validate `--section` for `ael vet`.
@@ -664,6 +677,7 @@ impl VetReport {
             prod_test_cochange: Vec::new(),
             cohesion: PagedSection::default(),
             cycles: Vec::new(),
+            fidelity: None,
         })
     }
 
@@ -1133,6 +1147,7 @@ impl VetReport {
             prod_test_cochange,
             cohesion: pages.page("cohesion", cohesion_rows),
             cycles,
+            fidelity: None,
         })
     }
 }

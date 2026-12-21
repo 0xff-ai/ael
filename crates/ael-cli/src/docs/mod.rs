@@ -10,7 +10,8 @@ use std::cell::LazyCell;
 
 use ael_engine::{
     CompactTemplateState, DepthAdvisory, DepthAdvisoryDoc, DocReport, DocSection, EngineError,
-    EngineResult, OntologyReference, RulesReference, ontology, render_languages, rules_reference,
+    EngineResult, OntologyReference, RulesReference, ontology, render_language, render_languages,
+    rules_reference,
 };
 
 pub(crate) fn doc_report(topics: &[String], full: bool) -> EngineResult<DocReport> {
@@ -44,6 +45,10 @@ enum Topic<'a> {
     Index,
     Commands,
     Languages,
+    Language {
+        name: String,
+        markdown: String,
+    },
     Manifest,
     Chapter {
         slug: String,
@@ -71,6 +76,14 @@ impl<'a> Topic<'a> {
             "schema" => return Ok(Self::Schema),
             "rules" => return Ok(Self::Rules(rules_reference(None)?)),
             _ => {}
+        }
+        if slug.starts_with("lang:")
+            && let Some(markdown) = render_language(&slug)
+        {
+            return Ok(Self::Language {
+                name: slug,
+                markdown,
+            });
         }
         if let Some(markdown) = handbook::chapter(&slug) {
             return Ok(Self::Chapter { slug, markdown });
@@ -137,6 +150,7 @@ impl<'a> Topic<'a> {
             Self::Index => section("index", "index", handbook::index()),
             Self::Commands => section("commands", "commands", commands::render_commands_markdown()),
             Self::Languages => section("languages", "languages", render_languages()),
+            Self::Language { name, markdown } => section(&name, "languages", markdown),
             Self::Manifest => section("kcl.mod", "guide", manifest::render()),
             Self::Chapter { slug, markdown } => section(&slug, "guide", markdown.into()),
             Self::Schema => {

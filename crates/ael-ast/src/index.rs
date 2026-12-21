@@ -1326,6 +1326,24 @@ impl SymbolIndex {
             .filter(|span| span.is_import() && span.is_production())
     }
 
+    pub fn enabled_languages(&self) -> &EnabledLanguages {
+        &self.enabled_languages
+    }
+
+    pub fn file_inline_test_imports(&self, path: &str) -> impl Iterator<Item = &SymbolSpan> {
+        self.file(path)
+            .iter()
+            .filter(|span| span.is_import() && span.is_test())
+    }
+
+    /// All indexed non-irrelevant files with their effective role.
+    pub fn all_indexed_files(&self) -> impl Iterator<Item = (&str, Role)> {
+        self.sources
+            .iter()
+            .filter(|(_, source)| source.role != Role::Irrelevant)
+            .map(|(file, source)| (file.as_str(), source.role))
+    }
+
     pub fn spans(&self) -> &[SymbolSpan] {
         self.spans.all()
     }
@@ -1515,17 +1533,21 @@ impl SymbolIndex {
             })
     }
 
-    /// Resolve a scan edge without counting uses of local bindings as external dependencies.
-    pub fn resolve_import_for_scan(&self, span: &SymbolSpan) -> ImportResolution {
+    /// Resolve a scan edge with full resolution issues preserved.
+    pub fn resolve_import_for_scan_outcome(&self, span: &SymbolSpan) -> ResolutionOutcome {
         let Some(import) = span.import_ref() else {
-            return ImportResolution::default();
+            return ResolutionOutcome::default();
         };
         self.slots
             .get(&import.language)
-            .map_or_else(ImportResolution::default, |slot| {
+            .map_or_else(ResolutionOutcome::default, |slot| {
                 slot.resolve_for_scan(self.view(import.language), span, import)
-                    .resolution
             })
+    }
+
+    /// Resolve a scan edge without counting uses of local bindings as external dependencies.
+    pub fn resolve_import_for_scan(&self, span: &SymbolSpan) -> ImportResolution {
+        self.resolve_import_for_scan_outcome(span).resolution
     }
 
     pub fn resolve_import_targets(&self, span: &SymbolSpan) -> Vec<String> {

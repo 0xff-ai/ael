@@ -1,4 +1,7 @@
 ael check: {{ heading }}
+{%- if let Some(banner) = fidelity_banner %}
+{{ banner }}
+{%- endif %}
 {%- if let Some(run) = eval %}
 {%- if let Some(base) = run.incremental_base %}
 base: {{ base }}

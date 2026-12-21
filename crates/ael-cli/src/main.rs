@@ -415,11 +415,11 @@ enum Commands {
         group_by: Option<CliScanGroupBy>,
         #[command(flatten)]
         path: ScanPath,
-        /// Restrict output to one section for paging (`units`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`).
+        /// Restrict output to one section for paging (`units`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`, `fidelity`).
         #[arg(long, value_name = "NAME")]
         section: Option<String>,
-        /// Starting row offset within `--section`.
-        #[arg(long, default_value_t = 0, requires = "section", value_name = "N")]
+        /// Starting row offset within `--section` or `--anchors`.
+        #[arg(long, default_value_t = 0, value_name = "N")]
         offset: usize,
         /// Max rows per ranked table (`0` = unlimited).
         #[arg(long, default_value_t = DEFAULT_SCAN_LIMIT, value_name = "N")]
@@ -433,6 +433,9 @@ enum Commands {
         /// Include detected tests and AST test-to-prod import links.
         #[arg(long)]
         tests: bool,
+        /// With `--path`, include incoming and outgoing group edges crossing the scoped path boundary.
+        #[arg(long, requires = "path")]
+        include_boundary_edges: bool,
         /// Max recent first-parent commits for churn/co-change (`0` = off).
         #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
         git_window: usize,
@@ -539,8 +542,11 @@ enum Commands {
         #[arg(long, requires = "status")]
         json: bool,
     },
-    /// List compiled languages and packs with their effective workspace settings.
+    /// List compiled languages and packs with their effective workspace settings and capabilities.
     Features {
+        /// Filter to a single language adapter (e.g. `rust` or `lang:rust`).
+        #[arg(long, value_name = "ID")]
+        lang: Option<String>,
         #[command(flatten)]
         output: OutputArgs,
     },
@@ -949,8 +955,22 @@ fn dispatch(
                 !(fail_on_breaking && report.has_breaking_changes()),
             ))
         }
-        Commands::Features { output } => {
-            let features = ael_engine::workspace_features(root)?;
+        Commands::Features { lang, output } => {
+            let mut features = ael_engine::workspace_features(root)?;
+            if let Some(filter) = lang {
+                let target = if filter.starts_with("lang:") {
+                    filter.clone()
+                } else {
+                    format!("lang:{filter}")
+                };
+                features.retain(|f| f.id.eq_ignore_ascii_case(&target));
+                if features.is_empty() {
+                    return Err(EngineError::InvalidInput(format!(
+                        "unknown language `{filter}`; run `ael features` to list available languages"
+                    ))
+                    .into());
+                }
+            }
             write_report(out, output.json, output.pretty, &features, || {
                 render::features(&features)
             })?;
@@ -1055,13 +1075,23 @@ fn dispatch(
             symbols,
             internal,
             tests,
+            include_boundary_edges,
             git_window,
             json,
             jsonl,
         } => {
-            if let Some(request) = path.anchor_request(internal, git_window) {
-                write!(out, "{}", call_or_local(root, use_daemon, &request)?)?;
+            if let Some(request) = path.anchor_request(internal, offset, limit, git_window) {
+                let report = call_or_local(root, use_daemon, &request)?;
+                write_report(out, json, false, &report, || {
+                    ael_engine::render_anchor_scan_markdown(&report)
+                })?;
                 return Ok(ExitCode::SUCCESS);
+            }
+            if offset > 0 && section.is_none() {
+                return Err(EngineError::InvalidInput(
+                    "`--offset` requires `--section` or `--anchors`".to_owned(),
+                )
+                .into());
             }
             let options = ScanOptions {
                 group_by: group_by.map_or(ScanGroupBy::Auto, Into::into),
@@ -1072,6 +1102,7 @@ fn dispatch(
                 symbols,
                 internal,
                 tests,
+                include_boundary_edges,
                 git_window,
             };
             if jsonl {

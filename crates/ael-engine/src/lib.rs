@@ -45,7 +45,13 @@ pub(crate) mod diff;
 pub(crate) mod drift;
 pub(crate) mod error;
 mod features;
-pub use features::{list_features, validate_experimental_languages, workspace_features};
+pub use features::{
+    language_capabilities, list_features, validate_experimental_languages, workspace_features,
+};
+pub(crate) mod fidelity;
+pub use fidelity::{
+    ActiveLanguageLimit, DisabledLanguageRow, FidelitySample, IndexFidelity, ResolutionIssueCounts,
+};
 pub(crate) mod git;
 pub(crate) mod history;
 pub(crate) mod ignore;
@@ -60,6 +66,11 @@ pub(crate) mod shell;
 pub mod spec_fs;
 pub(crate) mod vet;
 
+pub use crate::anchor_recipe::{
+    AnchorBindingKind, AnchorDeclRow, AnchorLabelRow, AnchorPinStatus, AnchorResolutionStatus,
+    AnchorScanOptions, AnchorScanReport, AnchorTestCandidates, BoundByEntry, MacroTestSuiteRow,
+    TestCandidateEntry, render_anchor_scan_markdown,
+};
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::context::{
     AnchorPinKind, ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions,
@@ -87,7 +98,7 @@ pub use crate::map::MapReport;
 pub use crate::reference::{
     CompactTemplateState, DepthAdvisoryDoc, DocReport, DocSection, FieldDoc, FieldRequirement,
     FunctionDoc, InheritedFieldDoc, ModuleDoc, OntologyReference, RulesReference, SchemaDoc,
-    TypeAliasDoc, manifest, ontology, render_languages, rules_reference,
+    TypeAliasDoc, manifest, ontology, render_language, render_languages, rules_reference,
 };
 pub use crate::scan::{
     DEFAULT_SCAN_LIMIT, RepoScan, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl,
