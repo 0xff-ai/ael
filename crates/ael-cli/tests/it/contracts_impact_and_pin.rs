@@ -218,6 +218,39 @@ fn diff_impact_detects_changes_to_the_setter_of_a_merged_property() {
 }
 
 #[test]
+fn diff_impact_pairs_exact_moves_but_not_shared_boilerplate() {
+    let mut repo = rust_repo("moves");
+    let source =
+        "// Copyright Sample\n// SPDX-License-Identifier: MIT\n\npub fn charge_card() {}\n";
+    repo.write("src/billing.rs", source)
+        .write("src/stable.rs", "pub fn stable() {}\n");
+    let base = repo.commit("baseline");
+    repo.remove("src/billing.rs");
+    repo.write("src/chart.rs", &source.replace("charge_card", "draw_chart"));
+    fs::rename(
+        repo.root().join("src/stable.rs"),
+        repo.root().join("src/moved.rs"),
+    )
+    .unwrap();
+
+    let worktree = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    let head = repo.commit("move stable and replace billing with chart");
+    let committed = run_json(
+        repo.root(),
+        &["diff", "--impact", "--base", &base, &head, "--json"],
+        false,
+    );
+    for report in [worktree, committed] {
+        let files = report["files"].as_array().unwrap();
+        let file = |path: &str| files.iter().find(|f| f["path"] == path).unwrap();
+        assert_eq!(file("src/moved.rs")["status"], "renamed");
+        assert_eq!(file("src/moved.rs")["old_path"], "src/stable.rs");
+        assert_eq!(file("src/chart.rs")["status"], "added");
+        assert_eq!(file("src/billing.rs")["status"], "deleted");
+    }
+}
+
+#[test]
 fn diff_impact_classifies_edits_edges_renames_vet_changed_and_daemon_parity() {
     let repo = impact_repo();
 

@@ -6,7 +6,7 @@
 //! cannot see them.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -20,7 +20,6 @@ use ael_model::{
 };
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
-use similar::TextDiff;
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::error::{EngineError, EngineResult};
@@ -465,80 +464,29 @@ impl RawFileChange {
         }
     }
 
-    /// Match exact moves first. For equal scores, pair paths in lexical order.
+    /// Pair identical text files in lexical path order when several share the same bytes.
     fn pair_renames(
         added: &mut [Self],
         deleted: &mut BTreeMap<String, Vec<u8>>,
         snapshot: &SourceSnapshot,
     ) {
-        const MAX_FUZZY_FILES: usize = 64;
-        const MAX_FUZZY_BYTES: usize = 256 * 1024;
-        let text = |file: &Self| {
-            snapshot
-                .bytes
-                .get(&file.path)
-                .map(Vec::as_slice)
-                .filter(|bytes| !bytes.contains(&0))
-        };
-
         added.sort_by(|a, b| a.path.cmp(&b.path));
-        let mut exact: BTreeMap<_, Vec<usize>> = BTreeMap::new();
-        for (idx, file) in added.iter().enumerate().rev() {
-            if let Some(bytes) = text(file) {
-                exact
-                    .entry(*blake3::hash(bytes).as_bytes())
-                    .or_default()
-                    .push(idx);
+        let mut destinations: HashMap<&[u8], Vec<&mut Self>> = HashMap::new();
+        for file in added.iter_mut().rev() {
+            if let Some(bytes) = snapshot.bytes.get(&file.path)
+                && !bytes.contains(&0)
+            {
+                destinations.entry(bytes).or_default().push(file);
             }
         }
         deleted.retain(|path, bytes| {
-            if !bytes.contains(&0)
-                && let Some(idx) = exact
-                    .get_mut(blake3::hash(bytes).as_bytes())
-                    .and_then(Vec::pop)
-            {
-                added[idx].rename_from(path);
-                return false;
-            }
-            true
-        });
-
-        let mut candidates: Vec<_> = added
-            .iter_mut()
-            .filter(|file| file.old_path.is_none())
-            .filter_map(|file| {
-                let bytes = text(file)?;
-                (bytes.len() <= MAX_FUZZY_BYTES).then_some((file, bytes))
-            })
-            .take(MAX_FUZZY_FILES)
-            .collect();
-        let mut remaining = MAX_FUZZY_FILES;
-        deleted.retain(|path, bytes| {
-            if remaining == 0 || bytes.len() > MAX_FUZZY_BYTES || bytes.contains(&0) {
+            let Some(file) = destinations.get_mut(bytes.as_slice()).and_then(Vec::pop) else {
                 return true;
-            }
-            remaining -= 1;
-            // Empty files can only match exactly. They still count toward the search bound.
-            if bytes.is_empty() {
-                return true;
-            }
-            let best = candidates
-                .iter()
-                .enumerate()
-                .map(|(i, (_, new))| (i, TextDiff::from_lines(bytes.as_slice(), *new).ratio()))
-                .filter(|(_, score)| *score >= 0.5)
-                .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
-            if let Some((idx, _)) = best {
-                candidates.remove(idx).0.rename_from(path);
-                return false;
-            }
-            true
+            };
+            file.old_path = Some(path.clone());
+            file.status = ImpactChangeStatus::Renamed;
+            false
         });
-    }
-
-    fn rename_from(&mut self, path: &str) {
-        self.old_path = Some(path.to_owned());
-        self.status = ImpactChangeStatus::Renamed;
     }
 }
 
@@ -573,8 +521,10 @@ pub(crate) fn raw_file_changes(
                     Some(base_sub.as_ref().unwrap_or(&empty)),
                     Some(head_sub.as_ref().unwrap_or(&empty)),
                     Some(
-                        gix::diff::Options::default()
-                            .with_rewrites(Some(gix::diff::Rewrites::default())),
+                        gix::diff::Options::default().with_rewrites(Some(gix::diff::Rewrites {
+                            percentage: None,
+                            ..Default::default()
+                        })),
                     ),
                 )
                 .map_err(|err| EngineError::Git(anyhow::Error::new(err)))?;
