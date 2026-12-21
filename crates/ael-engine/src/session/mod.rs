@@ -1300,6 +1300,7 @@ impl Engine {
     /// Returns [`EngineError::Compile`] for invalid specs or [`EngineError::InvalidInput`]
     /// for unknown components or sections. A missing spec is treated as an empty draft.
     pub fn vet(&mut self, opts: &VetOptions) -> EngineResult<VetReport> {
+        let opts = &opts.planned()?;
         let has_k_files = self.ael_dir.is_dir()
             && ael_kcl::has_authored_files(&self.ael_dir).map_err(EngineError::Compile)?;
         let config = manifest_index_config(&self.ael_dir)?;
@@ -1313,8 +1314,12 @@ impl Engine {
         } else {
             self.live.ensure_index(&self.config.repo_root, &config)?;
         }
-        let all_files = self.git_behavior_files(&config.exclude);
-        let git = self.cached_git_behavior(&all_files, opts.git_window);
+        let git = if opts.git_window == 0 {
+            GitBehaviorReport::disabled()
+        } else {
+            let all_files = self.git_behavior_files(&config.exclude);
+            self.cached_git_behavior(&all_files, opts.git_window)
+        };
         let index = self.live.index().expect("live index loaded");
         let fidelity = Some(crate::fidelity::IndexFidelity::compute(
             index,

@@ -409,3 +409,30 @@ fn lower_tier_groups_get_a_first_preview_before_any_get_a_second() {
     assert!(!md.contains("`Peer::other_1`"));
     assert!(md.contains("34 omitted"));
 }
+
+#[test]
+fn engine_plans_before_loading_changed_entities() {
+    use ael_engine::{Engine, EngineConfig, GitRev, VetOptions};
+
+    let repo = review_repo();
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let opts = VetOptions {
+        section: Some("surfaces".into()),
+        changed: true,
+        base: Some(GitRev::parse("nonexistent-branch").unwrap()),
+        ..Default::default()
+    };
+    assert_eq!(engine.vet(&opts).unwrap().surfaces.total, 1);
+}
+
+#[test]
+fn cohesion_paging_is_independent_of_the_cochange_window() {
+    let repo = review_repo();
+    let full = json(&repo, &["--limit", "1", "--git-window", "5"]);
+    let selected = json(
+        &repo,
+        &["--section", "cohesion", "--limit", "1", "--git-window", "5"],
+    );
+    assert!(full["cohesion"]["next_command"].is_string());
+    assert_eq!(full["cohesion"], selected["cohesion"]);
+}

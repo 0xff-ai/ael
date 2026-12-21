@@ -452,7 +452,7 @@ impl VetPlan<'_> {
 
 impl VetOptions {
     /// Apply section selection before the session reads Git history or computes changed entities.
-    pub fn planned(&self) -> EngineResult<Self> {
+    pub(crate) fn planned(&self) -> EngineResult<Self> {
         let plan = VetPlan {
             selected: self
                 .section
@@ -684,6 +684,16 @@ impl SectionPages {
             limit: opts.limit,
             extra_flags,
         })
+    }
+
+    fn for_cochange(&self, opts: &VetOptions) -> Self {
+        let mut pages = self.clone();
+        if opts.git_window != DEFAULT_GIT_WINDOW {
+            pages
+                .extra_flags
+                .push_str(&format!(" --git-window {}", opts.git_window));
+        }
+        pages
     }
 
     fn for_obligations(&self, opts: &VetOptions) -> Self {
@@ -1060,7 +1070,7 @@ impl VetReport {
             }
         }
 
-        let mut pages = SectionPages::for_vet(opts)?;
+        let pages = SectionPages::for_vet(opts)?;
         let plan = VetPlan {
             selected: pages.selected,
         };
@@ -1382,12 +1392,9 @@ impl VetReport {
             }
 
             report.git = git.status.clone();
-            if opts.git_window != DEFAULT_GIT_WINDOW {
-                pages
-                    .extra_flags
-                    .push_str(&format!(" --git-window {}", opts.git_window));
-            }
-            report.cross_boundary_cochange = pages.page("cochange", cross_boundary_cochange);
+            report.cross_boundary_cochange = pages
+                .for_cochange(opts)
+                .page("cochange", cross_boundary_cochange);
             report.prod_test_cochange = prod_test_cochange;
         }
         if plan.includes("cohesion") {

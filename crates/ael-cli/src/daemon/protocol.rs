@@ -284,7 +284,7 @@ impl CliRpc for VetOptions {
     type Response = VetReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<VetReport> {
-        engine.vet(&self.planned()?)
+        engine.vet(self)
     }
 }
 
