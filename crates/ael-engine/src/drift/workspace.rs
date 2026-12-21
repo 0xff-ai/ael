@@ -607,7 +607,7 @@ impl<'a> BoundWorkspace<'a> {
         }
         let ranges: Vec<_> = decls.iter().map(|decl| decl.span).collect();
         let mut reach =
-            ael_ast::declaration_identifiers(self.index().registry(), file, &source, &ranges)?;
+            ael_ast::declaration_identifiers(self.index().registry(), file, source, &ranges)?;
         let names: Vec<String> = decls.iter().map(|decl| decl.name.clone()).collect();
         let mut to_add = Vec::new();
         loop {
