@@ -591,20 +591,33 @@ fn classify_obligation(
             .iter()
             .filter(|r| matches!(r.kind, EntityKind::Operation | EntityKind::Flow))
             .collect();
-        if !operational.is_empty()
-            && operational.iter().all(|r| {
+        let any_broken = operational.iter().any(|r| {
+            r.has_broken_code || r.has_broken_verifier || r.status == Some(ObligationStatus::Broken)
+        });
+        if !operational.is_empty() && ctx.summary.covered_operational_realizers == 0 && any_broken {
+            let note = if operational.iter().all(|r| {
                 r.has_broken_code
                     || r.has_broken_verifier
                     || r.status == Some(ObligationStatus::Broken)
-            })
-        {
-            return (
-                ObligationStatus::Broken,
+            }) {
                 format!(
                     "no direct evidence; all {} operational realizer(s) have broken verification evidence",
                     operational.len()
-                ),
-            );
+                )
+            } else {
+                format!(
+                    "no direct evidence; {} operational realizer(s) have broken verification evidence and none are validly verified",
+                    operational
+                        .iter()
+                        .filter(|r| {
+                            r.has_broken_code
+                                || r.has_broken_verifier
+                                || r.status == Some(ObligationStatus::Broken)
+                        })
+                        .count()
+                )
+            };
+            return (ObligationStatus::Broken, note);
         }
     }
 
@@ -871,7 +884,10 @@ pub(crate) fn collect_obligations(
                 .iter()
                 .filter(|r| {
                     matches!(r.kind, EntityKind::Operation | EntityKind::Flow)
-                        && r.status != Some(ObligationStatus::Missing)
+                        && !matches!(
+                            r.status,
+                            Some(ObligationStatus::Missing | ObligationStatus::Broken)
+                        )
                         && (r.verifier_count > 0 || r.gap_count > 0)
                 })
                 .count();

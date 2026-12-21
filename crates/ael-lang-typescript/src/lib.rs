@@ -125,6 +125,7 @@ ael_ast::define_kind_ids! {
         type_identifier,
         string,
         template_string,
+        template_literal_type,
         import_expr = "import",
     }
 }
@@ -263,8 +264,15 @@ impl<'a> TsExtractor<'a> {
                     self.emit_import(node, source_node, ImportForm::Statement);
                 }
             } else if kind_id == ids.import_type {
-                if let Some(source_node) = node.field_kind("source", ids.string) {
-                    self.emit_import(node, source_node, ImportForm::DynamicImport);
+                if let Some(source_node) = node.child_by_field_name("source") {
+                    let sk = source_node.kind_id();
+                    let is_static_template = sk == ids.template_literal_type
+                        && !source_node
+                            .named_child_iter()
+                            .any(|c| c.kind() == "template_type");
+                    if sk == ids.string || is_static_template {
+                        self.emit_import(node, source_node, ImportForm::DynamicImport);
+                    }
                 }
             } else if kind_id == ids.call_expression
                 && let Some(func) = node.child_by_field_name("function")

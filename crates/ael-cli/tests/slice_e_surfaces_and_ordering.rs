@@ -514,3 +514,128 @@ impl.Bind(ref.component("gamma").operation("entry")) {
     let _ = run(repo.root(), &["serve", "--stop"], true);
     assert_eq!(local, daemon);
 }
+
+#[test]
+fn surfaces_respect_symbol_owners_under_component_focus_and_scope_c_prototype_dedup() {
+    let repo = TestRepo::new();
+    repo.write("package.json", "{ \"name\": \"mixed_c\" }\n");
+    // TypeScript function named `connect` must NOT suppress an unrelated C prototype named `connect`.
+    // Mixed-owner `src/shared.ts`: `alpha` owns the file glob; `beta` owns `class Beta` (inheriting onto `Beta::run_inner` & `Beta::run`).
+    repo.write(
+        "src/shared.ts",
+        r#"
+export function connect(): boolean { return true; }
+export function alphaInner(): boolean { return true; }
+export function alpha(): boolean { return alphaInner(); }
+export class Beta {
+    runInner(): boolean { return true; }
+    run(): boolean { return this.runInner(); }
+}
+"#,
+    );
+    // C header with anchored prototype + sibling prototype `connect`; an unanchored C file also defines `connect`.
+    repo.write("include/net.h", "int net_open(void);\nint connect(void);\n");
+    repo.write("csrc/unanchored.c", "int connect(void) { return 0; }\n");
+
+    repo.with_kcl_mod("mixed_c", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("alpha") {
+    title = "Alpha"
+    statement = "Owns default file and alpha symbols."
+}
+ael.Component("beta") {
+    title = "Beta"
+    statement = "Symbol-level owner for class Beta in the shared file."
+}
+ael.Component("cnet") {
+    title = "C Net"
+    statement = "C networking headers and sources."
+}
+ael.Operation(ref.component("alpha"), "alpha_op") {
+    title = "Alpha op"
+    statement = "Runs alpha."
+}
+ael.Operation(ref.component("beta"), "beta_op") {
+    title = "Beta op"
+    statement = "Runs beta."
+}
+ael.Operation(ref.component("cnet"), "net_open") {
+    title = "Open net"
+    statement = "Opens network."
+}
+
+impl.Bind(ref.component("alpha")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("beta")) {
+    code = [impl.symbol("Beta", "src/shared.ts")]
+}
+impl.Bind(ref.component("cnet")) { code = [impl.glob("include/**"), impl.glob("csrc/**")] }
+impl.Bind(ref.component("alpha").operation("alpha_op")) {
+    code = [impl.symbol("alphaInner", "src/shared.ts")]
+}
+impl.Bind(ref.component("beta").operation("beta_op")) {
+    code = [impl.symbol("Beta::runInner", "src/shared.ts")]
+}
+impl.Bind(ref.component("cnet").operation("net_open")) {
+    code = [impl.symbol("net_open", "include/net.h")]
+}
+"#,
+    );
+
+    // Focusing `--component beta` MUST surface `Beta::run` (inherited from symbol-owned `class Beta`) even though `src/shared.ts` glob belongs to `alpha`.
+    let beta_only = run_json(
+        repo.root(),
+        &[
+            "vet",
+            "--section",
+            "surfaces",
+            "--component",
+            "beta",
+            "--json",
+        ],
+        false,
+    );
+    let beta_cands: Vec<&str> = beta_only["surfaces"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["candidates"].as_array().unwrap())
+        .map(|c| c["qualified"].as_str().unwrap())
+        .collect();
+    assert!(
+        beta_cands.contains(&"Beta::run"),
+        "symbol-owned `Beta::run` must appear under `--component beta`: {beta_only:#}"
+    );
+    assert!(
+        !beta_cands.contains(&"alpha"),
+        "alpha-owned symbol must not leak into `--component beta`: {beta_only:#}"
+    );
+
+    // Focusing `--component cnet` MUST keep `connect` prototype in `include/net.h` (not suppressed by Rust `connect` or unanchored `csrc/unanchored.c`).
+    let cnet_only = run_json(
+        repo.root(),
+        &[
+            "vet",
+            "--section",
+            "surfaces",
+            "--component",
+            "cnet",
+            "--json",
+        ],
+        false,
+    );
+    let cnet_cands: Vec<&str> = cnet_only["surfaces"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["candidates"].as_array().unwrap())
+        .map(|c| c["qualified"].as_str().unwrap())
+        .collect();
+    assert!(
+        cnet_cands.contains(&"connect"),
+        "C prototype `connect` must not be erased by Rust `connect` or unanchored C file: {cnet_only:#}"
+    );
+}

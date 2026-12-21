@@ -146,24 +146,6 @@ pub(crate) fn code_recipe_for_span(index: &SymbolIndex, span: &SymbolSpan) -> Op
     AnchorScope::Code(&all_files).recipe(index, span)
 }
 
-/// Whether `span` has a usable file-qualified `impl.symbol(name, file=...)` recipe.
-///
-/// This avoids the repository-wide collision scan used by [`code_recipe_for_span`] and is
-/// therefore cheap enough to evaluate for every surface candidate.
-pub(crate) fn has_file_qualified_recipe(index: &SymbolIndex, span: &SymbolSpan) -> bool {
-    let all_files = BTreeSet::new();
-    let scope = AnchorScope::Code(&all_files);
-    for name in [&span.name, &span.qualified] {
-        let scoped = SymbolRef::in_file(name, span.file.as_str());
-        if let (AnchorResolution::Unique(found), _) = scope.resolve(index, &scoped)
-            && same_declaration(found, span)
-        {
-            return true;
-        }
-    }
-    false
-}
-
 fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     rank_recipes(
         missing,

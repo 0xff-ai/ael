@@ -74,7 +74,7 @@ Clean: {{ clean.join(", ") }}
 {%- endfor %}
 {{- brief_continuation(report.gaps) }}
 {%- endif %}
-{%- if self.show("surfaces") && report.surfaces.total > 0 %}
+{%- if self.show("surfaces") && (report.surfaces.total > 0 || report.surfaces_unbindable_count > 0) %}
 {%- if report.selected_section.as_deref() == Some("surfaces") %}
 
 ## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} candidates)
@@ -97,6 +97,9 @@ Clean: {{ clean.join(", ") }}
 - `{{ group.component }}` / `{{ group.group }}` [{{ group.best_tier }}] — {% for cand in group.candidates %}`{{ cand.qualified }}`{% if let Some(recipe) = cand.recipe %} (`{{ recipe }}`){% endif %}{% if !loop.last %}, {% endif %}{% endfor %}{% if self::surface_more(group) > 0 %} +{{ self::surface_more(group) }} more{% endif %}
 {%- endfor %}
 _List ranked groups with paste-ready recipes: `ael vet --section surfaces`._
+{%- if report.surfaces_unbindable_count > 0 %}
+{{ report.surfaces_unbindable_count }} unbindable declaration(s) omitted from paste-ready candidates.
+{%- endif %}
 {{- brief_continuation(report.surfaces) }}
 {%- endif %}
 {%- endif %}

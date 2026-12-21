@@ -1382,3 +1382,111 @@ impl.Bind(ref.component("core").operation("beta")) {
     let _ = run(repo.root(), &["serve", "--stop"], true);
     assert_eq!(local, daemon, "AEL_REQUIRE_DAEMON=1 parity mismatch");
 }
+
+#[test]
+fn obligations_broken_realizer_excluded_from_coverage_counts() {
+    let repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"brk_cov\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"
+pub fn op_broken() -> bool { true }
+pub fn op_missing() -> bool { true }
+pub fn op_linked() -> bool { true }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_linked_ok() {
+        assert!(super::op_linked());
+    }
+}
+"#,
+    );
+    repo.with_kcl_mod("brk_cov", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core."
+}
+ael.Requirement("req_broken_plus_missing") {
+    title = "Broken plus missing"
+    statement = "Has one broken realizer and one missing realizer."
+}
+ael.Requirement("req_broken_plus_linked") {
+    title = "Broken plus linked"
+    statement = "Has one broken realizer and one linked realizer."
+}
+ael.Operation(ref.component("core"), "op_broken") {
+    title = "Op broken"
+    statement = "Has unresolved verifier."
+    satisfies = [ref.requirement("req_broken_plus_missing"), ref.requirement("req_broken_plus_linked")]
+}
+ael.Operation(ref.component("core"), "op_missing") {
+    title = "Op missing"
+    statement = "Has no verifier or gap."
+    satisfies = [ref.requirement("req_broken_plus_missing")]
+}
+ael.Operation(ref.component("core"), "op_linked") {
+    title = "Op linked"
+    statement = "Has valid verifier."
+    satisfies = [ref.requirement("req_broken_plus_linked")]
+}
+
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core").operation("op_broken")) {
+    code = [impl.symbol("op_broken", "src/lib.rs")]
+    verifiers = [impl.symbol("nonexistent_test")]
+}
+impl.Bind(ref.component("core").operation("op_missing")) {
+    code = [impl.symbol("op_missing", "src/lib.rs")]
+}
+impl.Bind(ref.component("core").operation("op_linked")) {
+    code = [impl.symbol("op_linked", "src/lib.rs")]
+    verifiers = [impl.symbol("test_linked_ok")]
+}
+"#,
+    );
+
+    let report = run_json(
+        repo.root(),
+        &["vet", "--section", "obligations", "--json"],
+        false,
+    );
+    let items = report["obligations"]["items"].as_array().unwrap();
+
+    // Broken + Missing => zero usable coverage => Broken (NOT Indirect!).
+    let bm = items
+        .iter()
+        .find(|r| r["entity"]["id"] == "req_broken_plus_missing")
+        .expect("req_broken_plus_missing row");
+    assert_eq!(bm["status"], "broken", "{bm:#}");
+    assert_eq!(bm["realizer_summary"]["total_operational_realizers"], 2);
+    assert_eq!(bm["realizer_summary"]["covered_operational_realizers"], 0);
+    assert_eq!(
+        bm["realizer_summary"]["unverified_operational_realizers"],
+        2
+    );
+    assert_eq!(bm["realizer_summary"]["realizers_with_broken_verifiers"], 1);
+
+    // Broken + Linked => 1/2 validly covered => Indirect, with broken realizer surfaced.
+    let bl = items
+        .iter()
+        .find(|r| r["entity"]["id"] == "req_broken_plus_linked")
+        .expect("req_broken_plus_linked row");
+    assert_eq!(bl["status"], "indirect", "{bl:#}");
+    assert_eq!(bl["realizer_summary"]["total_operational_realizers"], 2);
+    assert_eq!(bl["realizer_summary"]["covered_operational_realizers"], 1);
+    assert_eq!(
+        bl["realizer_summary"]["unverified_operational_realizers"],
+        1
+    );
+    assert_eq!(bl["realizer_summary"]["realizers_with_broken_verifiers"], 1);
+}

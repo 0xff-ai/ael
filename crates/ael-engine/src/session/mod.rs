@@ -1993,6 +1993,16 @@ impl BoundWorkspace<'_> {
                 format!("{} in `{}`.", issue.message, issue.file),
             );
         }
+        for file in index
+            .parse_failed_files()
+            .filter(|file| index.contains_file(file))
+        {
+            warn(
+                Rule::IndexSourceDecoded,
+                file,
+                format!("Tree-sitter returned no syntax tree in `{file}`."),
+            );
+        }
         diagnostics
     }
 }

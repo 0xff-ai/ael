@@ -5,9 +5,10 @@
 //! `ael check` exit status. Paste-ready recipes are computed lazily for rendered candidates only.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
+use ael_ast::model::LanguageId;
 use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, Role, SymbolIndex, SymbolKind, SymbolSpan};
 use ael_model::{CodeRef, EntityKey, EntityKind};
@@ -15,9 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::PagedSection;
-use crate::anchor_recipe::{
-    AnchorBindingKind, code_recipe_for_span, has_file_qualified_recipe, symbol_bound_by_map,
-};
+use crate::anchor_recipe::{AnchorBindingKind, code_recipe_for_span, symbol_bound_by_map};
 use crate::bound::{AnchorResolution, BoundWorkspace};
 
 /// Explainable priority tier for an unbound public surface candidate.
@@ -123,10 +122,92 @@ struct SurfaceGroup<'a> {
     group: String,
     receiver: Option<String>,
     file: Option<String>,
-    best_tier: SurfaceTier,
+    best_tier: Option<SurfaceTier>,
     candidate_count: usize,
     unbindable_count: usize,
     candidates: Vec<SurfaceCandidate<'a>>,
+}
+
+struct FileAnchorIndex<'a> {
+    direct: HashMap<String, Vec<&'a SymbolSpan>>,
+    aliases: HashMap<String, Vec<&'a SymbolSpan>>,
+}
+
+impl<'a> FileAnchorIndex<'a> {
+    fn build(spans: &'a [SymbolSpan]) -> Self {
+        let mut direct: HashMap<String, Vec<&'a SymbolSpan>> = HashMap::new();
+        let mut aliases: HashMap<String, Vec<&'a SymbolSpan>> = HashMap::new();
+        for span in spans {
+            if span.is_import() {
+                continue;
+            }
+            for suffix in span.anchor_suffixes() {
+                direct.entry(suffix).or_default().push(span);
+            }
+            if span.accepts_dot_anchor_separator() {
+                for suffix in span.anchor_suffixes() {
+                    if suffix.contains("::") {
+                        direct
+                            .entry(suffix.replace("::", "."))
+                            .or_default()
+                            .push(span);
+                    }
+                }
+            }
+            for pkg_name in span.package_names() {
+                let mut rest = pkg_name.as_str();
+                while rest.len() >= span.qualified.len() {
+                    if rest != span.qualified {
+                        aliases.entry(rest.to_owned()).or_default().push(span);
+                        if span.accepts_dot_anchor_separator() && rest.contains("::") {
+                            aliases
+                                .entry(rest.replace("::", "."))
+                                .or_default()
+                                .push(span);
+                        }
+                    }
+                    let Some((_, tail)) = rest.split_once("::") else {
+                        break;
+                    };
+                    rest = tail;
+                }
+            }
+        }
+        Self { direct, aliases }
+    }
+
+    fn has_unique_recipe(&self, target: &SymbolSpan) -> bool {
+        for name in [target.name.as_str(), target.qualified.as_str()] {
+            let matches = self
+                .direct
+                .get(name)
+                .filter(|v| !v.is_empty())
+                .or_else(|| self.aliases.get(name).filter(|v| !v.is_empty()));
+            let Some(matches) = matches else {
+                continue;
+            };
+            let resolved = match matches.as_slice() {
+                [] => None,
+                [single] => Some(*single),
+                many => {
+                    let defs: Vec<&SymbolSpan> =
+                        many.iter().copied().filter(|s| s.is_definition()).collect();
+                    match defs.as_slice() {
+                        [single_def] => Some(*single_def),
+                        _ => SymbolSpan::collapse_build_variant(&defs),
+                    }
+                }
+            };
+            if let Some(found) = resolved
+                && found.file == target.file
+                && found.bytes == target.bytes
+                && found.qualified == target.qualified
+            {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 pub(crate) struct SurfaceCollection<'a> {
@@ -172,12 +253,29 @@ fn receiver_identity(span: &SymbolSpan, receiver: &str) -> ReceiverIdentity {
     }
 }
 
-fn component_for_file(bound: &BoundWorkspace<'_>, file: &str) -> String {
-    bound
-        .primary_file_components(file)
-        .into_iter()
-        .next()
-        .map_or_else(|| "unowned".to_owned(), |key| key.id.as_str().to_owned())
+fn component_for_span(
+    bound: &BoundWorkspace<'_>,
+    span: &SymbolSpan,
+    focus: &BTreeSet<String>,
+) -> Option<String> {
+    let owners = bound.symbol_owners(span);
+    if !focus.is_empty() {
+        let mut matched: Vec<&str> = owners
+            .iter()
+            .map(|key| key.id.as_str())
+            .filter(|id| focus.contains(*id))
+            .collect();
+        matched.sort_unstable();
+        matched.dedup();
+        return (!matched.is_empty()).then(|| matched.join(", "));
+    }
+    if owners.is_empty() {
+        return Some("unowned".to_owned());
+    }
+    let mut ids: Vec<&str> = owners.iter().map(|key| key.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    Some(ids.join(", "))
 }
 
 fn tokenize_identifier(name: &str) -> Vec<String> {
@@ -356,17 +454,29 @@ pub(crate) fn collect_surfaces<'a>(
     }
 
     let mut by_file_qualified: BTreeMap<(String, String), Vec<&'a SymbolSpan>> = BTreeMap::new();
-    let mut defined_names: BTreeSet<String> = BTreeSet::new();
+    let mut c_defined_in_scope: BTreeSet<(LanguageId, String)> = BTreeSet::new();
     for file in index.parsed_files() {
         if is_excluded_file(index, custom_ignore, file) {
             continue;
         }
+        let file_is_anchored = anchored_files.contains(file);
         for span in index.file(file) {
             if !is_eligible_span(span) {
                 continue;
             }
-            if span.is_definition() {
-                defined_names.insert(span.name.clone());
+            if is_c_family(span)
+                && span.is_definition()
+                && let Some(lang) = span.language()
+                && (file_is_anchored
+                    || bound_code_keys.contains(&(
+                        file.to_owned(),
+                        span.bytes.start,
+                        span.bytes.end,
+                    ))
+                    || bound_callable_identities
+                        .contains(&(file.to_owned(), span.qualified.clone())))
+            {
+                c_defined_in_scope.insert((lang, span.name.clone()));
             }
             by_file_qualified
                 .entry((file.to_owned(), span.qualified.clone()))
@@ -376,12 +486,18 @@ pub(crate) fn collect_surfaces<'a>(
     }
 
     let mut groups: BTreeMap<(String, String), SurfaceGroup<'a>> = BTreeMap::new();
+    let mut file_anchor_cache: HashMap<&'a str, FileAnchorIndex<'a>> = HashMap::new();
     let mut unbindable_count = 0usize;
     let mut candidate_count = 0usize;
 
     for ((file, _qualified), spans) in by_file_qualified {
         let span = choose_definition(&spans);
-        if is_c_family(span) && !span.is_definition() && defined_names.contains(&span.name) {
+        if is_c_family(span)
+            && !span.is_definition()
+            && span
+                .language()
+                .is_some_and(|lang| c_defined_in_scope.contains(&(lang, span.name.clone())))
+        {
             continue;
         }
         let key = (file.clone(), span.bytes.start, span.bytes.end);
@@ -391,10 +507,9 @@ pub(crate) fn collect_surfaces<'a>(
             continue;
         }
 
-        let component = component_for_file(bound, &file);
-        if !focus.is_empty() && !focus.contains(&component) {
+        let Some(component) = component_for_span(bound, span, focus) else {
             continue;
-        }
+        };
         let receiver = receiver_name(span);
         let receiver_id = receiver
             .as_deref()
@@ -472,21 +587,22 @@ pub(crate) fn collect_surfaces<'a>(
             } else {
                 Some(file.clone())
             },
-            best_tier: tier,
+            best_tier: None,
             candidate_count: 0,
             unbindable_count: 0,
             candidates: Vec::new(),
         });
 
-        if !has_file_qualified_recipe(index, span) {
+        let file_index = file_anchor_cache
+            .entry(span.file.as_str())
+            .or_insert_with(|| FileAnchorIndex::build(index.file(span.file.as_str())));
+        if !file_index.has_unique_recipe(span) {
             unbindable_count += 1;
             group.unbindable_count += 1;
             continue;
         }
 
-        if tier < group.best_tier {
-            group.best_tier = tier;
-        }
+        group.best_tier = Some(group.best_tier.map_or(tier, |prev| prev.min(tier)));
         group.candidate_count += 1;
         candidate_count += 1;
         group.candidates.push(SurfaceCandidate {
@@ -520,13 +636,13 @@ pub(crate) fn collect_surfaces<'a>(
     }
     groups.sort_by(|a, b| {
         (
-            a.best_tier,
+            a.best_tier.unwrap_or(SurfaceTier::Tier4AnchoredFileFree),
             Reverse(a.candidate_count),
             &a.component,
             &a.group,
         )
             .cmp(&(
-                b.best_tier,
+                b.best_tier.unwrap_or(SurfaceTier::Tier4AnchoredFileFree),
                 Reverse(b.candidate_count),
                 &b.component,
                 &b.group,
@@ -598,7 +714,9 @@ pub(crate) fn build_surfaces_page<'a>(
             group: group.group,
             receiver: group.receiver,
             file: group.file,
-            best_tier: group.best_tier,
+            best_tier: group
+                .best_tier
+                .unwrap_or(SurfaceTier::Tier4AnchoredFileFree),
             candidate_count: group.candidate_count,
             unbindable_count: group.unbindable_count,
             candidates,

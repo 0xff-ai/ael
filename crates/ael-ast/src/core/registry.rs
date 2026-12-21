@@ -500,11 +500,23 @@ fn parse_recovery_summary(
         .filter(|span| span.as_decl().is_some())
         .collect();
     let retained_declarations = decls.len();
+    error_ranges.sort_unstable();
+    let mut merged_errors: Vec<(usize, usize)> = Vec::with_capacity(error_ranges.len());
+    for (start, end) in error_ranges {
+        if let Some(last) = merged_errors.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+        } else {
+            merged_errors.push((start, end));
+        }
+    }
     let intersects_declaration_header = decls.iter().any(|span| {
-        let header = declaration_header_range(source, span);
-        error_ranges
-            .iter()
-            .any(|&(start, end)| byte_ranges_overlap(start, end, header.0, header.1))
+        let (h_start, h_end) = declaration_header_range(source, span);
+        let idx = merged_errors.partition_point(|&(_, e_end)| e_end < h_start);
+        merged_errors
+            .get(idx)
+            .is_some_and(|&(e_start, e_end)| byte_ranges_overlap(e_start, e_end, h_start, h_end))
     });
     ParseRecoverySummary {
         first_error_line,
@@ -521,10 +533,31 @@ fn declaration_header_range(source: &str, span: &SymbolSpan) -> (usize, usize) {
     let Some(slice) = source.get(start..end) else {
         return (start, end);
     };
-    let boundary = slice
-        .find(['{', ';'])
-        .map_or(end, |offset| start + offset + 1);
-    (start, boundary)
+    if let Some(sig) = span.signature()
+        && !sig.is_empty()
+    {
+        // `span.signature()` is produced by each language pack's `header_before(src, body)`,
+        // normalized for internal whitespace; map its end onto the source slice cleanly.
+        if let Some(boundary) = map_signature_end(slice, sig) {
+            return (start, start + boundary);
+        }
+    }
+    let line_end = slice.find('\n').map_or(end, |offset| start + offset);
+    (start, line_end)
+}
+
+fn map_signature_end(slice: &str, sig: &str) -> Option<usize> {
+    let mut slice_idx = 0usize;
+    let slice_bytes = slice.as_bytes();
+    for token in sig.split_whitespace() {
+        let rest = slice.get(slice_idx..)?;
+        let rel = rest.find(token)?;
+        slice_idx += rel + token.len();
+        while slice_idx < slice_bytes.len() && slice_bytes[slice_idx].is_ascii_whitespace() {
+            slice_idx += 1;
+        }
+    }
+    (slice_idx > 0).then_some(slice_idx.min(slice.len()))
 }
 
 fn byte_ranges_overlap(a_start: usize, a_end: usize, b_start: usize, b_end: usize) -> bool {

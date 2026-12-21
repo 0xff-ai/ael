@@ -1291,4 +1291,22 @@ mod suite {
         );
         assert_ne!(original, hash(&template.replace("x + 1", "x + 2")));
     }
+
+    #[test]
+    fn ts_import_type_accepts_static_template_literal_and_ignores_interpolated() {
+        let index = REGISTRY.test_index(&[
+            ("src/dep.ts", "export interface Dep { id: string }"),
+            (
+                "src/use.ts",
+                "export type A = import(`./dep`).Dep;\nexport type B<T extends string> = import(`./${T}`).Dep;\n",
+            ),
+        ]);
+        let resolved: Vec<Vec<String>> = index.imports("src/use.ts");
+        assert!(
+            resolved
+                .iter()
+                .any(|targets| targets == &vec!["src/dep.ts"]),
+            "static backtick import_type must resolve to src/dep.ts: {resolved:?}"
+        );
+    }
 }
