@@ -351,6 +351,10 @@ pub(crate) struct ScanPath {
     #[arg(long, requires = "anchors", conflicts_with_all = ["path", "anchor_match", "anchor_exact"])]
     #[serde(skip)]
     pub(crate) stdin: bool,
+    /// Print just anchor recipes and continuation hints in Markdown.
+    #[arg(long, requires = "anchors")]
+    #[serde(skip)]
+    pub(crate) compact: bool,
 }
 
 impl ScanPath {

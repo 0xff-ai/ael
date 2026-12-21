@@ -365,3 +365,17 @@ fn popular_targets_do_not_starve_later_queries() {
     }
     assert_eq!(seen.len(), 20);
 }
+
+#[test]
+fn compact_markdown_spends_the_budget_on_recipes_and_keeps_the_cursor() {
+    let repo = fixture();
+    repo.write("src/lib.rs", "pub fn first() {}\npub fn second() {}\n");
+    let args = ["--path", "src/lib.rs", "--limit", "1", "--compact"];
+    let output = piped(&repo, &args, "");
+    assert_eq!(output.lines().next(), Some("impl.symbol(\"first\")"));
+    assert!(output.contains("--offset 1") && output.contains("--compact"));
+    assert!(!output.contains("second"));
+    let batch = piped(&repo, &["--target", "src/lib.rs#second", "--compact"], "");
+    assert!(batch.lines().any(|line| line == "impl.symbol(\"second\")"));
+    assert!(!batch.contains("pub fn"));
+}

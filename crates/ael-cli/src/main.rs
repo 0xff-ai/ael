@@ -1240,7 +1240,11 @@ fn dispatch(
                 }
                 let report = call_or_local(root, use_daemon, &request)?;
                 write_report(out, json, false, &report, || {
-                    ael_engine::render_anchor_scan_markdown(&report)
+                    if path.compact {
+                        report.render_compact()
+                    } else {
+                        ael_engine::render_anchor_scan_markdown(&report)
+                    }
                 })?;
                 return Ok(ExitCode::SUCCESS);
             }

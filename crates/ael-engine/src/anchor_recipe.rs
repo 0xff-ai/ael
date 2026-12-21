@@ -1292,7 +1292,52 @@ fn render_recovery(out: &mut String, recovery: &AnchorRecovery) {
     }
 }
 
-/// Render a structured [`AnchorScanReport`] as compact Markdown.
+impl AnchorScanReport {
+    /// Render each visible recipe on its own line. Keep misses distinct from
+    /// paste-ready results and preserve the projection on the next page.
+    #[must_use]
+    pub fn render_compact(&self) -> String {
+        let mut out = String::new();
+        for recipe in &self.non_ast_recipes {
+            let _ = writeln!(out, "{recipe}");
+        }
+        for row in &self.declarations.items {
+            write_recipe(&mut out, row.recipe.as_deref(), &row.qualified);
+        }
+        for label in &self.labels {
+            let _ = writeln!(out, "{}", label.recipe);
+        }
+        for verifier in &self.test_candidates.verifiers {
+            write_recipe(&mut out, verifier.recipe.as_deref(), &verifier.qualified);
+        }
+        for suite in &self.test_candidates.macro_suites {
+            let _ = writeln!(out, "{}", suite.recipe);
+        }
+        for result in &self.targets {
+            let _ = writeln!(out, "# {} ({:?})", result.target, result.status);
+            for row in &result.declarations {
+                write_recipe(&mut out, row.recipe.as_deref(), &row.qualified);
+            }
+            for row in &result.verifiers {
+                write_recipe(&mut out, row.recipe.as_deref(), &row.qualified);
+            }
+        }
+        if let Some(next) = &self.next_command {
+            let _ = writeln!(out, "# Next page: `{next} --compact`");
+        }
+        out
+    }
+}
+
+fn write_recipe(out: &mut String, recipe: Option<&str>, name: &str) {
+    if let Some(recipe) = recipe {
+        let _ = writeln!(out, "{recipe}");
+    } else {
+        let _ = writeln!(out, "# unbindable: {name}");
+    }
+}
+
+/// Render a structured [`AnchorScanReport`] as Markdown.
 #[must_use]
 pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
     let mut out = String::new();
