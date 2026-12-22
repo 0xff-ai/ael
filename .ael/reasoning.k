@@ -34,6 +34,19 @@ ael.Decision("neutral_index") {
     motivated_by = [ref.requirement("author_workspace")]
 }
 
+ael.Decision("complete_query_results") {
+    title = "Return all matches in one call"
+    statement = "Scan and challenge return every match within the requested scope in one call. Evidence lists and pin deltas follow the same rule."
+    rationale = "An agent cannot predict how many matches a query will yield and may act on the first page without requesting another. A cutoff can hide the entry point or verifier that would change its decision."
+    description = "Broad queries can produce large reports. Callers can narrow the question by path, component or finding kind. Git history windows define which commits to examine. Setup previews and PR comment size budgets apply only to those presentations."
+    affects = [
+        ref.component("ael_engine").operation("survey_repository")
+        ref.component("ael_engine").operation("challenge_spec")
+        ref.component("ael_cli")
+    ]
+    motivated_by = [ref.requirement("author_workspace"), ref.requirement("edit_guidance"), ref.requirement("review_changes")]
+}
+
 ael.Decision("portable_projection") {
     title = "Project spec-only reports"
     statement = "The WASI compiler builds Workbench reports directly from the compiled model and marks unavailable analysis explicitly."
