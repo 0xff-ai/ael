@@ -102,14 +102,6 @@ pub(crate) fn piped(cwd: &Path, args: &[&str], input: &str) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-pub(crate) fn replay_json(cwd: &Path, next_command: &str) -> Value {
-    let mut parts = next_command.split_whitespace();
-    assert_eq!(parts.next(), Some("ael"));
-    let mut args: Vec<&str> = parts.collect();
-    args.push("--json");
-    run_json(cwd, &args, false)
-}
-
 pub(crate) struct DaemonGuard<'a>(pub(crate) &'a Path);
 
 impl Drop for DaemonGuard<'_> {

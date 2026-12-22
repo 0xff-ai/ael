@@ -4,11 +4,10 @@ mod obligations;
 mod symbols;
 
 use crate::{
-    GitRev, PagedSection,
+    GitRev,
     bound::BoundWorkspace,
     error::{EngineError, EngineResult},
     fidelity::IndexFidelity,
-    shell::quote,
 };
 use ael_ast::IndexConfig;
 use ael_model::{EntityKey, Graph, Pinfile};
@@ -23,9 +22,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 pub use symbols::SymbolFinding;
 
-pub const DEFAULT_CHALLENGE_LIMIT: usize = 20;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChallengeOptions {
     pub symbols: bool,
@@ -34,21 +31,19 @@ pub struct ChallengeOptions {
     pub components: Vec<String>,
     pub changed: bool,
     pub base: Option<GitRev>,
-    pub offset: usize,
-    pub limit: usize,
 }
 
-impl Default for ChallengeOptions {
-    fn default() -> Self {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Findings<T> {
+    pub total: usize,
+    pub items: Vec<T>,
+}
+
+impl<T> From<Vec<T>> for Findings<T> {
+    fn from(items: Vec<T>) -> Self {
         Self {
-            symbols: false,
-            boundaries: false,
-            evidence: false,
-            components: Vec::new(),
-            changed: false,
-            base: None,
-            offset: 0,
-            limit: DEFAULT_CHALLENGE_LIMIT,
+            total: items.len(),
+            items,
         }
     }
 }
@@ -63,11 +58,11 @@ pub struct ChallengeReport {
     pub empty_spec: bool,
     pub fidelity: Option<IndexFidelity>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub symbols: Option<PagedSection<SymbolFinding>>,
+    pub symbols: Option<Findings<SymbolFinding>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub boundaries: Option<PagedSection<BoundaryFinding>>,
+    pub boundaries: Option<Findings<BoundaryFinding>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub evidence: Option<PagedSection<EvidenceFinding>>,
+    pub evidence: Option<Findings<EvidenceFinding>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -79,24 +74,6 @@ pub struct EvidenceFinding {
 }
 
 impl ChallengeOptions {
-    fn page<T>(&self, kind: &str, rows: Vec<T>) -> PagedSection<T> {
-        PagedSection::paginate_with_command(rows, self.offset, self.limit, |offset, limit| {
-            let mut command = format!("ael challenge --{kind} --offset {offset} --limit {limit}");
-            for component in &self.components {
-                command.push_str(" --component ");
-                command.push_str(&quote(component));
-            }
-            if self.changed {
-                command.push_str(" --changed");
-                if let Some(base) = &self.base {
-                    command.push_str(" --base ");
-                    command.push_str(&quote(base.as_str()));
-                }
-            }
-            command
-        })
-    }
-
     pub(crate) fn build(
         &self,
         bound: &BoundWorkspace<'_>,
@@ -120,28 +97,19 @@ impl ChallengeOptions {
             focus.insert(id.to_owned());
         }
         let all = !(self.symbols || self.boundaries || self.evidence);
-        let symbols = (all || self.symbols).then(|| {
-            self.page(
-                "symbols",
-                symbols::collect(bound, &config.exclude, &focus, changes),
-            )
-        });
+        let symbols = (all || self.symbols)
+            .then(|| symbols::collect(bound, &config.exclude, &focus, changes).into());
         let boundaries = if all || self.boundaries {
-            Some(self.page(
-                "boundaries",
-                boundaries::collect(bound, config, &focus, changes)?,
-            ))
+            Some(boundaries::collect(bound, config, &focus, changes)?.into())
         } else {
             None
         };
         let evidence = (all || self.evidence).then(|| {
-            let rows = collect_obligations(bound, pin, &focus, changes.map(|c| &c.entities));
-            self.page(
-                "evidence",
-                rows.into_iter()
-                    .filter_map(EvidenceFinding::from_obligation)
-                    .collect(),
-            )
+            collect_obligations(bound, pin, &focus, changes.map(|c| &c.entities))
+                .into_iter()
+                .filter_map(EvidenceFinding::from_obligation)
+                .collect::<Vec<_>>()
+                .into()
         });
         Ok(ChallengeReport {
             empty_spec: graph.entities.is_empty(),

@@ -1188,6 +1188,63 @@
         "required": ["file", "detail"],
         "type": "object"
       },
+      "Findings": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/SymbolFinding"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings2": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/BoundaryFinding"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings3": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/EvidenceFinding"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
       "ImportPrecisionKind": {
         "description": "Import resolution granularity supported by a language pack without an LSP.",
         "oneOf": [
@@ -1421,111 +1478,6 @@
         "required": ["anchor", "verifier_kind", "resolved"],
         "type": "object"
       },
-      "PagedSection_BoundaryFinding": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/BoundaryFinding"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_EvidenceFinding": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/EvidenceFinding"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_SymbolFinding": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/SymbolFinding"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
       "ResolutionIssueCounts": {
         "additionalProperties": false,
         "description": "Deterministic per-snapshot import resolution counts across indexed production files.",
@@ -1657,7 +1609,7 @@
       "boundaries": {
         "anyOf": [
           {
-            "$ref": "#/$defs/PagedSection_BoundaryFinding"
+            "$ref": "#/$defs/Findings2"
           },
           {
             "type": "null"
@@ -1670,7 +1622,7 @@
       "evidence": {
         "anyOf": [
           {
-            "$ref": "#/$defs/PagedSection_EvidenceFinding"
+            "$ref": "#/$defs/Findings3"
           },
           {
             "type": "null"
@@ -1690,7 +1642,7 @@
       "symbols": {
         "anyOf": [
           {
-            "$ref": "#/$defs/PagedSection_SymbolFinding"
+            "$ref": "#/$defs/Findings"
           },
           {
             "type": "null"

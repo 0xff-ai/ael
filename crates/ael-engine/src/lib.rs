@@ -79,8 +79,8 @@ pub use crate::anchor_recipe::{
 };
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::challenge::{
-    BoundaryFinding, ChallengeOptions, ChallengeReport, DEFAULT_CHALLENGE_LIMIT, EvidenceFinding,
-    EvidencePrecision, ObligationCodeAnchor, ObligationStatus, ObligationVerifierKind,
+    BoundaryFinding, ChallengeOptions, ChallengeReport, EvidenceFinding, EvidencePrecision,
+    Findings, ObligationCodeAnchor, ObligationStatus, ObligationVerifierKind,
     ObligationVerifierRow, SymbolFinding,
 };
 pub use crate::context::{

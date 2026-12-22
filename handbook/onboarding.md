@@ -22,7 +22,7 @@ Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map`
 
 Run `ael challenge` for all findings or combine `--symbols`, `--boundaries` and `--evidence`. The command highlights public methods on modeled receivers, related free functions, ownership and dependency discrepancies, and evidence that may need closer inspection. Findings are advisory. Read the source and test assertions to decide which matter.
 
-Use `--component <ID>` to focus on a component. With `--changed`, the command compares the working tree with `HEAD` or `--base <REV>`. It includes symbols in changed files or related to touched operations, edges touching affected components, ownership on affected files and evidence for touched claims. Each kind has its own page of results. Follow its continuation command to read more.
+Use `--component <ID>` to focus on a component. With `--changed`, the command compares the working tree with `HEAD` or `--base <REV>`. It includes symbols in changed files or related to touched operations, edges touching affected components, ownership on affected files and evidence for touched claims. One call returns every matching finding.
 
 1. Sketch boundaries from entry points, build manifests, deployment units and owners. Identify what can change behind each interface.
 2. Run `ael scan --path src --limit 20`. Compare imports and file groups with your sketch. Follow the continuation commands for truncated sections.

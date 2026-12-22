@@ -631,26 +631,15 @@ export const BuildUnit = z.strictObject({
 });
 export type BuildUnit = z.infer<typeof BuildUnit>;
 
-export const PagedSection_BoundaryFinding = z.strictObject({
+export const Findings2 = z.strictObject({
   items: z.array(BoundaryFinding),
-  limit: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  next_command: z.string().nullable().optional(),
-  offset: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
   total: z
     .number()
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
 });
-export type PagedSection_BoundaryFinding = z.infer<typeof PagedSection_BoundaryFinding>;
+export type Findings2 = z.infer<typeof Findings2>;
 
 export const ObligationCodeAnchor = z.strictObject({
   anchor: z.string(),
@@ -697,26 +686,15 @@ export const EvidenceFinding = z.strictObject({
 });
 export type EvidenceFinding = z.infer<typeof EvidenceFinding>;
 
-export const PagedSection_EvidenceFinding = z.strictObject({
+export const Findings3 = z.strictObject({
   items: z.array(EvidenceFinding),
-  limit: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  next_command: z.string().nullable().optional(),
-  offset: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
   total: z
     .number()
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
 });
-export type PagedSection_EvidenceFinding = z.infer<typeof PagedSection_EvidenceFinding>;
+export type Findings3 = z.infer<typeof Findings3>;
 
 export const SymbolFinding = z.strictObject({
   component: z.string(),
@@ -727,33 +705,22 @@ export const SymbolFinding = z.strictObject({
 });
 export type SymbolFinding = z.infer<typeof SymbolFinding>;
 
-export const PagedSection_SymbolFinding = z.strictObject({
+export const Findings = z.strictObject({
   items: z.array(SymbolFinding),
-  limit: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  next_command: z.string().nullable().optional(),
-  offset: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
   total: z
     .number()
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
 });
-export type PagedSection_SymbolFinding = z.infer<typeof PagedSection_SymbolFinding>;
+export type Findings = z.infer<typeof Findings>;
 
 export const ChallengeReport = z.strictObject({
-  boundaries: z.union([PagedSection_BoundaryFinding, z.null()]).optional(),
+  boundaries: z.union([Findings2, z.null()]).optional(),
   empty_spec: z.boolean(),
-  evidence: z.union([PagedSection_EvidenceFinding, z.null()]).optional(),
+  evidence: z.union([Findings3, z.null()]).optional(),
   fidelity: z.union([IndexFidelity, z.null()]),
-  symbols: z.union([PagedSection_SymbolFinding, z.null()]).optional(),
+  symbols: z.union([Findings, z.null()]).optional(),
 });
 export type ChallengeReport = z.infer<typeof ChallengeReport>;
 

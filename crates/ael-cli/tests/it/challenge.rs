@@ -1,4 +1,4 @@
-use crate::{assert_daemon_parity, replay_json, run, run_json, rust_repo, spec_kcl};
+use crate::{assert_daemon_parity, run, run_json, run_text, rust_repo, spec_kcl};
 use ael_testkit::TestRepo;
 use serde_json::Value;
 
@@ -307,29 +307,42 @@ mod tests {
 }
 
 #[test]
-fn challenge_pages_each_kind_independently() {
-    let repo = review_repo();
-    let first = run_json(
-        repo.root(),
-        &[
-            "challenge",
-            "--boundaries",
-            "--evidence",
-            "--component",
-            "api",
-            "--limit",
-            "1",
-            "--json",
-        ],
-        false,
+fn one_call_returns_every_matching_finding() {
+    use std::fmt::Write as _;
+    let repo = TestRepo::non_git();
+    let mut source = String::from("pub fn serve_client() {}\n");
+    let mut spec = String::from(
+        r#"
+ael.Component("client") { title = "Client", statement = "Client API." }
+impl.Bind(ref.component("client")) { code = [impl.file("src/lib.rs")] }
+ael.Operation(ref.component("client"), "serve") { title = "Serve", statement = "Serves clients." }
+impl.Bind(ref.component("client").operation("serve")) { code = [impl.symbol("serve_client", "src/lib.rs")] }
+"#,
     );
-    assert!(first.get("symbols").is_none());
-    for kind in ["boundaries", "evidence"] {
-        let page = &first[kind];
-        assert_eq!(page["items"].as_array().unwrap().len(), 1);
-        let next = replay_json(repo.root(), page["next_command"].as_str().unwrap());
-        assert_eq!(next[kind]["offset"], 1);
-        assert_ne!(page["items"], next[kind]["items"]);
-        assert_eq!(next[kind]["total"], page["total"]);
+    for i in 0..25 {
+        writeln!(source, "pub fn serve_client_{i}() {{}}").unwrap();
+        repo.write(&format!("src/loose_{i}.rs"), "pub fn loose() {}\n");
+        writeln!(spec, r#"ael.Invariant("claim_{i}") {{ title = "Claim", statement = "Claim {i}.", scope = [ref.component("client")] }}"#).unwrap();
+    }
+    repo.with_kcl_mod("client", &[])
+        .write("src/lib.rs", &source)
+        .spec("system.k", &spec_kcl(&spec));
+    let report = assert_daemon_parity(repo.root(), &["challenge", "--json"]);
+    let text = run_text(repo.root(), &["challenge"]);
+    for (kind, count) in [("symbols", 25), ("boundaries", 25), ("evidence", 26)] {
+        assert_eq!(
+            report[kind]["items"].as_array().unwrap().len(),
+            count,
+            "{kind}"
+        );
+    }
+    for i in 0..25 {
+        for label in [
+            format!("serve_client_{i}`"),
+            format!("src/loose_{i}.rs`"),
+            format!("invariant.claim_{i}`"),
+        ] {
+            assert!(text.contains(&label), "{label} missing from {text}");
+        }
     }
 }

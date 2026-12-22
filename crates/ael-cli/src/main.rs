@@ -21,10 +21,10 @@ use std::process::ExitCode;
 
 use ael_engine::schema::{RenderedContext, SchemaIndex, schema_by_name, schema_registry};
 use ael_engine::{
-    ChallengeOptions, CheckOptions, ContextScope, DEFAULT_CHALLENGE_LIMIT, DEFAULT_GIT_WINDOW,
-    DEFAULT_HISTORY_COMMIT_LIMIT, DEFAULT_SCAN_LIMIT, EditContractItem, Engine, EngineConfig,
-    EngineError, GitRepo, GitRev, HistoryBatch, HistoryBatchItem, KclError, MapReport, ScanGroupBy,
-    ScanOptions, TargetSpec, init_workspace_with_auto_ignores,
+    ChallengeOptions, CheckOptions, ContextScope, DEFAULT_GIT_WINDOW, DEFAULT_HISTORY_COMMIT_LIMIT,
+    DEFAULT_SCAN_LIMIT, EditContractItem, Engine, EngineConfig, EngineError, GitRepo, GitRev,
+    HistoryBatch, HistoryBatchItem, KclError, MapReport, ScanGroupBy, ScanOptions, TargetSpec,
+    init_workspace_with_auto_ignores,
 };
 use ael_model::diff::render_change_rules_help;
 use ael_model::{EntityKey, EntityKind, ItemErrorCode, PackId, Rule};
@@ -487,7 +487,7 @@ enum Commands {
     },
     /// Surface discrepancies between the specification and implementation.
     ///
-    /// Combine finding flags or omit them to show all three kinds.
+    /// All matching findings are returned. Combine flags or omit them to show all three kinds.
     /// Findings are advisory and do not affect the exit status.
     Challenge {
         /// Unbound public symbols related to modeled operations.
@@ -505,12 +505,6 @@ enum Commands {
         /// Restrict to working-tree changes.
         #[arg(long, help_heading = "Scope")]
         changed: bool,
-        /// Skip the first N findings per kind.
-        #[arg(long, default_value_t = 0, value_name = "N", help_heading = "Output")]
-        offset: usize,
-        /// Maximum findings per kind (0 for unlimited).
-        #[arg(long,default_value_t=DEFAULT_CHALLENGE_LIMIT,value_name="N",help_heading="Output")]
-        limit: usize,
         /// Base revision for `--changed` [default: HEAD].
         #[arg(long, help_heading = "Scope", env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
@@ -1175,8 +1169,6 @@ fn dispatch(
             boundaries,
             evidence,
             components,
-            offset,
-            limit,
             changed,
             base,
             output,
@@ -1186,8 +1178,6 @@ fn dispatch(
                 boundaries,
                 evidence,
                 components,
-                offset,
-                limit,
                 changed,
                 base,
             };

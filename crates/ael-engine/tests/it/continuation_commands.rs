@@ -1,4 +1,4 @@
-//! `ael scan` and `ael challenge` print a continuation command (`next_command`) the reader is
+//! `ael scan` prints a continuation command (`next_command`) the reader is
 //! expected to copy into a shell. Every argument in it has to survive that copy: a path or a
 //! component name with a space stays one argument, and an ordinary one is printed unchanged.
 
@@ -95,42 +95,6 @@ fn scan_continues_an_ordinary_path_unchanged() {
 }
 
 #[test]
-fn challenge_continuation_command_round_trips_through_a_shell() {
-    let repo = repo_with_spaced_dir();
-    repo.with_kcl_mod("paging", &[])
-        .spec(
-            "system.k",
-            "ael.Component(\"plain\") {\n    title = \"Plain\"\n    statement = \"Plain sources.\"\n}\n",
-        );
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
-    let report = engine
-        .challenge(&ChallengeOptions {
-            boundaries: true,
-            limit: 1,
-            ..Default::default()
-        })
-        .expect("challenge");
-    let command = report
-        .boundaries
-        .unwrap()
-        .next_command
-        .expect("unowned files and limit 1 continue");
-
-    assert_eq!(
-        shell_words(&command),
-        [
-            "ael",
-            "challenge",
-            "--boundaries",
-            "--offset",
-            "1",
-            "--limit",
-            "1",
-        ]
-    );
-}
-
-#[test]
 fn challenge_suppresses_sole_file_evidence_only_for_purposed_non_ast_verifiers() {
     let repo = ael_testkit::TestRepo::non_git();
     repo.write("src/server.c", "void serve(void) {}\n")
@@ -191,7 +155,7 @@ impl.Bind(ref.invariant("purposed_c")) {
     let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
     let report = engine
         .challenge(&ChallengeOptions {
-            limit: 20,
+            evidence: true,
             ..Default::default()
         })
         .expect("challenge");

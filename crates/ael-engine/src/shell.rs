@@ -1,4 +1,4 @@
-//! POSIX shell quoting for the continuation commands `scan` and `challenge` emit.
+//! POSIX shell quoting for scan continuation commands.
 
 /// Quote one argument for a POSIX shell command line.
 ///
