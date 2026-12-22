@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ael_ast::signature_compat::{SignatureCompat, classify};
+use ael_ast::signature_compat::SignatureCompat;
 use ael_ast::{IgnoreFilter, LabelSpan, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedSignature, Rule,
@@ -14,8 +14,8 @@ use anyhow::{Context, Result};
 use crate::bound::BoundWorkspace;
 use crate::drift::anchors::diff_label_scope_hashes;
 use crate::drift::git_drift::{
-    ChangedSignature, DiffDriftResult, InvariantProvenance, PinnedChange, PinnedChangeCompat,
-    PinnedChangeKind, PinnedChangeStatus, changed_signature_spans,
+    ChangedSignature, DiffDriftResult, InvariantProvenance, PinnedChange, PinnedChangeKind,
+    PinnedChangeStatus, changed_signature_spans,
 };
 use crate::drift::pin::{LabelKey, find_pinned_symbol, pin_signature};
 use crate::drift::workspace::{ForbiddenBoundary, unavailable_probe};
@@ -262,15 +262,17 @@ impl<'a> ChangeEvidence<'a> {
                 continue;
             }
             let compat =
-                before.and_then(|before| classify_signature(self.after.index(), before, span));
+                before.and_then(|before| self.after.index().classify_signature(before, span));
             for owner in self
                 .after
                 .concrete_owners(span)
                 .filter(|owner| owner.kind != ael_model::EntityKind::Component)
             {
-                changes.push(SemanticChange::Signature(
-                    SignatureChange::new(span, owner).with_compat(compat.clone()),
-                ));
+                changes.push(SemanticChange::Signature(SignatureChange::new(
+                    span,
+                    owner,
+                    compat.clone(),
+                )));
             }
         }
     }
@@ -439,32 +441,19 @@ impl<'a> BoundWorkspace<'a> {
     }
 }
 
-/// Classify how `after` changed from `before`, or `None` when their language cannot read either
-/// signature.
-pub(super) fn classify_signature(
-    index: &SymbolIndex,
-    before: &SymbolSpan,
-    after: &SymbolSpan,
-) -> Option<SignatureCompat> {
-    Some(classify(
-        &index.signature_shape(before)?,
-        &index.signature_shape(after)?,
-    ))
-}
-
 impl<'a> SignatureChange<'a> {
-    pub(super) fn new(span: &'a SymbolSpan, owner: &'a EntityKey) -> Self {
+    pub(super) fn new(
+        span: &'a SymbolSpan,
+        owner: &'a EntityKey,
+        compat: Option<SignatureCompat>,
+    ) -> Self {
         Self {
             file: span.file.as_str(),
             span,
             canonical: span.canonical_name().into_owned(),
             owner,
-            compat: None,
+            compat,
         }
-    }
-
-    pub(super) fn with_compat(self, compat: Option<SignatureCompat>) -> Self {
-        Self { compat, ..self }
     }
 
     fn saved<'p>(&self, pin: &'p Pinfile) -> Option<&'p PinnedSignature> {
@@ -491,13 +480,9 @@ impl<'a> SignatureChange<'a> {
             owner,
             ref compat,
         } = *self;
-        let classification = compat.as_ref().map_or_else(String::new, |compat| {
-            format!(
-                "
-    {}",
-                compat.summary()
-            )
-        });
+        let classification = compat
+            .as_ref()
+            .map_or_else(String::new, |c| format!("\n    {c}"));
         Diagnostic::new(
             Rule::DriftSignatureChanged,
             format!(
@@ -592,7 +577,7 @@ impl<'a> SemanticChanges<'a> {
                         detail: format!(
                             "signature of `{canonical}` changed and is repinned in `{PINS_REL_PATH}`"
                         ),
-                        compat: compat.as_ref().map(PinnedChangeCompat::from),
+                        compat: compat.clone(),
                     });
                 }
                 SemanticChange::Signature(s) => result

@@ -13,7 +13,7 @@ use crate::core::project_model::{ModelLoad, ModelStore, ProjectModel};
 use crate::core::registry::LanguageMeta;
 use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin};
 use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Role};
-use crate::signature_compat::SignatureShape;
+use crate::signature_compat::SignatureCompat;
 
 /// Read-only view of loaded project models exposed to path classification and advisory hooks.
 #[derive(Clone, Copy)]
@@ -199,10 +199,8 @@ pub trait Language: Send + Sync + 'static {
         Vec::new()
     }
 
-    /// Parse the stored header of a callable declaration into its call contract so a signature
-    /// change can be classified. Return `None` when the pack cannot read the text or the
-    /// declaration is not callable; the change is then reported without a classification.
-    fn signature_shape(&self, _signature: &str) -> Option<SignatureShape> {
+    /// Explain a change between stored signatures when both headers are understood.
+    fn classify_signature(&self, _before: &str, _after: &str) -> Option<SignatureCompat> {
         None
     }
 

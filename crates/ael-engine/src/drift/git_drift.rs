@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::signature_compat::{Compatibility, SignatureCompat};
+pub use ael_ast::signature_compat::{CompatClass, SignatureCompat as PinnedChangeCompat};
 use ael_ast::{
     IgnoreFilter, IndexConfig, LoweringCache, SourceSet, SymbolIndex, SymbolKind, SymbolSpan,
     symbols_touching_lines,
@@ -23,9 +23,7 @@ use crate::drift::pin::{
     LabelKey, ast_pin_scheme, blake3_hex, find_pinned_symbol, pin_signature, pin_symbol,
     pin_targets,
 };
-use crate::drift::pipeline::{
-    ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange, classify_signature,
-};
+use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
 use crate::git::{DiffTarget, GitRepo, GitRev};
 use crate::spec_fs::{PINS_REL_PATH, SpecDir};
@@ -78,50 +76,6 @@ pub struct PinnedChange {
     /// How a repinned signature change affects callers, when its language can tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compat: Option<PinnedChangeCompat>,
-}
-
-/// Effect of a signature change on existing callers, ordered from least to most severe.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum CompatClass {
-    /// Every call accepted before is still accepted.
-    Compatible,
-    /// Callers may be affected in a way a person has to judge.
-    Review,
-    /// Some call accepted before now fails.
-    Breaking,
-}
-
-impl std::fmt::Display for CompatClass {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Compatible => "compatible",
-            Self::Review => "needs review",
-            Self::Breaking => "breaking",
-        })
-    }
-}
-
-/// Classification of a signature change with the reasons behind it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct PinnedChangeCompat {
-    pub class: CompatClass,
-    pub reasons: Vec<String>,
-}
-
-impl From<&SignatureCompat> for PinnedChangeCompat {
-    fn from(compat: &SignatureCompat) -> Self {
-        Self {
-            class: match compat.class {
-                Compatibility::Compatible => CompatClass::Compatible,
-                Compatibility::Review => CompatClass::Review,
-                Compatibility::Breaking => CompatClass::Breaking,
-            },
-            reasons: compat.reasons.iter().map(|r| r.kind.to_string()).collect(),
-        }
-    }
 }
 
 /// Combined code-drift diagnostics and advisory pinned changes returned by revision comparison.
@@ -475,10 +429,12 @@ impl<'a> BaseEntityReview<'a> {
             if pin_signature(span, self.base_scheme).1 != *saved {
                 let before = self.base_span(name, &saved.file, span);
                 let compat =
-                    before.and_then(|before| classify_signature(after_bound.index(), before, span));
-                let change = SemanticChange::Signature(
-                    SignatureChange::new(span, &self.display_key).with_compat(compat),
-                );
+                    before.and_then(|before| after_bound.index().classify_signature(before, span));
+                let change = SemanticChange::Signature(SignatureChange::new(
+                    span,
+                    &self.display_key,
+                    compat,
+                ));
                 SemanticChanges::single(change).apply_diff_policy(
                     self.comparer.base,
                     after_graph,

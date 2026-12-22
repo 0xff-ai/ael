@@ -15,7 +15,7 @@ use ael_ast::paths::{dir_of, enclosing_dirs, nearest_ancestor};
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts};
 
 use ael_ast::resolve::{ResolutionOutcome, Role};
-use ael_ast::signature_compat::SignatureShape;
+use ael_ast::signature_compat::SignatureCompat;
 
 mod pyproject;
 mod signature;
@@ -117,8 +117,8 @@ impl core::Language for PythonLang {
         ]
     }
 
-    fn signature_shape(&self, signature: &str) -> Option<SignatureShape> {
-        signature::parse_signature_shape(signature)
+    fn classify_signature(&self, before: &str, after: &str) -> Option<SignatureCompat> {
+        signature::classify(before, after)
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {

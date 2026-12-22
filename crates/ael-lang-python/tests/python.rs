@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use ael_ast::signature_compat::{Param, ParamKind, SignatureShape};
+use ael_ast::signature_compat::CompatClass::{self, Breaking, Compatible, Review};
 use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind};
 use rstest::rstest;
 
@@ -600,128 +600,120 @@ mod suite {
     }
 }
 
-fn signature_shape_of(source: &str, symbol: &str) -> Option<SignatureShape> {
+fn compatibility(before: &str, after: &str) -> ael_ast::signature_compat::SignatureCompat {
     let mut index = SymbolIndex::new(&REGISTRY);
-    index.insert("pkg/mod.py", source);
-    let span = index.resolve(symbol).next().expect("symbol is indexed");
-    index.signature_shape(span)
-}
-
-fn param(name: &str, kind: ParamKind) -> Param {
-    Param::new(name, kind)
-}
-
-fn callable(params: Vec<Param>) -> SignatureShape {
-    SignatureShape {
-        params,
-        ..SignatureShape::default()
-    }
+    index.insert("pkg/mod.py", &format!("{before}:\n    pass\n"));
+    let old = index.resolve("f").next().unwrap().clone();
+    index.replace_file("pkg/mod.py", &format!("{after}:\n    pass\n"));
+    let new = index.resolve("f").next().unwrap();
+    index.classify_signature(&old, new).unwrap()
 }
 
 #[rstest]
-#[case::plain_parameters(
-    "def f(a, b):
-    pass
-",
-    "f",
-    callable(vec![
-        param("a", ParamKind::PositionalOrKeyword),
-        param("b", ParamKind::PositionalOrKeyword),
-    ]),
+#[case("a", "a, *, b=1", Compatible, "optional parameter `b`")]
+#[case("a", "a, b=1", Compatible, "optional parameter `b`")]
+#[case("a, *args", "a, b=1, *args", Breaking, "*args")]
+#[case("a, b=2", "a, c=1, b=2", Breaking, "inserted")]
+#[case("a", "a, b", Breaking, "required parameter `b`")]
+#[case("a", "a, *args", Compatible, "`*args` added")]
+#[case("a", "a, **kw", Compatible, "`**kwargs` added")]
+#[case("a, *args", "a", Breaking, "`*args` removed")]
+#[case("a, **kw", "a", Breaking, "`**kwargs` removed")]
+#[case(
+    "a, /",
+    "b, /",
+    Compatible,
+    "positional-only parameter `a` renamed to `b`"
 )]
-#[case::annotations_defaults_variadics_and_return(
-    "def f(a: int, b: str = 'x', *args: int, c, d: float = 1.5, **kw) -> list[int]:
-    pass
-",
-    "f",
-    SignatureShape {
-        is_async: false,
-        params: vec![
-            param("a", ParamKind::PositionalOrKeyword).with_annotation("int"),
-            param("b", ParamKind::PositionalOrKeyword)
-                .with_annotation("str")
-                .with_default("'x'"),
-            param("args", ParamKind::VarPositional).with_annotation("int"),
-            param("c", ParamKind::KeywordOnly),
-            param("d", ParamKind::KeywordOnly)
-                .with_annotation("float")
-                .with_default("1.5"),
-            param("kw", ParamKind::VarKeyword),
-        ],
-        returns: Some("list[int]".to_owned()),
-    },
+#[case(
+    "a, lock",
+    "a, snapshot",
+    Breaking,
+    "keyword callers using `lock=` fail"
 )]
-#[case::positional_only_and_keyword_only_separators(
-    "def f(a, /, b, *, c=1):
-    pass
-",
-    "f",
-    callable(vec![
-        param("a", ParamKind::PositionalOnly),
-        param("b", ParamKind::PositionalOrKeyword),
-        param("c", ParamKind::KeywordOnly).with_default("1"),
-    ]),
+#[case(
+    "a, *, lock",
+    "a, *, snapshot",
+    Breaking,
+    "keyword callers using `lock=` fail"
 )]
-#[case::defaults_holding_commas_strings_and_brackets(
-    "def f(a={'k': [1, 2]}, b=(1, 2), c='x, y'):
-    pass
-",
-    "f",
-    callable(vec![
-        param("a", ParamKind::PositionalOrKeyword).with_default("{'k': [1, 2]}"),
-        param("b", ParamKind::PositionalOrKeyword).with_default("(1, 2)"),
-        param("c", ParamKind::PositionalOrKeyword).with_default("'x, y'"),
-    ]),
+#[case(
+    "a, lock",
+    "a, snapshot, **kw",
+    Breaking,
+    "keyword callers using `lock=` fail"
 )]
-#[case::async_function(
-    "async def f(a):
-    pass
-",
-    "f",
-    SignatureShape {
-        is_async: true,
-        params: vec![param("a", ParamKind::PositionalOrKeyword)],
-        returns: None,
-    },
+#[case(
+    "lock=None",
+    "snapshot=None, **kw",
+    Review,
+    "`lock=` now goes into `**kwargs`"
 )]
-#[case::method_receiver_is_not_part_of_the_call(
-    "class C:
-    def m(self, x):
-        pass
-",
-    "C.m",
-    callable(vec![param("x", ParamKind::PositionalOrKeyword)]),
-)]
-#[case::classmethod_receiver_is_not_part_of_the_call(
-    "class C:
-    @classmethod
-    def m(cls, x):
-        pass
-",
-    "C.m",
-    callable(vec![param("x", ParamKind::PositionalOrKeyword)]),
-)]
-#[case::receiver_with_no_other_parameter(
-    "class C:
-    def m(self):
-        pass
-",
-    "C.m",
-    callable(vec![]),
-)]
-fn python_signature_shape_reads_the_call_contract(
-    #[case] source: &str,
-    #[case] symbol: &str,
-    #[case] expected: SignatureShape,
+#[case("a, b", "a", Breaking, "parameter `b` removed")]
+#[case("a=1", "a", Breaking, "lost its default")]
+#[case("a", "a=1", Compatible, "gained a default")]
+#[case("a=1", "a=2", Compatible, "default of `a` changed")]
+#[case("a", "*, a", Breaking, "positional callers fail")]
+#[case("a", "a, /", Breaking, "keyword callers using `a=` fail")]
+#[case("a, *, b", "a, b", Compatible, "`b` now accepts")]
+#[case("a, /", "a", Compatible, "`a` now accepts")]
+#[case("a, /, **kw", "a, **kw", Breaking, "two values")]
+#[case("*args, a", "a, *args", Breaking, "captures positional arguments")]
+#[case("a, b", "b, a", Breaking, "reordered")]
+#[case("a: int", "a: str", Review, "annotation of `a`")]
+#[case("a", "a: int", Review, "annotation of `a`")]
+fn parameter_compatibility(
+    #[case] before: &str,
+    #[case] after: &str,
+    #[case] class: CompatClass,
+    #[case] reason: &str,
 ) {
-    assert_eq!(signature_shape_of(source, symbol), Some(expected));
+    let result = compatibility(&format!("def f({before})"), &format!("def f({after})"));
+    assert_eq!(result.class, class);
+    assert!(
+        result.reasons.iter().any(|r| r.contains(reason)),
+        "{result:?}"
+    );
+}
+
+#[rstest]
+#[case("def f() -> int", "def f() -> str", Review, "return annotation")]
+#[case("def f()", "async def f()", Breaking, "now `async`")]
+#[case("async def f()", "def f()", Breaking, "no longer `async`")]
+fn callable_compatibility(
+    #[case] before: &str,
+    #[case] after: &str,
+    #[case] class: CompatClass,
+    #[case] reason: &str,
+) {
+    let result = compatibility(before, after);
+    assert_eq!(result.class, class);
+    assert_eq!(result.reasons.len(), 1);
+    assert!(result.reasons[0].contains(reason));
 }
 
 #[test]
-fn python_class_header_has_no_signature_shape() {
-    let source = "class C(Base):
-    pass
-";
+fn identical_signatures_are_compatible_without_reasons() {
+    let header = "def f(a=1, *, b, **kwargs)";
+    let result = compatibility(header, header);
+    assert_eq!(result.class, Compatible);
+    assert!(result.reasons.is_empty());
+}
 
-    assert_eq!(signature_shape_of(source, "C"), None);
+#[test]
+fn most_severe_change_wins_and_all_reasons_survive() {
+    assert!(Compatible < Review && Review < Breaking);
+    let result = compatibility("def f(a: int, b)", "def f(a: str, b, d, *, c=1)");
+    assert_eq!(result.class, Breaking);
+    assert_eq!(result.reasons.len(), 3);
+    for expected in [
+        "annotation of `a`",
+        "optional parameter `c`",
+        "required parameter `d`",
+    ] {
+        assert!(
+            result.reasons.iter().any(|r| r.contains(expected)),
+            "{result:?}"
+        );
+    }
 }

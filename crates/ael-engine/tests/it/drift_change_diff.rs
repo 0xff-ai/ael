@@ -2562,6 +2562,12 @@ impl.Bind(ref.component("core").operation("load")) {{ code = [impl.symbol("{symb
 }
 
 #[rstest]
+#[case::required_rename_with_kwargs(
+    "(config, lock, **kw)",
+    "(config, snapshot, **kw)",
+    CompatClass::Breaking
+)]
+#[case::widened_with_kwargs("(config, /, **kw)", "(config, **kw)", CompatClass::Breaking)]
 #[case::renamed_keyword_parameter(
     "(config, lock=None)",
     "(config, snapshot=None)",
