@@ -260,6 +260,21 @@
         }
       }
     },
+    "operation.ael_engine::challenge_spec": {
+      "signatures": {
+        "crates::ael-engine::src::session::Engine::challenge": {
+          "file": "crates/ael-engine/src/session/mod.rs",
+          "signature_hash": "17d6a07ce8383fe23c88fe7a3b741de72510356d2ff0f3c36dbddd6984fe96a0"
+        }
+      },
+      "verifier_symbols": {
+        "crates::ael-engine::src::challenge::tests::challenge_flags_sibling_catchall_overlap_and_uses_per_edge_precision": {
+          "file": "crates/ael-engine/src/challenge.rs",
+          "signature_hash": "60c38113915677b98a76f485b0dba7c0cc242d205318a04ee9625541c60194c3",
+          "body_hash": "046a7729c9d32cd48d890223c0cfdd4fad70e130c00120c88cff860eade1cda3"
+        }
+      }
+    },
     "operation.ael_engine::compare_revisions": {
       "signatures": {
         "crates::ael-engine::src::drift::git_drift::CodeDriftComparer::diff_revisions_detailed": {
@@ -489,21 +504,6 @@
           "file": "crates/ael-engine/tests/it/context_history_scan.rs",
           "signature_hash": "9077201160c3be4f1e96acb424f2d632c0199049753b97f38fdb17f81bf1182d",
           "body_hash": "6644b72347eb0d42c931f8a398222d54b3fbc18f460571dc4c5da49de9185960"
-        }
-      }
-    },
-    "operation.ael_engine::vet_boundaries": {
-      "signatures": {
-        "crates::ael-engine::src::session::Engine::vet": {
-          "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "5b04f9003e39d1b503efe24f1c8ba6396305690ab3eadbbc5396547d2d8f577c"
-        }
-      },
-      "verifier_symbols": {
-        "crates::ael-engine::src::vet::tests::vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision": {
-          "file": "crates/ael-engine/src/vet.rs",
-          "signature_hash": "007b113ccffa0883f0473e4ba647bd566bc94ea58ea2f6f023bc0cbbede65bfa",
-          "body_hash": "70e5ca7ab03c3d61789f3c0b88a1f70da2e090f0647ff7c8dcbe60d66f744307"
         }
       }
     },

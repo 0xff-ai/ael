@@ -25,7 +25,7 @@ ael.State(ref.component("ael_engine"), "engine_session") {
                 ref.component("ael_engine").operation("edit_contracts")
                 ref.component("ael_engine").operation("project_context")
                 ref.component("ael_engine").operation("record_pins")
-                ref.component("ael_engine").operation("vet_boundaries")
+                ref.component("ael_engine").operation("challenge_spec")
             ]
             condition = "The first request requiring both workspace and index loads them successfully."
         }

@@ -4,9 +4,9 @@ use std::{fmt, path::PathBuf};
 
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
-    CheckOptions, CheckReport, ContextScope, DiffImpactReport, DiffReport, DiffTarget,
-    EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport, PinReport, RepoScan,
-    ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
+    ChallengeOptions, ChallengeReport, CheckOptions, CheckReport, ContextScope, DiffImpactReport,
+    DiffReport, DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch,
+    MapReport, PinReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -279,12 +279,12 @@ impl CliRpc for CliContextRequest {
     }
 }
 
-impl CliRpc for VetOptions {
-    const PATH: &'static str = "/_cli/vet";
-    type Response = VetReport;
+impl CliRpc for ChallengeOptions {
+    const PATH: &'static str = "/_cli/challenge";
+    type Response = ChallengeReport;
 
-    fn evaluate(&self, engine: &mut Engine) -> EngineResult<VetReport> {
-        engine.vet(self)
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<ChallengeReport> {
+        engine.challenge(self)
     }
 }
 

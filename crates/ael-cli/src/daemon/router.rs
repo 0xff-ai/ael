@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ael_engine::schema::RenderedDiff;
 use ael_engine::{
-    CheckOptions, DEFAULT_HISTORY_COMMIT_LIMIT, DiffTarget, EditContractItem, Engine, EngineConfig,
-    EngineError, GitRev, SharedEngineCache, ShowQuery, VetOptions,
+    ChallengeOptions, CheckOptions, DEFAULT_HISTORY_COMMIT_LIMIT, DiffTarget, EditContractItem,
+    Engine, EngineConfig, EngineError, GitRev, SharedEngineCache, ShowQuery,
 };
 use ael_model::ResolveEntityError;
 use ael_model::views::ItemErrorCode;
@@ -247,7 +247,7 @@ pub(crate) fn build_uds_router(state: Arc<DaemonState>) -> Router {
         )
         .route(CliContextRequest::PATH, post(cli_rpc::<CliContextRequest>))
         .route(CliHistoryRequest::PATH, post(cli_rpc::<CliHistoryRequest>))
-        .route(VetOptions::PATH, post(cli_rpc::<VetOptions>))
+        .route(ChallengeOptions::PATH, post(cli_rpc::<ChallengeOptions>))
         .route(CliScanRequest::PATH, post(cli_rpc::<CliScanRequest>))
         .route(
             CliScanJsonlRequest::PATH,

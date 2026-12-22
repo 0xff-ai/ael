@@ -379,17 +379,12 @@ impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
     );
     repo.commit("init");
 
-    // `--section files` matches vet ownership and excludes ignored files.
-    let vet = run_json(repo.root(), &["vet", "--json"], false);
     let files = run_json(
         repo.root(),
         &["scan", "--section", "files", "--limit", "0", "--json"],
         false,
     );
-    assert_eq!(
-        files["files"]["total"],
-        vet["owned_files"].as_u64().unwrap() + vet["unowned_files"].as_u64().unwrap()
-    );
+    assert_eq!(files["files"]["total"], 3);
     assert!(
         files["files"]["items"]
             .as_array()

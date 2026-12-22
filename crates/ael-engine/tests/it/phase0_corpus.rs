@@ -22,7 +22,6 @@ type Edges = Vec<(String, usize, EntityKey)>;
 #[derive(Debug, PartialEq)]
 struct Evidence {
     check: Vec<AgentDiagnostic>,
-    vet: Vec<(String, String, usize)>,
     drift: Vec<Diagnostic>,
     edges: Edges,
     pins: Option<Vec<u8>>,
@@ -35,16 +34,6 @@ fn evidence(e: &mut Engine, b: &GitRev) -> Evidence {
     };
     let report = e.check(&opts).unwrap();
     let check = report.evaluated().unwrap().diagnostics.clone();
-    let opts = VetOptions {
-        limit: 0,
-        git_window: 0,
-        ..Default::default()
-    };
-    let rows = e.vet(&opts).unwrap().failing_forbids.items;
-    let vet = rows
-        .into_iter()
-        .map(|r| (r.from, r.to, r.violation_count))
-        .collect();
     let drift = e.diff(b, &Worktree).unwrap().drift_findings;
     let path = e.repo_root().join(PINS_REL_PATH);
     let pins = path.try_exists().unwrap().then(|| fs::read(path).unwrap());
@@ -64,7 +53,6 @@ fn evidence(e: &mut Engine, b: &GitRev) -> Evidence {
     edges.sort();
     Evidence {
         check,
-        vet,
         drift,
         edges,
         pins,
@@ -143,8 +131,6 @@ fn assert_edit_parity(
         let count = want.iter().filter(|x| x.1 == "secret").count();
         let errors = ev.check.iter().filter(|d| d.severity == Error);
         assert_eq!(errors.inspect(|d| violation(d)).count(), count);
-        let row = ("caller".to_owned(), "secret".to_owned(), count);
-        assert_eq!(ev.vet, vec![row; usize::from(count > 0)]);
     };
     let before = parity(r, &mut e, &b);
     routes(&before, from);
@@ -492,7 +478,6 @@ impl.Bind(ref.component("caller").operation("contracts")) { code = [impl.symbol(
     let mut e = open_engine(&r);
     let before = parity(&r, &mut e, &b);
     assert!(before.edges.is_empty());
-    assert!(before.vet.is_empty());
     assert!(!before.check.iter().any(|d| d.severity == Error));
     for &(path, src) in changes {
         r.write(path, src);

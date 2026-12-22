@@ -30,7 +30,7 @@ pub(super) fn render() -> String {
 - `[dependencies]`: Generated ontology in `.ael/.gen/` (gitignored; materialized by `ael init` and `ael check`).
 - `[ael] packs`: Optional packs. `"security"` enables `import packs.security as security` and `security.Label(...)`. An unknown pack name fails compilation, and the error lists the packs that exist.
 - `[ael] experimental` enables opt-in language adapters when built into the binary. Run `ael features` to see the available identifiers, maturity levels and active settings.
-- `[ael] track_assets` accepts repository-relative globs such as `["**/*.sql", "**/*.svelte", "Dockerfile"]`. Matching files participate in component ownership checks in `check`, `vet`, and `diff` without requiring a parser. `ignore` takes precedence.
+- `[ael] track_assets` accepts repository-relative globs such as `["**/*.sql", "**/*.svelte", "Dockerfile"]`. Matching files participate in component ownership checks in `check`, `challenge`, and `diff` without requiring a parser. `ignore` takes precedence.
 - `[ael] ignore`: Repo-relative globs exclude matching paths from source indexing, manifest discovery, ownership checks (`bind/unbound-file`), and drift indexing (including matching test files and manifests). Excluded directories below are never indexed.
 
 ## Ordered source roots

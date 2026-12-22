@@ -33,6 +33,7 @@ use gix::objs::tree::EntryKind;
 use tempfile::TempDir;
 
 use crate::bound::BoundWorkspace;
+use crate::challenge::{ChallengeOptions, ChallengeReport};
 use crate::change;
 use crate::context::{
     ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions,
@@ -49,7 +50,6 @@ use crate::scan::{RepoScan, ScanOptions, render_scan_jsonl, sibling_test_files};
 pub use crate::session::cache::SharedEngineCache;
 use crate::session::cache::{CheckInputs, GitRevCache, LiveCache};
 use crate::spec_fs::{SpecDir, UnsupportedPinScheme};
-use crate::vet::{VetOptions, VetReport};
 
 pub use self::reports::{
     BaselineComparison, BaselineDelta, CheckOptions, CheckOutcome, CheckReport, EngineConfig,
@@ -1231,16 +1231,11 @@ impl Engine {
         report
     }
 
-    /// Vet the live `.ael/` draft against live AST imports and Git co-change.
-    ///
-    /// Works on any compiling `.ael/` draft, including empty workspaces (zero `.k` files) or
-    /// partial ownership-only drafts. Never aborts on `bind/unbound-file` or `arch/forbidden-dep`.
+    /// Compare a draft with observed code, ownership and verification evidence.
     ///
     /// # Errors
-    /// Returns [`EngineError::Compile`] for invalid specs or [`EngineError::InvalidInput`]
-    /// for unknown components or sections. A missing spec is treated as an empty draft.
-    pub fn vet(&mut self, opts: &VetOptions) -> EngineResult<VetReport> {
-        let opts = &opts.planned()?;
+    /// Invalid drafts, unknown components and unavailable requested revisions fail the query.
+    pub fn challenge(&mut self, opts: &ChallengeOptions) -> EngineResult<ChallengeReport> {
         let has_k_files = self.ael_dir.is_dir()
             && ael_kcl::has_authored_files(&self.ael_dir).map_err(EngineError::Compile)?;
         let config = manifest_index_config(&self.ael_dir)?;
@@ -1254,30 +1249,24 @@ impl Engine {
         } else {
             self.live.ensure_index(&self.config.repo_root, &config)?;
         }
-        let git = if opts.git_window == 0 {
-            GitBehaviorReport::disabled()
-        } else {
-            let all_files = self.git_behavior_files(&config.exclude);
-            self.cached_git_behavior(&all_files, opts.git_window)
-        };
         let index = self.live.index().expect("live index loaded");
         let fidelity = Some(crate::fidelity::IndexFidelity::compute(
             index,
             Some(&self.live.snapshot().files),
             &config.exclude,
         ));
-        let ignored_files = self.live.ignored_source_count();
-        if !has_k_files {
-            let graph = ael_model::Graph::default();
-            let bound = BoundWorkspace::try_new(&self.config.repo_root, &graph, index)?;
-            let assets = bound.tracked_asset_files(&config.track_assets, &config.exclude)?;
-            let mut report =
-                VetReport::build_empty_with_assets(index, assets, ignored_files, &git, opts)?;
-            report.fidelity = fidelity;
-            return Ok(report);
+        let empty = Workspace::default();
+        let ws = if has_k_files {
+            self.live.workspace().expect("workspace loaded")
+        } else {
+            &empty
+        };
+        let bound = if has_k_files {
+            self.bound_live()
+        } else {
+            BoundWorkspace::try_new(&self.config.repo_root, &ws.graph, index)?
         }
-        let ws = self.live.workspace().expect("workspace loaded");
-        let bound = self.bound_live().with_path_ignore(&config.exclude);
+        .with_path_ignore(&config.exclude);
         let pin = SpecDir::new(&self.config.repo_root)
             .read_pins()
             .ok()
@@ -1285,7 +1274,7 @@ impl Engine {
         let touched = if opts.changed {
             let base = opts.base.clone().unwrap_or_else(GitRev::head);
             let snapshot = self.live.snapshot();
-            Some(crate::impact::touched_entities_for_vet(
+            Some(crate::impact::challenge_changes(
                 &self.config.repo_root,
                 &base,
                 ws,
@@ -1298,17 +1287,7 @@ impl Engine {
         } else {
             None
         };
-        let mut report = VetReport::build_with_pin_and_touched(
-            ws,
-            &bound,
-            index,
-            &config.exclude,
-            ignored_files,
-            &git,
-            pin.as_ref(),
-            opts,
-            touched.as_ref(),
-        )?;
+        let mut report = opts.build(&bound, &config, pin.as_ref(), touched.as_ref())?;
         report.fidelity = fidelity;
         Ok(report)
     }

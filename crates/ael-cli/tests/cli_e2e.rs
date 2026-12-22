@@ -2106,8 +2106,25 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
     assert_eq!(
         listed,
         [
-            "setup", "skill", "map", "contract", "inspect", "history", "check", "diff", "watch",
-            "pin", "scan", "vet", "init", "doc", "dev", "hook", "serve", "features", "doctor",
+            "setup",
+            "skill",
+            "map",
+            "contract",
+            "inspect",
+            "history",
+            "check",
+            "diff",
+            "watch",
+            "pin",
+            "scan",
+            "challenge",
+            "init",
+            "doc",
+            "dev",
+            "hook",
+            "serve",
+            "features",
+            "doctor",
             "help",
         ],
         "{root_help}"
@@ -2257,8 +2274,8 @@ fn scan_cli_flags_smoke_test() {
     );
     let jsonl = ael_stdout(root, &["scan", "--jsonl"]);
     assert!(jsonl.contains("\"record_type\":\"file\""), "{jsonl}");
-    let vet_md = ael_stdout(root, &["vet"]);
-    assert!(vet_md.contains("# AEL vet"), "{vet_md}");
+    let challenge_md = ael_stdout(root, &["challenge"]);
+    assert!(challenge_md.contains("# AEL challenge"), "{challenge_md}");
     let onboarding = ael_stdout(root, &["doc", "onboarding"]);
     assert!(
         onboarding.contains("# Brownfield onboarding"),
@@ -2514,119 +2531,13 @@ fn check_collapses_umbrella_routes_in_text_only() {
 }
 
 #[test]
-fn vet_reports_coverage_without_creating_a_spec() {
+fn challenge_reports_coverage_without_creating_a_spec() {
     let repo = TestRepo::non_git();
     repo.write("src/lib.rs", "pub fn example() {}");
-    let report: Value = serde_json::from_str(&ael_stdout(repo.root(), &["vet", "--json"])).unwrap();
-    assert_eq!(report["unowned_files"], 1);
-    assert_eq!(report["advisories"], json!([]));
+    let report: Value =
+        serde_json::from_str(&ael_stdout(repo.root(), &["challenge", "--json"])).unwrap();
+    assert_eq!(report["boundaries"]["items"][0]["kind"], "unowned");
     assert!(!repo.path(".ael").exists());
-}
-
-#[test]
-fn vet_reports_non_blocking_phase_advisories() {
-    let repo = portable_repo();
-    let mut spec = PORTABLE_SYSTEM_K.to_owned();
-    spec.push_str(r#"
-ael.State(ref.component("fixture"), "cold") {
-    title = "Fixture", statement = "Cold."
-    form = "model"
-    phases = ["idle"]
-}
-ael.State(ref.component("fixture"), "cycle") {
-    title = "Fixture", statement = "Cycle."
-    form = "model"
-    phases = ["idle", "active", "isolated"]
-    transitions = [ael.Transition { from = "idle", to = "active", via = [ref.component("fixture").operation("tick")] }]
-}
-"#);
-    repo.spec("system.k", &spec);
-    let default = ael_stdout(repo.root(), &["check", "--allow-spec-edit"]);
-    assert!(!default.contains("depth/"), "{default}");
-    let depth = ael_stdout(repo.root(), &["vet"]);
-    let lines: Vec<_> = depth
-        .lines()
-        .filter(|line| line.contains("depth/"))
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            "  [advisory] depth/no-transitions: state.fixture::cold declares phases but has no transitions",
-            "  [advisory] depth/isolated-phase: state.fixture::cycle phase \"isolated\" has no incoming or outgoing transition",
-        ]
-    );
-    let json: Value = serde_json::from_str(&ael_stdout(repo.root(), &["vet", "--json"])).unwrap();
-    assert_eq!(json["advisories"].as_array().unwrap().len(), 2);
-}
-
-#[test]
-fn vet_flags_catchall_root_component_and_allows_extensible_subsystems() {
-    let repo = portable_repo();
-    repo.write("src/lib.rs", "pub fn root_helper() {}\n")
-        .write("src/core.rs", "pub fn core_run() {}\n")
-        .write("src/plugins/mod.rs", "pub fn load_plugins() {}\n")
-        .write("src/plugins/auth.rs", "pub fn auth_plugin() {}\n")
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("src_tree") {
-    title = "Source Tree"
-    statement = "Catch-all directory wrapper for src."
-}
-impl.Bind(ref.component("src_tree")) {
-    code = [impl.glob("src/*")]
-}
-
-ael.Component("core") {
-    title = "Core"
-    parent = ref.component("src_tree")
-    statement = "Core subsystem."
-}
-impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/core.rs")]
-}
-
-ael.Component("plugins") {
-    title = "Plugins"
-    statement = "Extensible plugin registry."
-}
-impl.Bind(ref.component("plugins")) {
-    code = [impl.glob("src/plugins/**")]
-}
-
-ael.Component("auth_plugin") {
-    title = "Auth Plugin"
-    parent = ref.component("plugins")
-    statement = "Authentication plugin."
-}
-impl.Bind(ref.component("auth_plugin")) {
-    code = [impl.glob("src/plugins/auth.rs")]
-}
-"#,
-        );
-    ael_stdout(repo.root(), &["pin"]);
-
-    let depth = ael_stdout(repo.root(), &["vet"]);
-    let lines: Vec<_> = depth
-        .lines()
-        .filter(|line| line.contains("depth/"))
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            "  [advisory] depth/catchall-component: component.src_tree owns top-level catch-all glob \"src/*\" while other components own narrower paths beneath it; split distinct concerns into separate components instead of wrapping a directory",
-        ]
-    );
-    let json: Value = serde_json::from_str(&ael_stdout(repo.root(), &["vet", "--json"])).unwrap();
-    let advisories = json["advisories"].as_array().unwrap();
-    assert_eq!(advisories.len(), 1);
-    assert_eq!(advisories[0]["kind"], "catchall_component");
-    assert_eq!(advisories[0]["entity"]["kind"], "component");
-    assert_eq!(advisories[0]["entity"]["id"], "src_tree");
-    assert_eq!(advisories[0]["glob"], "src/*");
 }
 
 #[test]
@@ -5803,7 +5714,7 @@ ael.Invariant("safe") {{ title = "Safe", statement = "Safe tick.", scope = [ref.
 }
 
 #[test]
-fn vet_scopes_claims_before_grouping_and_handles_componentless_entities() {
+fn challenge_scopes_claims_before_grouping_and_handles_componentless_entities() {
     let repo = portable_repo();
     let report =
         |args: &[&str]| serde_json::from_str::<Value>(&ael_stdout(repo.root(), args)).unwrap();
@@ -5818,11 +5729,15 @@ impl.Bind(ref.requirement("r")) { gaps = [impl.Gap { reason = "Missing" }] }
 ael.Invariant("i") { title = "I", statement = "I.", scope = [ref.requirement("r")] }
 "#,
     );
-    let draft = report(&["vet", "--json"]);
+    let draft = report(&["challenge", "--json"]);
     assert_eq!(draft["empty_spec"], false);
-    assert_eq!(draft["gaps"]["total"], 1);
-    assert_eq!(draft["gaps"]["items"][0]["partial"], false);
-    assert_eq!(draft["questions"]["total"], 1);
+    assert!(
+        draft["evidence"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["entity"]["id"] == "i")
+    );
     let shared = r#"
 ael.Component("other") { title = "Other", statement = "Other." }
 ael.Invariant("a") { title = "A", statement = "A.", scope = [ref.component("fixture")] }
@@ -5832,62 +5747,19 @@ impl.Bind(ref.invariant("b")) { verifiers = [impl.file("proof.txt", purpose = "B
 "#;
     repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{shared}"));
     repo.write("proof.txt", "ok");
-    let focused = report(&["vet", "--json", "--component", "fixture"]);
-    assert_eq!(focused["questions"]["total"], 2);
-    assert_eq!(
-        focused["evidence"]["items"][0]["claims"]
+    let focused = report(&["challenge", "--json", "--component", "fixture"]);
+    let ids = |report: &Value| {
+        report["evidence"]["items"]
             .as_array()
             .unwrap()
-            .len(),
-        1
-    );
-    let other = report(&["vet", "--json", "--component", "other"]);
-    assert_eq!(other["questions"]["total"], 0);
-    assert_eq!(
-        other["evidence"]["items"][0]["claims"][0]["purposes"],
-        json!(["B"])
-    );
-}
-
-#[test]
-fn vet_distinguishes_state_links_and_flow_conditions_from_decision_refs() {
-    let repo = portable_repo();
-    let extra = r#"
-ael.Component("quiet") { title = "Quiet", statement = "No operations." }
-ael.State(ref.component("quiet"), "idle") { title = "Idle", statement = "Idle.", form = "model" }
-ael.State(ref.component("fixture"), "free") { title = "Free", statement = "Free.", form = "model" }
-ael.State(ref.component("fixture"), "source") { title = "Source", statement = "Source.", form = "model" }
-ael.State(ref.component("fixture"), "derived") {
-    title = "Derived", statement = "Derived.", form = "model"
-    derived_from = ref.component("fixture").state("source")
-}
-ael.Config(ref.component("fixture"), "active") { title = "A", statement = "A.", set_at = "boot" }
-ael.Config(ref.component("fixture"), "unused") { title = "U", statement = "U.", set_at = "boot" }
-ael.Flow("run") {
-    title = "Run", statement = "Run.", mode = "pipeline"
-    steps = [ref.component("fixture").operation("tick")]
-    when = [ael.ConfigGate { config = ref.component("fixture").config("active"), any_of = ["yes"] }]
-}
-ael.Decision("choice") {
-    title = "Choice", statement = "Choice.", rationale = "For testing."
-    affects = [ref.component("fixture").config("unused")]
-}
-"#;
-    repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{extra}"));
-    let report: Value = serde_json::from_str(&ael_stdout(
-        repo.root(),
-        &["vet", "--section", "questions", "--json"],
-    ))
-    .unwrap();
-    let subjects: Vec<_> = report["questions"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|q| q["entity"]["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(subjects.len(), 2, "{report}");
-    assert!(subjects.contains(&"fixture::free"));
-    assert!(subjects.contains(&"fixture::unused"));
+            .iter()
+            .map(|r| r["entity"]["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(ids(&focused).contains(&"a".to_owned()));
+    assert!(!ids(&focused).contains(&"b".to_owned()));
+    let other = report(&["challenge", "--json", "--component", "other"]);
+    assert!(!ids(&other).contains(&"a".to_owned()));
 }
 
 #[test]
@@ -5917,25 +5789,6 @@ impl.Bind(ref.component("fixture").operation("tick")) { verifiers = [impl.file("
     let file = &contract["items"][0]["contract"];
     assert_eq!(file["verifiers"].as_array().unwrap().len(), 1);
     assert_eq!(file["unverified_gaps"].as_array().unwrap().len(), 2);
-    let vet: Value = serde_json::from_str(&ael_stdout(
-        repo.root(),
-        &[
-            "vet",
-            "--component",
-            "fixture",
-            "--section",
-            "gaps",
-            "--limit",
-            "1",
-            "--json",
-        ],
-    ))
-    .unwrap();
-    assert_eq!(vet["gaps"]["total"], 2);
-    assert_eq!(
-        vet["gaps"]["next_command"],
-        "ael vet --section gaps --offset 1 --limit 1 --component fixture"
-    );
 }
 
 #[test]
@@ -5989,9 +5842,9 @@ fn removed_v02_flags_emit_migration_hints() {
     for (args, expected) in [
         (&["lock"][..], "ael pin"),
         (&["schema"][..], "ael dev json-schema"),
-        (&["reconcile"][..], "ael vet"),
+        (&["reconcile"][..], "ael challenge"),
         (&["check", "--only-new"][..], "--incremental"),
-        (&["check", "--depth"][..], "ael vet"),
+        (&["check", "--depth"][..], "ael challenge"),
         (
             &["inspect", "component.fixture", "--max-tokens", "100"][..],
             "--full",

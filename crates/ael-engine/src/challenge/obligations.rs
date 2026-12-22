@@ -1,16 +1,9 @@
-//! Per-claim evidence ledger (`ael vet --section obligations`).
-//!
-//! Collects one inspectable row for every `Requirement`, `Constraint`, `Invariant`, and
-//! `Operation` with orthogonal code-realization, verifier-kind, gap, and pin fields, plus a
-//! strict exhaustive precedence status that never claims semantic proof.
+//! Evidence shared by challenge and change impact.
 
 use std::collections::{BTreeSet, HashMap};
 
 use ael_ast::normalize_repo_path;
-use ael_model::{
-    CodeRef, ConfigGateSpec, EdgeRel, EntityKey, EntityKind, Graph, ParsedBound, Pinfile,
-    VerifierRef,
-};
+use ael_model::{CodeRef, EdgeRel, EntityKey, EntityKind, Graph, Pinfile, VerifierRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -92,31 +85,6 @@ pub enum EvidencePrecision {
     Mixed,
 }
 
-impl super::VetReport {
-    /// Count all matching rows, including both sides of an offset page.
-    pub(super) fn set_obligations(
-        &mut self,
-        pages: &super::SectionPages,
-        rows: Vec<ObligationRow>,
-    ) {
-        use strum::IntoEnumIterator as _;
-        self.status_counts = ObligationStatus::iter().map(|s| (s, 0)).collect();
-        self.precision_counts = EvidencePrecision::iter().map(|p| (p, 0)).collect();
-        for row in &rows {
-            *self.status_counts.get_mut(&row.status).unwrap() += 1;
-            *self
-                .precision_counts
-                .get_mut(&row.evidence_precision)
-                .unwrap() += 1;
-        }
-        self.obligations = pages.page("obligations", rows);
-        self.omitted_status_counts = self.status_counts.clone();
-        for row in &self.obligations.items {
-            *self.omitted_status_counts.get_mut(&row.status).unwrap() -= 1;
-        }
-    }
-}
-
 /// Classification of one bound verifier anchor.
 #[derive(
     Debug,
@@ -173,64 +141,14 @@ pub struct ObligationVerifierRow {
     pub pin_state: Option<AnchorPinStatus>,
 }
 
-/// Provenance-preserving evidence snapshot for one realizing entity (`Operation`, `Flow`, or
-/// `Component`) of an obligation row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct RealizerEvidenceRow {
+pub(crate) struct ObligationRow {
     pub entity: EntityKey,
-    pub kind: EntityKind,
-    pub is_component_only: bool,
-    pub status: Option<ObligationStatus>,
-    pub evidence_precision: EvidencePrecision,
-    pub code_anchors_count: usize,
-    pub has_broken_code: bool,
-    pub has_broken_verifier: bool,
-    pub verifier_count: usize,
-    pub gap_count: usize,
-    pub verifiers: Vec<ObligationVerifierRow>,
-    pub gaps: Vec<String>,
-}
-
-/// Aggregate coverage summary over an obligation row's realizers.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct RealizerCoverageSummary {
-    pub total_operational_realizers: usize,
-    pub covered_operational_realizers: usize,
-    pub unverified_operational_realizers: usize,
-    pub realizers_with_gaps: usize,
-    pub realizers_with_broken_verifiers: usize,
-    pub component_only_realizers: usize,
-}
-
-/// One row in the per-claim evidence ledger (`ael vet --section obligations`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct ObligationRow {
-    pub entity: EntityKey,
-    pub kind: EntityKind,
-    pub title: String,
-    pub statement: String,
     pub status: ObligationStatus,
-    pub status_note: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bounds: Vec<ParsedBound>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub when: Vec<ConfigGateSpec>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub assumes: Vec<EntityKey>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub realized_by: Vec<EntityKey>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status_note: &'static str,
     pub code_anchors: Vec<ObligationCodeAnchor>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verifiers: Vec<ObligationVerifierRow>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gaps: Vec<String>,
-    #[serde(default)]
+    pub gap_count: usize,
     pub evidence_precision: EvidencePrecision,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub realizer_evidence: Vec<RealizerEvidenceRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub realizer_summary: Option<RealizerCoverageSummary>,
 }
 
 fn realizing_entities(graph: &Graph, key: &EntityKey) -> Vec<EntityKey> {
@@ -460,18 +378,19 @@ fn compute_evidence_precision(
     }
 }
 
-struct RequirementRealizerContext<'a> {
-    summary: &'a RealizerCoverageSummary,
-    evidence: &'a [RealizerEvidenceRow],
+#[derive(Default)]
+struct Realizers {
+    covered: bool,
+    broken: bool,
 }
 
 fn classify_obligation(
     kind: EntityKind,
     code_anchors: &[ObligationCodeAnchor],
     verifiers: &[ObligationVerifierRow],
-    gaps: &[String],
-    requirement_context: Option<&RequirementRealizerContext<'_>>,
-) -> (ObligationStatus, String) {
+    gap_count: usize,
+    realizers: &Realizers,
+) -> (ObligationStatus, &'static str) {
     // Broken: unresolved anchor/verifier OR drifted pin (fresh Unpinned is NOT broken).
     let has_unresolved =
         code_anchors.iter().any(|c| !c.resolved) || verifiers.iter().any(|v| !v.resolved);
@@ -488,100 +407,40 @@ fn classify_obligation(
             (false, true) => "pinned signature, label, or verifier drifted",
             (false, false) => unreachable!(),
         };
-        return (ObligationStatus::Broken, note.to_owned());
+        return (ObligationStatus::Broken, note);
     }
 
-    // Requirements without direct evidence whose operational realizers are broken (with none
-    // validly verified) are reported as Broken rather than Indirect.
-    let missing_evidence = verifiers.is_empty() && gaps.is_empty();
-    if kind == EntityKind::Requirement
-        && missing_evidence
-        && let Some(ctx) = requirement_context
-    {
-        let operational_count = ctx.summary.total_operational_realizers;
-        let broken_count = ctx
-            .evidence
-            .iter()
-            .filter(|r| {
-                matches!(r.kind, EntityKind::Operation | EntityKind::Flow)
-                    && r.status == Some(ObligationStatus::Broken)
-            })
-            .count();
-        if ctx.summary.covered_operational_realizers == 0 && broken_count > 0 {
-            let note = if broken_count == operational_count {
-                format!(
-                    "no direct evidence; all {broken_count} operational realizer(s) have broken verification evidence"
-                )
-            } else {
-                format!(
-                    "no direct evidence; {broken_count} operational realizer(s) have broken verification evidence and none are validly verified"
-                )
-            };
-            return (ObligationStatus::Broken, note);
-        }
-    }
-
-    // Missing: missing code realization OR zero verifiers and zero gaps. For requirements,
-    //    zero direct verifiers/gaps with covered operational/flow realizers is Indirect instead.
-    let missing_code = code_anchors.is_empty();
-    let indirect = requirement_context
-        .filter(|ctx| missing_evidence && ctx.summary.covered_operational_realizers > 0);
-    if missing_code || (missing_evidence && indirect.is_none()) {
-        let note = if missing_code && missing_evidence {
-            "no code realization and no verifier or declared gap"
-        } else if missing_code {
-            "no code realization bound"
-        } else if kind == EntityKind::Requirement
-            && requirement_context.is_some_and(|ctx| {
-                ctx.summary.total_operational_realizers == 0
-                    && ctx.summary.component_only_realizers > 0
-            })
-        {
-            "realized only by component glob(s); no operation or verifier evidence"
-        } else {
-            "no verifier or declared gap"
-        };
-        return (ObligationStatus::Missing, note.to_owned());
-    }
-
-    if !gaps.is_empty() {
-        return if verifiers.is_empty() {
-            (
-                ObligationStatus::GapDeclared,
-                "explicit verification gap declared; no bound verifier".to_owned(),
-            )
-        } else {
-            (
-                ObligationStatus::Partial,
-                "partial verifier coverage alongside explicit gap(s)".to_owned(),
-            )
-        };
-    }
-
-    // Indirect: requirement with no direct verifier/gap but covered operational/flow
-    //    realizer evidence (provenance remains on `realizer_evidence`).
-    if let Some(ctx) = indirect {
-        let summary = ctx.summary;
-        let mut note = format!(
-            "Evidence through {}/{} operational realizers ({} unverified, {} with gaps)",
-            summary.covered_operational_realizers,
-            summary.total_operational_realizers,
-            summary.unverified_operational_realizers,
-            summary.realizers_with_gaps
+    let missing = verifiers.is_empty() && gap_count == 0;
+    if missing && !realizers.covered && realizers.broken {
+        return (
+            ObligationStatus::Broken,
+            "no direct evidence and only broken or missing evidence on realizing operations",
         );
-        if summary.realizers_with_broken_verifiers > 0 {
-            note.push_str(&format!(
-                "; {} with broken verifiers",
-                summary.realizers_with_broken_verifiers
-            ));
-        }
-        if summary.component_only_realizers > 0 {
-            note.push_str(&format!(
-                "; {} component-only realizer(s)",
-                summary.component_only_realizers
-            ));
-        }
-        return (ObligationStatus::Indirect, note);
+    }
+    if code_anchors.is_empty() {
+        let reason = if missing {
+            "no code realization and no verifier or declared gap"
+        } else {
+            "no code realization bound"
+        };
+        return (ObligationStatus::Missing, reason);
+    }
+    if missing {
+        return if realizers.covered {
+            (
+                ObligationStatus::Indirect,
+                "verified through a realizing operation or flow",
+            )
+        } else {
+            (ObligationStatus::Missing, "no verifier or declared gap")
+        };
+    }
+    if gap_count > 0 {
+        return if verifiers.is_empty() {
+            (ObligationStatus::GapDeclared, "explicit verification gap")
+        } else {
+            (ObligationStatus::Partial, "verifier with declared gaps")
+        };
     }
 
     // BroadOnly: zero gaps, but all verifiers are whole-file/helper-only OR an Operation
@@ -604,30 +463,22 @@ fn classify_obligation(
             (false, true) => "verified only by whole-file or non-entry helper anchor(s)",
             (false, false) => unreachable!(),
         };
-        return (ObligationStatus::BroadOnly, note.to_owned());
+        return (ObligationStatus::BroadOnly, note);
     }
 
-    // Linked: structurally bound to resolved code realization and runnable test or label verifier.
-    (
-        ObligationStatus::Linked,
-        "structurally linked to code and verifier (tests not executed; not semantic proof)"
-            .to_owned(),
-    )
+    (ObligationStatus::Linked, "code and verifier resolved")
 }
 
 struct CachedEvidence {
     code_anchors: Vec<ObligationCodeAnchor>,
     verifiers: Vec<ObligationVerifierRow>,
-    gaps: Vec<String>,
+    gap_count: usize,
 }
 
-/// Collect the obligations evidence ledger across all four obligation kinds (`Requirement`,
-/// `Constraint`, `Invariant`, `Operation`), optionally filtered by component focus and statuses.
 pub(crate) fn collect_obligations(
     bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
     focus: &BTreeSet<String>,
-    status_filter: &[ObligationStatus],
     touched: Option<&BTreeSet<EntityKey>>,
 ) -> Vec<ObligationRow> {
     let graph = bound.graph();
@@ -649,9 +500,6 @@ pub(crate) fn collect_obligations(
         {
             continue;
         }
-        let Some(entity) = graph.entities.get(key) else {
-            continue;
-        };
         let realized_by = realizing_entities(graph, key);
         for owner in realized_by.iter().chain([key]) {
             cache
@@ -659,140 +507,46 @@ pub(crate) fn collect_obligations(
                 .or_insert_with(|| CachedEvidence {
                     code_anchors: collect_code_anchors(bound, pin, owner),
                     verifiers: collect_verifiers(bound, pin, owner),
-                    gaps: graph
-                        .impl_bindings
-                        .get(owner)
-                        .map(|b| b.gaps.iter().map(|g| g.reason.clone()).collect())
-                        .unwrap_or_default(),
+                    gap_count: graph.impl_bindings.get(owner).map_or(0, |b| b.gaps.len()),
                 });
         }
         // Code is shared across realizers. Verifiers and gaps belong to the obligation itself.
         let mut code_anchors = Vec::new();
         let verifiers = &cache[key].verifiers;
-        let gaps = &cache[key].gaps;
-        let realizer_evidence: Vec<_> = realized_by
-            .iter()
-            .map(|realizer| {
-                let evidence = &cache[realizer];
-                code_anchors.extend_from_slice(&evidence.code_anchors);
-                let kind = realizer.kind;
-                let is_component_only = kind == EntityKind::Component;
-                let status = (!is_component_only).then(|| {
-                    classify_obligation(
-                        kind,
-                        &evidence.code_anchors,
-                        &evidence.verifiers,
-                        &evidence.gaps,
-                        None,
-                    )
-                    .0
-                });
-                let evidence_precision =
-                    compute_evidence_precision(kind, &evidence.code_anchors, &evidence.verifiers);
-                let has_broken_code = evidence
-                    .code_anchors
-                    .iter()
-                    .any(|c| !c.resolved || c.pin_state == Some(AnchorPinStatus::Drifted));
-                let has_broken_verifier = evidence
-                    .verifiers
-                    .iter()
-                    .any(|v| !v.resolved || v.pin_state == Some(AnchorPinStatus::Drifted));
-                RealizerEvidenceRow {
-                    entity: realizer.clone(),
-                    kind,
-                    is_component_only,
-                    status,
-                    evidence_precision,
-                    code_anchors_count: evidence.code_anchors.len(),
-                    has_broken_code,
-                    has_broken_verifier,
-                    verifier_count: evidence.verifiers.len(),
-                    gap_count: evidence.gaps.len(),
-                    verifiers: evidence.verifiers.clone(),
-                    gaps: evidence.gaps.clone(),
+        let gap_count = cache[key].gap_count;
+        let mut realizers = Realizers::default();
+        for realizer in realized_by {
+            let evidence = &cache[&realizer];
+            code_anchors.extend_from_slice(&evidence.code_anchors);
+            if key.kind == EntityKind::Requirement
+                && matches!(realizer.kind, EntityKind::Operation | EntityKind::Flow)
+            {
+                match classify_obligation(
+                    realizer.kind,
+                    &evidence.code_anchors,
+                    &evidence.verifiers,
+                    evidence.gap_count,
+                    &Realizers::default(),
+                )
+                .0
+                {
+                    ObligationStatus::Broken => realizers.broken = true,
+                    ObligationStatus::Missing => {}
+                    _ => realizers.covered = true,
                 }
-            })
-            .collect();
-
-        let realizer_summary = (!realizer_evidence.is_empty()).then(|| {
-            let total_operational_realizers = realizer_evidence
-                .iter()
-                .filter(|r| matches!(r.kind, EntityKind::Operation | EntityKind::Flow))
-                .count();
-            let covered_operational_realizers = realizer_evidence
-                .iter()
-                .filter(|r| {
-                    matches!(r.kind, EntityKind::Operation | EntityKind::Flow)
-                        && !matches!(
-                            r.status,
-                            Some(ObligationStatus::Missing | ObligationStatus::Broken)
-                        )
-                        && (r.verifier_count > 0 || r.gap_count > 0)
-                })
-                .count();
-            RealizerCoverageSummary {
-                total_operational_realizers,
-                covered_operational_realizers,
-                unverified_operational_realizers: total_operational_realizers
-                    - covered_operational_realizers,
-                realizers_with_gaps: realizer_evidence.iter().filter(|r| r.gap_count > 0).count(),
-                realizers_with_broken_verifiers: realizer_evidence
-                    .iter()
-                    .filter(|r| r.has_broken_verifier)
-                    .count(),
-                component_only_realizers: realizer_evidence
-                    .iter()
-                    .filter(|r| r.is_component_only)
-                    .count(),
             }
-        });
-        let requirement_context = if key.kind == EntityKind::Requirement {
-            realizer_summary
-                .as_ref()
-                .map(|summary| RequirementRealizerContext {
-                    summary,
-                    evidence: &realizer_evidence,
-                })
-        } else {
-            None
-        };
-
-        let evidence_precision = compute_evidence_precision(key.kind, &code_anchors, verifiers);
-        let (status, status_note) = classify_obligation(
-            key.kind,
-            &code_anchors,
-            verifiers,
-            gaps,
-            requirement_context.as_ref(),
-        );
-        if !status_filter.is_empty() && !status_filter.contains(&status) {
-            continue;
         }
-
-        let assumes: Vec<EntityKey> = graph
-            .outgoing(key)
-            .iter()
-            .filter(|e| e.rel == EdgeRel::Assumes)
-            .map(|e| e.dst.clone())
-            .collect();
-
+        let evidence_precision = compute_evidence_precision(key.kind, &code_anchors, verifiers);
+        let (status, status_note) =
+            classify_obligation(key.kind, &code_anchors, verifiers, gap_count, &realizers);
         rows.push(ObligationRow {
             entity: key.clone(),
-            kind: key.kind,
-            title: entity.title.clone(),
-            statement: entity.statement.clone(),
             status,
             status_note,
-            bounds: graph.bounds_for_entity(key),
-            when: graph.entity_config_gates(key),
-            assumes,
-            realized_by,
             code_anchors,
             verifiers: verifiers.clone(),
-            gaps: gaps.clone(),
+            gap_count,
             evidence_precision,
-            realizer_evidence,
-            realizer_summary,
         });
     }
 

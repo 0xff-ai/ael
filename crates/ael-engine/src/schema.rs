@@ -182,9 +182,9 @@ const ENTRIES: &[SchemaEntry] = &[
         generate: || json_schema_for::<crate::SourceSlice>(),
     },
     SchemaEntry {
-        name: "VetReport",
-        cli_command: "ael vet --json",
-        generate: || json_schema_for::<crate::VetReport>(),
+        name: "ChallengeReport",
+        cli_command: "ael challenge --json",
+        generate: || json_schema_for::<crate::ChallengeReport>(),
     },
     SchemaEntry {
         name: "WorkspacesReport",
@@ -384,7 +384,7 @@ mod tests {
                 "SchemaIndex",
                 "ShowReport",
                 "SourceSlice",
-                "VetReport",
+                "ChallengeReport",
                 "WorkspacesReport",
             ]
         );
@@ -401,8 +401,8 @@ mod tests {
     }
 
     #[test]
-    fn vet_schema_accepts_full_and_selected_reports() {
-        use crate::{Engine, EngineConfig, VetOptions};
+    fn challenge_schema_accepts_full_and_selected_reports() {
+        use crate::{ChallengeOptions, Engine, EngineConfig};
         use ael_testkit::{TestRepo, kcl};
 
         let repo = TestRepo::non_git();
@@ -420,14 +420,16 @@ impl.Bind(ref.component("store").operation("write")) {
 "#),
             );
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-        assert_report_schema("VetReport", engine.vet(&VetOptions::default()).unwrap());
-        for section in ["obligations", "surfaces"] {
-            let opts = VetOptions {
-                section: Some(section.into()),
-                ..Default::default()
-            };
-            assert_report_schema("VetReport", engine.vet(&opts).unwrap());
-        }
+        assert_report_schema(
+            "ChallengeReport",
+            engine.challenge(&ChallengeOptions::default()).unwrap(),
+        );
+        let opts = ChallengeOptions {
+            symbols: true,
+            evidence: true,
+            ..Default::default()
+        };
+        assert_report_schema("ChallengeReport", engine.challenge(&opts).unwrap());
     }
 
     #[test]

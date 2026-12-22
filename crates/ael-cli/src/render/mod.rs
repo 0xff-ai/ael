@@ -1,5 +1,6 @@
 //! Native CLI and daemon report presentation.
 
+mod challenge;
 mod check;
 mod context;
 mod contract;
@@ -14,8 +15,8 @@ mod scan;
 mod show;
 #[cfg(test)]
 mod tests;
-mod vet;
 
+pub use challenge::challenge;
 pub use check::check;
 pub(crate) use check::error_reason;
 pub use context::{compact_context, context};
@@ -31,7 +32,6 @@ pub use sarif::render_check_sarif;
 pub use sarif::render_check_sarif_string;
 pub use scan::scan;
 pub use show::show;
-pub use vet::vet;
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};

@@ -22,8 +22,8 @@ use crate::error::{EngineError, EngineResult};
 use crate::features::language_capabilities;
 use crate::fidelity::{ResolutionIssueCounts, import_selects_symbols};
 use crate::scan::DEFAULT_SCAN_LIMIT;
+use crate::scan::PagedSection;
 use crate::shell::quote;
-use crate::vet::PagedSection;
 use crate::{ResolvedTarget, TargetSpec};
 
 /// Traversal direction for `ael scan --refs`.

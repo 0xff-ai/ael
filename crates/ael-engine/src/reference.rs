@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{EngineError, EngineResult};
 use crate::render::{code_list, md_cell};
-use crate::vet::DepthAdvisory;
 
 pub use ael_kcl::{
     CompactTemplateState, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
@@ -224,15 +223,6 @@ pub struct RuleDoc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RulesReference {
     pub rules: Vec<RuleDoc>,
-    /// `ael vet` advisories. Filled only for the whole registry (`ael doc rules`).
-    pub advisories: Vec<DepthAdvisoryDoc>,
-}
-
-/// One `ael vet` advisory, from [`DepthAdvisory::TABLE`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct DepthAdvisoryDoc {
-    pub slug: String,
-    pub statement: String,
 }
 
 /// Load the live AEL rule registry from [`Rule::ALL`], optionally filtered by an
@@ -246,7 +236,6 @@ pub fn rules_reference(filter: Option<&str>) -> EngineResult<RulesReference> {
     let Some(query) = filter.map(str::trim).filter(|q| !q.is_empty()) else {
         return Ok(RulesReference {
             rules: Rule::ALL.into_iter().map(rule_to_doc).collect(),
-            advisories: depth_advisory_docs(),
         });
     };
 
@@ -257,16 +246,12 @@ pub fn rules_reference(filter: Option<&str>) -> EngineResult<RulesReference> {
             .filter(|rule| rule.category() == category)
             .map(rule_to_doc)
             .collect();
-        return Ok(RulesReference {
-            rules,
-            advisories: Vec::new(),
-        });
+        return Ok(RulesReference { rules });
     }
 
     if let Ok(rule) = normalized.parse::<Rule>() {
         return Ok(RulesReference {
             rules: vec![rule_to_doc(rule)],
-            advisories: Vec::new(),
         });
     }
 
@@ -302,7 +287,6 @@ impl RulesReference {
             );
         }
 
-        self.render_advisories(&mut out);
         out
     }
 
@@ -341,32 +325,8 @@ impl RulesReference {
             }
         }
 
-        self.render_advisories(&mut out);
         out
     }
-
-    /// Append the `ael vet` advisories as a list. Rule slugs stay the only first-column
-    /// table cells, because `ui/src/ael/schema.test.ts` reads them from there.
-    fn render_advisories(&self, out: &mut String) {
-        if self.advisories.is_empty() {
-            return;
-        }
-        out.push_str("\n## Modeling advisories\n\n");
-        out.push_str("`ael vet` reports these advisories. They do not affect its exit status.\n\n");
-        for advisory in &self.advisories {
-            let _ = writeln!(out, "- `{}`: {}", advisory.slug, advisory.statement);
-        }
-    }
-}
-
-fn depth_advisory_docs() -> Vec<DepthAdvisoryDoc> {
-    DepthAdvisory::TABLE
-        .iter()
-        .map(|&(slug, statement)| DepthAdvisoryDoc {
-            slug: slug.to_owned(),
-            statement: statement.to_owned(),
-        })
-        .collect()
 }
 
 fn rule_to_doc(rule: Rule) -> RuleDoc {
@@ -491,31 +451,6 @@ mod tests {
         for meta in ael_langs::builtins().languages() {
             let section = language_section(meta.id);
             assert!(!section.is_empty(), "{}: empty section", meta.id);
-        }
-    }
-
-    #[test]
-    fn depth_advisory_display_takes_its_slug_from_the_table() {
-        let entity: ael_model::EntityKey = "state.fixture::cold".parse().expect("entity key");
-        let advisories = [
-            DepthAdvisory::NoTransitions {
-                entity: entity.clone(),
-            },
-            DepthAdvisory::IsolatedPhase {
-                entity: entity.clone(),
-                phase: "idle".to_owned(),
-            },
-            DepthAdvisory::CatchallComponent {
-                entity,
-                glob: "src/**".to_owned(),
-            },
-        ];
-        for (advisory, (slug, _)) in advisories.iter().zip(DepthAdvisory::TABLE) {
-            assert_eq!(advisory.slug(), slug);
-            assert!(
-                advisory.to_string().starts_with(&format!("{slug}: ")),
-                "{advisory}"
-            );
         }
     }
 }

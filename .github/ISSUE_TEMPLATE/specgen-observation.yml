@@ -25,7 +25,7 @@ body:
       options:
         - "Unsure / needs triage"
         - "Agent skill or ael doc guidance (area/skill)"
-        - "CLI or engine: scan / vet / check (area/cli, area/engine)"
+        - "CLI or engine: scan / challenge / check (area/cli, area/engine)"
         - "Language AST / imports / symbol resolution (area/ast)"
         - "Workbench UI (area/ui)"
     validations:

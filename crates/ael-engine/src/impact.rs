@@ -1,5 +1,5 @@
 //! Shared raw-Git diff + dual-snapshot impact analysis for `ael diff --impact`,
-//! symbol-targeted `ael contract`, and `ael vet --changed`.
+//! symbol-targeted `ael contract`, and `ael challenge --changed`.
 //!
 //! Operates from raw Git changes and both `before`/`after` snapshots so deleted declarations
 //! and verifier-only test edits remain visible even when the production-only drift pipeline
@@ -22,17 +22,17 @@ use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
+use crate::challenge::{EvidencePrecision, ObligationStatus, collect_obligations};
 use crate::error::{EngineError, EngineResult};
 use crate::features::build_base_index_config;
 use crate::fidelity::IndexFidelity;
-use crate::git::{ChangedLines, GitBehaviorReport, diff_text_lines};
+use crate::git::{ChangedLines, diff_text_lines};
 use crate::git::{
     DiffTarget, GitRepo, GitRev, SourceSnapshot, join_repo_prefix, lookup_subtree,
     read_tree_blob_bytes, resolve_commit_tree,
 };
 use crate::refs::ImporterIndex;
 use crate::spec_fs::SpecDir;
-use crate::vet::{EvidencePrecision, ObligationStatus, VetOptions, VetReport};
 
 /// Spec compilation state observed across the two compared snapshots.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -291,32 +291,15 @@ impl ImpactObligationsSummary {
         head: &ImpactSide<'_, '_, '_>,
         touched: &BTreeSet<EntityKey>,
         unmodeled: &[UnmodeledChangeRow],
-    ) -> EngineResult<Self> {
+    ) -> Self {
         let mut summary = Self {
             uncovered_paths: unmodeled.iter().map(|row| row.file.clone()).collect(),
             ..Self::default()
         };
         if touched.is_empty() {
-            return Ok(summary);
+            return summary;
         }
-        let options = VetOptions {
-            section: Some("obligations".into()),
-            limit: 0,
-            git_window: 0,
-            ..VetOptions::default()
-        };
-        let report = VetReport::build_with_pin_and_touched(
-            head.workspace,
-            head.bound,
-            head.index,
-            &head.config.exclude,
-            0,
-            &GitBehaviorReport::disabled(),
-            head.pin,
-            &options,
-            Some(touched),
-        )?;
-        for row in report.obligations.items {
+        for row in collect_obligations(head.bound, head.pin, &BTreeSet::new(), Some(touched)) {
             *summary.status_counts.entry(row.status).or_default() += 1;
             *summary
                 .precision_counts
@@ -327,10 +310,10 @@ impl ImpactObligationsSummary {
                 status: row.status,
                 evidence_precision: row.evidence_precision,
                 verifier_count: row.verifiers.len(),
-                gap_count: row.gaps.len(),
+                gap_count: row.gap_count,
             });
         }
-        Ok(summary)
+        summary
     }
 }
 
@@ -1662,7 +1645,7 @@ pub(crate) fn build_diff_impact_report(
     before: &ImpactSide<'_, '_, '_>,
     after: &ImpactSide<'_, '_, '_>,
     fidelity: Option<IndexFidelity>,
-    mut degraded_notes: Vec<String>,
+    degraded_notes: Vec<String>,
 ) -> DiffImpactReport {
     let state = spec_state(before, after);
     let partial = matches!(state, ImpactSpecState::PartialCompile { .. });
@@ -1800,13 +1783,7 @@ pub(crate) fn build_diff_impact_report(
             &head_snapshot.verifiers,
             |change| change.changed_lines(&base_snapshot.bytes, &head_snapshot.bytes),
         );
-        match ImpactObligationsSummary::build(after, &touched, &unmodeled) {
-            Ok(summary) => Some(summary),
-            Err(error) => {
-                degraded_notes.push(format!("Changed obligations unavailable: {error}"));
-                None
-            }
-        }
+        Some(ImpactObligationsSummary::build(after, &touched, &unmodeled))
     } else {
         None
     };
@@ -1970,9 +1947,9 @@ fn collect_touched_entities(
 }
 
 /// Detect entities touched by the working-tree edit relative to `base` for
-/// `ael vet --section obligations --changed`.
+/// `ael challenge --changed`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn touched_entities_for_vet(
+pub(crate) fn challenge_changes(
     repo_root: &Path,
     base: &GitRev,
     head_workspace: &Workspace,
@@ -1981,7 +1958,7 @@ pub(crate) fn touched_entities_for_vet(
     head_pin: Option<&Pinfile>,
     head_config: &IndexConfig,
     head_snapshot: &SourceSnapshot,
-) -> EngineResult<BTreeSet<EntityKey>> {
+) -> EngineResult<crate::challenge::Changes> {
     let git = GitRepo::new(repo_root);
     if git.discover_optional().map_err(EngineError::Git)?.is_none() {
         return Err(EngineError::InvalidInput(
@@ -2066,7 +2043,7 @@ pub(crate) fn touched_entities_for_vet(
             );
         }
     }
-    Ok(collect_touched_entities(
+    let entities = collect_touched_entities(
         &raw_changes,
         &before,
         &after,
@@ -2077,7 +2054,13 @@ pub(crate) fn touched_entities_for_vet(
                 .remove(&change.path)
                 .expect("line diff for each change")
         },
-    ))
+    );
+    let files = raw_changes
+        .into_iter()
+        .flat_map(|change| [Some(change.path), change.old_path])
+        .flatten()
+        .collect();
+    Ok(crate::challenge::Changes { files, entities })
 }
 
 /// Load manifest-only `[ael]` settings from a revision's `.ael/kcl.mod`, when present.

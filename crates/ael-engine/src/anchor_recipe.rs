@@ -11,8 +11,8 @@ use crate::TargetSpec;
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::fidelity::IndexFidelity;
 use crate::scan::DEFAULT_SCAN_LIMIT;
+use crate::scan::PagedSection;
 use crate::shell::quote;
-use crate::vet::PagedSection;
 
 #[derive(Clone, Copy)]
 pub(crate) enum AnchorScope<'a> {
@@ -128,25 +128,6 @@ impl AnchorScope<'_> {
             },
         )
     }
-}
-
-/// Compute the paste-ready anchor recipe for one declaration across the repository,
-/// reusing a pre-verified file-qualified fallback name to avoid rescanning the file.
-pub(crate) fn code_recipe_for_span_with_file_fallback(
-    index: &SymbolIndex,
-    span: &SymbolSpan,
-    file_recipe_name: &str,
-) -> String {
-    let all_files = BTreeSet::new();
-    AnchorScope::Code(&all_files)
-        .bare_recipe(index, span)
-        .unwrap_or_else(|| {
-            format!(
-                "impl.symbol({}, file={})",
-                quoted(file_recipe_name),
-                quoted(span.file.as_str())
-            )
-        })
 }
 
 fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {

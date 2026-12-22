@@ -1,6 +1,6 @@
 # AEL self-specification (`.ael/`)
 
-This specification models AEL's 20-crate Rust workspace, built-in KCL schemas, Workbench web UI, and distribution packages, and is verified continuously by `ael check`, `ael vet`, and `ael diff --fail-on-breaking`.
+This specification models AEL's 20-crate Rust workspace, built-in KCL schemas, Workbench web UI, and distribution packages, and is verified continuously by `ael check` and `ael diff --fail-on-breaking`. Use `ael challenge` for advisory review.
 
 - **102 entities** across intent (`19`), architecture (`46`), behavior (`25`), and reasoning (`12`).
 - **38 components** owning all `337` indexed production files (`0` unowned, `0` multi-owned, `0` boundary divergences, `0` absences).

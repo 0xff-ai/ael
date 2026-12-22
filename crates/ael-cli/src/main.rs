@@ -21,10 +21,10 @@ use std::process::ExitCode;
 
 use ael_engine::schema::{RenderedContext, SchemaIndex, schema_by_name, schema_registry};
 use ael_engine::{
-    CheckOptions, ContextScope, DEFAULT_GIT_WINDOW, DEFAULT_HISTORY_COMMIT_LIMIT,
-    DEFAULT_SCAN_LIMIT, DEFAULT_VET_LIMIT, EditContractItem, Engine, EngineConfig, EngineError,
-    GitRepo, GitRev, HistoryBatch, HistoryBatchItem, KclError, MapReport, ScanGroupBy, ScanOptions,
-    TargetSpec, VetOptions, init_workspace_with_auto_ignores,
+    ChallengeOptions, CheckOptions, ContextScope, DEFAULT_CHALLENGE_LIMIT, DEFAULT_GIT_WINDOW,
+    DEFAULT_HISTORY_COMMIT_LIMIT, DEFAULT_SCAN_LIMIT, EditContractItem, Engine, EngineConfig,
+    EngineError, GitRepo, GitRev, HistoryBatch, HistoryBatchItem, KclError, MapReport, ScanGroupBy,
+    ScanOptions, TargetSpec, init_workspace_with_auto_ignores,
 };
 use ael_model::diff::render_change_rules_help;
 use ael_model::{EntityKey, EntityKind, ItemErrorCode, PackId, Rule};
@@ -250,34 +250,6 @@ impl HookEvent {
             Self::SessionStart => "SessionStart",
             Self::PostToolUse => "PostToolUse",
             Self::Stop => "Stop",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum CliObligationStatus {
-    Broken,
-    Missing,
-    #[value(alias = "broad_only")]
-    BroadOnly,
-    #[value(alias = "gap_declared")]
-    GapDeclared,
-    Partial,
-    #[value(alias = "indirect")]
-    Indirect,
-    Linked,
-}
-
-impl From<CliObligationStatus> for ael_engine::ObligationStatus {
-    fn from(value: CliObligationStatus) -> Self {
-        match value {
-            CliObligationStatus::Broken => Self::Broken,
-            CliObligationStatus::Missing => Self::Missing,
-            CliObligationStatus::BroadOnly => Self::BroadOnly,
-            CliObligationStatus::GapDeclared => Self::GapDeclared,
-            CliObligationStatus::Partial => Self::Partial,
-            CliObligationStatus::Indirect => Self::Indirect,
-            CliObligationStatus::Linked => Self::Linked,
         }
     }
 }
@@ -513,39 +485,36 @@ enum Commands {
         #[arg(long, conflicts_with = "json")]
         jsonl: bool,
     },
-    /// Vet the spec against live imports, git co-change, and modeling quality.
+    /// Surface discrepancies between the specification and implementation.
     ///
-    /// Works without `.ael/`, on empty workspaces (zero `.k` files) and partial, ownership-only drafts without
-    /// aborting on `bind/unbound-file` or `arch/forbidden-dep`.
-    Vet {
-        /// Focus edges, cohesion, and co-change on the named component(s) and immediate neighbors (repeatable).
-        #[arg(long = "component", value_name = "ID")]
+    /// Combine finding flags or omit them to show all three kinds.
+    /// Findings are advisory and do not affect the exit status.
+    Challenge {
+        /// Unbound public symbols related to modeled operations.
+        #[arg(long, help_heading = "Findings")]
+        symbols: bool,
+        /// Ownership and dependency discrepancies.
+        #[arg(long, help_heading = "Findings")]
+        boundaries: bool,
+        /// Missing, broken or imprecise evidence.
+        #[arg(long, help_heading = "Findings")]
+        evidence: bool,
+        /// Restrict to a component (repeatable).
+        #[arg(long = "component", value_name = "ID", help_heading = "Scope")]
         components: Vec<String>,
-        /// Page into one truncated section (`obligations`, `surfaces`, `coverage`, `multi-owned`, `agreements`, `divergences`, `absences`, `failing-forbids`, `one-way`, `cochange`, `cohesion`, `gaps`, `questions`, `evidence`).
-        #[arg(long, value_name = "NAME")]
-        section: Option<String>,
-        /// Expand obligation evidence and complete surface groups in Markdown.
-        #[arg(long)]
-        full: bool,
-        /// Filter `--section obligations` rows by evidence status (repeatable).
-        #[arg(long = "status", value_enum, value_name = "STATUS")]
-        statuses: Vec<CliObligationStatus>,
-        /// Starting row offset within `--section`.
-        #[arg(long, default_value_t = 0, requires = "section", value_name = "N")]
-        offset: usize,
-        /// Rows per section (0 = unlimited). Surfaces JSON pages groups. Markdown always includes API families, then previews up to this candidate budget.
-        #[arg(long, default_value_t = DEFAULT_VET_LIMIT, value_name = "N")]
-        limit: usize,
-        /// Max recent first-parent commits for cross-boundary co-change (`0` disables Git signals).
-        #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
-        git_window: usize,
-        /// Filter `--section obligations` to entities touched by the working tree vs `--base`.
-        #[arg(long)]
+        /// Restrict to working-tree changes.
+        #[arg(long, help_heading = "Scope")]
         changed: bool,
+        /// Skip the first N findings per kind.
+        #[arg(long, default_value_t = 0, value_name = "N", help_heading = "Output")]
+        offset: usize,
+        /// Maximum findings per kind (0 for unlimited).
+        #[arg(long,default_value_t=DEFAULT_CHALLENGE_LIMIT,value_name="N",help_heading="Output")]
+        limit: usize,
         /// Base revision for `--changed` [default: HEAD].
-        #[arg(long, env = "AEL_BASE", value_name = "REV")]
+        #[arg(long, help_heading = "Scope", env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
-        #[command(flatten)]
+        #[command(flatten, next_help_heading = "Output")]
         output: OutputArgs,
     },
     /// Initialize only the spec files for manual authoring. Skip this after `ael setup`.
@@ -861,7 +830,7 @@ fn main() -> ExitCode {
         other => {
             let policy = match &other {
                 Commands::Hook { .. } => CommandFailurePolicy::Hook,
-                Commands::Pin { .. } | Commands::Vet { .. } | Commands::Diff { .. } => {
+                Commands::Pin { .. } | Commands::Challenge { .. } | Commands::Diff { .. } => {
                     CommandFailurePolicy::RejectInvalidSpec
                 }
                 Commands::Map { .. }
@@ -1201,32 +1170,30 @@ fn dispatch(
             command.run(root, out)?;
             Ok(ExitCode::SUCCESS)
         }
-        Commands::Vet {
-            full,
+        Commands::Challenge {
+            symbols,
+            boundaries,
+            evidence,
             components,
-            section,
-            statuses,
             offset,
             limit,
-            git_window,
             changed,
             base,
             output,
         } => {
-            let request = VetOptions {
-                compact: !output.json && !full,
+            let request = ChallengeOptions {
+                symbols,
+                boundaries,
+                evidence,
                 components,
-                section,
-                statuses: statuses.into_iter().map(Into::into).collect(),
                 offset,
                 limit,
-                git_window,
                 changed,
                 base,
             };
             let report = call_or_local(root, use_daemon, &request)?;
             write_report(out, output.json, output.pretty, &report, || {
-                render::vet((&report, full))
+                render::challenge(&report)
             })?;
             Ok(ExitCode::SUCCESS)
         }
@@ -2022,7 +1989,7 @@ fn command_error_code(err: &anyhow::Error) -> Option<ApiErrorCode> {
 
 /// Map a structured command error to its CLI exit code according to the failing command's policy:
 /// a missing spec is a lookup error only for read commands, and a spec that `ael pin`
-/// or `ael vet` refuses is a failure the user fixes.
+/// or `ael challenge` refuses is a failure the user fixes.
 fn command_error_exit(err: &anyhow::Error, policy: CommandFailurePolicy) -> ExitCode {
     if matches!(policy, CommandFailurePolicy::Hook) {
         return ExitCode::from(INTERNAL_ERROR_EXIT_CODE);
@@ -2068,11 +2035,11 @@ fn legacy_cli_hint(args: impl IntoIterator<Item = String>) -> Option<&'static st
     match subcommand {
         Some("lock") => Some("`ael lock` was renamed to `ael pin` in AEL 0.3."),
         Some("schema") => Some("`ael schema` moved to `ael dev json-schema` in AEL 0.3."),
-        Some("reconcile") => Some("`ael reconcile` was renamed to `ael vet` in AEL 0.3."),
+        Some("reconcile" | "vet") => Some("Use `ael challenge` to review the specification."),
         _ if has_flag("--only-new") => {
             Some("`--only-new` was renamed to `--incremental` in AEL 0.3.")
         }
-        _ if has_flag("--depth") => Some("`ael check --depth` moved to `ael vet` in AEL 0.3."),
+        _ if has_flag("--depth") => Some("Use `ael challenge` to review the specification."),
         _ if has_flag("--max-tokens") => {
             Some("`--max-tokens` was replaced by `--full` or `--scope essential|full` in AEL 0.3.")
         }

@@ -269,7 +269,7 @@ One person owns `[ael] ignore`, `.ael/system.k` and the final review. Each other
 
 Stop when all of these hold.
 
-1. `ael check --strict` passes, and you have addressed actionable advisories from `ael vet`.
+1. `ael check --strict` passes, and you have reviewed findings from `ael challenge`.
 2. The contracts for risky edits pass the contract test.
 3. For each risky operation, a reader can trace failure and recovery and identify any gaps in verification.
 4. One more entity would change no check result, contract or recorded reason.

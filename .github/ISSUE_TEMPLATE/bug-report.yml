@@ -17,7 +17,7 @@ body:
       label: Area
       options:
         - CLI / setup / hooks
-        - Engine (check, diff, pin, vet)
+        - Engine (check, diff, pin, challenge)
         - Language AST / imports / symbols
         - Workbench UI / WASM
         - Agent skill / docs

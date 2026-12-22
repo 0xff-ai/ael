@@ -20,16 +20,6 @@ fn assert_contains_all<'a>(text: &str, needles: impl IntoIterator<Item = &'a str
     }
 }
 
-fn row_slug(line: &str) -> Option<&str> {
-    line.strip_prefix("| `")?
-        .split_once("` |")
-        .map(|(slug, _)| slug)
-}
-
-fn rule_slugs() -> Vec<&'static str> {
-    Rule::ALL.iter().map(|rule| rule.as_str()).collect()
-}
-
 #[test]
 fn unknown_topics_are_rejected() {
     for topic in ["skill", " Skill "] {
@@ -173,6 +163,13 @@ fn rule_statements_and_structured_reports_are_consistent() {
 
     let json = serde_json::to_value(&compact).expect("serialize doc report");
     let rules = json["sections"][0]["rules"]["rules"].as_array().unwrap();
+    let md = compact.render_markdown();
+    let slugs = md.lines().filter_map(|line| {
+        line.strip_prefix("| `")?
+            .split_once("` |")
+            .map(|(slug, _)| slug)
+    });
+    assert!(slugs.eq(Rule::ALL.iter().map(|rule| rule.as_str())));
     assert_eq!(rules.len(), Rule::ALL.len());
     for (doc, rule) in rules.iter().zip(Rule::ALL) {
         assert_eq!(doc["slug"], rule.as_str());
@@ -180,48 +177,6 @@ fn rule_statements_and_structured_reports_are_consistent() {
     }
     let schema = serde_json::to_value(report(&["schema"], false)).expect("serialize schema");
     assert!(schema["sections"][0].get("rules").is_none());
-}
-
-#[test]
-fn advisory_topics_render_in_markdown_and_json() {
-    let names = "no-transitions isolated-phase missing-file-purpose missing-symbol-purpose
-        unverified-entity unconnected-state invariant-without-evidence unresolved-verifier
-        unconditioned-config-ref sole-file-evidence";
-    for name in names.split_whitespace() {
-        let slug = format!("vet/{name}");
-        assert!(markdown(&slug, false).contains(&slug));
-    }
-    for (slug, statement) in DepthAdvisory::TABLE {
-        assert!(markdown(slug, false).contains(statement));
-    }
-
-    let compact = report(&["rules"], false);
-    for md in [
-        compact.render_markdown(),
-        report(&["rules"], true).render_markdown(),
-    ] {
-        let heading = md
-            .find("\n## Modeling advisories\n")
-            .expect("advisory heading");
-        for (slug, statement) in DepthAdvisory::TABLE {
-            let line = format!("- `{slug}`: {statement}");
-            assert!(md.find(&line).expect("advisory line") > heading);
-        }
-    }
-    let md = compact.render_markdown();
-    let row_slugs = md.lines().filter_map(row_slug).collect::<Vec<_>>();
-    assert_eq!(row_slugs, rule_slugs());
-    let json = serde_json::to_value(&compact).expect("serialize doc report");
-    let advisories = json["sections"][0]["rules"]["advisories"]
-        .as_array()
-        .unwrap();
-    let slugs = advisories.iter().map(|a| a["slug"].as_str().unwrap());
-    assert!(slugs.eq([
-        "depth/no-transitions",
-        "depth/isolated-phase",
-        "depth/catchall-component"
-    ]));
-    assert!(!markdown("drift", false).contains("## Modeling advisories"));
 }
 
 #[rstest::rstest]

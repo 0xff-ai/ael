@@ -133,7 +133,10 @@ fn config_discovery() {
     assert_eq!(run.unwrap().importer_count, 1);
     roots(&r, "python=['../lib']");
     assert!(matches!(e.scan_report(&opts), Err(InvalidInput(_))));
-    assert!(matches!(e.vet(&Default::default()), Err(InvalidInput(_))));
+    assert!(matches!(
+        e.challenge(&Default::default()),
+        Err(InvalidInput(_))
+    ));
     configure(&r, "experimental=['lang:rust']");
     r.spec("bad.k", "import ael\nael.Component(");
     let mut features = workspace_features(r.root()).unwrap().into_iter();

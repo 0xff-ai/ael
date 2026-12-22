@@ -69,7 +69,7 @@ pub(crate) mod shell;
 pub mod spec_fs;
 mod target;
 pub use target::{ResolvedTarget, TargetSpec, lexical_path_key};
-pub(crate) mod vet;
+pub(crate) mod challenge;
 
 pub use crate::anchor_recipe::{
     AnchorBindingKind, AnchorDeclRow, AnchorLabelRow, AnchorPinStatus, AnchorResolutionStatus,
@@ -78,6 +78,11 @@ pub use crate::anchor_recipe::{
     render_anchor_scan_markdown,
 };
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
+pub use crate::challenge::{
+    BoundaryFinding, ChallengeOptions, ChallengeReport, DEFAULT_CHALLENGE_LIMIT, EvidenceFinding,
+    EvidencePrecision, ObligationCodeAnchor, ObligationStatus, ObligationVerifierKind,
+    ObligationVerifierRow, SymbolFinding,
+};
 pub use crate::context::{
     AnchorPinKind, ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions,
     UnresolvedAnchor,
@@ -109,9 +114,9 @@ pub use crate::impact::{
 pub use crate::manifests::{BuildUnit, CodeOwnerRule, ManifestFacts};
 pub use crate::map::MapReport;
 pub use crate::reference::{
-    CompactTemplateState, DepthAdvisoryDoc, DocReport, DocSection, FieldDoc, FieldRequirement,
-    FunctionDoc, InheritedFieldDoc, ModuleDoc, OntologyReference, RulesReference, SchemaDoc,
-    TypeAliasDoc, manifest, ontology, render_language, render_languages, rules_reference,
+    CompactTemplateState, DocReport, DocSection, FieldDoc, FieldRequirement, FunctionDoc,
+    InheritedFieldDoc, ModuleDoc, OntologyReference, RulesReference, SchemaDoc, TypeAliasDoc,
+    manifest, ontology, render_language, render_languages, rules_reference,
 };
 pub use crate::refs::{
     RefFirstHop, RefPrecision, RefRouteKind, RefSiteRow, RefTargetInfo, RefTargetKind,
@@ -121,6 +126,7 @@ pub use crate::scan::{
     DEFAULT_SCAN_LIMIT, RepoScan, ScanFileRow, ScanGroupBy, ScanOptions, ScanSummary,
     render_scan_jsonl, scan_summary,
 };
+pub use crate::scan::{EdgePrecision, PagedSection};
 pub use crate::session::{
     BaselineComparison, BaselineDelta, CheckOptions, CheckOutcome, CheckReport, Engine,
     EngineConfig, EvaluatedCheck, FindingId, KnownFindings, PinReport, SharedEngineCache,
@@ -128,12 +134,6 @@ pub use crate::session::{
     split_reexport_location,
 };
 pub use crate::spec_fs::{PINS_REL_PATH, SpecDir, SpecPath};
-pub use crate::vet::{
-    DEFAULT_VET_LIMIT, DepthAdvisory, EdgePrecision, EvidencePrecision, ObligationCodeAnchor,
-    ObligationRow, ObligationStatus, ObligationVerifierKind, ObligationVerifierRow, PagedSection,
-    Question, RealizerCoverageSummary, RealizerEvidenceRow, SurfaceCandidateRow, SurfaceGroupRow,
-    SurfaceTier, VetEdgeRow, VetOptions, VetReport,
-};
 pub use ael_ast::{IgnoreFilter, RepoPath};
 pub use ael_kcl::{InitReport, KclError, has_authored_files, init_workspace_with_ignores};
 

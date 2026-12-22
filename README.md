@@ -95,7 +95,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 
    `ael setup` scans your repository, initializes `.ael/kcl.mod`, installs the agent skills, summarizes what it found, and prints a ready-to-paste prompt for your coding agent. To run `ael check` automatically, install hooks separately with `ael hook install claude-code` or `ael hook install git-pre-commit`. For Pi, run `ael hook install pi` in the project or `ael hook install pi --global` for all sessions. Pi is opt-in and excluded from `ael hook install all`.
 
-2. **Hand the prompt to your coding agent.** Your agent drafts `.ael/` from the codebase, reconciles it against live imports and Git history (`ael vet`), and checks it (`ael check`).
+2. **Hand the prompt to your coding agent.** Your agent drafts `.ael/` from the codebase, reviews it against the implementation (`ael challenge`), and checks it (`ael check`).
 
 3. **Open the Workbench** to inspect the system map, forbidden boundaries, and `.ael/` specs side by side, review what was drafted, and commit `.ael/`:
 

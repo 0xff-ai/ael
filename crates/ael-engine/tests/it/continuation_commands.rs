@@ -1,11 +1,11 @@
-//! `ael scan` and `ael vet` print a continuation command (`next_command`) the reader is
+//! `ael scan` and `ael challenge` print a continuation command (`next_command`) the reader is
 //! expected to copy into a shell. Every argument in it has to survive that copy: a path or a
 //! component name with a space stays one argument, and an ordinary one is printed unchanged.
 
 use std::path::Path;
 use std::process::Command;
 
-use ael_engine::{Engine, EngineConfig, ScanGroupBy, ScanOptions, VetOptions};
+use ael_engine::{ChallengeOptions, Engine, EngineConfig, ScanGroupBy, ScanOptions};
 
 /// The arguments a POSIX shell would pass for `command`, without running the program.
 fn shell_words(command: &str) -> Vec<String> {
@@ -95,7 +95,7 @@ fn scan_continues_an_ordinary_path_unchanged() {
 }
 
 #[test]
-fn vet_continuation_command_round_trips_through_a_shell() {
+fn challenge_continuation_command_round_trips_through_a_shell() {
     let repo = repo_with_spaced_dir();
     repo.with_kcl_mod("paging", &[])
         .spec(
@@ -104,39 +104,34 @@ fn vet_continuation_command_round_trips_through_a_shell() {
         );
     let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
     let report = engine
-        .vet(&VetOptions {
-            components: vec!["plain".to_owned()],
-            section: Some("coverage".to_owned()),
+        .challenge(&ChallengeOptions {
+            boundaries: true,
             limit: 1,
             ..Default::default()
         })
-        .expect("vet");
+        .expect("challenge");
     let command = report
-        .unowned_prefixes
+        .boundaries
+        .unwrap()
         .next_command
-        .expect("two unowned prefixes and limit 1 continue");
+        .expect("unowned files and limit 1 continue");
 
     assert_eq!(
         shell_words(&command),
         [
             "ael",
-            "vet",
-            "--section",
-            "coverage",
+            "challenge",
+            "--boundaries",
             "--offset",
             "1",
             "--limit",
             "1",
-            "--component",
-            "plain",
         ]
     );
 }
 
 #[test]
-fn vet_suppresses_sole_file_evidence_only_for_purposed_non_ast_verifiers() {
-    use ael_engine::Question;
-
+fn challenge_suppresses_sole_file_evidence_only_for_purposed_non_ast_verifiers() {
     let repo = ael_testkit::TestRepo::non_git();
     repo.write("src/server.c", "void serve(void) {}\n")
         .write("tests/unit/expire.tcl", "test {active expiry} {}\n")
@@ -195,43 +190,18 @@ impl.Bind(ref.invariant("purposed_c")) {
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
     let report = engine
-        .vet(&VetOptions {
+        .challenge(&ChallengeOptions {
             limit: 20,
             ..Default::default()
         })
-        .expect("vet");
+        .expect("challenge");
 
-    let sole_files: Vec<&str> = report
-        .questions
-        .items
+    let rows = report.evidence.unwrap().items;
+    let files: Vec<_> = rows
         .iter()
-        .filter_map(|q| match q {
-            Question::SoleFileEvidence { file, .. } => Some(file.as_str()),
-            _ => None,
-        })
+        .flat_map(|row| row.verifiers.iter().filter_map(|v| v.file.as_deref()))
         .collect();
-    assert_eq!(
-        sole_files,
-        ["tests/unit/ast_suite.c", "tests/unit/raw.tcl"],
-        "purposed non-AST .tcl verifier should not trigger vet/sole-file-evidence, while AST files and unpurposed files still do: {:?}",
-        report.questions.items
-    );
-
-    let evidence_files: Vec<&str> = report
-        .evidence
-        .items
-        .iter()
-        .map(|row| row.file.as_str())
-        .collect();
-    assert_eq!(
-        evidence_files,
-        [
-            "tests/unit/ast_suite.c",
-            "tests/unit/expire.tcl",
-            "tests/unit/raw.tcl",
-        ],
-        "`ael vet --section evidence` retains all whole-file evidence claims for review"
-    );
+    assert_eq!(files, ["tests/unit/ast_suite.c", "tests/unit/raw.tcl"]);
 }
 
 #[test]

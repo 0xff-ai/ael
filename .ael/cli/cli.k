@@ -47,7 +47,7 @@ ael.Operation(ref.component("ael_cli"), "dispatch_cli") {
         ref.component("ael_engine").operation("explain_history")
         ref.component("ael_engine").operation("compare_revisions")
         ref.component("ael_engine").operation("survey_repository")
-        ref.component("ael_engine").operation("vet_boundaries")
+        ref.component("ael_engine").operation("challenge_spec")
     ]
     effects = ["io"]
     errors = {partial_batch = "Mixed successes and failures in a batch return exit four. Inspect each item before retrying."}

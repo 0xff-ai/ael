@@ -251,7 +251,7 @@ fn diff_impact_pairs_exact_moves_but_not_shared_boilerplate() {
 }
 
 #[test]
-fn diff_impact_classifies_edits_edges_renames_vet_changed_and_daemon_parity() {
+fn diff_impact_classifies_edits_edges_renames_and_daemon_parity() {
     let repo = impact_repo();
 
     // Body-only vs signature-only vs deleted vs verifier-only edits.
@@ -259,20 +259,7 @@ fn diff_impact_classifies_edits_edges_renames_vet_changed_and_daemon_parity() {
     let body = assert_daemon_parity(repo.root(), &["diff", "--impact", "--json"]);
     assert_eq!(symbol_row(&body, "::handle")["change"], "body_changed");
 
-    // `vet --changed` matches touched obligations and daemon parity.
-    let vet_changed = assert_daemon_parity(
-        repo.root(),
-        &[
-            "vet",
-            "--section",
-            "obligations",
-            "--changed",
-            "--base",
-            "HEAD",
-            "--json",
-        ],
-    );
-    let ids: Vec<&str> = vet_changed["obligations"]["items"]
+    let ids: Vec<&str> = body["changed_obligations"]["touched"]
         .as_array()
         .unwrap()
         .iter()

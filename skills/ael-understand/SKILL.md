@@ -20,7 +20,7 @@ Start at the named target. Batch known IDs with `ael inspect <id> <id>` or paths
 
 ## Test the explanation against the code
 
-Use `ael scan --refs <target>` for importers across aliases and barrels. Read error paths directly. Locate runnable verifiers with `ael scan --anchors --path <path>` or `ael vet --section obligations`. Check what they assert.
+Use `ael scan --refs <target>` for importers across aliases and barrels. Read error paths directly. Locate runnable verifiers with `ael scan --anchors --path <path>`. Review missing or imprecise bindings with `ael challenge --evidence`. Check what they assert.
 
 Respect index honesty limits. Imports do not prove runtime invocation. Use `ael scan --section fidelity` for this repository's unparsed files and unresolved imports, and `ael features` for static language-pack limits such as same-package references, trait dispatch or macros. Compensate in source when an empty list could hide indirect paths.
 

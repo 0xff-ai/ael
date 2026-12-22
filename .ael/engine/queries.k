@@ -18,21 +18,21 @@ impl.Bind(ref.component("ael_engine").operation("survey_repository")) {
     gaps = [impl.Gap {reason = "Escaped paths and suggested anchors do not establish completeness of commit history or build unit discovery."}]
 }
 
-ael.Operation(ref.component("ael_engine"), "vet_boundaries") {
-    title = "Compare ownership with imports"
-    statement = "Compares draft ownership and dependency claims with indexed files, import routes and cross-component co-change evidence."
+ael.Operation(ref.component("ael_engine"), "challenge_spec") {
+    title = "Review the specification against the implementation"
+    statement = "Surfaces unbound public symbols related to modeled operations, ownership and dependency discrepancies, and missing, broken or imprecise evidence."
     interface = ref.interface("engine_api")
-    description = "A missing specification counts as an empty draft. A one-way edge or co-change is evidence for review and cannot by itself establish a prohibition."
+    description = "A missing specification counts as an empty draft. Authors can combine finding kinds and restrict the review to selected components or working-tree changes. Findings are advisory."
     effects = ["io"]
     writes = [ref.component("ael_engine").state("engine_session")]
     errors = {incomplete = "Resolve package errors before interpreting draft ownership."}
     satisfies = [ref.requirement("author_workspace")]
 }
 
-impl.Bind(ref.component("ael_engine").operation("vet_boundaries")) {
-    code = [impl.symbol("Engine::vet")]
-    verifiers = [impl.symbol("vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision")]
-    gaps = [impl.Gap {reason = "Overlap and static edge precision leave the attribution of co-changed files untested."}]
+impl.Bind(ref.component("ael_engine").operation("challenge_spec")) {
+    code = [impl.symbol("Engine::challenge")]
+    verifiers = [impl.symbol("challenge_flags_sibling_catchall_overlap_and_uses_per_edge_precision")]
+    gaps = [impl.Gap {reason = "The bound verifier covers ownership overlap and import precision. It leaves symbol and evidence findings unverified."}]
 }
 
 ael.Operation(ref.component("ael_engine"), "edit_contracts") {

@@ -185,8 +185,7 @@ const QUICK_START_SOURCES: &[(&str, &str)] = &[
     ),
 ];
 const QUICK_START_SETUP: &str = "ael setup --non-interactive --skills all && ael hook install all";
-const QUICK_START_COMMIT: &str =
-    "ael vet && ael pin && ael check --strict && git add .ael && git commit -m 'Add AEL spec'";
+const QUICK_START_COMMIT: &str = "ael challenge && ael pin && ael check --strict && git add .ael && git commit -m 'Add AEL spec'";
 const QUICK_START_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
@@ -217,7 +216,7 @@ fn repo_after_quick_start() -> TestRepo {
     for command in [
         "ael setup",
         "ael hook install",
-        "ael vet",
+        "ael challenge",
         "ael check",
         "ael serve",
     ] {
@@ -378,7 +377,7 @@ fn handbook_ledger_walkthrough() {
     run("ael pin && ael check --strict");
     let output = scripts.iter().map(|script| run(script)).collect::<String>();
     for fact in [
-        "# AEL vet",
+        "# AEL challenge",
         "# System map",
         "# Edit contract",
         "# Operation `operation.ledger::post_entry` — Post entry",

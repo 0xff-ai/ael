@@ -18,13 +18,17 @@ Look for reasoning in architecture decision records (ADRs), pull request discuss
 
 Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map` stays focused and `ael contract <file>` shows the local guarantees. Put cross-component invariants in `.ael/system.k` and list the components they span in `scope`.
 
-## Map ownership with `ael vet`
+## Review a draft with `ael challenge`
+
+Run `ael challenge` for all findings or combine `--symbols`, `--boundaries` and `--evidence`. The command highlights public methods on modeled receivers, related free functions, ownership and dependency discrepancies, and evidence that may need closer inspection. Findings are advisory. Read the source and test assertions to decide which matter.
+
+Use `--component <ID>` to focus on a component. With `--changed`, the command compares the working tree with `HEAD` or `--base <REV>`. It includes symbols in changed files or related to touched operations, edges touching affected components, ownership on affected files and evidence for touched claims. Each kind has its own page of results. Follow its continuation command to read more.
 
 1. Sketch boundaries from entry points, build manifests, deployment units and owners. Identify what can change behind each interface.
 2. Run `ael scan --path src --limit 20`. Compare imports and file groups with your sketch. Follow the continuation commands for truncated sections.
 3. Run `ael init` if needed. Draft components and `code` globs in `.ael/system.k`. Use `[ael] ignore` to exempt generated, vendored and test files from production ownership. Ignored tests stay indexed for symbol verifiers.
-4. Run `ael vet` after each revision. Resolve unowned files and overlapping owners first. Trace a sample import to its use before declaring a dependency. A declared edge missing from the index could be stale, indirect or resolved at runtime.
-5. Check `ael vet --section cochange` and `ael vet --section cohesion` for files that move together or belong elsewhere. Recheck your sample after moving a boundary.
+4. Run `ael challenge --boundaries` after each revision. Resolve unowned files and overlapping owners first. Trace a sample import to its use before declaring a dependency. A declared edge missing from the index could be stale, indirect or resolved at runtime.
+5. Use `ael scan --section cochange` to see which files often change together. Confirm the reason in the source before moving a boundary.
 6. Explain each intended prohibition with a `reason` or a governing rule in `Forbid.per`. A one-way dependency alone tells you little about the cost of the reverse edge, while leaf foundation components (allocators, containers, codecs) often warrant upward `forbids` so umbrella headers or flat packages never pull runtime state into reusable primitives. Run `ael check` to exercise the rule.
 
 For a flat package, run `ael scan --group-by file` and partition ownership by responsibility. In a Go package at the repository root, consensus might own `[impl.glob("raft_*.go"), impl.glob("log.go")]` and transport might own `[impl.glob("rpc_*.go")]`. Give each new file a deliberate owner. Write globs relative to the repository root with `/` separators even on Windows, for example `src/raft_*.go`.
@@ -80,7 +84,7 @@ impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
 Add the three files from `ael doc authoring`. Trace the write through the ledger and compare its declared call with the imports the index found.
 
 ```sh
-ael vet --component ledger
+ael challenge --component ledger
 ael map
 ael contract --full src/ledger/posting.rs
 ael inspect operation.ledger::post_entry
@@ -88,4 +92,4 @@ ael inspect operation.ledger::post_entry
 
 ## Review and pin
 
-Read the `ael vet` advisories and run the tests separately. For a new spec, review the bindings, run `ael pin`, inspect the pin file diff and run `ael check --strict`. For changes to a committed spec, follow the human review process in `ael doc workflow`.
+Review the `ael challenge` findings and run the tests separately. For a new spec, review the bindings, run `ael pin`, inspect the pin file diff and run `ael check --strict`. For changes to a committed spec, follow the human review process in `ael doc workflow`.

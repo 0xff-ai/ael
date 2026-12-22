@@ -2250,9 +2250,16 @@ impl.Bind(ref.component("api")) { code = [impl.glob("db/shared.sql")] }
         .collect();
     paths.sort();
     assert_eq!(paths, [Path::new("loose.ts"), Path::new("ui/Page.svelte")]);
-    let vet = fixture.engine.vet(&Default::default()).unwrap();
-    assert_eq!((vet.owned_files, vet.unowned_files), (2, 2));
-    assert_eq!(vet.multi_owned.items[0].file, "db/shared.sql");
+    let challenge = fixture.engine.challenge(&Default::default()).unwrap();
+    let findings = challenge.boundaries.unwrap().items;
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|row| matches!(row, ael_engine::BoundaryFinding::Unowned { .. }))
+            .count(),
+        2
+    );
+    assert!(findings.iter().any(|row|matches!(row,ael_engine::BoundaryFinding::MultiOwned{file,..} if file=="db/shared.sql")));
     assert_asset_diff(&fixture.diff(&base), "ui/Page.svelte");
     let manifest = fs::read_to_string(fixture.repo.root().join(".ael/kcl.mod")).unwrap();
     fixture.write(".ael/kcl.mod", &manifest.replace(r#""**/*.svelte", "#, ""));
@@ -2280,8 +2287,10 @@ fn track_assets_only_live_changes_and_snapshot_isolation() {
         Path::new("new.sql")
     );
     assert!(!report.passed());
-    let vet = fixture.engine.vet(&Default::default()).unwrap();
-    assert_eq!((vet.owned_files, vet.unowned_files), (1, 1));
+    let challenge = fixture.engine.challenge(&Default::default()).unwrap();
+    assert!(
+        matches!(challenge.boundaries.unwrap().items.as_slice(),[ael_engine::BoundaryFinding::Unowned{file}] if file=="new.sql")
+    );
     assert_asset_diff(&fixture.diff(&base), "new.sql");
     let head = fixture.commit("new asset");
     fixture.write("new.sql", "select 3;");
@@ -2296,9 +2305,9 @@ fn track_assets_only_live_changes_and_snapshot_isolation() {
     fs::remove_file(fixture.repo.root().join("dirty.sql")).unwrap();
     assert!(fixture.check(&accepted_opts()).passed());
     fs::remove_file(fixture.repo.root().join(".ael/system.k")).unwrap();
-    let vet = fixture.engine.vet(&Default::default()).unwrap();
-    assert!(vet.empty_spec);
-    assert_eq!(vet.unowned_files, 2);
+    let challenge = fixture.engine.challenge(&Default::default()).unwrap();
+    assert!(challenge.empty_spec);
+    assert_eq!(challenge.boundaries.unwrap().total, 2);
 }
 
 #[test]

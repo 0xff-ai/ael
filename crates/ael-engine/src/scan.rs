@@ -17,9 +17,211 @@ use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
 use crate::render::code_list;
 use crate::shell::quote;
-use crate::vet::{
-    DependencyGraph, EdgePrecision, PagedSection, SectionPages, file_pair, instability,
-};
+
+/// Paginated slice of a ranked section, preserving total row count and continuation metadata.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "PagedSection_{T}")]
+pub struct PagedSection<T> {
+    pub total: usize,
+    pub offset: usize,
+    pub limit: usize,
+    pub items: Vec<T>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_command: Option<String>,
+}
+
+impl<T> Default for PagedSection<T> {
+    fn default() -> Self {
+        Self {
+            total: 0,
+            offset: 0,
+            limit: 0,
+            items: Vec::new(),
+            next_command: None,
+        }
+    }
+}
+
+impl<T> PagedSection<T> {
+    #[must_use]
+    pub fn paginate(
+        all: Vec<T>,
+        offset: usize,
+        limit: usize,
+        section: &str,
+        continuation_prefix: &str,
+        extra_flags: &str,
+    ) -> Self {
+        Self::paginate_with_command(all, offset, limit, |next_offset, limit| {
+            format!(
+                "{continuation_prefix} --section {} --offset {next_offset} --limit {limit}{extra_flags}",
+                quote(section)
+            )
+        })
+    }
+
+    #[must_use]
+    pub fn paginate_with_command(
+        all: Vec<T>,
+        offset: usize,
+        limit: usize,
+        build_next: impl FnOnce(usize, usize) -> String,
+    ) -> Self {
+        let total = all.len();
+        let start = offset.min(total);
+        let count = if limit == 0 { total } else { limit };
+        let items: Vec<_> = all.into_iter().skip(start).take(count).collect();
+        let next_offset = start + items.len();
+        let next_command = (next_offset < total).then(|| build_next(next_offset, limit));
+        Self {
+            total,
+            offset: start,
+            limit,
+            items,
+            next_command,
+        }
+    }
+}
+
+/// Granularity of an observed import edge between two components or groups.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    strum::Display,
+    strum::AsRefStr,
+    schemars::JsonSchema,
+)]
+pub enum EdgePrecision {
+    #[serde(rename = "file-level")]
+    #[strum(serialize = "file-level")]
+    FileLevel,
+    #[serde(rename = "file-level (direct-include on C)")]
+    #[strum(serialize = "file-level (direct-include on C)")]
+    FileLevelDirectIncludeC,
+}
+
+impl EdgePrecision {
+    #[must_use]
+    pub const fn for_c_presence(has_transitive_includes: bool) -> Self {
+        if has_transitive_includes {
+            Self::FileLevelDirectIncludeC
+        } else {
+            Self::FileLevel
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.as_ref()
+    }
+}
+
+impl PartialEq<str> for EdgePrecision {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for EdgePrecision {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+/// Round `num / den` to two decimal places (`0.0` when `den == 0`).
+#[must_use]
+fn round_hundredths(num: usize, den: usize) -> f64 {
+    if den == 0 {
+        0.0
+    } else {
+        (num as f64 / den as f64 * 100.0).round() / 100.0
+    }
+}
+
+/// Robert C. Martin instability metric `fan_out / (fan_in + fan_out)` rounded to hundredths.
+#[must_use]
+fn instability(fan_in: usize, fan_out: usize) -> f64 {
+    round_hundredths(fan_out, fan_in + fan_out)
+}
+
+fn file_pair(a: &str, b: &str) -> (String, String) {
+    (a.min(b).to_owned(), a.max(b).to_owned())
+}
+
+struct DependencyGraph<'a>(petgraph::graphmap::DiGraphMap<&'a str, ()>);
+
+impl<'a> DependencyGraph<'a> {
+    fn new(nodes: &'a BTreeSet<String>, edges: impl Iterator<Item = &'a (String, String)>) -> Self {
+        let mut graph = petgraph::graphmap::DiGraphMap::new();
+        for (from, to) in edges {
+            if nodes.contains(from) && nodes.contains(to) {
+                graph.add_edge(from.as_str(), to.as_str(), ());
+            }
+        }
+        Self(graph)
+    }
+
+    fn degrees(&self, node: &'a str) -> (usize, usize) {
+        (
+            self.0.neighbors_directed(node, petgraph::Incoming).count(),
+            self.0.neighbors(node).count(),
+        )
+    }
+
+    fn cycles(&self) -> Vec<(Vec<String>, usize)> {
+        let mut cycles = Vec::new();
+        for mut members in petgraph::algo::tarjan_scc(&self.0) {
+            if members.len() < 2 {
+                continue;
+            }
+            members.sort_unstable();
+            let edges = members
+                .iter()
+                .flat_map(|node| self.0.neighbors(node))
+                .filter(|other| members.binary_search(other).is_ok())
+                .count();
+            cycles.push((
+                members.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                edges,
+            ));
+        }
+        cycles.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        cycles
+    }
+}
+
+struct SectionPages {
+    selected: Option<&'static str>,
+    offset: usize,
+    limit: usize,
+    extra_flags: String,
+}
+
+impl SectionPages {
+    fn page<T>(&self, section: &str, rows: Vec<T>) -> PagedSection<T> {
+        let offset = if self.selected == Some(section) {
+            self.offset
+        } else {
+            0
+        };
+        PagedSection::paginate(
+            rows,
+            offset,
+            self.limit,
+            section,
+            "ael scan",
+            &self.extra_flags,
+        )
+    }
+}
 
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
 
@@ -621,7 +823,6 @@ impl RepoScan {
         let edges = groups || wants("one-way");
         let imports = edges || wants("external") || wants("cochange");
         let pages = SectionPages {
-            command: "ael scan",
             selected,
             offset: opts.offset,
             limit: opts.limit,

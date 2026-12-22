@@ -32,7 +32,7 @@ Batch affected paths and symbols in `ael contract <file> <file#symbol>` and IDs 
 | The model omits an important journey | Connect the outcome, responsible components, behavior and documented rationale. Use `ael doc authoring` for examples. |
 | A tool upgrade changed the finding | Consult `ael doc rules`, `ael doc languages`, `ael doc schema` or `ael doc kcl.mod` before revising intent. |
 
-Use `ael vet`, `ael vet --section obligations` and `ael vet --section surfaces` to prioritize missing, broad, broken or overlooked evidence. After `ael diff --impact`, narrow obligations with `--changed` and review unmodeled files separately. Reconcile caller, implementation and verifier entry points with `ael scan --anchors --path <path>`. Read runnable tests and assertions. A helper may never run independently. For a macro suite without an indexed entry, use `impl.file` with a precise `purpose`. Check `ael scan --section fidelity` when parsing or import resolution could hide an edge.
+Use `ael challenge` to prioritize missing, broad, broken or overlooked evidence. After `ael diff --impact`, narrow findings with `ael challenge --changed` and review unmodeled files separately. Reconcile caller, implementation and verifier entry points with `ael scan --anchors --path <path>`. Read runnable tests and assertions. A helper may never run independently. For a macro suite without an indexed entry, use `impl.file` with a precise `purpose`. Check `ael scan --section fidelity` when parsing or import resolution could hide an edge.
 
 Reserve `impl.Gap` for missing verification of a requirement, constraint, invariant or operation. Report known defects separately. For an audit, finish with IDs, paths, evidence, consequences and the smallest remedy.
 
@@ -46,7 +46,7 @@ For staged migrations use `ael doc workflow`. A temporary `Change` can block new
 
 ## Verify and hand off
 
-Resolve anchors with `ael scan --anchors --path <file-or-dir>`. Revisit `ael vet` for boundary changes and `ael vet --section obligations` for evidence changes. Run affected project tests separately. Inspect every finding from `ael check --strict </dev/null`, even on exit 3.
+Resolve anchors with `ael scan --anchors --path <file-or-dir>`. Revisit `ael challenge --boundaries` for boundary changes and `ael challenge --evidence` for evidence changes. Run affected project tests separately. Inspect every finding from `ael check --strict </dev/null`, even on exit 3.
 
 Investigate drift before repinning. Run `ael pin` only for approved pin changes. Compare every delta with source and test diffs. Stop and report unrelated deltas. Recheck strictly after edits and review `ael diff --impact` and affected contracts.
 

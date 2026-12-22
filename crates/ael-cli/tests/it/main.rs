@@ -1,8 +1,7 @@
+mod challenge;
 mod contracts_impact_and_pin;
 mod scan_anchors;
 mod scan_refs_and_fidelity;
-mod vet_obligations;
-mod vet_surfaces_and_overview;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};

@@ -494,22 +494,6 @@ impl LiveCache {
             .clone()
     }
 
-    /// Count non-production source inputs (test and irrelevant files), including files with no declarations.
-    pub(super) fn ignored_source_count(&self) -> usize {
-        let live = self.index.as_ref().expect("live index loaded");
-        live.index
-            .input_digests()
-            .keys()
-            .filter(|file| {
-                live.index.is_enabled_source(file)
-                    && matches!(
-                        ael_ast::CoreFileView::role(live.index.as_ref(), file),
-                        Some(ael_ast::resolve::Role::Test | ael_ast::resolve::Role::Irrelevant)
-                    )
-            })
-            .count()
-    }
-
     pub(crate) fn refresh_spec(&mut self, repo_root: &Path, ael_dir: &Path) -> EngineResult<bool> {
         self.with_state(|state, _| state.refresh_spec(repo_root, ael_dir))
     }
