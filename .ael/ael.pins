@@ -490,9 +490,9 @@
     },
     "operation.ael_engine::survey_repository": {
       "signatures": {
-        "crates::ael-engine::src::session::Engine::scan_anchors": {
+        "crates::ael-engine::src::session::Engine::scan_anchors_report": {
           "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "6a7afead9f4ccc7e9da0c5d9748c7c5e258ad689b8ad7e78a4b4e467d34d46a5"
+          "signature_hash": "250bb339e53cabcf0f8694a4c47ba2b157a7d44acdb7344dc20c8465d853c6c5"
         },
         "crates::ael-engine::src::session::Engine::scan_report": {
           "file": "crates/ael-engine/src/session/mod.rs",

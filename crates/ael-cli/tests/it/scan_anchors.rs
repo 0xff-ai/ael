@@ -1,12 +1,7 @@
-use std::collections::BTreeSet;
-use std::process::Command;
-
 use ael_testkit::TestRepo;
 use serde_json::Value;
 
-use crate::{
-    assert_daemon_parity, piped, run, run_json, run_json_required_daemon, rust_repo, spec_kcl,
-};
+use crate::{assert_daemon_parity, piped, run, run_json, rust_repo, spec_kcl};
 
 fn anchors_json(repo: &TestRepo, args: &[&str]) -> Value {
     let mut full = vec!["scan", "--anchors", "--json"];
@@ -43,33 +38,15 @@ fn anchors_scans_past_20_files_and_distinguishes_runnable_helpers_and_macro_suit
     assert_eq!(decl["file"], "src/mods/m25.rs");
     assert!(decl["byte_end"].as_u64().unwrap() > decl["byte_start"].as_u64().unwrap());
 
-    let verifiers = needle["test_candidates"]["verifiers"].as_array().unwrap();
-    let runnable = verifiers
-        .iter()
-        .find(|t| {
-            t["link_kind"] == "inline"
-                && t["qualified"]
-                    .as_str()
-                    .unwrap()
-                    .contains("z25_needle_works")
-                && t["is_test_entry"] == true
-        })
-        .expect("runnable inline test");
+    let file = anchors_json(&repo, &["--path", "src/mods/m25.rs"]);
+    assert_eq!(file["total"], 1);
+    assert_eq!(file["declarations"]["items"][0]["qualified"], "z25_needle");
+    let inline = anchors_json(&repo, &["--exact", "z25_needle_works"]);
+    let runnable = &inline["declarations"]["items"][0];
+    assert_eq!(runnable["is_test_entry"], true);
     assert_eq!(runnable["recipe"], "impl.symbol(\"z25_needle_works\")");
-    assert!(
-        !verifiers
-            .iter()
-            .any(|t| t["qualified"].as_str().unwrap().contains("make_helper")
-                && t["is_test_entry"] == true)
-    );
-    assert!(
-        needle["test_candidates"]["macro_suites"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["file"] == "tests/macro_only.rs"
-                && m["recipe"].as_str().unwrap().contains("impl.file"))
-    );
+    let suite = anchors_json(&repo, &["--path", "tests/macro_only.rs"]);
+    assert_eq!(suite["macro_suites"][0]["file"], "tests/macro_only.rs");
 
     // Helper-only C test file must never fabricate runnable entries.
     let c_report = anchors_json(&repo, &["--path", "tests/helper_only.c"]);
@@ -266,14 +243,50 @@ fn anchors_batch_targets_stdin_private_names_and_compact_output() {
         assert_eq!(row["declarations"][0]["qualified"], "Hono::#dispatch");
     }
 
-    let batch = anchors_json(&repo, &["--target", "src/lib.rs#connect"]);
-    let names: BTreeSet<_> = batch["targets"][0]["verifiers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v["qualified"].as_str().unwrap())
-        .collect();
-    assert_eq!(names.len(), 9);
+    repo.with_kcl_mod("batch", &[]).spec(
+        "system.k",
+        &spec_kcl(
+            r#"
+ael.Component("core") { title = "Core", statement = "Core." }
+ael.Operation(ref.component("core"), "connect") { title = "Connect", statement = "Connect." }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core").operation("connect")) { code = [impl.symbol("connect")] }
+"#,
+        ),
+    );
+    let batch = assert_daemon_parity(
+        repo.root(),
+        &[
+            "scan",
+            "--anchors",
+            "--json",
+            "--target",
+            "src/lib.rs#connect",
+        ],
+    );
+    assert_eq!(batch["total"], 1);
+    assert_eq!(
+        batch["targets"][0]["declarations"][0]["bound_by"][0]["entity"]["id"],
+        "core::connect"
+    );
+    let recipes = piped(
+        repo.root(),
+        &[
+            "scan",
+            "--anchors",
+            "--compact",
+            "--target",
+            "src/lib.rs#connect",
+            "--target",
+            "tests/check.rs#outcome_7",
+        ],
+        "",
+    );
+    let bindings: Vec<_> = recipes.lines().filter(|l| l.starts_with("impl.")).collect();
+    assert_eq!(
+        bindings,
+        [r#"impl.symbol("connect")"#, r#"impl.symbol("outcome_7")"#]
+    );
     let compact = piped(
         repo.root(),
         &["scan", "--anchors", "--path", "src/lib.rs", "--compact"],
@@ -286,99 +299,4 @@ fn anchors_batch_targets_stdin_private_names_and_compact_output() {
         false,
     );
     assert_eq!(conflict.status.code(), Some(2));
-}
-
-#[test]
-fn anchors_history_fallback_sibling_evidence_and_warm_daemon_invalidation() {
-    let mut repo = TestRepo::new();
-    for i in 0..6 {
-        repo.write(
-            "src/store.ts",
-            &format!("export function open() {{ return {i} }}\n"),
-        )
-        .write("tests/history.tcl", &format!("test store_{i} {{}}\n"));
-        repo.commit(&format!("rev {i}"));
-    }
-    // Without AST or sibling tests, narrow lookup falls back to git co-change.
-    let fallback = anchors_json(&repo, &["--path", "src/store.ts", "--exact", "open"]);
-    assert_eq!(
-        fallback["test_candidates"]["verifiers"][0]["link_kind"],
-        "cochange"
-    );
-
-    // Sibling test suppresses history fallback; adding direct import keeps both (direct first).
-    repo.write("src/store.test.ts", "test('sibling', () => {});\n");
-    let sibling = anchors_json(&repo, &["--target", "open"]);
-    assert_eq!(
-        sibling["targets"][0]["verifiers"][0]["link_kind"],
-        "sibling"
-    );
-    repo.write(
-        "tests/integration.test.ts",
-        "import {open} from '../src/store';\ntest('direct', () => open());\n",
-    );
-    let both = anchors_json(&repo, &["--exact", "open"]);
-    let rows = both["test_candidates"]["verifiers"].as_array().unwrap();
-    assert_eq!(rows[0]["link_kind"], "direct_import");
-    assert_eq!(rows[1]["link_kind"], "sibling");
-
-    // Warm UDS daemon parity and reverse-test cache invalidation when an import moves.
-    let rust = rust_repo("warm");
-    rust.with_kcl_mod("warm", &[])
-        .write("src/lib.rs", "pub mod one;\npub mod two;\n")
-        .write("src/one.rs", "pub fn api() {}\n")
-        .write("src/two.rs", "pub fn api() {}\n")
-        .spec(
-            "system.k",
-            &spec_kcl(
-                r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.component("core"), "api") { title = "API", statement = "API." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("api")) { code = [impl.symbol("api", "src/one.rs")] }
-"#,
-            ),
-        );
-    let parity = assert_daemon_parity(
-        rust.root(),
-        &["scan", "--anchors", "--path", "src/one.rs", "--json"],
-    );
-    assert_eq!(
-        parity["declarations"]["items"][0]["bound_by"][0]["entity"]["id"],
-        "core::api"
-    );
-
-    #[cfg(unix)]
-    {
-        let _guard = crate::DaemonGuard(rust.root());
-        for imported in ["one", "two"] {
-            rust.write(
-                "tests/check.rs",
-                &format!("use warm::{imported}::api;\n#[test] fn works() {{ api(); }}\n"),
-            );
-            for module in ["one", "two"] {
-                let path = format!("src/{module}.rs");
-                let args = [
-                    "scan",
-                    "--anchors",
-                    "--path",
-                    &path,
-                    "--exact",
-                    "api",
-                    "--json",
-                ];
-                let local = run_json(rust.root(), &args, false);
-                let warm = run_json_required_daemon(rust.root(), &args);
-                assert_eq!(warm, local);
-                assert_eq!(
-                    local["test_candidates"]["verifiers_total"],
-                    u64::from(module == imported)
-                );
-            }
-        }
-    }
-    let _ = Command::new(env!("CARGO_BIN_EXE_ael"))
-        .current_dir(rust.root())
-        .args(["serve", "--stop"])
-        .output();
 }

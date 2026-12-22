@@ -4,7 +4,6 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use ael_ast::CoreFileView;
 use ael_ast::paths::dir_of;
 use ael_ast::{ImportMention, SymbolIndex, SymbolSpan, normalize_repo_path};
 use serde::{Deserialize, Serialize};
@@ -600,7 +599,7 @@ fn with_generated_note(summary: Option<String>, generated: usize) -> Option<Stri
 /// Discover verification-only test files that import a given production file (never self-pairing
 /// and never treating production files that happen to contain inline `#[cfg(test)]` as test files).
 /// Includes `Role::Test` files even when they contain zero indexed test entries (e.g. macro suites).
-pub(crate) fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String, BTreeSet<String>> {
+fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String, BTreeSet<String>> {
     let mut by_test: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let candidate_files: BTreeSet<&str> = index
         .verification_files()
@@ -634,15 +633,6 @@ pub(crate) fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String,
         }
     }
     by_test
-}
-
-/// Non-self sibling test filenames matching `file` (never returning `file` itself).
-pub(crate) fn sibling_test_files(index: &SymbolIndex, file: &str) -> Vec<String> {
-    index
-        .sibling_test_paths(file)
-        .into_iter()
-        .filter(|c| c != file && index.has_indexed(c))
-        .collect()
 }
 
 impl RepoScan {
@@ -1398,18 +1388,6 @@ pub fn render_scan_jsonl(
 mod tests {
     use super::*;
     use ael_testkit::TestRepo;
-
-    #[test]
-    fn sibling_discovery_uses_index_membership_even_for_empty_test_files() {
-        let mut index = ael_langs::builtins().new_index();
-        index.insert("pkg/example.ts", "");
-        index.insert_test("pkg/example.test.ts", "");
-        index.insert_test("other/example.spec.ts", "");
-        assert_eq!(
-            sibling_test_files(&index, "pkg/example.ts"),
-            ["pkg/example.test.ts"]
-        );
-    }
 
     #[test]
     fn rust_imports_count_packages_without_local_or_std_aliases() {

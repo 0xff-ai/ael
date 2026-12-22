@@ -2092,26 +2092,6 @@ impl core::Language for TypeScriptLang {
         }
     }
 
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        let p = path.as_str();
-        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
-        let Some((stem, ext)) = name.rsplit_once('.') else {
-            return Vec::new();
-        };
-        if !META.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
-            return Vec::new();
-        }
-        let prefix = if dir.is_empty() {
-            String::new()
-        } else {
-            format!("{dir}/")
-        };
-        vec![
-            format!("{prefix}{stem}.test.{ext}"),
-            format!("{prefix}{stem}.spec.{ext}"),
-        ]
-    }
-
     fn suggested_ignore(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Option<String> {
         let p = path.as_str();
         if !is_ts_path(p) {

@@ -118,6 +118,8 @@ fn contract_symbol_targets_shared_claims_compact_markdown_and_exit_codes() {
         false,
     );
     let alpha = &batch["items"][0]["contract"];
+    let beta = &batch["items"][1]["contract"];
+    assert_eq!(beta["target_symbol"]["observed_importers"]["test_count"], 0);
     assert_eq!(
         alpha["target_symbol"]["direct_entities"],
         serde_json::json!(["operation.core::alpha"])

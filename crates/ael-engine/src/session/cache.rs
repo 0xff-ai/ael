@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use ael_ast::{
     IgnoreFilter, IndexConfig, LoweringCache, RepoPath, SourceEntry, SourceSet, SymbolIndex,
@@ -87,51 +87,8 @@ pub(super) struct SourceInputs {
     removed: Vec<String>,
 }
 
-/// Sorted (production, test) ordinals in this generation's all_indexed_files.
-/// Edges share the index's paths and never own a path or a SymbolSpan.
-#[derive(Debug)]
-pub(super) struct ReverseTestIndex {
-    edges: Vec<(u32, u32)>,
-}
-
-impl ReverseTestIndex {
-    fn build(index: &SymbolIndex) -> Self {
-        let ids: BTreeMap<_, _> = index
-            .all_indexed_files()
-            .enumerate()
-            .map(|(i, (file, _))| (file, u32::try_from(i).expect("file index fits in u32")))
-            .collect();
-        let mut edges = Vec::new();
-        for (test, prods) in crate::scan::test_to_prod_import_links(index) {
-            for prod in prods {
-                edges.push((ids[prod.as_str()], ids[test.as_str()]));
-            }
-        }
-        edges.sort_unstable();
-        Self { edges }
-    }
-
-    pub(super) fn importing<'a>(
-        &'a self,
-        files: &'a [&str],
-        file: &str,
-    ) -> impl Iterator<Item = &'a str> {
-        let id = files.binary_search(&file).expect("indexed production file");
-        let start = self
-            .edges
-            .partition_point(|&(prod, _)| (prod as usize) < id);
-        self.edges[start..]
-            .iter()
-            .take_while(move |&&(prod, _)| prod as usize == id)
-            .map(|&(_, test)| files[test as usize])
-    }
-}
-
 #[derive(Debug, Clone)]
 struct LiveIndex {
-    // Readers clone LiveIndex while holding the state lock. Share the lazy
-    // cell itself so even readers of a retired snapshot build just once.
-    reverse_tests: Arc<OnceLock<Arc<ReverseTestIndex>>>,
     snapshot: Arc<SourceSnapshot>,
     index: Arc<SymbolIndex>,
     config: IndexConfig,
@@ -165,7 +122,6 @@ impl LiveIndex {
         Ok(Self {
             snapshot,
             index: Arc::new(index),
-            reverse_tests: Arc::default(),
             config: config.clone(),
         })
     }
@@ -363,12 +319,8 @@ impl LiveState {
                 Some(inputs) => inputs,
                 None => current.read_source_inputs(root)?,
             };
-            let previous = Arc::as_ptr(&current.index);
             let changes = current.apply(&inputs, lowerings, config)?;
             mutated = changes.0;
-            if mutated || previous != Arc::as_ptr(&current.index) {
-                current.reverse_tests = Arc::default();
-            }
             current.snapshot = inputs.source.finish(graph, Some(config))?;
             Ok(changes)
         };
@@ -475,14 +427,6 @@ impl LiveCache {
             .as_ref()
             .expect("live index loaded")
             .index
-            .clone()
-    }
-
-    pub(super) fn reverse_test_index(&self) -> Arc<ReverseTestIndex> {
-        let local = self.index.as_ref().expect("live index loaded");
-        local
-            .reverse_tests
-            .get_or_init(|| Arc::new(ReverseTestIndex::build(&local.index)))
             .clone()
     }
 
@@ -704,40 +648,6 @@ mod tests {
                     .select_languages([ael_langs::builtins().language_id("rust").unwrap()].into())
                     .unwrap(),
             )
-    }
-
-    #[test]
-    fn readers_of_a_retired_snapshot_share_its_lazy_reverse_index() {
-        let repo = ael_testkit::TestRepo::non_git();
-        repo.write("src/lib.rs", "pub fn api() {}");
-        let mut current = LiveCache::default();
-        let config = rust_only();
-        current.ensure_index(repo.root(), &config).unwrap();
-        let first = current.clone();
-        let second = current.clone();
-        repo.write("src/lib.rs", "pub fn changed() {}");
-        current.ensure_index(repo.root(), &config).unwrap();
-        let links = first.reverse_test_index();
-        assert!(Arc::ptr_eq(&links, &second.reverse_test_index()));
-        assert!(!Arc::ptr_eq(&links, &current.reverse_test_index()));
-    }
-
-    #[test]
-    fn reverse_test_links_follow_the_shared_index_generation() {
-        let repo = ael_testkit::TestRepo::non_git();
-        repo.write("src/lib.rs", "pub fn api() {}");
-        let shared = SharedEngineCache::new();
-        let mut first = LiveCache::with_shared(shared.clone());
-        let mut other = LiveCache::with_shared(shared);
-        let config = rust_only();
-        first.ensure_index(repo.root(), &config).unwrap();
-        other.ensure_index(repo.root(), &config).unwrap();
-        let links = first.reverse_test_index();
-        assert!(Arc::ptr_eq(&links, &other.reverse_test_index()));
-        repo.write("src/lib.rs", "pub fn changed() {}");
-        other.ensure_index(repo.root(), &config).unwrap();
-        assert!(!Arc::ptr_eq(&links, &other.reverse_test_index()));
-        assert!(Arc::ptr_eq(&links, &first.reverse_test_index()));
     }
 
     #[test]

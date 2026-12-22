@@ -44,9 +44,8 @@ use crate::error::{EngineError, EngineResult};
 use crate::features::{build_base_index_config, build_head_index_config};
 use crate::git::{DiffTarget, GitBehaviorReport, GitRepo, GitRev, resolve_commit_tree};
 use crate::history::HistoryReport;
-use crate::ignore::{collect_git_behavior_files, is_cochanged_test_candidate};
 use crate::manifests::ManifestFacts;
-use crate::scan::{RepoScan, ScanOptions, render_scan_jsonl, sibling_test_files};
+use crate::scan::{RepoScan, ScanOptions, render_scan_jsonl};
 pub use crate::session::cache::SharedEngineCache;
 use crate::session::cache::{CheckInputs, GitRevCache, LiveCache};
 use crate::spec_fs::{SpecDir, UnsupportedPinScheme};
@@ -1357,14 +1356,6 @@ impl Engine {
         })
     }
 
-    fn git_behavior_files(&self, ignore: &IgnoreFilter) -> BTreeSet<String> {
-        collect_git_behavior_files(
-            &self.live.snapshot().files,
-            self.live.index().expect("live index loaded"),
-            ignore,
-        )
-    }
-
     fn load_scan_index(&mut self) -> EngineResult<(IndexConfig, bool)> {
         let config = manifest_index_config(&self.ael_dir)?;
         let loaded = self.ael_dir.is_dir()
@@ -1395,8 +1386,14 @@ impl Engine {
         let git = if git_window == 0 {
             GitBehaviorReport::disabled()
         } else {
-            let all_files = self.git_behavior_files(&config.exclude);
-            self.cached_git_behavior(&all_files, git_window)
+            let production = self
+                .live
+                .index()
+                .expect("live index loaded")
+                .parsed_files()
+                .map(str::to_owned)
+                .collect();
+            self.cached_git_behavior(&production, git_window)
         };
         let index = self.live.index().expect("live index loaded");
         let repo_files = &self.live.snapshot().files;
@@ -1425,67 +1422,7 @@ impl Engine {
         })
     }
 
-    fn anchor_links(
-        &mut self,
-        index: &SymbolIndex,
-        sources: &BTreeSet<&str>,
-        ignore: &IgnoreFilter,
-        narrow: bool,
-        window: Option<usize>,
-    ) -> crate::anchor_recipe::AnchorTestLinks {
-        use crate::anchor_recipe::{AnchorTestLinks, LinkKind};
-        let mut links = AnchorTestLinks::new();
-        if sources.is_empty() {
-            return links;
-        }
-        let reverse = self.live.reverse_test_index();
-        let paths: Vec<_> = index.all_indexed_files().map(|(f, _)| f).collect();
-        let mut history = BTreeSet::new();
-        for &file in sources {
-            let tests = links.entry(file.to_owned()).or_default();
-            tests.extend(
-                reverse
-                    .importing(&paths, file)
-                    .map(|test| (test.to_owned(), LinkKind::DirectImport)),
-            );
-            for test in sibling_test_files(index, file) {
-                tests.entry(test).or_insert(LinkKind::Sibling);
-            }
-            let has_ast = !tests.is_empty()
-                || index
-                    .file(file)
-                    .iter()
-                    .any(ael_ast::SymbolSpan::is_test_entry);
-            if !narrow || !has_ast || window.is_some() {
-                history.insert(file);
-            }
-        }
-        let window = window.unwrap_or(crate::git::DEFAULT_GIT_WINDOW);
-        if window != 0 && !history.is_empty() {
-            let git = self.cached_git_behavior(&self.git_behavior_files(ignore), window);
-            if git.status.has_usable_history() {
-                for pair in git.cochanges {
-                    for (prod, test) in [(&pair.file_a, &pair.file_b), (&pair.file_b, &pair.file_a)]
-                    {
-                        if history.contains(prod.as_str())
-                            && !index.contains_file(test)
-                            && is_cochanged_test_candidate(test, ignore, index)
-                        {
-                            let tests = links.get_mut(prod).expect("selected production file");
-                            let kind = tests.entry(test.clone()).or_insert(LinkKind::Cochange);
-                            *kind = (*kind).min(LinkKind::Cochange);
-                        }
-                    }
-                }
-            }
-        }
-        links
-    }
-
-    /// Build a structured anchor and verifier discovery report (`ael scan --anchors`).
-    ///
-    /// Scans all matching files under `--path` (or repo-wide when `--path` is omitted) before
-    /// paginating, eliminating silent directory truncation.
+    /// Resolve matching declarations, labels and file anchors.
     ///
     /// # Errors
     /// Returns an error if `--path` escapes or does not exist in the repository, or if
@@ -1537,75 +1474,24 @@ impl Engine {
                 .iter()
                 .map(|spec| Target::resolve(&index, &snapshot.files, spec))
                 .collect();
-            let sources = queries.iter().flat_map(|q| q.sources(&index)).collect();
-            let links = self.anchor_links(&index, &sources, &config.exclude, true, opts.git_window);
             let bound = loaded.then(|| self.bound_live());
             return Ok(batch_report(
                 &index,
-                opts,
                 &queries,
-                &links,
                 bound.as_ref(),
                 pin.as_ref(),
                 fidelity,
             ));
         }
-        let (scope_files, scope_label, is_single_file): (Vec<String>, _, _) = match scoped_path {
-            Some((file, false)) => (vec![file.clone()], file, true),
-            scope => {
-                let prefix = scope.map(|(path, _)| path);
-                let files = index
-                    .all_indexed_files()
-                    .map(|(f, _)| f)
-                    .filter(|file| {
-                        prefix.as_ref().is_none_or(|p| {
-                            file.strip_prefix(p)
-                                .is_some_and(|rest| rest.starts_with('/'))
-                        })
-                    })
-                    .map(str::to_owned)
-                    .collect();
-                (
-                    files,
-                    prefix.unwrap_or_else(|| "repo-wide".to_owned()),
-                    false,
-                )
-            }
-        };
-        let selection =
-            crate::anchor_recipe::AnchorSelection::new(&index, &scope_files, is_single_file, opts);
-        let links = self.anchor_links(
-            &index,
-            &selection.sources,
-            &config.exclude,
-            opts.match_name.is_some(),
-            opts.git_window,
-        );
         let bound = loaded.then(|| self.bound_live());
-        Ok(selection.report(scope_label, bound.as_ref(), pin.as_ref(), &links, fidelity))
-    }
-
-    /// Render paste-ready anchors for an existing repository file or directory prefix.
-    ///
-    /// # Errors
-    /// Returns an error if the path is outside the workspace, does not exist, or if the
-    /// repository's ignore configuration cannot be read.
-    pub fn scan_anchors(
-        &mut self,
-        path: &str,
-        name: Option<&str>,
-        include_internal: bool,
-        git_window: usize,
-    ) -> EngineResult<String> {
-        let report = self.scan_anchors_report(&crate::anchor_recipe::AnchorScanOptions {
-            path: Some(path.to_owned()),
-            match_name: name.map(str::to_owned),
-            exact: false,
-            targets: Vec::new(),
-            internal: include_internal,
-            git_window: Some(git_window),
-        })?;
-        Ok(crate::anchor_recipe::render_anchor_scan_markdown(&report))
+        Ok(crate::anchor_recipe::scoped_report(
+            &index,
+            scoped_path,
+            opts,
+            bound.as_ref(),
+            pin.as_ref(),
+            fidelity,
+        ))
     }
 
     /// Recompute and atomically write `.ael/ael.pins` for all currently bound `code` symbol

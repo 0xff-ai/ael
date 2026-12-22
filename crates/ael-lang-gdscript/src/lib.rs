@@ -200,23 +200,6 @@ impl core::Language for GdScriptLang {
         }
     }
 
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        let p = path.as_str();
-        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
-        let Some(stem) = name.strip_suffix(".gd") else {
-            return Vec::new();
-        };
-        let prefix = if dir.is_empty() {
-            String::new()
-        } else {
-            format!("{dir}/")
-        };
-        vec![
-            format!("{prefix}test_{name}"),
-            format!("{prefix}{stem}_test.gd"),
-        ]
-    }
-
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
         tree_sitter_gdscript::LANGUAGE.into()
     }

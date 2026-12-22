@@ -103,23 +103,6 @@ impl core::Language for PythonLang {
         }
     }
 
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        let p = path.as_str();
-        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
-        let Some(stem) = name.strip_suffix(".py") else {
-            return Vec::new();
-        };
-        let prefix = if dir.is_empty() {
-            String::new()
-        } else {
-            format!("{dir}/")
-        };
-        vec![
-            format!("{prefix}test_{name}"),
-            format!("{prefix}{stem}_test.py"),
-        ]
-    }
-
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
         tree_sitter_python::LANGUAGE.into()
     }

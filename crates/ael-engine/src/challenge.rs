@@ -229,43 +229,4 @@ impl.Bind(ref.component("native_b")) { code = [impl.glob("native/b.h")] }
             "file-level (direct-include on C)"
         );
     }
-    #[test]
-    fn anchors_exclude_ignored_prod_files_and_include_non_indexed_tcl_tests() {
-        let mut repo = TestRepo::new();
-        repo.with_kcl_mod("c_slice", &[]);
-        // Append `[ael] ignore` excluding `src/other.c`.
-        let kcl_mod = std::fs::read_to_string(repo.root().join(".ael/kcl.mod")).unwrap();
-        std::fs::write(
-            repo.root().join(".ael/kcl.mod"),
-            format!("{kcl_mod}\n[ael]\nignore = [\"src/other.c\"]\n"),
-        )
-        .unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("comp_a") { title = "A", statement = "A component." }
-impl.Bind(ref.component("comp_a")) { code = [impl.glob("src/a.c")] }
-"#),
-        );
-        for i in 0..6 {
-            repo.write("src/a.c", &format!("int a(void) {{ return {i}; }}\n"));
-            repo.write(
-                "src/other.c",
-                &format!("int other(void) {{ return {i}; }}\n"),
-            );
-            repo.write("tests/integration/a.tcl", &format!("test a_{i} {{}}\n"));
-            repo.commit(&format!("commit {i}"));
-        }
-
-        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-        let anchors = engine.scan_anchors("src/a.c", None, false, 300).unwrap();
-        assert!(
-            !anchors.contains("src/other.c"),
-            "ignored production file must not appear in --anchors: {anchors}"
-        );
-        assert!(
-            anchors.contains("tests/integration/a.tcl"),
-            "non-indexed .tcl test must appear in --anchors: {anchors}"
-        );
-    }
 }

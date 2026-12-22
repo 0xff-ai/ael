@@ -73,9 +73,8 @@ pub(crate) mod challenge;
 
 pub use crate::anchor_recipe::{
     AnchorBindingKind, AnchorDeclRow, AnchorLabelRow, AnchorPinStatus, AnchorResolutionStatus,
-    AnchorScanOptions, AnchorScanReport, AnchorTargetResult, AnchorTargetStatus,
-    AnchorTestCandidates, AnchorVerifierRow, BoundByEntry, LinkKind, MacroTestSuiteRow,
-    render_anchor_scan_markdown,
+    AnchorScanOptions, AnchorScanReport, AnchorTargetResult, AnchorTargetStatus, BoundByEntry,
+    MacroTestSuiteRow, render_anchor_scan_markdown,
 };
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::challenge::{

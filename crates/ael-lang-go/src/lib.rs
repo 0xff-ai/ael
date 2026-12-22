@@ -87,20 +87,6 @@ impl core::Language for GoLang {
         }
     }
 
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        let p = path.as_str();
-        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
-        let Some(stem) = name.strip_suffix(".go") else {
-            return Vec::new();
-        };
-        let prefix = if dir.is_empty() {
-            String::new()
-        } else {
-            format!("{dir}/")
-        };
-        vec![format!("{prefix}{stem}_test.go")]
-    }
-
     fn suggested_ignore(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Option<String> {
         ael_ast::paths::enclosing_dirs(path.as_str())
             .rfind(|dir| dir.rsplit('/').next() == Some("testdata"))

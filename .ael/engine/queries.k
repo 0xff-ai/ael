@@ -13,7 +13,7 @@ ael.Operation(ref.component("ael_engine"), "survey_repository") {
 }
 
 impl.Bind(ref.component("ael_engine").operation("survey_repository")) {
-    code = [impl.symbol("Engine::scan_report"), impl.symbol("Engine::scan_anchors")]
+    code = [impl.symbol("Engine::scan_report"), impl.symbol("Engine::scan_anchors_report")]
     verifiers = [impl.symbol("scan_escapes_globs_and_emits_file_anchors")]
     gaps = [impl.Gap {reason = "Escaped paths and suggested anchors do not establish completeness of commit history or build unit discovery."}]
 }

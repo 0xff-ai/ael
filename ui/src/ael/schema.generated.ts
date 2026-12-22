@@ -370,37 +370,6 @@ export const IndexFidelity = z.strictObject({
 });
 export type IndexFidelity = z.infer<typeof IndexFidelity>;
 
-export const AnchorTargetStatus = z.enum(['resolved', 'ambiguous', 'not_found', 'invalid_target']);
-export type AnchorTargetStatus = z.infer<typeof AnchorTargetStatus>;
-
-export const LinkKind = z.enum(['inline', 'direct_import', 'cochange', 'sibling']);
-export type LinkKind = z.infer<typeof LinkKind>;
-
-export const AnchorVerifierRow = z.strictObject({
-  bound_by: z.array(EntityKey).optional(),
-  file: z.string(),
-  is_test_entry: z.boolean(),
-  line_start: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  link_kind: LinkKind,
-  qualified: z.string(),
-  recipe: z.string().nullable().optional(),
-});
-export type AnchorVerifierRow = z.infer<typeof AnchorVerifierRow>;
-
-export const AnchorTargetResult = z.strictObject({
-  declarations: z.array(AnchorDeclRow),
-  error: z.string().nullable().optional(),
-  file_recipe: z.string().nullable().optional(),
-  status: AnchorTargetStatus,
-  target: z.string(),
-  verifiers: z.array(AnchorVerifierRow),
-});
-export type AnchorTargetResult = z.infer<typeof AnchorTargetResult>;
-
 export const MacroTestSuiteRow = z.strictObject({
   file: z.string(),
   note: z.string(),
@@ -408,21 +377,17 @@ export const MacroTestSuiteRow = z.strictObject({
 });
 export type MacroTestSuiteRow = z.infer<typeof MacroTestSuiteRow>;
 
-export const AnchorTestCandidates = z.strictObject({
-  macro_suites: z.array(MacroTestSuiteRow).optional(),
-  macro_suites_total: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  verifiers: z.array(AnchorVerifierRow),
-  verifiers_total: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
+export const AnchorTargetStatus = z.enum(['resolved', 'ambiguous', 'not_found', 'invalid_target']);
+export type AnchorTargetStatus = z.infer<typeof AnchorTargetStatus>;
+
+export const AnchorTargetResult = z.strictObject({
+  declarations: z.array(AnchorDeclRow),
+  error: z.string().nullable().optional(),
+  file_recipe: z.string().nullable().optional(),
+  status: AnchorTargetStatus,
+  target: z.string(),
 });
-export type AnchorTestCandidates = z.infer<typeof AnchorTestCandidates>;
+export type AnchorTargetResult = z.infer<typeof AnchorTargetResult>;
 
 export const AnchorScanReport = z.strictObject({
   declarations: Findings_AnchorDeclRow,
@@ -443,11 +408,11 @@ export const AnchorScanReport = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  macro_suites: z.array(MacroTestSuiteRow).optional(),
   non_ast_recipes: z.array(z.string()).optional(),
   owners: z.array(z.string()).optional(),
   scope: z.string(),
   targets: z.array(AnchorTargetResult).optional(),
-  test_candidates: AnchorTestCandidates,
   total: z
     .number()
     .min(0)

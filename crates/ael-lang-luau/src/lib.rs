@@ -356,23 +356,6 @@ impl core::Language for LuauLang {
         }
     }
 
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        let p = path.as_str();
-        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
-        let Some((stem, ext)) = name.rsplit_once('.') else {
-            return Vec::new();
-        };
-        if !matches!(ext, "luau" | "lua") {
-            return Vec::new();
-        }
-        let prefix = if dir.is_empty() {
-            String::new()
-        } else {
-            format!("{dir}/")
-        };
-        vec![format!("{prefix}{stem}.spec.{ext}")]
-    }
-
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
         tree_sitter_luau::LANGUAGE.into()
     }

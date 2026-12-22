@@ -129,7 +129,6 @@ pub(crate) trait LangSlot: Send + Sync {
     fn as_any(&self) -> &dyn Any;
     fn same(&self, other: &dyn LangSlot) -> bool;
     fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role;
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String>;
     fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String>;
     fn impact_since(
         &self,
@@ -243,10 +242,6 @@ impl<L: Language> LangSlot for TypedSlot<L> {
         self.lang.classify_path(path, &models)
     }
 
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        self.lang.sibling_test_paths(path)
-    }
-
     fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String> {
         self.lang.suggested_ignore(path, &models)
     }
@@ -303,7 +298,6 @@ trait LangEntry: Send + Sync {
     fn models(&self) -> &'static [ProjectModelId];
     fn watches_provider(&self, provider: Option<LanguageId>) -> bool;
     fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role;
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String>;
     fn suggests_ignores(&self) -> bool;
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile;
     fn grammar(&self, path: &Path) -> tree_sitter::Language;
@@ -327,9 +321,6 @@ impl<L: Language> LangEntry for TypedEntry<L> {
     }
     fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role {
         self.0.classify_path(path, &models)
-    }
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        self.0.sibling_test_paths(path)
     }
     fn suggests_ignores(&self) -> bool {
         self.0.suggests_ignores()
@@ -777,16 +768,6 @@ impl Registry {
         self.entries
             .get(&id)
             .is_some_and(|entry| entry.suggests_ignores())
-    }
-
-    #[must_use]
-    pub fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        let Some(meta) = self.language_for_path(Path::new(path.as_str())) else {
-            return Vec::new();
-        };
-        self.entries
-            .get(&meta.id)
-            .map_or_else(Vec::new, |entry| entry.sibling_test_paths(path))
     }
 
     #[must_use]

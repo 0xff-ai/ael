@@ -433,15 +433,6 @@ impl<'a> ImporterIndex<'a> {
                 samples.push(format!("{}:{}", site.source_file, site.imp.start_line()));
             }
         }
-        if index.contains_file(target_file)
-            && let Some(first) = index
-                .file_verification_spans(target_file)
-                .iter()
-                .find(|span| span.is_test_entry())
-        {
-            test_count += 1;
-            samples.push(format!("{target_file}:{}", first.start_line()));
-        }
         let partial = self.issues.any_issues();
         let availability = if partial { "partial" } else { "available" };
         let mut note = "Import-level only — does not prove runtime invocation, trait/dynamic dispatch, macros, or out-of-repo consumers.".to_owned();

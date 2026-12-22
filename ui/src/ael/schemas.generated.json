@@ -357,88 +357,14 @@
           },
           "target": {
             "type": "string"
-          },
-          "verifiers": {
-            "items": {
-              "$ref": "#/$defs/AnchorVerifierRow"
-            },
-            "type": "array"
           }
         },
-        "required": ["target", "status", "declarations", "verifiers"],
+        "required": ["target", "status", "declarations"],
         "type": "object"
       },
       "AnchorTargetStatus": {
         "enum": ["resolved", "ambiguous", "not_found", "invalid_target"],
         "type": "string"
-      },
-      "AnchorTestCandidates": {
-        "additionalProperties": false,
-        "description": "Candidate test verifiers ranked by the strongest evidence linking them to the queried target(s).",
-        "properties": {
-          "macro_suites": {
-            "items": {
-              "$ref": "#/$defs/MacroTestSuiteRow"
-            },
-            "type": "array"
-          },
-          "macro_suites_total": {
-            "default": 0,
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "verifiers": {
-            "items": {
-              "$ref": "#/$defs/AnchorVerifierRow"
-            },
-            "type": "array"
-          },
-          "verifiers_total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["verifiers", "verifiers_total", "macro_suites_total"],
-        "type": "object"
-      },
-      "AnchorVerifierRow": {
-        "additionalProperties": false,
-        "description": "One individual test verifier candidate linked to the scoped target(s).",
-        "properties": {
-          "bound_by": {
-            "items": {
-              "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "file": {
-            "type": "string"
-          },
-          "is_test_entry": {
-            "type": "boolean"
-          },
-          "line_start": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "link_kind": {
-            "$ref": "#/$defs/LinkKind"
-          },
-          "qualified": {
-            "type": "string"
-          },
-          "recipe": {
-            "type": ["string", "null"]
-          }
-        },
-        "required": ["link_kind", "file", "qualified", "line_start", "is_test_entry"],
-        "type": "object"
       },
       "BoundByEntry": {
         "additionalProperties": false,
@@ -709,10 +635,6 @@
         ],
         "type": "object"
       },
-      "LinkKind": {
-        "enum": ["inline", "direct_import", "cochange", "sibling"],
-        "type": "string"
-      },
       "MacroTestSuiteRow": {
         "additionalProperties": false,
         "description": "Test-role file with zero indexed test entries (e.g. macro-generated test suites).",
@@ -870,6 +792,12 @@
         "minimum": 0,
         "type": "integer"
       },
+      "macro_suites": {
+        "items": {
+          "$ref": "#/$defs/MacroTestSuiteRow"
+        },
+        "type": "array"
+      },
       "non_ast_recipes": {
         "items": {
           "type": "string"
@@ -891,9 +819,6 @@
         },
         "type": "array"
       },
-      "test_candidates": {
-        "$ref": "#/$defs/AnchorTestCandidates"
-      },
       "total": {
         "format": "uint",
         "maximum": 18446744073709551615,
@@ -913,8 +838,7 @@
       "files_scanned",
       "declarations",
       "hidden_internal_declarations",
-      "labels_total",
-      "test_candidates"
+      "labels_total"
     ],
     "title": "AnchorScanReport",
     "type": "object"

@@ -101,47 +101,6 @@ pub fn init_workspace_with_auto_ignores(
     )
 }
 
-fn is_unadapted_test_path(path: &str) -> bool {
-    path.ends_with(".tcl")
-        || path.ends_with(".bats")
-        || path.rsplit('/').skip(1).any(|dir| dir == "spec")
-}
-
-/// True when `path` should be treated as a co-changed test partner: it is a genuine test path
-/// (or an unadapted non-source test suite such as `.tcl`, `.bats`, or `spec/`) and is NOT excluded
-/// by the user's `[ael] ignore` patterns.
-#[must_use]
-pub(crate) fn is_cochanged_test_candidate(
-    path: &str,
-    custom_ignore: &IgnoreFilter,
-    index: &SymbolIndex,
-) -> bool {
-    if custom_ignore.is_ignored(path) {
-        return false;
-    }
-    let norm = ael_ast::normalize_repo_path(path);
-    index.is_test_file(&norm) || (!index.is_enabled_source(&norm) && is_unadapted_test_path(&norm))
-}
-
-/// Collect the repo-relative file set passed to Git behavioral analysis: all indexed production
-/// files plus genuine test files (both AST-indexed and non-indexed test suites like `.tcl`/`.bats`)
-/// that are not excluded by user-configured `[ael] ignore` patterns.
-pub(crate) fn collect_git_behavior_files(
-    files: &ael_ast::RepoFiles,
-    index: &SymbolIndex,
-    custom_ignore: &IgnoreFilter,
-) -> BTreeSet<String> {
-    index
-        .parsed_files()
-        .chain(
-            files
-                .paths()
-                .filter(|path| is_cochanged_test_candidate(path, custom_ignore, index)),
-        )
-        .map(str::to_owned)
-        .collect()
-}
-
 #[test]
 fn init_uses_root_project_priority_then_canonical_directory() {
     use std::fs;

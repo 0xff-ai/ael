@@ -327,18 +327,6 @@ impl SymbolIndex {
         }
     }
 
-    /// Candidate sibling test paths returned by `file`'s enabled language pack.
-    pub fn sibling_test_paths(&self, file: &str) -> Vec<String> {
-        let norm = normalize_repo_path(file);
-        let Some(lang_id) = self.resolver_for(&norm) else {
-            return Vec::new();
-        };
-        let Some(slot) = self.slots.get(&lang_id) else {
-            return Vec::new();
-        };
-        slot.sibling_test_paths(&RepoPath::new(&norm))
-    }
-
     /// Optional `[ael] ignore` suggestion from `file`'s owning pack or another enabled ecosystem pack.
     pub fn suggested_ignore(&self, file: &str) -> Option<String> {
         let norm = normalize_repo_path(file);

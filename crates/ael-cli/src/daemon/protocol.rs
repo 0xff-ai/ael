@@ -325,10 +325,10 @@ pub(crate) struct ScanPath {
     /// Scope to files under this path, relative to the current directory or explicit --root.
     #[arg(long, value_name = "PREFIX")]
     pub(crate) path: Option<String>,
-    /// Print structured paste-ready bindings and linked test candidates (for `--path`, `--match`, or repo-wide).
-    #[arg(long, conflicts_with_all = ["symbols", "tests", "jsonl", "section"])]
+    /// Print paste-ready bindings for matching declarations, labels and files.
+    #[arg(long, conflicts_with_all = ["symbols", "tests", "jsonl", "section", "git_window"])]
     pub(crate) anchors: bool,
-    /// Rank declarations containing NAME. Linked tests retain their own names.
+    /// Rank declarations containing NAME.
     #[arg(long = "match", requires = "anchors", value_name = "NAME")]
     anchor_match: Option<String>,
     /// Find a qualified or leaf name exactly, including internal declarations.
@@ -355,11 +355,7 @@ impl ScanPath {
         self.path.as_deref()
     }
 
-    pub(crate) fn anchor_request(
-        &self,
-        internal: bool,
-        git_window: Option<usize>,
-    ) -> Option<CliAnchorScanRequest> {
+    pub(crate) fn anchor_request(&self, internal: bool) -> Option<CliAnchorScanRequest> {
         self.anchors.then(|| CliAnchorScanRequest {
             options: ael_engine::AnchorScanOptions {
                 path: self.path.clone(),
@@ -370,7 +366,6 @@ impl ScanPath {
                 exact: self.anchor_exact.is_some(),
                 targets: self.targets.clone(),
                 internal,
-                git_window,
             },
         })
     }

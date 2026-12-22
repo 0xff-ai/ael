@@ -1208,7 +1208,7 @@ fn dispatch(
                 })?;
                 return Ok(ExitCode::SUCCESS);
             }
-            if let Some(mut request) = path.anchor_request(internal, git_window) {
+            if let Some(mut request) = path.anchor_request(internal) {
                 if path.stdin {
                     for line in io::stdin().lines() {
                         let line = line.context("reading anchor targets")?;
