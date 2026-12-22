@@ -32,7 +32,7 @@ fn signature_shape_of(source: &str, symbol: &str) -> Option<SignatureShape> {
     let mut index = SymbolIndex::new(&REGISTRY);
     index.insert("pkg/mod.py", source);
     let span = index.resolve(symbol).next().expect("symbol is indexed");
-    parse_signature_shape(span.signature()?)
+    SignatureShape::parse(span.signature()?)
 }
 
 fn param(name: &str, kind: ParamKind) -> Param {
