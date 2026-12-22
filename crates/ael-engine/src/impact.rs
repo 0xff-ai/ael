@@ -1386,13 +1386,11 @@ impl ImpactSide<'_, '_, '_> {
 }
 
 #[derive(Default)]
-struct EdgeSamples(Vec<SourceLoc>);
+struct EdgeSamples(BTreeSet<SourceLoc>);
 
 impl EdgeSamples {
     fn add(&mut self, sample: &SourceLoc) {
-        if self.0.len() < 5 && !self.0.contains(sample) {
-            self.0.push(sample.clone());
-        }
+        self.0.insert(sample.clone());
     }
 }
 

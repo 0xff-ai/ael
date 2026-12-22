@@ -4,7 +4,7 @@ mod obligations;
 mod symbols;
 
 use crate::{
-    GitRev,
+    Findings, GitRev,
     bound::BoundWorkspace,
     error::{EngineError, EngineResult},
     fidelity::IndexFidelity,
@@ -31,21 +31,6 @@ pub struct ChallengeOptions {
     pub components: Vec<String>,
     pub changed: bool,
     pub base: Option<GitRev>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct Findings<T> {
-    pub total: usize,
-    pub items: Vec<T>,
-}
-
-impl<T> From<Vec<T>> for Findings<T> {
-    fn from(items: Vec<T>) -> Self {
-        Self {
-            total: items.len(),
-            items,
-        }
-    }
 }
 
 pub(crate) struct Changes {
@@ -108,8 +93,7 @@ impl ChallengeOptions {
             collect_obligations(bound, pin, &focus, changes.map(|c| &c.entities))
                 .into_iter()
                 .filter_map(EvidenceFinding::from_obligation)
-                .collect::<Vec<_>>()
-                .into()
+                .collect()
         });
         Ok(ChallengeReport {
             empty_spec: graph.entities.is_empty(),

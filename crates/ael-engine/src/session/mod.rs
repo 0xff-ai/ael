@@ -1292,7 +1292,7 @@ impl Engine {
         Ok(report)
     }
 
-    /// Build a bounded, neutral repository scan with grouping, paging, Git churn/co-change,
+    /// Build a repository scan with grouping, Git churn/co-change,
     /// manifest discovery, and opt-in `--symbols` / `--tests`.
     ///
     /// # Errors
@@ -1482,7 +1482,7 @@ impl Engine {
         links
     }
 
-    /// Build a structured, paginated anchor and verifier discovery report (`ael scan --anchors`).
+    /// Build a structured anchor and verifier discovery report (`ael scan --anchors`).
     ///
     /// Scans all matching files under `--path` (or repo-wide when `--path` is omitted) before
     /// paginating, eliminating silent directory truncation.
@@ -1603,8 +1603,6 @@ impl Engine {
             exact: false,
             targets: Vec::new(),
             internal: include_internal,
-            offset: 0,
-            limit: 0,
             git_window: Some(git_window),
         })?;
         Ok(crate::anchor_recipe::render_anchor_scan_markdown(&report))

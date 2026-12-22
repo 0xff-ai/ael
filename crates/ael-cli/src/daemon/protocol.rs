@@ -345,7 +345,7 @@ pub(crate) struct ScanPath {
     /// Append one target per non-empty stdin line (paths relative to the workspace).
     #[arg(long, requires = "anchors", conflicts_with_all = ["path", "anchor_match", "anchor_exact"])]
     pub(crate) stdin: bool,
-    /// Print just anchor recipes and continuation hints in Markdown.
+    /// Print just anchor recipes in Markdown.
     #[arg(long, requires = "anchors", conflicts_with = "json")]
     pub(crate) compact: bool,
 }
@@ -358,8 +358,6 @@ impl ScanPath {
     pub(crate) fn anchor_request(
         &self,
         internal: bool,
-        offset: usize,
-        limit: usize,
         git_window: Option<usize>,
     ) -> Option<CliAnchorScanRequest> {
         self.anchors.then(|| CliAnchorScanRequest {
@@ -372,8 +370,6 @@ impl ScanPath {
                 exact: self.anchor_exact.is_some(),
                 targets: self.targets.clone(),
                 internal,
-                offset,
-                limit,
                 git_window,
             },
         })

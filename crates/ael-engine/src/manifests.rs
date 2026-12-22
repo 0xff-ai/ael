@@ -92,7 +92,7 @@ fn project_unit(root: &Path, unit: ael_ast::CoreBuildUnit) -> BuildUnit {
         } else {
             unit.root.to_string()
         },
-        exports: unit.exports.into_iter().take(12).collect(),
+        exports: unit.exports.into_iter().collect(),
     }
 }
 

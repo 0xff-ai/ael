@@ -95,7 +95,7 @@ pub(super) fn collect(
                     from,
                     to,
                     importing_files: edge.files.len(),
-                    samples: edge.samples,
+                    samples: edge.samples.into_iter().collect(),
                     precision: EdgePrecision::for_c_presence(edge.has_transitive_includes),
                 });
             }
@@ -144,7 +144,7 @@ pub(super) fn collect(
 #[derive(Default)]
 struct DirectEdgeAcc {
     files: BTreeSet<String>,
-    samples: Vec<String>,
+    samples: BTreeSet<String>,
     has_transitive_includes: bool,
 }
 
@@ -224,9 +224,7 @@ impl ObservedImports {
                         entry.files.insert(file.to_owned());
                         entry.has_transitive_includes |= has_transitive_includes;
                         let sample = format!("{file}:{line}");
-                        if entry.samples.len() < 3 && !entry.samples.contains(&sample) {
-                            entry.samples.push(sample);
-                        }
+                        entry.samples.insert(sample);
                     }
                     for &dst_id in &transitive_target_comps {
                         if dst_id != src_id && !direct_target_comps.contains(dst_id) {

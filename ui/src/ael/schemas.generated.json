@@ -363,15 +363,9 @@
               "$ref": "#/$defs/AnchorVerifierRow"
             },
             "type": "array"
-          },
-          "verifiers_remaining": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
           }
         },
-        "required": ["target", "status", "declarations", "verifiers", "verifiers_remaining"],
+        "required": ["target", "status", "declarations", "verifiers"],
         "type": "object"
       },
       "AnchorTargetStatus": {
@@ -401,12 +395,6 @@
             },
             "type": "array"
           },
-          "verifiers_remaining": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
           "verifiers_total": {
             "format": "uint",
             "maximum": 18446744073709551615,
@@ -414,7 +402,7 @@
             "type": "integer"
           }
         },
-        "required": ["verifiers", "verifiers_total", "verifiers_remaining", "macro_suites_total"],
+        "required": ["verifiers", "verifiers_total", "macro_suites_total"],
         "type": "object"
       },
       "AnchorVerifierRow": {
@@ -535,7 +523,7 @@
       },
       "FidelitySample": {
         "additionalProperties": false,
-        "description": "Bounded example of an unparsed file or import resolution issue.",
+        "description": "An unparsed file or import resolution issue.",
         "properties": {
           "detail": {
             "type": "string"
@@ -551,6 +539,25 @@
           }
         },
         "required": ["file", "detail"],
+        "type": "object"
+      },
+      "Findings_AnchorDeclRow": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/AnchorDeclRow"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
         "type": "object"
       },
       "ImportPrecisionKind": {
@@ -723,41 +730,6 @@
         "required": ["file", "note", "recipe"],
         "type": "object"
       },
-      "PagedSection_AnchorDeclRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/AnchorDeclRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
       "ResolutionIssueCounts": {
         "additionalProperties": false,
         "description": "Deterministic per-snapshot import resolution counts across indexed production files.",
@@ -811,7 +783,7 @@
       },
       "SyntaxRecoverySample": {
         "additionalProperties": false,
-        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "description": "Summary of one file whose tree-sitter parse reported syntax errors.",
         "properties": {
           "error_nodes": {
             "format": "uint",
@@ -857,10 +829,10 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Structured, paginated report returned by `ael scan --anchors`.",
+    "description": "Structured report returned by `ael scan --anchors`.",
     "properties": {
       "declarations": {
-        "$ref": "#/$defs/PagedSection_AnchorDeclRow"
+        "$ref": "#/$defs/Findings_AnchorDeclRow"
       },
       "fidelity": {
         "anyOf": [
@@ -898,20 +870,11 @@
         "minimum": 0,
         "type": "integer"
       },
-      "next_command": {
-        "type": ["string", "null"]
-      },
       "non_ast_recipes": {
         "items": {
           "type": "string"
         },
         "type": "array"
-      },
-      "offset": {
-        "format": "uint",
-        "maximum": 18446744073709551615,
-        "minimum": 0,
-        "type": "integer"
       },
       "owners": {
         "items": {
@@ -945,7 +908,6 @@
       }
     },
     "required": [
-      "offset",
       "total",
       "scope",
       "files_scanned",
@@ -1170,7 +1132,7 @@
       },
       "FidelitySample": {
         "additionalProperties": false,
-        "description": "Bounded example of an unparsed file or import resolution issue.",
+        "description": "An unparsed file or import resolution issue.",
         "properties": {
           "detail": {
             "type": "string"
@@ -1188,26 +1150,7 @@
         "required": ["file", "detail"],
         "type": "object"
       },
-      "Findings": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/SymbolFinding"
-            },
-            "type": "array"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "items"],
-        "type": "object"
-      },
-      "Findings2": {
+      "Findings_BoundaryFinding": {
         "additionalProperties": false,
         "properties": {
           "items": {
@@ -1226,12 +1169,31 @@
         "required": ["total", "items"],
         "type": "object"
       },
-      "Findings3": {
+      "Findings_EvidenceFinding": {
         "additionalProperties": false,
         "properties": {
           "items": {
             "items": {
               "$ref": "#/$defs/EvidenceFinding"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings_SymbolFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/SymbolFinding"
             },
             "type": "array"
           },
@@ -1559,7 +1521,7 @@
       },
       "SyntaxRecoverySample": {
         "additionalProperties": false,
-        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "description": "Summary of one file whose tree-sitter parse reported syntax errors.",
         "properties": {
           "error_nodes": {
             "format": "uint",
@@ -1609,7 +1571,7 @@
       "boundaries": {
         "anyOf": [
           {
-            "$ref": "#/$defs/Findings2"
+            "$ref": "#/$defs/Findings_BoundaryFinding"
           },
           {
             "type": "null"
@@ -1622,7 +1584,7 @@
       "evidence": {
         "anyOf": [
           {
-            "$ref": "#/$defs/Findings3"
+            "$ref": "#/$defs/Findings_EvidenceFinding"
           },
           {
             "type": "null"
@@ -1642,7 +1604,7 @@
       "symbols": {
         "anyOf": [
           {
-            "$ref": "#/$defs/Findings"
+            "$ref": "#/$defs/Findings_SymbolFinding"
           },
           {
             "type": "null"
@@ -1964,7 +1926,7 @@
       },
       "FidelitySample": {
         "additionalProperties": false,
-        "description": "Bounded example of an unparsed file or import resolution issue.",
+        "description": "An unparsed file or import resolution issue.",
         "properties": {
           "detail": {
             "type": "string"
@@ -2304,7 +2266,7 @@
       },
       "SyntaxRecoverySample": {
         "additionalProperties": false,
-        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "description": "Summary of one file whose tree-sitter parse reported syntax errors.",
         "properties": {
           "error_nodes": {
             "format": "uint",
@@ -4603,7 +4565,7 @@
       },
       "FidelitySample": {
         "additionalProperties": false,
-        "description": "Bounded example of an unparsed file or import resolution issue.",
+        "description": "An unparsed file or import resolution issue.",
         "properties": {
           "detail": {
             "type": "string"
@@ -5299,7 +5261,7 @@
       },
       "SyntaxRecoverySample": {
         "additionalProperties": false,
-        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "description": "Summary of one file whose tree-sitter parse reported syntax errors.",
         "properties": {
           "error_nodes": {
             "format": "uint",
@@ -9102,6 +9064,25 @@
   },
   "RefsScanReport": {
     "$defs": {
+      "Findings_RefSiteRow": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/RefSiteRow"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
       "ImportPrecisionKind": {
         "description": "Import resolution granularity supported by a language pack without an LSP.",
         "oneOf": [
@@ -9131,41 +9112,6 @@
             "type": "string"
           }
         ]
-      },
-      "PagedSection_RefSiteRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/RefSiteRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
       },
       "RefFirstHop": {
         "additionalProperties": false,
@@ -9427,17 +9373,15 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Structured, paginated report returned by `ael scan --refs`.",
+    "description": "Structured report returned by `ael scan --refs`.",
     "properties": {
       "direction": {
         "$ref": "#/$defs/RefsDirection"
       },
       "file_leads": {
-        "$ref": "#/$defs/PagedSection_RefSiteRow",
+        "$ref": "#/$defs/Findings_RefSiteRow",
         "default": {
           "items": [],
-          "limit": 0,
-          "offset": 0,
           "total": 0
         }
       },
@@ -9445,13 +9389,13 @@
         "$ref": "#/$defs/RefsHonesty"
       },
       "incoming_production": {
-        "$ref": "#/$defs/PagedSection_RefSiteRow"
+        "$ref": "#/$defs/Findings_RefSiteRow"
       },
       "incoming_tests": {
-        "$ref": "#/$defs/PagedSection_RefSiteRow"
+        "$ref": "#/$defs/Findings_RefSiteRow"
       },
       "outgoing": {
-        "$ref": "#/$defs/PagedSection_RefSiteRow"
+        "$ref": "#/$defs/Findings_RefSiteRow"
       },
       "target": {
         "$ref": "#/$defs/RefTargetInfo"
@@ -12306,7 +12250,7 @@
       },
       "FidelitySample": {
         "additionalProperties": false,
-        "description": "Bounded example of an unparsed file or import resolution issue.",
+        "description": "An unparsed file or import resolution issue.",
         "properties": {
           "detail": {
             "type": "string"
@@ -12322,6 +12266,177 @@
           }
         },
         "required": ["file", "detail"],
+        "type": "object"
+      },
+      "Findings_BuildUnit": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/BuildUnit"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings_GitHotspotRow": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/GitHotspotRow"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings_GroupExternalImports": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/GroupExternalImports"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings_GroupScanRow": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/GroupScanRow"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings_NeutralOneWayEdge": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/NeutralOneWayEdge"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings_ScanCoChangeRow": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ScanCoChangeRow"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings_ScanFileRow": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ScanFileRow"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings_ScanSymbolRow": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ScanSymbolRow"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
+        "type": "object"
+      },
+      "Findings_ScanTestLinkRow": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ScanTestLinkRow"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "items"],
         "type": "object"
       },
       "GitHistoryStatus": {
@@ -12698,321 +12813,6 @@
         "required": ["from", "to", "importing_files", "samples", "precision"],
         "type": "object"
       },
-      "PagedSection_BuildUnit": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/BuildUnit"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_GitHotspotRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/GitHotspotRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_GroupExternalImports": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/GroupExternalImports"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_GroupScanRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/GroupScanRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_NeutralOneWayEdge": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/NeutralOneWayEdge"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_ScanCoChangeRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/ScanCoChangeRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_ScanFileRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/ScanFileRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_ScanSymbolRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/ScanSymbolRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_ScanTestLinkRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/ScanTestLinkRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
       "ResolutionIssueCounts": {
         "additionalProperties": false,
         "description": "Deterministic per-snapshot import resolution counts across indexed production files.",
@@ -13218,7 +13018,7 @@
       },
       "SyntaxRecoverySample": {
         "additionalProperties": false,
-        "description": "Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.",
+        "description": "Summary of one file whose tree-sitter parse reported syntax errors.",
         "properties": {
           "error_nodes": {
             "format": "uint",
@@ -13264,13 +13064,13 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Bounded, neutral repository scan report (`ael scan`).",
+    "description": "Repository scan report (`ael scan`).",
     "properties": {
       "build_units": {
-        "$ref": "#/$defs/PagedSection_BuildUnit"
+        "$ref": "#/$defs/Findings_BuildUnit"
       },
       "cochanges": {
-        "$ref": "#/$defs/PagedSection_ScanCoChangeRow"
+        "$ref": "#/$defs/Findings_ScanCoChangeRow"
       },
       "configured_ignores": {
         "items": {
@@ -13288,7 +13088,7 @@
         "type": ["string", "null"]
       },
       "external_imports": {
-        "$ref": "#/$defs/PagedSection_GroupExternalImports"
+        "$ref": "#/$defs/Findings_GroupExternalImports"
       },
       "fidelity": {
         "anyOf": [
@@ -13309,7 +13109,7 @@
       "files": {
         "anyOf": [
           {
-            "$ref": "#/$defs/PagedSection_ScanFileRow"
+            "$ref": "#/$defs/Findings_ScanFileRow"
           },
           {
             "type": "null"
@@ -13323,13 +13123,13 @@
         "$ref": "#/$defs/ScanGroupBy"
       },
       "groups": {
-        "$ref": "#/$defs/PagedSection_GroupScanRow"
+        "$ref": "#/$defs/Findings_GroupScanRow"
       },
       "has_c_files": {
         "type": "boolean"
       },
       "hotspots": {
-        "$ref": "#/$defs/PagedSection_GitHotspotRow"
+        "$ref": "#/$defs/Findings_GitHotspotRow"
       },
       "ignore_summary": {
         "type": ["string", "null"]
@@ -13344,7 +13144,7 @@
         "$ref": "#/$defs/ManifestFacts"
       },
       "one_way_edges": {
-        "$ref": "#/$defs/PagedSection_NeutralOneWayEdge"
+        "$ref": "#/$defs/Findings_NeutralOneWayEdge"
       },
       "path_prefix": {
         "type": ["string", "null"]
@@ -13373,7 +13173,7 @@
       "symbols": {
         "anyOf": [
           {
-            "$ref": "#/$defs/PagedSection_ScanSymbolRow"
+            "$ref": "#/$defs/Findings_ScanSymbolRow"
           },
           {
             "type": "null"
@@ -13383,7 +13183,7 @@
       "tests": {
         "anyOf": [
           {
-            "$ref": "#/$defs/PagedSection_ScanTestLinkRow"
+            "$ref": "#/$defs/Findings_ScanTestLinkRow"
           },
           {
             "type": "null"

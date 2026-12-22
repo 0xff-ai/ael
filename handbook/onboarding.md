@@ -25,7 +25,7 @@ Run `ael challenge` for all findings or combine `--symbols`, `--boundaries` and 
 Use `--component <ID>` to focus on a component. With `--changed`, the command compares the working tree with `HEAD` or `--base <REV>`. It includes symbols in changed files or related to touched operations, edges touching affected components, ownership on affected files and evidence for touched claims. One call returns every matching finding.
 
 1. Sketch boundaries from entry points, build manifests, deployment units and owners. Identify what can change behind each interface.
-2. Run `ael scan --path src --limit 20`. Compare imports and file groups with your sketch. Follow the continuation commands for truncated sections.
+2. Run `ael scan --path src`. Compare imports and file groups with your sketch.
 3. Run `ael init` if needed. Draft components and `code` globs in `.ael/system.k`. Use `[ael] ignore` to exempt generated, vendored and test files from production ownership. Ignored tests stay indexed for symbol verifiers.
 4. Run `ael challenge --boundaries` after each revision. Resolve unowned files and overlapping owners first. Trace a sample import to its use before declaring a dependency. A declared edge missing from the index could be stale, indirect or resolved at runtime.
 5. Use `ael scan --section cochange` to see which files often change together. Confirm the reason in the source before moving a boundary.

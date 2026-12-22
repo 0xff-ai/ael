@@ -922,22 +922,6 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
         );
     }
 
-    // Paging emits the exact continuation command.
-    let paged = engine
-        .scan_report(&ScanOptions {
-            section: Some("groups".to_owned()),
-            offset: 0,
-            limit: 2,
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(paged.groups.items.len(), 2);
-    assert!(paged.groups.total > 2);
-    assert_eq!(
-        paged.groups.next_command.as_deref(),
-        Some("ael scan --section groups --offset 2 --limit 2")
-    );
-
     // `--path` scopes every section, `--symbols --internal --tests` widen the inventory.
     let scoped = engine
         .scan_report(&ScanOptions {

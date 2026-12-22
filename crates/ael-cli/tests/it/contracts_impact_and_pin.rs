@@ -437,8 +437,7 @@ impl.Bind(ref.component("storage")) { code = [impl.file("src/storage/one.ts")] }
 }
 
 #[test]
-fn pin_dry_run_delta_cap_and_check_strict_incremental() {
-    // 1. `pin --dry-run` preview + daemon parity + 25-line plain-text cap (`--json` stays complete).
+fn pin_dry_run_complete_delta_and_check_strict_incremental() {
     let repo = rust_repo("pin_demo");
     assert!(run(repo.root(), &["init"], false).status.success());
     let mut src = String::new();
@@ -458,9 +457,8 @@ fn pin_dry_run_delta_cap_and_check_strict_incremental() {
     assert!(dry_text.contains("would write .ael/ael.pins"));
     assert_eq!(
         dry_text.lines().filter(|l| l.starts_with("  - ")).count(),
-        25
+        30
     );
-    assert!(dry_text.contains("... and 5 more"));
     assert!(!repo.root().join(".ael/ael.pins").exists());
 
     let dry_json = assert_daemon_parity(repo.root(), &["pin", "--dry-run", "--json"]);

@@ -6,7 +6,6 @@ macro_rules! fixture {
 
 mod assertions;
 mod context_history_scan;
-mod continuation_commands;
 mod drift_change_diff;
 mod external_forbids;
 mod index_config;
@@ -15,6 +14,7 @@ mod ownership;
 mod phase0_corpus;
 mod pin_scheme;
 mod repo_file_universe;
+mod repository_queries;
 mod session_and_security;
 mod solidity;
 mod source_set_git;

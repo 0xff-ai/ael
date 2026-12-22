@@ -123,16 +123,16 @@ fn anchors_rank_public_callables_first_and_keep_exact_lookups_scoped() {
     );
     ts.write("src/client.ts", &src);
 
-    let page1 = anchors_json(&ts, &["--path", "src/client.ts", "--limit", "2"]);
-    let names: Vec<&str> = page1["declarations"]["items"]
+    let report = anchors_json(&ts, &["--path", "src/client.ts"]);
+    let names: Vec<&str> = report["declarations"]["items"]
         .as_array()
         .unwrap()
         .iter()
         .map(|r| r["name"].as_str().unwrap())
         .collect();
     assert!(
-        names.contains(&"request") && names.contains(&"fetch"),
-        "{page1:#}"
+        names[..2].contains(&"request") && names[..2].contains(&"fetch"),
+        "{report:#}"
     );
 
     // Browsing ranks exact > qualified > substring, keeps private visible, hides pub(crate) with hint;
@@ -196,7 +196,7 @@ fn anchors_rank_public_callables_first_and_keep_exact_lookups_scoped() {
 }
 
 #[test]
-fn anchors_batch_targets_stdin_private_names_and_compact_pagination() {
+fn anchors_batch_targets_stdin_private_names_and_compact_output() {
     let repo = rust_repo("batch");
     repo.write(
         "src/lib.rs",
@@ -266,61 +266,20 @@ fn anchors_batch_targets_stdin_private_names_and_compact_pagination() {
         assert_eq!(row["declarations"][0]["qualified"], "Hono::#dispatch");
     }
 
-    // Single-cursor pagination traverses declarations then verifiers; `--limit 0` returns all.
-    let mut seen = BTreeSet::new();
-    let mut offset = 0;
-    loop {
-        let page = anchors_json(
-            &repo,
-            &[
-                "--target",
-                "src/lib.rs#connect",
-                "--limit",
-                "4",
-                "--offset",
-                &offset.to_string(),
-            ],
-        );
-        let t = &page["targets"][0];
-        let count =
-            t["declarations"].as_array().unwrap().len() + t["verifiers"].as_array().unwrap().len();
-        assert!((1..=4).contains(&count));
-        for v in t["verifiers"].as_array().unwrap() {
-            assert!(seen.insert(v["qualified"].as_str().unwrap().to_owned()));
-        }
-        offset += count;
-        if page["next_command"].is_null() {
-            break;
-        }
-    }
-    assert_eq!(seen.len(), 9);
-
-    let unlimited = anchors_json(&repo, &["--target", "src/lib.rs#connect", "--limit", "0"]);
-    assert_eq!(
-        unlimited["targets"][0]["verifiers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        9
-    );
-    assert!(unlimited["next_command"].is_null());
-
-    // `--compact` emits paste-ready recipes with cursor continuation and rejects `--json`.
+    let batch = anchors_json(&repo, &["--target", "src/lib.rs#connect"]);
+    let names: BTreeSet<_> = batch["targets"][0]["verifiers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["qualified"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 9);
     let compact = piped(
         repo.root(),
-        &[
-            "scan",
-            "--anchors",
-            "--path",
-            "src/lib.rs",
-            "--limit",
-            "1",
-            "--compact",
-        ],
+        &["scan", "--anchors", "--path", "src/lib.rs", "--compact"],
         "",
     );
     assert!(compact.lines().any(|l| l.starts_with("impl.symbol(")));
-    assert!(compact.contains("--offset 1") && compact.contains("--compact"));
     let conflict = run(
         repo.root(),
         &["scan", "--anchors", "--compact", "--json"],

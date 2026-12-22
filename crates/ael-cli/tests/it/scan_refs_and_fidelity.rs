@@ -381,7 +381,7 @@ impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
 
     let files = run_json(
         repo.root(),
-        &["scan", "--section", "files", "--limit", "0", "--json"],
+        &["scan", "--section", "files", "--json"],
         false,
     );
     assert_eq!(files["files"]["total"], 3);
@@ -445,4 +445,38 @@ impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
             .code(),
         Some(2)
     );
+}
+
+#[test]
+fn one_call_returns_all_files_symbols_and_importers() {
+    let repo = TestRepo::non_git();
+    repo.write("src/base.ts", "export function shared() {}\n");
+    for i in 0..24 {
+        repo.write(
+            &format!("src/client{i}.ts"),
+            &format!(
+                "import {{ shared }} from './base';\nexport function client{i}() {{ shared(); }}\n"
+            ),
+        );
+    }
+    for (flags, key, count) in [
+        (vec!["--section", "files"], "files", 25),
+        (vec!["--symbols"], "symbols", 25),
+        (vec!["--anchors", "--path", "src"], "declarations", 25),
+        (
+            vec!["--refs", "src/base.ts#shared"],
+            "incoming_production",
+            24,
+        ),
+    ] {
+        let mut args = vec!["scan"];
+        args.extend(flags);
+        args.push("--json");
+        let report = run_json(repo.root(), &args, false);
+        assert_eq!(
+            report[key]["items"].as_array().unwrap().len(),
+            count,
+            "{key}"
+        );
+    }
 }

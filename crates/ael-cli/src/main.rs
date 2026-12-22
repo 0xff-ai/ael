@@ -22,8 +22,8 @@ use std::process::ExitCode;
 use ael_engine::schema::{RenderedContext, SchemaIndex, schema_by_name, schema_registry};
 use ael_engine::{
     ChallengeOptions, CheckOptions, ContextScope, DEFAULT_GIT_WINDOW, DEFAULT_HISTORY_COMMIT_LIMIT,
-    DEFAULT_SCAN_LIMIT, EditContractItem, Engine, EngineConfig, EngineError, GitRepo, GitRev,
-    HistoryBatch, HistoryBatchItem, KclError, MapReport, ScanGroupBy, ScanOptions, TargetSpec,
+    EditContractItem, Engine, EngineConfig, EngineError, GitRepo, GitRev, HistoryBatch,
+    HistoryBatchItem, KclError, MapReport, ScanGroupBy, ScanOptions, TargetSpec,
     init_workspace_with_auto_ignores,
 };
 use ael_model::diff::render_change_rules_help;
@@ -437,7 +437,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Bounded, neutral repository fact queries (works with or without `.ael/`).
+    /// Neutral repository fact queries (works with or without `.ael/`).
     Scan {
         /// Grouping level (`unit`, `dir`, or `file`; default: `unit` if multi-unit manifest exists, else `dir`).
         #[arg(long = "group-by", value_enum)]
@@ -454,15 +454,9 @@ enum Commands {
         /// With `--refs`, select direction (`in`, `out`, or `both`; default: `in`).
         #[arg(long, value_enum, requires = "refs", default_value_t = CliRefsDirection::In)]
         direction: CliRefsDirection,
-        /// Restrict output to one section for paging (`units`, `files`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`, `fidelity`).
+        /// Restrict output to one section (`units`, `files`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`, `fidelity`).
         #[arg(long, value_name = "NAME")]
         section: Option<String>,
-        /// Starting row offset within `--section`, `--anchors`, or `--refs`.
-        #[arg(long, default_value_t = 0, value_name = "N")]
-        offset: usize,
-        /// Max rows per ranked table (`0` = unlimited).
-        #[arg(long, default_value_t = DEFAULT_SCAN_LIMIT, value_name = "N")]
-        limit: usize,
         /// Shortcut for `--section symbols`. Combine with `--tests` for the overview with both tables.
         #[arg(long)]
         symbols: bool,
@@ -1193,8 +1187,6 @@ fn dispatch(
             refs,
             direction,
             section,
-            offset,
-            limit,
             symbols,
             internal,
             tests,
@@ -1208,8 +1200,6 @@ fn dispatch(
                     options: ael_engine::RefsScanOptions {
                         target,
                         direction: direction.into(),
-                        offset,
-                        limit,
                     },
                 };
                 let report = call_or_local(root, use_daemon, &request)?;
@@ -1218,7 +1208,7 @@ fn dispatch(
                 })?;
                 return Ok(ExitCode::SUCCESS);
             }
-            if let Some(mut request) = path.anchor_request(internal, offset, limit, git_window) {
+            if let Some(mut request) = path.anchor_request(internal, git_window) {
                 if path.stdin {
                     for line in io::stdin().lines() {
                         let line = line.context("reading anchor targets")?;
@@ -1243,18 +1233,10 @@ fn dispatch(
                 })?;
                 return Ok(ExitCode::SUCCESS);
             }
-            if offset > 0 && section.is_none() && (symbols == tests || jsonl) {
-                return Err(EngineError::InvalidInput(
-                    "`--offset` requires `--section`, `--symbols`, `--tests`, `--anchors`, or `--refs`".to_owned(),
-                )
-                .into());
-            }
             let options = ScanOptions {
                 group_by: group_by.map_or(ScanGroupBy::Auto, Into::into),
                 path: path.as_deref().map(str::to_owned),
                 section,
-                offset,
-                limit,
                 symbols,
                 internal,
                 tests,

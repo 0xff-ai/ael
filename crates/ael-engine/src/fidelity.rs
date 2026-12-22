@@ -10,9 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::features::language_capabilities;
 
-const MAX_FIDELITY_SAMPLES: usize = 8;
-
-/// Bounded example of an unparsed file or import resolution issue.
+/// An unparsed file or import resolution issue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FidelitySample {
     pub file: String,
@@ -21,7 +19,7 @@ pub struct FidelitySample {
     pub detail: String,
 }
 
-/// Bounded actionable summary of one file whose tree-sitter parse reported syntax errors.
+/// Summary of one file whose tree-sitter parse reported syntax errors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SyntaxRecoverySample {
     pub file: String,
@@ -212,20 +210,16 @@ impl IndexFidelity {
             let file = issue.file.to_string();
             lowering_issue_files.insert(file.clone());
             affected_files.insert(file.clone());
-            if lowering_issue_samples.len() < MAX_FIDELITY_SAMPLES {
-                lowering_issue_samples.push(FidelitySample {
-                    file: file.clone(),
-                    line: None,
-                    detail: issue.message.clone(),
-                });
-            }
-            if unparsed_samples.len() < MAX_FIDELITY_SAMPLES {
-                unparsed_samples.push(FidelitySample {
-                    file,
-                    line: None,
-                    detail: issue.message.clone(),
-                });
-            }
+            lowering_issue_samples.push(FidelitySample {
+                file: file.clone(),
+                line: None,
+                detail: issue.message.clone(),
+            });
+            unparsed_samples.push(FidelitySample {
+                file,
+                line: None,
+                detail: issue.message.clone(),
+            });
         }
         let lowering_issue_files = lowering_issue_files.len();
         let mut parse_failed_files = 0usize;
@@ -238,35 +232,27 @@ impl IndexFidelity {
                 line: None,
                 detail: "Tree-sitter returned no syntax tree".to_owned(),
             };
-            if parse_failed_samples.len() < MAX_FIDELITY_SAMPLES {
-                parse_failed_samples.push(sample.clone());
-            }
-            if unparsed_samples.len() < MAX_FIDELITY_SAMPLES {
-                unparsed_samples.push(sample);
-            }
+            parse_failed_samples.push(sample.clone());
+            unparsed_samples.push(sample);
         }
         let mut syntax_recovered_files = 0usize;
         let mut syntax_recovered_samples = Vec::new();
         for (file, summary) in index.parse_recovery_summaries() {
             syntax_recovered_files += 1;
             affected_files.insert(file.to_owned());
-            if syntax_recovered_samples.len() < MAX_FIDELITY_SAMPLES {
-                syntax_recovered_samples.push(SyntaxRecoverySample {
-                    file: file.to_owned(),
-                    first_error_line: summary.first_error_line,
-                    error_nodes: summary.error_nodes,
-                    missing_nodes: summary.missing_nodes,
-                    retained_declarations: summary.retained_declarations,
-                    intersects_declaration_header: summary.intersects_declaration_header,
-                });
-            }
-            if unparsed_samples.len() < MAX_FIDELITY_SAMPLES {
-                unparsed_samples.push(FidelitySample {
-                    file: file.to_owned(),
-                    line: None,
-                    detail: "Recovered from tree-sitter syntax error(s)".to_owned(),
-                });
-            }
+            syntax_recovered_samples.push(SyntaxRecoverySample {
+                file: file.to_owned(),
+                first_error_line: summary.first_error_line,
+                error_nodes: summary.error_nodes,
+                missing_nodes: summary.missing_nodes,
+                retained_declarations: summary.retained_declarations,
+                intersects_declaration_header: summary.intersects_declaration_header,
+            });
+            unparsed_samples.push(FidelitySample {
+                file: file.to_owned(),
+                line: None,
+                detail: "Recovered from tree-sitter syntax error(s)".to_owned(),
+            });
         }
         let unparsed_files = affected_files.len();
 
@@ -293,17 +279,15 @@ impl IndexFidelity {
                         continue;
                     }
                     let label = import_resolution.record_issue(issue);
-                    if issue_samples.len() < MAX_FIDELITY_SAMPLES {
-                        let spec = span
-                            .import_ref()
-                            .map(|r| r.specifier.as_str())
-                            .unwrap_or(&span.name);
-                        issue_samples.push(FidelitySample {
-                            file: file.to_owned(),
-                            line: Some(span.start_line()),
-                            detail: format!("{label} `{spec}`"),
-                        });
-                    }
+                    let spec = span
+                        .import_ref()
+                        .map(|r| r.specifier.as_str())
+                        .unwrap_or(&span.name);
+                    issue_samples.push(FidelitySample {
+                        file: file.to_owned(),
+                        line: Some(span.start_line()),
+                        detail: format!("{label} `{spec}`"),
+                    });
                 }
             }
         }

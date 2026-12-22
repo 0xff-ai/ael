@@ -1,7 +1,7 @@
 use ael_engine::RepoScan;
 use askama::Template;
 
-/// Render the scan report as bounded Markdown.
+/// Render the scan report as Markdown.
 #[must_use]
 pub fn scan(report: &RepoScan) -> String {
     ScanTemplate { report }
@@ -40,7 +40,6 @@ fn codeowners(rules: &[ael_engine::CodeOwnerRule]) -> String {
     use itertools::Itertools as _;
     rules
         .iter()
-        .take(6)
         .map(|rule| format!(" `{}` ({})", rule.pattern, rule.owners.join(" ")))
         .join(";")
 }

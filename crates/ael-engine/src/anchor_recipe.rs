@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -7,12 +7,10 @@ use ael_model::{EntityKey, Pinfile, SymbolRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::Findings;
 use crate::TargetSpec;
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::fidelity::IndexFidelity;
-use crate::scan::DEFAULT_SCAN_LIMIT;
-use crate::scan::PagedSection;
-use crate::shell::quote;
 
 #[derive(Clone, Copy)]
 pub(crate) enum AnchorScope<'a> {
@@ -186,7 +184,7 @@ pub(crate) fn recipe_guidance(candidates: &[String]) -> String {
 pub(crate) type AnchorTestLinks = BTreeMap<String, BTreeMap<String, LinkKind>>;
 
 /// Options controlling structured `ael scan --anchors`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnchorScanOptions {
     #[serde(default)]
     pub targets: Vec<String>,
@@ -199,30 +197,7 @@ pub struct AnchorScanOptions {
     #[serde(default)]
     pub internal: bool,
     #[serde(default)]
-    pub offset: usize,
-    #[serde(default = "default_anchor_limit")]
-    pub limit: usize,
-    #[serde(default)]
     pub git_window: Option<usize>,
-}
-
-const fn default_anchor_limit() -> usize {
-    DEFAULT_SCAN_LIMIT
-}
-
-impl Default for AnchorScanOptions {
-    fn default() -> Self {
-        Self {
-            path: None,
-            targets: Vec::new(),
-            match_name: None,
-            exact: false,
-            internal: false,
-            offset: 0,
-            limit: DEFAULT_SCAN_LIMIT,
-            git_window: None,
-        }
-    }
 }
 
 /// Role of an existing spec binding referencing a symbol or label.
@@ -348,12 +323,21 @@ pub struct MacroTestSuiteRow {
     pub recipe: String,
 }
 
+impl MacroTestSuiteRow {
+    fn new(file: &str) -> Self {
+        Self {
+            file: file.to_owned(),
+            note: "0 indexed test entries (macro-generated or unindexed suite). Bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
+            recipe: suite_recipe(file),
+        }
+    }
+}
+
 /// Candidate test verifiers ranked by the strongest evidence linking them to the queried target(s).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AnchorTestCandidates {
     pub verifiers: Vec<AnchorVerifierRow>,
     pub verifiers_total: usize,
-    pub verifiers_remaining: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub macro_suites: Vec<MacroTestSuiteRow>,
     #[serde(default)]
@@ -380,20 +364,16 @@ pub struct AnchorTargetResult {
     pub file_recipe: Option<String>,
     pub declarations: Vec<AnchorDeclRow>,
     pub verifiers: Vec<AnchorVerifierRow>,
-    pub verifiers_remaining: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-/// Structured, paginated report returned by `ael scan --anchors`.
+/// Structured report returned by `ael scan --anchors`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AnchorScanReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<AnchorTargetResult>,
-    pub offset: usize,
     pub total: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_command: Option<String>,
     pub scope: String,
     pub files_scanned: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -402,7 +382,7 @@ pub struct AnchorScanReport {
     pub unbound_symbols: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub non_ast_recipes: Vec<String>,
-    pub declarations: PagedSection<AnchorDeclRow>,
+    pub declarations: Findings<AnchorDeclRow>,
     #[serde(default)]
     pub hidden_internal_declarations: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -583,86 +563,6 @@ impl AnchorDeclRow {
     }
 }
 
-/// The offset counts rows across sections in render order. Only materialize the
-/// intersection of each section with this page, including on verifier-only pages.
-struct Window {
-    skip: usize,
-    remaining: usize,
-    total: usize,
-    shown: usize,
-    preview: usize,
-}
-
-impl Window {
-    fn new(opts: &AnchorScanOptions) -> Self {
-        Self {
-            skip: opts.offset,
-            remaining: if opts.limit == 0 {
-                usize::MAX
-            } else {
-                opts.limit
-            },
-            total: 0,
-            shown: 0,
-            preview: if opts.limit == 0 {
-                usize::MAX
-            } else {
-                VERIFIER_PREVIEW
-            },
-        }
-    }
-
-    fn continuation(&self, opts: &AnchorScanOptions) -> Option<String> {
-        let next = opts.offset + self.shown;
-        (next < self.total).then(|| opts.continuation(next))
-    }
-
-    // Batch declarations and errors come first. Interleave the verifier lists
-    // in input order so the cursor is independent of page size.
-    fn batch_verifiers(&mut self, counts: &[usize]) -> Vec<std::ops::Range<usize>> {
-        self.total += counts.iter().sum::<usize>();
-        let mut ranges = vec![0..0; counts.len()];
-        let mut active: VecDeque<_> = (0..counts.len()).filter(|&i| counts[i] != 0).collect();
-        while let Some(i) = active.pop_front() {
-            let range = &mut ranges[i];
-            if self.remaining == 0 || range.len() == self.preview {
-                break;
-            }
-            if self.skip > 0 {
-                self.skip -= 1;
-                range.start += 1;
-            } else {
-                self.remaining -= 1;
-                self.shown += 1;
-            }
-            range.end += 1;
-            if range.end < counts[i] {
-                active.push_back(i);
-            }
-        }
-        ranges
-    }
-
-    fn verifiers<'a, T>(&mut self, all: &'a [T], preview: bool) -> (&'a [T], usize) {
-        let available = all.len().saturating_sub(self.skip);
-        if preview && available > self.preview {
-            self.remaining = self.remaining.min(self.preview);
-        }
-        let visible = self.take(all);
-        (visible, available - visible.len())
-    }
-
-    fn take<'a, T>(&mut self, rows: &'a [T]) -> &'a [T] {
-        let start = self.skip.min(rows.len());
-        self.skip -= start;
-        let count = self.remaining.min(rows.len() - start);
-        self.remaining -= count;
-        self.total += rows.len();
-        self.shown += count;
-        &rows[start..start + count]
-    }
-}
-
 impl AnchorScanOptions {
     fn name(&self) -> Option<&str> {
         self.match_name.as_deref().filter(|name| !name.is_empty())
@@ -676,32 +576,6 @@ impl AnchorScanOptions {
                 name_rank(span, name).is_some()
             }
         })
-    }
-
-    fn continuation(&self, next_offset: usize) -> String {
-        let mut cmd = String::from("ael scan --anchors");
-        let mut option = |flag: &str, value: &str| {
-            let separator = if value.starts_with('-') { '=' } else { ' ' };
-            let _ = write!(cmd, " {flag}{separator}{}", quote(value));
-        };
-        if let Some(p) = self.path.as_deref().filter(|s| !s.is_empty()) {
-            option("--path", p);
-        }
-        if let Some(m) = self.name() {
-            let flag = if self.exact { "--exact" } else { "--match" };
-            option(flag, m);
-        }
-        for target in &self.targets {
-            option("--target", target);
-        }
-        if self.internal {
-            cmd.push_str(" --internal");
-        }
-        if let Some(window) = self.git_window {
-            let _ = write!(cmd, " --git-window {window}");
-        }
-        let _ = write!(cmd, " --offset {next_offset} --limit {}", self.limit);
-        cmd
     }
 }
 
@@ -741,8 +615,6 @@ impl Verifier<'_> {
         }
     }
 }
-
-const VERIFIER_PREVIEW: usize = 5;
 
 fn name_rank(span: &SymbolSpan, name: &str) -> Option<u8> {
     if span.qualified == name || (span.name != name && span.matches_anchor(name)) {
@@ -899,43 +771,28 @@ pub(crate) fn batch_report(
     fidelity: IndexFidelity,
 ) -> AnchorScanReport {
     let bindings = &SymbolBindings::build(bound, pin);
-    let mut page = Window::new(opts);
+    let mut total = 0;
     let mut evidence = BTreeMap::new();
     let mut files = BTreeSet::new();
-    let mut results = Vec::new();
-    let mut counts = Vec::new();
+    let mut targets = Vec::new();
     for query in queries {
         files.extend(query.non_ast.as_deref());
         files.extend(query.decls.iter().map(|s| s.file.as_str()));
         let sources: BTreeSet<_> = query.sources(index).collect();
-        let tests = evidence.entry(sources).or_insert_with_key(|sources| {
-            std::rc::Rc::new(linked_verifiers(index, links, sources, &[], opts, true))
-        });
-        // Each miss or whole-file recipe consumes one slot.
-        let standalone = query.decls.is_empty() && !page.take(&[()]).is_empty();
-        let decls = page.take(&query.decls);
-        results.push((query, standalone, decls, tests.clone()));
-        counts.push(tests.len());
-    }
-    let mut targets = Vec::new();
-    for ((query, standalone, decls, tests), range) in
-        results.into_iter().zip(page.batch_verifiers(&counts))
-    {
-        let verifiers_remaining = tests.len() - range.end;
-        let visible = &tests[range];
-        if !standalone && decls.is_empty() && visible.is_empty() {
-            continue;
-        }
+        let tests = evidence
+            .entry(sources)
+            .or_insert_with_key(|sources| linked_verifiers(index, links, sources, &[], opts, true));
+        total += query.decls.len().max(1) + tests.len();
         targets.push(AnchorTargetResult {
             target: query.spec.to_owned(),
             status: query.status,
             file_recipe: query.non_ast.as_deref().map(file_recipe),
-            declarations: decls
+            declarations: query
+                .decls
                 .iter()
                 .map(|s| AnchorDeclRow::from_span(index, s, bindings))
                 .collect(),
-            verifiers: visible.iter().map(|v| v.row(index, bindings)).collect(),
-            verifiers_remaining,
+            verifiers: tests.iter().map(|v| v.row(index, bindings)).collect(),
             error: match query.status {
                 AnchorTargetStatus::InvalidTarget => {
                     Some("expected a repository file, file#symbol or symbol".to_owned())
@@ -946,9 +803,7 @@ pub(crate) fn batch_report(
         });
     }
     AnchorScanReport {
-        offset: opts.offset.min(page.total),
-        total: page.total,
-        next_command: page.continuation(opts),
+        total,
         targets,
         files_scanned: files.len(),
         scope: "batch".to_owned(),
@@ -1131,30 +986,19 @@ impl<'a> AnchorSelection<'a> {
         rank_declarations(&mut self.decls, name);
         self.labels
             .sort_by_key(|l| (l.file.as_str(), l.line, &l.tag));
-        let suites: Vec<_> = self.suites.into_iter().collect();
+        let suites = self.suites;
         let bound_symbols = SymbolBindings::build(bound, pin);
 
-        let mut page = Window::new(opts);
-        let non_ast_recipes = page
-            .take(&self.non_ast)
+        let non_ast_recipes = self.non_ast.iter().map(|f| file_recipe(f)).collect();
+        let declarations = self
+            .decls
             .iter()
-            .map(|f| file_recipe(f))
+            .map(|s| AnchorDeclRow::from_span(index, s, &bound_symbols))
             .collect();
-        let declarations = PagedSection {
-            total: self.decls.len(),
-            offset: page.skip.min(self.decls.len()),
-            limit: opts.limit,
-            items: page
-                .take(&self.decls)
-                .iter()
-                .map(|s| AnchorDeclRow::from_span(index, s, &bound_symbols))
-                .collect(),
-            next_command: None,
-        };
         let labels_total = self.labels.len();
         let bound_labels = label_bound_by_map(bound, pin);
-        let labels = page
-            .take(&self.labels)
+        let labels = self
+            .labels
             .iter()
             .map(|l| AnchorLabelRow {
                 file: l.file.to_string(),
@@ -1168,23 +1012,20 @@ impl<'a> AnchorSelection<'a> {
                     .unwrap_or_default(),
             })
             .collect();
-        let (visible, verifiers_remaining) = page.verifiers(&verifiers, self.linked);
+        let total =
+            self.non_ast.len() + self.decls.len() + labels_total + verifiers.len() + suites.len();
         let test_candidates = AnchorTestCandidates {
-        verifiers_total: verifiers.len(),
-        verifiers_remaining,
-        verifiers: visible.iter().map(|v| v.row(index, &bound_symbols)).collect(),
-        macro_suites_total: suites.len(),
-        macro_suites: page.take(&suites).iter().map(|file| MacroTestSuiteRow {
-            file: (*file).to_owned(),
-            note: "0 indexed test entries (macro-generated or unindexed suite); bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
-            recipe: suite_recipe(file),
-        }).collect(),
-    };
+            verifiers_total: verifiers.len(),
+            verifiers: verifiers
+                .iter()
+                .map(|v| v.row(index, &bound_symbols))
+                .collect(),
+            macro_suites_total: suites.len(),
+            macro_suites: suites.into_iter().map(MacroTestSuiteRow::new).collect(),
+        };
         AnchorScanReport {
             targets: Vec::new(),
-            offset: opts.offset.min(page.total),
-            total: page.total,
-            next_command: page.continuation(opts),
+            total,
             scope: scope_label,
             files_scanned: self.scope.len(),
             owners: owners.into_iter().collect(),
@@ -1311,10 +1152,6 @@ impl AnchorScanReport {
         }
     }
 
-    fn past_end(&self) -> bool {
-        self.total > 0 && self.offset == self.total
-    }
-
     fn render_targets(&self, out: &mut String, compact: bool) {
         for result in &self.targets {
             let _ = writeln!(out, "# {} ({})", result.target, result.status);
@@ -1351,21 +1188,15 @@ impl AnchorScanReport {
                     );
                 }
             }
-            if result.verifiers_remaining > 0 {
-                let _ = writeln!(out, "# +{} more verifiers", result.verifiers_remaining);
-            }
         }
     }
 
-    /// Render each visible recipe on its own line. Keep misses distinct from
-    /// paste-ready results and preserve the projection on the next page.
+    /// Render each recipe on its own line, marking misses as comments.
     #[must_use]
     pub fn render_compact(&self) -> String {
         let mut out = String::new();
         self.render_banner(&mut out);
-        if self.past_end() {
-            out.push_str("# No more anchor results.\n");
-        } else if self.hidden_internal_declarations > 0 {
+        if self.hidden_internal_declarations > 0 {
             let _ = writeln!(
                 out,
                 "# {} hidden, use `--internal` to include them.",
@@ -1391,9 +1222,6 @@ impl AnchorScanReport {
             let _ = writeln!(out, "{}", suite.recipe);
         }
         self.render_targets(&mut out, true);
-        if let Some(next) = &self.next_command {
-            let _ = writeln!(out, "# Next page: `{next} --compact`");
-        }
         out
     }
 }
@@ -1411,15 +1239,8 @@ fn write_recipe(out: &mut String, recipe: Option<&str>, name: &str) {
 pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
     let mut out = String::new();
     report.render_banner(&mut out);
-    if report.past_end() {
-        out.push_str("# No more anchor results.\n");
-        return out;
-    }
     if !report.targets.is_empty() {
         report.render_targets(&mut out, false);
-        if let Some(next) = &report.next_command {
-            let _ = writeln!(out, "\nNext page: `{next}`");
-        }
         return out;
     }
     let owner = if report.owners.is_empty() {
@@ -1428,14 +1249,9 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         report.owners.join(", ")
     };
     let decls = &report.declarations;
-    let (first, last) = if decls.items.is_empty() {
-        (0, 0)
-    } else {
-        (decls.offset + 1, decls.offset + decls.items.len())
-    };
     let _ = writeln!(
         out,
-        "Scope: {} ({} file{} scanned, showing {first}-{last} of {} declarations)",
+        "Scope: {} ({} file{} scanned, {} declarations)",
         report.scope,
         report.files_scanned,
         if report.files_scanned == 1 { "" } else { "s" },
@@ -1564,13 +1380,6 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
             let _ = writeln!(out, "- {} — {}", suite.file, suite.note);
             let _ = writeln!(out, "  {}", suite.recipe);
         }
-    }
-    let remaining = report.test_candidates.verifiers_remaining;
-    if remaining > 0 {
-        let _ = writeln!(out, "+{remaining} more verifiers");
-    }
-    if let Some(next) = &report.next_command {
-        let _ = writeln!(out, "\nNext page: `{next}`");
     }
     out
 }

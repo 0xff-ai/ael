@@ -1,4 +1,4 @@
-//! Neutral, bounded, section-paginated repository fact queries (`ael scan`) and `--jsonl` export.
+//! Repository fact queries and JSONL export.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,6 +9,7 @@ use ael_ast::paths::dir_of;
 use ael_ast::{ImportMention, SymbolIndex, SymbolSpan, normalize_repo_path};
 use serde::{Deserialize, Serialize};
 
+use crate::Findings;
 use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
 use crate::fidelity::IndexFidelity;
@@ -16,72 +17,6 @@ use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
 use crate::render::code_list;
-use crate::shell::quote;
-
-/// Paginated slice of a ranked section, preserving total row count and continuation metadata.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[schemars(rename = "PagedSection_{T}")]
-pub struct PagedSection<T> {
-    pub total: usize,
-    pub offset: usize,
-    pub limit: usize,
-    pub items: Vec<T>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_command: Option<String>,
-}
-
-impl<T> Default for PagedSection<T> {
-    fn default() -> Self {
-        Self {
-            total: 0,
-            offset: 0,
-            limit: 0,
-            items: Vec::new(),
-            next_command: None,
-        }
-    }
-}
-
-impl<T> PagedSection<T> {
-    #[must_use]
-    pub fn paginate(
-        all: Vec<T>,
-        offset: usize,
-        limit: usize,
-        section: &str,
-        continuation_prefix: &str,
-        extra_flags: &str,
-    ) -> Self {
-        Self::paginate_with_command(all, offset, limit, |next_offset, limit| {
-            format!(
-                "{continuation_prefix} --section {} --offset {next_offset} --limit {limit}{extra_flags}",
-                quote(section)
-            )
-        })
-    }
-
-    #[must_use]
-    pub fn paginate_with_command(
-        all: Vec<T>,
-        offset: usize,
-        limit: usize,
-        build_next: impl FnOnce(usize, usize) -> String,
-    ) -> Self {
-        let total = all.len();
-        let start = offset.min(total);
-        let count = if limit == 0 { total } else { limit };
-        let items: Vec<_> = all.into_iter().skip(start).take(count).collect();
-        let next_offset = start + items.len();
-        let next_command = (next_offset < total).then(|| build_next(next_offset, limit));
-        Self {
-            total,
-            offset: start,
-            limit,
-            items,
-            next_command,
-        }
-    }
-}
 
 /// Granularity of an observed import edge between two components or groups.
 #[derive(
@@ -198,35 +133,7 @@ impl<'a> DependencyGraph<'a> {
     }
 }
 
-struct SectionPages {
-    selected: Option<&'static str>,
-    offset: usize,
-    limit: usize,
-    extra_flags: String,
-}
-
-impl SectionPages {
-    fn page<T>(&self, section: &str, rows: Vec<T>) -> PagedSection<T> {
-        let offset = if self.selected == Some(section) {
-            self.offset
-        } else {
-            0
-        };
-        PagedSection::paginate(
-            rows,
-            offset,
-            self.limit,
-            section,
-            "ael scan",
-            &self.extra_flags,
-        )
-    }
-}
-
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
-
-/// Default row cap per ranked table in `ael scan`.
-pub const DEFAULT_SCAN_LIMIT: usize = 15;
 
 /// Valid `--section` values for `ael scan`.
 pub const SCAN_SECTIONS: &[&str] = &[
@@ -305,10 +212,6 @@ pub struct ScanOptions {
     #[serde(default)]
     pub section: Option<String>,
     #[serde(default)]
-    pub offset: usize,
-    #[serde(default = "default_scan_limit")]
-    pub limit: usize,
-    #[serde(default)]
     pub symbols: bool,
     #[serde(default)]
     pub internal: bool,
@@ -318,10 +221,6 @@ pub struct ScanOptions {
     pub include_boundary_edges: bool,
     #[serde(default = "default_git_window")]
     pub git_window: usize,
-}
-
-const fn default_scan_limit() -> usize {
-    DEFAULT_SCAN_LIMIT
 }
 
 const fn default_git_window() -> usize {
@@ -334,8 +233,6 @@ impl Default for ScanOptions {
             group_by: ScanGroupBy::Auto,
             path: None,
             section: None,
-            offset: 0,
-            limit: DEFAULT_SCAN_LIMIT,
             symbols: false,
             internal: false,
             tests: false,
@@ -529,7 +426,7 @@ pub struct ScanFileRow {
     pub indexed: bool,
 }
 
-/// Bounded, neutral repository scan report (`ael scan`).
+/// Repository scan report (`ael scan`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RepoScan {
     pub group_by: ScanGroupBy,
@@ -553,20 +450,20 @@ pub struct RepoScan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_summary: Option<String>,
     pub manifests: ManifestFacts,
-    pub build_units: PagedSection<BuildUnit>,
-    pub groups: PagedSection<GroupScanRow>,
+    pub build_units: Findings<BuildUnit>,
+    pub groups: Findings<GroupScanRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cycles: Vec<GroupCycle>,
-    pub one_way_edges: PagedSection<NeutralOneWayEdge>,
-    pub external_imports: PagedSection<GroupExternalImports>,
-    pub hotspots: PagedSection<GitHotspotRow>,
-    pub cochanges: PagedSection<ScanCoChangeRow>,
+    pub one_way_edges: Findings<NeutralOneWayEdge>,
+    pub external_imports: Findings<GroupExternalImports>,
+    pub hotspots: Findings<GitHotspotRow>,
+    pub cochanges: Findings<ScanCoChangeRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub files: Option<PagedSection<ScanFileRow>>,
+    pub files: Option<Findings<ScanFileRow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub symbols: Option<PagedSection<ScanSymbolRow>>,
+    pub symbols: Option<Findings<ScanSymbolRow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tests: Option<PagedSection<ScanTestLinkRow>>,
+    pub tests: Option<Findings<ScanTestLinkRow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fidelity: Option<IndexFidelity>,
 }
@@ -614,53 +511,21 @@ impl ScanOptions {
             _ => Ok(None),
         }
     }
-
-    fn continuation_flags(&self) -> String {
-        let mut out = String::new();
-        if self.group_by != ScanGroupBy::Auto {
-            out.push_str(" --group-by ");
-            out.push_str(self.group_by.as_str());
-        }
-        if let Some(path) = self.path.as_deref().filter(|p| !p.is_empty()) {
-            out.push_str(" --path ");
-            out.push_str(&quote(path));
-        }
-        if self.internal {
-            out.push_str(" --internal");
-        }
-        if self.include_boundary_edges {
-            out.push_str(" --include-boundary-edges");
-        }
-        if self.git_window != DEFAULT_GIT_WINDOW {
-            out.push_str(&format!(" --git-window {}", self.git_window));
-        }
-        out
-    }
 }
-
-const MAX_SHOWN_CONFIGURED_IGNORES: usize = 8;
 
 fn build_ignore_summary(configured: &[String], suggested: &[String]) -> Option<String> {
     let mut parts = Vec::new();
     if !configured.is_empty() {
-        let shown = code_list(configured.iter().take(MAX_SHOWN_CONFIGURED_IGNORES));
-        let more = configured
-            .len()
-            .checked_sub(MAX_SHOWN_CONFIGURED_IGNORES)
-            .filter(|&n| n > 0)
-            .map(|n| format!(" (+{n} more)"))
-            .unwrap_or_default();
-        parts.push(format!("configured `[ael] ignore`: {shown}{more}"));
+        parts.push(format!(
+            "configured `[ael] ignore`: {}",
+            code_list(configured.iter())
+        ));
     }
     if !suggested.is_empty() {
-        let shown = code_list(suggested.iter().take(4));
-        let more = suggested
-            .len()
-            .checked_sub(4)
-            .filter(|&n| n > 0)
-            .map(|n| format!(" (+{n} more)"))
-            .unwrap_or_default();
-        parts.push(format!("suggested ignores: {shown}{more}"));
+        parts.push(format!(
+            "suggested ignores: {}",
+            code_list(suggested.iter())
+        ));
     }
     (!parts.is_empty()).then(|| parts.join(" | "))
 }
@@ -795,7 +660,7 @@ impl RepoScan {
         .expect("default scan options are valid")
     }
 
-    /// Build a bounded, neutral repository scan from the live index, manifests, Git behavior, and
+    /// Build a neutral repository scan from the live index, manifests, Git behavior, and
     /// optional compiled ownership.
     pub fn build(
         index: &SymbolIndex,
@@ -822,12 +687,6 @@ impl RepoScan {
         let groups = wants("groups");
         let edges = groups || wants("one-way");
         let imports = edges || wants("external") || wants("cochange");
-        let pages = SectionPages {
-            selected,
-            offset: opts.offset,
-            limit: opts.limit,
-            extra_flags: opts.continuation_flags(),
-        };
         let scope = ScanScope::new(index, opts);
         let files = (selected == Some("files")).then(|| {
             let paths: BTreeSet<_> = scope
@@ -837,9 +696,7 @@ impl RepoScan {
                 .copied()
                 .filter(|f| matches_prefix(f, scope.path_prefix.as_deref()))
                 .collect();
-            let page = pages.page("files", paths.into_iter().collect());
-            let items = page
-                .items
+            paths
                 .into_iter()
                 .map(|file| {
                     let role = index.role(file);
@@ -866,14 +723,7 @@ impl RepoScan {
                         ),
                     }
                 })
-                .collect();
-            PagedSection {
-                items,
-                total: page.total,
-                offset: page.offset,
-                limit: page.limit,
-                next_command: page.next_command,
-            }
+                .collect::<Findings<_>>()
         });
 
         let resolved_mode = match opts.group_by {
@@ -1096,11 +946,7 @@ impl RepoScan {
                         from: from.clone(),
                         to: to.clone(),
                         importing_files: files.len(),
-                        samples: files
-                            .iter()
-                            .take(3)
-                            .map(|file| (*file).to_owned())
-                            .collect(),
+                        samples: files.iter().map(|file| (*file).to_owned()).collect(),
                         precision: edge_precision,
                     });
                 }
@@ -1111,20 +957,12 @@ impl RepoScan {
                     .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
             });
         }
-        // Raw external imports per group (capped to 8 displayed targets per row when bounded).
-        const MAX_EXTERNAL_TARGETS_PER_ROW: usize = 8;
         let mut external_rows: Vec<GroupExternalImports> = group_externals
             .into_iter()
             .filter(|(_, imps)| !imps.is_empty())
             .map(|(group, imps)| {
                 let total_imports = imps.len();
-                let imports = if opts.limit == 0 {
-                    imps.into_iter().collect()
-                } else {
-                    imps.into_iter()
-                        .take(MAX_EXTERNAL_TARGETS_PER_ROW)
-                        .collect()
-                };
+                let imports = imps.into_iter().collect();
                 GroupExternalImports {
                     group,
                     imports,
@@ -1256,7 +1094,7 @@ impl RepoScan {
                     .cmp(&Reverse(b.importer_count))
                     .then_with(|| (&a.file, &a.symbol).cmp(&(&b.file, &b.symbol)))
             });
-            Some(pages.page("symbols", rows))
+            Some(rows.into())
         } else {
             None
         };
@@ -1297,7 +1135,6 @@ impl RepoScan {
                 }
                 let sample_symbols = test_spans
                     .iter()
-                    .take(3)
                     .map(|s| s.canonical_name().into_owned())
                     .collect();
                 let recommended_recipe =
@@ -1319,7 +1156,7 @@ impl RepoScan {
                     .then_with(|| Reverse(a.test_symbols).cmp(&Reverse(b.test_symbols)))
                     .then_with(|| a.test_file.cmp(&b.test_file))
             });
-            Some(pages.page("tests", rows))
+            Some(rows.into())
         } else {
             None
         };
@@ -1344,9 +1181,9 @@ impl RepoScan {
             group_by: resolved_mode,
             path_prefix: scope.path_prefix,
             edge_scope: Some(edge_scope),
-            selected_section: pages.selected.map(str::to_owned),
+            selected_section: selected.map(str::to_owned),
             languages: languages_set.into_iter().collect(),
-            file_count: files.as_ref().map_or(scope.files.len(), |page| page.total),
+            file_count: files.as_ref().map_or(scope.files.len(), |rows| rows.total),
             files,
             total_lines,
             public_type_count,
@@ -1357,13 +1194,13 @@ impl RepoScan {
             suggested_ignores,
             ignore_summary,
             manifests: manifests.clone(),
-            build_units: pages.page("units", units),
-            groups: pages.page("groups", group_rows),
+            build_units: units.into(),
+            groups: group_rows.into(),
             cycles,
-            one_way_edges: pages.page("one-way", one_way),
-            external_imports: pages.page("external", external_rows),
-            hotspots: pages.page("hotspots", hotspots),
-            cochanges: pages.page("cochange", cochanges),
+            one_way_edges: one_way.into(),
+            external_imports: external_rows.into(),
+            hotspots: hotspots.into(),
+            cochanges: cochanges.into(),
             symbols,
             tests,
             fidelity: None,
@@ -1648,13 +1485,11 @@ mod nested {
     }
 
     #[test]
-    fn build_ignore_summary_truncates_long_configured_ignore_lists() {
+    fn build_ignore_summary_includes_all_configured_ignores() {
         let configured: Vec<String> = (1..=12).map(|i| format!("src/ignored_{i:02}.c")).collect();
         let summary = build_ignore_summary(&configured, &[]).expect("summary");
-        assert!(summary.contains("`src/ignored_01.c`"), "{summary}");
-        assert!(summary.contains("`src/ignored_08.c`"), "{summary}");
-        assert!(summary.contains("(+4 more)"), "{summary}");
-        assert!(!summary.contains("src/ignored_09.c"), "{summary}");
-        assert!(!summary.contains("src/ignored_12.c"), "{summary}");
+        for path in configured {
+            assert!(summary.contains(&path), "{summary}");
+        }
     }
 }

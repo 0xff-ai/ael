@@ -80,8 +80,8 @@ pub use crate::anchor_recipe::{
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::challenge::{
     BoundaryFinding, ChallengeOptions, ChallengeReport, EvidenceFinding, EvidencePrecision,
-    Findings, ObligationCodeAnchor, ObligationStatus, ObligationVerifierKind,
-    ObligationVerifierRow, SymbolFinding,
+    ObligationCodeAnchor, ObligationStatus, ObligationVerifierKind, ObligationVerifierRow,
+    SymbolFinding,
 };
 pub use crate::context::{
     AnchorPinKind, ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions,
@@ -123,10 +123,9 @@ pub use crate::refs::{
     RefsDirection, RefsHonesty, RefsScanOptions, RefsScanReport, render_refs_markdown,
 };
 pub use crate::scan::{
-    DEFAULT_SCAN_LIMIT, RepoScan, ScanFileRow, ScanGroupBy, ScanOptions, ScanSummary,
-    render_scan_jsonl, scan_summary,
+    EdgePrecision, RepoScan, ScanFileRow, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl,
+    scan_summary,
 };
-pub use crate::scan::{EdgePrecision, PagedSection};
 pub use crate::session::{
     BaselineComparison, BaselineDelta, CheckOptions, CheckOutcome, CheckReport, Engine,
     EngineConfig, EvaluatedCheck, FindingId, KnownFindings, PinReport, SharedEngineCache,
@@ -136,6 +135,34 @@ pub use crate::session::{
 pub use crate::spec_fs::{PINS_REL_PATH, SpecDir, SpecPath};
 pub use ael_ast::{IgnoreFilter, RepoPath};
 pub use ael_kcl::{InitReport, KclError, has_authored_files, init_workspace_with_ignores};
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "Findings_{T}")]
+pub struct Findings<T> {
+    pub total: usize,
+    pub items: Vec<T>,
+}
+
+impl<T> From<Vec<T>> for Findings<T> {
+    fn from(items: Vec<T>) -> Self {
+        Self {
+            total: items.len(),
+            items,
+        }
+    }
+}
+
+impl<T> Default for Findings<T> {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl<T> FromIterator<T> for Findings<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Vec::from_iter(iter).into()
+    }
+}
 
 /// Directory names always excluded from repository walking, file watching, and indexing.
 pub const EXCLUDED_DIRS: [&str; 6] = ael_ast::EXCLUDED_DIRS;

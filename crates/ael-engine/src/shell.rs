@@ -1,4 +1,4 @@
-//! POSIX shell quoting for scan continuation commands.
+//! POSIX shell quoting for command examples.
 
 /// Quote one argument for a POSIX shell command line.
 ///

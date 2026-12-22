@@ -16,13 +16,12 @@ use ael_model::ImportPrecisionKind;
 use ael_model::views::ObservedImportersSummaryDto;
 use serde::{Deserialize, Serialize};
 
+use crate::Findings;
 use crate::anchor_recipe::span_visibility;
 use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
 use crate::features::language_capabilities;
 use crate::fidelity::{ResolutionIssueCounts, import_selects_symbols};
-use crate::scan::DEFAULT_SCAN_LIMIT;
-use crate::scan::PagedSection;
 use crate::shell::quote;
 use crate::{ResolvedTarget, TargetSpec};
 
@@ -55,14 +54,6 @@ pub struct RefsScanOptions {
     pub target: String,
     #[serde(default)]
     pub direction: RefsDirection,
-    #[serde(default)]
-    pub offset: usize,
-    #[serde(default = "default_refs_limit")]
-    pub limit: usize,
-}
-
-const fn default_refs_limit() -> usize {
-    DEFAULT_SCAN_LIMIT
 }
 
 /// Kind of queried target in `ael scan --refs`.
@@ -179,16 +170,16 @@ pub struct RefsHonesty {
     pub unsupported_language: bool,
 }
 
-/// Structured, paginated report returned by `ael scan --refs`.
+/// Structured report returned by `ael scan --refs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RefsScanReport {
     pub target: RefTargetInfo,
     pub direction: RefsDirection,
-    pub incoming_production: PagedSection<RefSiteRow>,
-    pub incoming_tests: PagedSection<RefSiteRow>,
+    pub incoming_production: Findings<RefSiteRow>,
+    pub incoming_tests: Findings<RefSiteRow>,
     #[serde(default)]
-    pub file_leads: PagedSection<RefSiteRow>,
-    pub outgoing: PagedSection<RefSiteRow>,
+    pub file_leads: Findings<RefSiteRow>,
+    pub outgoing: Findings<RefSiteRow>,
     pub honesty: RefsHonesty,
 }
 
@@ -336,7 +327,7 @@ struct ImporterSite<'a> {
     file_has_transitive_includes: bool,
 }
 
-/// Reverse import-site map built once per snapshot for bounded importer summaries.
+/// Reverse import-site map built once per snapshot for importer summaries.
 pub(crate) struct ImporterIndex<'a> {
     sites: BTreeMap<String, Vec<ImporterSite<'a>>>,
     issues: ResolutionIssueCounts,
@@ -375,7 +366,7 @@ impl<'a> ImporterIndex<'a> {
         Self { sites, issues }
     }
 
-    /// Bounded summary of import-level consumers for one symbol or file.
+    /// Import-level consumers for one symbol or file.
     #[must_use]
     pub(crate) fn summary(
         &self,
@@ -439,9 +430,7 @@ impl<'a> ImporterIndex<'a> {
                 } else {
                     production_count += 1;
                 }
-                if samples.len() < 5 {
-                    samples.push(format!("{}:{}", site.source_file, site.imp.start_line()));
-                }
+                samples.push(format!("{}:{}", site.source_file, site.imp.start_line()));
             }
         }
         if index.contains_file(target_file)
@@ -451,9 +440,7 @@ impl<'a> ImporterIndex<'a> {
                 .find(|span| span.is_test_entry())
         {
             test_count += 1;
-            if samples.len() < 5 {
-                samples.push(format!("{target_file}:{}", first.start_line()));
-            }
+            samples.push(format!("{target_file}:{}", first.start_line()));
         }
         let partial = self.issues.any_issues();
         let availability = if partial { "partial" } else { "available" };
@@ -704,24 +691,6 @@ fn build_refs_report_resolved(
     sort_rows(&mut incoming_tests);
     sort_rows(&mut outgoing);
 
-    let build_next = |next_offset: usize, limit: usize| {
-        let mut cmd = format!("ael scan --refs {}", quote(&target_info.canonical));
-        if opts.direction != RefsDirection::In {
-            let _ = write!(cmd, " --direction {}", opts.direction);
-        }
-        let _ = write!(cmd, " --offset {next_offset} --limit {limit}");
-        cmd
-    };
-
-    let file_leads =
-        PagedSection::paginate_with_command(file_leads, opts.offset, opts.limit, build_next);
-    let incoming_production =
-        PagedSection::paginate_with_command(incoming_prod, opts.offset, opts.limit, build_next);
-    let incoming_tests =
-        PagedSection::paginate_with_command(incoming_tests, opts.offset, opts.limit, build_next);
-    let outgoing =
-        PagedSection::paginate_with_command(outgoing, opts.offset, opts.limit, build_next);
-
     let import_precision = target_info.import_precision;
     let known_limits = caps.map(|c| c.known_limits).unwrap_or_default();
     let scope_note = if unsupported_language {
@@ -733,10 +702,10 @@ fn build_refs_report_resolved(
     Ok(RefsScanReport {
         target: target_info,
         direction: opts.direction,
-        incoming_production,
-        file_leads,
-        incoming_tests,
-        outgoing,
+        incoming_production: incoming_prod.into(),
+        file_leads: file_leads.into(),
+        incoming_tests: incoming_tests.into(),
+        outgoing: outgoing.into(),
         honesty: RefsHonesty {
             scope_note,
             target_language_precision: import_precision,
@@ -787,13 +756,13 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
         );
     }
 
-    let write_section = |out: &mut String, title: &str, page: &PagedSection<RefSiteRow>| {
-        let _ = writeln!(out, "\n{title} ({})", page.total);
-        if page.items.is_empty() {
+    let write_section = |out: &mut String, title: &str, rows: &Findings<RefSiteRow>| {
+        let _ = writeln!(out, "\n{title} ({})", rows.total);
+        if rows.items.is_empty() {
             out.push_str("- None observed.\n");
             return;
         }
-        for row in &page.items {
+        for row in &rows.items {
             let mut tags = vec![match row.precision {
                 RefPrecision::EnclosingType => "enclosing type".to_owned(),
                 RefPrecision::FileFallback => "file only".to_owned(),
@@ -832,9 +801,6 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
                 row.imported_name,
                 tags.join(", ")
             );
-        }
-        if let Some(next) = &page.next_command {
-            let _ = writeln!(out, "\nNext page: `{next}`");
         }
     };
 
