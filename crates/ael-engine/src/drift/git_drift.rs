@@ -80,13 +80,17 @@ pub struct PinnedChange {
     pub compat: Option<PinnedChangeCompat>,
 }
 
+/// Effect of a signature change on existing callers, ordered from least to most severe.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum CompatClass {
+    /// Every call accepted before is still accepted.
     Compatible,
+    /// Callers may be affected in a way a person has to judge.
     Review,
+    /// Some call accepted before now fails.
     Breaking,
 }
 
@@ -100,6 +104,7 @@ impl std::fmt::Display for CompatClass {
     }
 }
 
+/// Classification of a signature change with the reasons behind it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PinnedChangeCompat {
     pub class: CompatClass,
