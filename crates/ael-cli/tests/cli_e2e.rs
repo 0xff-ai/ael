@@ -2175,7 +2175,7 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
         &["inspect", "component.fixture", "--commits", "5"],
         &["contract"],
         &["history"],
-        &["map", "component.fixture"],
+        &["map", "--unknown-flag"],
     ] {
         let out = run_ael(live.root(), invalid);
         assert_eq!(
@@ -2184,6 +2184,12 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
             "{invalid:?} should fail with exit code 2: {out:?}"
         );
     }
+
+    let filtered_map = ael_stdout(live.root(), &["map", "tick"]);
+    assert!(
+        filtered_map.contains("(filter: tick)") && filtered_map.contains("operation.fixture::tick"),
+        "expected filtered map to surface matching operation: {filtered_map}"
+    );
 }
 
 #[test]
@@ -5326,6 +5332,8 @@ ael.Flow("write_path") {
             "--json",
         ][..],
         &["map", "--json", "--pretty"],
+        &["map", "append", "--json"],
+        &["map", "append"],
         &["contract", "src/journal/writer.rs"],
         &["contract", "src/journal/writer.rs", "--json"],
         &["history", "component.journal", "--json"],
