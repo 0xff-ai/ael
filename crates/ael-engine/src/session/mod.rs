@@ -948,6 +948,244 @@ impl Engine {
         ))
     }
 
+    /// Compute source/import/test impact for `base..head` with graceful handling of all spec
+    /// states (no `.ael/`, added, removed, partial compile). Never depends on the production-only
+    /// drift pipeline, so deleted declarations and verifier-only test edits remain visible.
+    ///
+    /// # Errors
+    /// Returns an error if Git revisions cannot be resolved or a snapshot cannot be read.
+    pub fn diff_impact(
+        &mut self,
+        base: &GitRev,
+        head: &DiffTarget,
+        paths: &[String],
+    ) -> EngineResult<crate::impact::DiffImpactReport> {
+        let repo_root = self.config.repo_root.clone();
+        let git = GitRepo::new(&repo_root);
+        let repo = git.open_repo().map_err(EngineError::Git)?;
+        let repo_prefix = git.repo_prefix(&repo);
+        let base_oid = GitRepo::resolve_rev_in(&repo, base).map_err(revision_lookup_error)?;
+        let head_oid = match head {
+            DiffTarget::Revision(rev) => {
+                Some(GitRepo::resolve_rev_in(&repo, rev).map_err(revision_lookup_error)?)
+            }
+            DiffTarget::Worktree => None,
+        };
+        let pinned_base = GitRev::from_resolved_oid(base_oid.clone());
+        let base_root_tree = resolve_commit_tree(&repo, &base_oid).map_err(EngineError::Git)?;
+        let head_root_tree = head_oid
+            .as_deref()
+            .map(|oid| resolve_commit_tree(&repo, oid).map_err(EngineError::Git))
+            .transpose()?;
+        let mut degraded_notes = Vec::new();
+
+        let before = self.load_impact_side(
+            &repo,
+            &git,
+            ImpactSideTarget::Base {
+                oid: &base_oid,
+                tree: &base_root_tree,
+            },
+            &mut degraded_notes,
+        )?;
+        let after = self.load_impact_side(
+            &repo,
+            &git,
+            match (head_oid.as_deref(), head_root_tree.as_ref()) {
+                (Some(oid), Some(tree)) => ImpactSideTarget::HeadRevision { oid, tree },
+                _ => ImpactSideTarget::HeadWorktree,
+            },
+            &mut degraded_notes,
+        )?;
+
+        let before_bound = before.bind(&repo_root);
+        let after_bound = after.bind(&repo_root);
+        let raw_target = match head_root_tree.as_ref() {
+            Some(tree) => crate::impact::RawChangeTarget::Revision(tree),
+            None => crate::impact::RawChangeTarget::Worktree {
+                base: &pinned_base,
+                before_index: Some(&before.index),
+                after_bound: &after_bound,
+            },
+        };
+        let raw_changes =
+            crate::impact::raw_file_changes(&git, &repo, &base_root_tree, raw_target)?;
+        let fidelity = Some(crate::fidelity::IndexFidelity::compute(
+            &after.index,
+            Some(after_bound.repo_files()),
+            &after.config.exclude,
+        ));
+        let before_side =
+            before.as_impact_side(&before_bound, Some(&base_root_tree), repo_prefix.as_deref());
+        let after_side = after.as_impact_side(
+            &after_bound,
+            head_root_tree.as_ref(),
+            repo_prefix.as_deref(),
+        );
+        Ok(crate::impact::build_diff_impact_report(
+            crate::impact::DiffImpactInputs {
+                base,
+                head,
+                paths,
+                raw_changes,
+                before: &before_side,
+                after: &after_side,
+                fidelity,
+                degraded_notes,
+            },
+        ))
+    }
+
+    fn load_impact_side(
+        &mut self,
+        repo: &gix::Repository,
+        git: &GitRepo<'_>,
+        target: ImpactSideTarget<'_>,
+        degraded_notes: &mut Vec<String>,
+    ) -> EngineResult<LoadedImpactSide> {
+        let repo_root = self.config.repo_root.clone();
+        match target {
+            ImpactSideTarget::Base { oid, tree } | ImpactSideTarget::HeadRevision { oid, tree } => {
+                let use_head_config = matches!(target, ImpactSideTarget::HeadRevision { .. });
+                let label = if use_head_config { "head" } else { "base" };
+                let ael_tree = git.ael_tree_in(repo, tree).map_err(EngineError::Git)?;
+                let has_spec = match ael_tree.as_ref() {
+                    Some(tree) => {
+                        GitRepo::ael_tree_has_authored_spec(tree).map_err(EngineError::Git)?
+                    }
+                    None => false,
+                };
+                let mut load_errors = Vec::new();
+                let workspace = match self.git_cache.ensure_workspace(&repo_root, oid) {
+                    Ok(()) => self.git_cache.workspace(oid).cloned().unwrap_or_default(),
+                    Err(err) => {
+                        let message = format!("{err:#}");
+                        degraded_notes.push(format!("{label} workspace load failed: {message}"));
+                        load_errors.push(message);
+                        Workspace::default()
+                    }
+                };
+                let workspace = if !has_spec
+                    && let Some(manifest_ws) = ael_tree
+                        .as_ref()
+                        .and_then(GitRepo::ael_tree_manifest_workspace)
+                {
+                    manifest_ws
+                } else {
+                    workspace
+                };
+                let config = if use_head_config {
+                    head_index_config_or_fallback(&workspace, has_spec, degraded_notes)
+                } else {
+                    build_base_index_config(
+                        &workspace,
+                        IgnoreFilter::new(workspace.settings.ignore.clone()),
+                    )
+                    .0
+                };
+                let index = match self.git_cache.ensure_index(&repo_root, oid, &config) {
+                    Ok(()) => self
+                        .git_cache
+                        .index_arc(oid, &config)
+                        .expect("revision index just cached"),
+                    Err(err) => {
+                        let message = format!("{err:#}");
+                        degraded_notes.push(format!("{label} source index failed: {message}"));
+                        load_errors.push(message);
+                        let fallback = ael_langs::builtins().default_config();
+                        self.git_cache
+                            .ensure_index(&repo_root, oid, &fallback)
+                            .map_err(EngineError::Git)?;
+                        self.git_cache
+                            .index_arc(oid, &fallback)
+                            .expect("fallback revision index just cached")
+                    }
+                };
+                let pin = match ael_tree
+                    .as_ref()
+                    .map(|tree| GitRepo::read_pins_in_tree(tree, oid))
+                    .transpose()
+                {
+                    Ok(pin) => pin.flatten(),
+                    Err(err) => {
+                        degraded_notes.push(format!("{label} pinfile unreadable: {err:#}"));
+                        None
+                    }
+                };
+                let repo_files = git.tree_repo_files(repo, tree).map_err(EngineError::Git)?;
+                let mut compile_errors = workspace.compile_error_messages();
+                compile_errors.extend(load_errors);
+                Ok(LoadedImpactSide {
+                    workspace,
+                    has_spec,
+                    config,
+                    index,
+                    pin,
+                    compile_errors,
+                    bound_source: ImpactBoundSource::Revision(repo_files),
+                })
+            }
+            ImpactSideTarget::HeadWorktree => {
+                let has_spec = self.ael_dir.is_dir()
+                    && ael_kcl::has_authored_files(&self.ael_dir).map_err(EngineError::Compile)?;
+                let mut load_errors = Vec::new();
+                let workspace = if has_spec {
+                    match self.live.refresh_spec(&repo_root, &self.ael_dir) {
+                        Ok(_) => self.live.workspace().cloned().unwrap_or_default(),
+                        Err(err)
+                            if matches!(
+                                err.code(),
+                                crate::error::ErrorCode::MissingSpec
+                                    | crate::error::ErrorCode::CompileError
+                            ) =>
+                        {
+                            let message = format!("{err:#}");
+                            degraded_notes.push(format!("head workspace load failed: {message}"));
+                            load_errors.push(message);
+                            Workspace::default()
+                        }
+                        Err(err) => return Err(err),
+                    }
+                } else if self.ael_dir.join("kcl.mod").is_file() {
+                    crate::features::manifest_settings(&self.ael_dir).unwrap_or_else(|err| {
+                        degraded_notes.push(format!("head manifest settings unreadable: {err:#}"));
+                        Workspace::default()
+                    })
+                } else {
+                    Workspace::default()
+                };
+                let pin = match SpecDir::new(&repo_root).read_pins() {
+                    Ok(pin) => pin,
+                    Err(err) => {
+                        degraded_notes.push(format!("head pinfile unreadable: {err:#}"));
+                        None
+                    }
+                };
+                let config = head_index_config_or_fallback(&workspace, has_spec, degraded_notes);
+                if let Err(err) = self.live.ensure_index(&repo_root, &config) {
+                    let message = format!("{err:#}");
+                    degraded_notes.push(format!("head worktree index failed: {message}"));
+                    load_errors.push(message);
+                    self.live
+                        .ensure_index(&repo_root, &ael_langs::builtins().default_config())?;
+                }
+                let index = self.live.index_arc();
+                let snapshot = self.live.snapshot();
+                let mut compile_errors = workspace.compile_error_messages();
+                compile_errors.extend(load_errors);
+                Ok(LoadedImpactSide {
+                    workspace,
+                    has_spec,
+                    config,
+                    index,
+                    pin,
+                    compile_errors,
+                    bound_source: ImpactBoundSource::Worktree(snapshot),
+                })
+            }
+        }
+    }
+
     /// Walk live governing `Decision`s, assumptions, changes, notes, and Git provenance for `target`.
     ///
     /// # Errors
@@ -1604,6 +1842,88 @@ impl BoundWorkspace<'_> {
             );
         }
         diagnostics
+    }
+}
+
+enum ImpactSideTarget<'a> {
+    Base {
+        oid: &'a str,
+        tree: &'a gix::Tree<'a>,
+    },
+    HeadRevision {
+        oid: &'a str,
+        tree: &'a gix::Tree<'a>,
+    },
+    HeadWorktree,
+}
+
+enum ImpactBoundSource {
+    Revision(RepoFiles),
+    Worktree(Arc<crate::git::SourceSnapshot>),
+}
+
+struct LoadedImpactSide {
+    workspace: Workspace,
+    has_spec: bool,
+    config: IndexConfig,
+    index: Arc<SymbolIndex>,
+    pin: Option<Pinfile>,
+    compile_errors: Vec<String>,
+    bound_source: ImpactBoundSource,
+}
+
+impl LoadedImpactSide {
+    fn bind<'a>(&'a self, repo_root: &'a Path) -> BoundWorkspace<'a> {
+        match &self.bound_source {
+            ImpactBoundSource::Revision(files) => BoundWorkspace::for_revision_snapshot(
+                &self.workspace.graph,
+                &self.index,
+                files.clone(),
+            ),
+            ImpactBoundSource::Worktree(snapshot) => BoundWorkspace::for_worktree(
+                repo_root,
+                &self.workspace.graph,
+                &self.index,
+                Arc::clone(snapshot),
+            ),
+        }
+    }
+
+    fn as_impact_side<'a>(
+        &'a self,
+        bound: &'a BoundWorkspace<'a>,
+        revision_tree: Option<&'a gix::Tree<'a>>,
+        repo_prefix: Option<&'a str>,
+    ) -> crate::impact::ImpactSide<'a, 'a, 'a> {
+        crate::impact::ImpactSide {
+            workspace: &self.workspace,
+            index: &self.index,
+            bound,
+            pin: self.pin.as_ref(),
+            config: &self.config,
+            has_spec: self.has_spec,
+            compile_errors: self.compile_errors.clone(),
+            revision_tree,
+            repo_prefix,
+        }
+    }
+}
+
+fn head_index_config_or_fallback(
+    ws: &Workspace,
+    has_spec: bool,
+    degraded_notes: &mut Vec<String>,
+) -> IndexConfig {
+    match build_head_index_config(ws) {
+        Ok(config) => config,
+        Err(err) => {
+            degraded_notes.push(format!("head index config fell back after error: {err}"));
+            if has_spec {
+                build_base_index_config(ws, IgnoreFilter::new(ws.settings.ignore.clone())).0
+            } else {
+                ael_langs::builtins().default_config()
+            }
+        }
     }
 }
 

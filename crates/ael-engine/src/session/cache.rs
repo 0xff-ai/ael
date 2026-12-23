@@ -556,7 +556,7 @@ enum RevisionKey {
 #[derive(Debug, Clone)]
 enum RevisionEntry {
     Workspace(Box<Workspace>),
-    Index(Box<SymbolIndex>),
+    Index(Arc<SymbolIndex>),
 }
 
 /// Workspaces and revision indices share one eviction budget.
@@ -624,7 +624,7 @@ impl GitRevCache {
         if self.entries.get(&key).is_none() {
             let idx =
                 GitRepo::new(repo_root).index_revision_with_cache(config, oid, &self.lowerings)?;
-            self.entries.put(key, RevisionEntry::Index(Box::new(idx)));
+            self.entries.put(key, RevisionEntry::Index(Arc::new(idx)));
         }
         Ok(())
     }
@@ -634,7 +634,17 @@ impl GitRevCache {
             .entries
             .peek(&RevisionKey::Index(oid.into(), config.fingerprint()))?
         {
-            RevisionEntry::Index(idx) => Some(idx),
+            RevisionEntry::Index(idx) => Some(idx.as_ref()),
+            _ => unreachable!(),
+        }
+    }
+
+    pub(crate) fn index_arc(&self, oid: &str, config: &IndexConfig) -> Option<Arc<SymbolIndex>> {
+        match self
+            .entries
+            .peek(&RevisionKey::Index(oid.into(), config.fingerprint()))?
+        {
+            RevisionEntry::Index(idx) => Some(Arc::clone(idx)),
             _ => unreachable!(),
         }
     }
