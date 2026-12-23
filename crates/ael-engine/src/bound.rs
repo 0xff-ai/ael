@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport};
+use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport, TypeOnlyOrigin};
 use ael_ast::{
     CompiledGlobSet, IgnoreFilter, ImportFlags, RepoFiles, ResolvedImportTarget, SymbolIndex,
     SymbolSpan, glob_specificity, normalize_repo_path,
@@ -1081,6 +1081,11 @@ impl<'a> BoundWorkspace<'a> {
         mut resolution: ImportResolution,
         unavailable: Option<&mut BTreeSet<String>>,
     ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
+        // A proven typing guard never executes at runtime, so it does not form a
+        // runtime component dependency edge (while `refs`/`scan` keep the file edge).
+        if self.index.import_type_only_origin(span) == TypeOnlyOrigin::ProvenTypingGuard {
+            return BTreeMap::new();
+        }
         if resolution.files.is_empty()
             && resolution.external.is_empty()
             && let Some(target) = self.unindexed_relative_import_target(span, unavailable)
