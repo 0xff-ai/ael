@@ -1,4 +1,4 @@
-//! Neutral, bounded, section-paginated repository fact queries (`ael scan`) and `--jsonl` export.
+//! Repository fact queries and JSONL export.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,6 +10,7 @@ use ael_ast::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::Findings;
 use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
 use crate::fidelity::{ImportFidelityAccumulator, IndexFidelity};
@@ -17,19 +18,13 @@ use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
 use crate::render::code_list;
-use crate::shell::quote;
-use crate::vet::{
-    DependencyGraph, EdgePrecision, PagedSection, SectionPages, file_pair, instability,
-};
+use crate::vet::{DependencyGraph, EdgePrecision, file_pair, instability};
 
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
 
-/// Default row cap per ranked table in `ael scan`.
-pub const DEFAULT_SCAN_LIMIT: usize = 15;
-
 /// Valid `--section` values for `ael scan`.
 pub const SCAN_SECTIONS: &[&str] = &[
-    "units", "groups", "one-way", "external", "hotspots", "cochange", "symbols", "tests",
+    "units", "files", "groups", "one-way", "external", "hotspots", "cochange", "symbols", "tests",
     "fidelity",
 ];
 
@@ -104,10 +99,6 @@ pub struct ScanOptions {
     #[serde(default)]
     pub section: Option<String>,
     #[serde(default)]
-    pub offset: usize,
-    #[serde(default = "default_scan_limit")]
-    pub limit: usize,
-    #[serde(default)]
     pub symbols: bool,
     #[serde(default)]
     pub internal: bool,
@@ -115,10 +106,6 @@ pub struct ScanOptions {
     pub tests: bool,
     #[serde(default = "default_git_window")]
     pub git_window: usize,
-}
-
-const fn default_scan_limit() -> usize {
-    DEFAULT_SCAN_LIMIT
 }
 
 const fn default_git_window() -> usize {
@@ -131,8 +118,6 @@ impl Default for ScanOptions {
             group_by: ScanGroupBy::Auto,
             path: None,
             section: None,
-            offset: 0,
-            limit: DEFAULT_SCAN_LIMIT,
             symbols: false,
             internal: false,
             tests: false,
@@ -210,6 +195,7 @@ pub fn scan_summary(root: &Path) -> anyhow::Result<ScanSummary> {
 pub fn normalize_scan_section(raw: &str) -> EngineResult<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "units" | "build-units" | "build_units" => Ok("units"),
+        "files" => Ok("files"),
         "groups" => Ok("groups"),
         "one-way" | "one_way" | "one-way-edges" => Ok("one-way"),
         "external" | "external-imports" | "external_imports" => Ok("external"),
@@ -219,7 +205,7 @@ pub fn normalize_scan_section(raw: &str) -> EngineResult<&'static str> {
         "tests" => Ok("tests"),
         "fidelity" => Ok("fidelity"),
         other => Err(EngineError::InvalidInput(format!(
-            "unknown --section `{other}`; expected one of: {}",
+            "unknown --section `{other}`. Valid scan sections: {}. For a file inventory use `ael scan --section files`.",
             SCAN_SECTIONS.join(", ")
         ))),
     }
@@ -264,8 +250,6 @@ pub struct NeutralOneWayEdge {
 pub struct GroupExternalImports {
     pub group: String,
     pub imports: Vec<String>,
-    #[serde(default)]
-    pub total_imports: usize,
 }
 
 /// Git churn hotspot ranked by `commits * loc`.
@@ -308,7 +292,17 @@ pub struct ScanTestLinkRow {
     pub imports_prod: Vec<String>,
 }
 
-/// Bounded, neutral repository scan report (`ael scan`).
+/// One file in the ownership denominator, including explicitly tracked assets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ScanFileRow {
+    pub file: String,
+    pub role: String,
+    pub language: Option<String>,
+    pub components: Vec<String>,
+    pub indexed: bool,
+}
+
+/// Repository scan report (`ael scan`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RepoScan {
     pub group_by: ScanGroupBy,
@@ -330,18 +324,20 @@ pub struct RepoScan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_summary: Option<String>,
     pub manifests: ManifestFacts,
-    pub build_units: PagedSection<BuildUnit>,
-    pub groups: PagedSection<GroupScanRow>,
+    pub build_units: Findings<BuildUnit>,
+    pub groups: Findings<GroupScanRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cycles: Vec<GroupCycle>,
-    pub one_way_edges: PagedSection<NeutralOneWayEdge>,
-    pub external_imports: PagedSection<GroupExternalImports>,
-    pub hotspots: PagedSection<GitHotspotRow>,
-    pub cochanges: PagedSection<ScanCoChangeRow>,
+    pub one_way_edges: Findings<NeutralOneWayEdge>,
+    pub external_imports: Findings<GroupExternalImports>,
+    pub hotspots: Findings<GitHotspotRow>,
+    pub cochanges: Findings<ScanCoChangeRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub symbols: Option<PagedSection<ScanSymbolRow>>,
+    pub files: Option<Findings<ScanFileRow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tests: Option<PagedSection<ScanTestLinkRow>>,
+    pub symbols: Option<Findings<ScanSymbolRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<Findings<ScanTestLinkRow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fidelity: Option<IndexFidelity>,
 }
@@ -359,56 +355,51 @@ fn matches_prefix(file: &str, prefix: Option<&str>) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-impl ScanOptions {
-    fn continuation_flags(&self) -> String {
-        let mut out = String::new();
-        if self.group_by != ScanGroupBy::Auto {
-            out.push_str(" --group-by ");
-            out.push_str(self.group_by.as_str());
-        }
-        if let Some(path) = self.path.as_deref().filter(|p| !p.is_empty()) {
-            out.push_str(" --path ");
-            out.push_str(&quote(path));
-        }
-        if self.symbols {
-            out.push_str(" --symbols");
-        }
-        if self.internal {
-            out.push_str(" --internal");
-        }
-        if self.tests {
-            out.push_str(" --tests");
-        }
-        if self.git_window != DEFAULT_GIT_WINDOW {
-            out.push_str(&format!(" --git-window {}", self.git_window));
-        }
-        out
+pub(crate) fn uses_history(section: Option<&str>) -> bool {
+    matches!(section, None | Some("groups" | "hotspots" | "cochange"))
+}
+
+impl RepoScan {
+    #[must_use]
+    pub fn uses_history(&self) -> bool {
+        uses_history(self.selected_section.as_deref())
     }
 }
 
-const MAX_SHOWN_CONFIGURED_IGNORES: usize = 8;
+impl ScanOptions {
+    pub(crate) fn selected_section(&self) -> EngineResult<Option<&'static str>> {
+        match (self.section.as_deref(), self.symbols, self.tests) {
+            (Some(raw), symbols, tests) => {
+                let section = normalize_scan_section(raw)?;
+                for (enabled, shortcut) in [(symbols, "symbols"), (tests, "tests")] {
+                    if enabled && section != shortcut {
+                        return Err(EngineError::InvalidInput(format!(
+                            "`--section {section}` conflicts with `--{shortcut}`"
+                        )));
+                    }
+                }
+                Ok(Some(section))
+            }
+            (None, true, false) => Ok(Some("symbols")),
+            (None, false, true) => Ok(Some("tests")),
+            _ => Ok(None),
+        }
+    }
+}
 
 fn build_ignore_summary(configured: &[String], suggested: &[String]) -> Option<String> {
     let mut parts = Vec::new();
     if !configured.is_empty() {
-        let shown = code_list(configured.iter().take(MAX_SHOWN_CONFIGURED_IGNORES));
-        let more = configured
-            .len()
-            .checked_sub(MAX_SHOWN_CONFIGURED_IGNORES)
-            .filter(|&n| n > 0)
-            .map(|n| format!(" (+{n} more)"))
-            .unwrap_or_default();
-        parts.push(format!("configured `[ael] ignore`: {shown}{more}"));
+        parts.push(format!(
+            "configured `[ael] ignore`: {}",
+            code_list(configured.iter())
+        ));
     }
     if !suggested.is_empty() {
-        let shown = code_list(suggested.iter().take(4));
-        let more = suggested
-            .len()
-            .checked_sub(4)
-            .filter(|&n| n > 0)
-            .map(|n| format!(" (+{n} more)"))
-            .unwrap_or_default();
-        parts.push(format!("suggested ignores: {shown}{more}"));
+        parts.push(format!(
+            "suggested ignores: {}",
+            code_list(suggested.iter())
+        ));
     }
     (!parts.is_empty()).then(|| parts.join(" | "))
 }
@@ -482,17 +473,24 @@ fn with_generated_note(summary: Option<String>, generated: usize) -> Option<Stri
 
 /// Discover verification-only test files that import a given production file (never self-pairing
 /// and never treating production files that happen to contain inline `#[cfg(test)]` as test files).
-pub(crate) fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String, BTreeSet<String>> {
+/// Includes `Role::Test` files even when they contain zero indexed test entries (e.g. macro suites).
+fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String, BTreeSet<String>> {
     let mut by_test: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for test_file in index.verification_files() {
+    let candidate_files: BTreeSet<&str> = index
+        .verification_files()
+        .chain(index.test_role_files())
+        .collect();
+    for test_file in candidate_files {
         // Production files with inline `#[cfg(test)]` are NOT external verifiers for other files.
         if index.contains_file(test_file) {
             continue;
         }
-        let has_test = index
-            .file_verification_spans(test_file)
-            .iter()
-            .any(SymbolSpan::is_test);
+        let is_test_role = index.role(test_file) == Some(ael_ast::Role::Test);
+        let has_test = is_test_role
+            || index
+                .file_verification_spans(test_file)
+                .iter()
+                .any(SymbolSpan::is_test);
         if !has_test {
             continue;
         }
@@ -527,7 +525,7 @@ impl RepoScan {
         .expect("default scan options are valid")
     }
 
-    /// Build a bounded, neutral repository scan from the live index, manifests, Git behavior, and
+    /// Build a neutral repository scan from the live index, manifests, Git behavior, and
     /// optional compiled ownership.
     pub fn build(
         index: &SymbolIndex,
@@ -537,19 +535,31 @@ impl RepoScan {
         configured_ignores: &[String],
         opts: &ScanOptions,
     ) -> EngineResult<Self> {
-        Self::build_inner(index, manifests, git, bound, configured_ignores, None, opts)
+        Self::build_inner(
+            index,
+            manifests,
+            git,
+            bound,
+            configured_ignores,
+            None,
+            opts,
+            &[],
+        )
     }
 
-    /// Build a repository scan together with repo-wide [`IndexFidelity`], sharing a single
-    /// import-resolution pass over indexed production files.
-    pub(crate) fn build_with_fidelity(
+    /// Build a repository scan with optional tracked assets and repo-wide [`IndexFidelity`],
+    /// sharing a single import-resolution pass over indexed production files when both are needed.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_with_assets_and_fidelity(
         index: &SymbolIndex,
         manifests: &ManifestFacts,
         git: &GitBehaviorReport,
         bound: Option<&BoundWorkspace<'_>>,
         repo_files: Option<&RepoFiles>,
         ignore: &IgnoreFilter,
+        include_fidelity: bool,
         opts: &ScanOptions,
+        assets: &[&str],
     ) -> EngineResult<Self> {
         Self::build_inner(
             index,
@@ -557,11 +567,13 @@ impl RepoScan {
             git,
             bound,
             ignore.patterns(),
-            Some((repo_files, ignore)),
+            include_fidelity.then_some((repo_files, ignore)),
             opts,
+            assets,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_inner(
         index: &SymbolIndex,
         manifests: &ManifestFacts,
@@ -570,19 +582,51 @@ impl RepoScan {
         configured_ignores: &[String],
         fidelity_ctx: Option<(Option<&RepoFiles>, &IgnoreFilter)>,
         opts: &ScanOptions,
+        assets: &[&str],
     ) -> EngineResult<Self> {
-        let pages = SectionPages {
-            command: "ael scan",
-            selected: opts
-                .section
-                .as_deref()
-                .map(normalize_scan_section)
-                .transpose()?,
-            offset: opts.offset,
-            limit: opts.limit,
-            extra_flags: opts.continuation_flags(),
-        };
+        let selected = opts.selected_section()?;
+        let wants = |section| selected.is_none_or(|s| s == section);
+        let groups = wants("groups");
+        let edges = groups || wants("one-way");
+        let imports = edges || wants("external") || wants("cochange");
         let scope = ScanScope::new(index, opts);
+        let files = (selected == Some("files")).then(|| {
+            let paths: BTreeSet<_> = scope
+                .files
+                .iter()
+                .chain(assets)
+                .copied()
+                .filter(|f| matches_prefix(f, scope.path_prefix.as_deref()))
+                .collect();
+            paths
+                .into_iter()
+                .map(|file| {
+                    let role = index.role(file);
+                    ScanFileRow {
+                        file: file.to_owned(),
+                        language: ael_langs::builtins()
+                            .language_for_path(Path::new(file))
+                            .map(|l| l.display_name.to_owned()),
+                        role: match role {
+                            Some(ael_ast::Role::Production) => "production",
+                            Some(ael_ast::Role::Test) => "test",
+                            Some(ael_ast::Role::Irrelevant) => "irrelevant",
+                            None => "asset",
+                        }
+                        .to_owned(),
+                        components: bound
+                            .into_iter()
+                            .flat_map(|b| b.primary_file_components(file))
+                            .map(|k| k.id.as_str().to_owned())
+                            .collect(),
+                        indexed: matches!(
+                            role,
+                            Some(ael_ast::Role::Production | ael_ast::Role::Test)
+                        ),
+                    }
+                })
+                .collect::<Findings<_>>()
+        });
 
         let resolved_mode = match opts.group_by {
             ScanGroupBy::Auto => {
@@ -613,6 +657,9 @@ impl RepoScan {
             if let Some(glob) = suggested_ignore_for_path(file, index) {
                 suggested_set.insert(glob);
             }
+            if !imports {
+                continue;
+            }
             let grp = resolved_mode.label(file, manifests);
             file_to_group.insert(file, grp.clone());
             group_files.entry(grp).or_default().push(file);
@@ -625,21 +672,26 @@ impl RepoScan {
         let mut public_fn_count = 0usize;
         let mut group_types: BTreeMap<String, usize> = BTreeMap::new();
         let mut group_fns: BTreeMap<String, usize> = BTreeMap::new();
-        for span in scope.symbols(false) {
-            let grp = &file_to_group[span.file.as_str()];
-            if span.kind().is_callable() {
-                public_fn_count += 1;
-                *group_fns.entry(grp.clone()).or_insert(0) += 1;
-            } else {
-                public_type_count += 1;
-                *group_types.entry(grp.clone()).or_insert(0) += 1;
+        if groups || selected == Some("symbols") || opts.symbols {
+            for span in scope.symbols(false) {
+                if span.kind().is_callable() {
+                    public_fn_count += 1;
+                    if groups {
+                        let grp = &file_to_group[span.file.as_str()];
+                        *group_fns.entry(grp.clone()).or_insert(0) += 1;
+                    }
+                } else {
+                    public_type_count += 1;
+                    if groups {
+                        let grp = &file_to_group[span.file.as_str()];
+                        *group_types.entry(grp.clone()).or_insert(0) += 1;
+                    }
+                }
             }
         }
-
         // Directed group-to-group imports (file-level; direct-include only on C),
         // undirected direct file links for co-change `has_import`, and raw external imports per group.
-        let mut group_edges: BTreeMap<(String, String), (BTreeSet<String>, Vec<String>)> =
-            BTreeMap::new();
+        let mut group_edges: BTreeMap<(String, String), Vec<&str>> = BTreeMap::new();
         let mut direct_file_links: BTreeSet<(String, String)> = BTreeSet::new();
         let mut group_externals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
@@ -647,40 +699,55 @@ impl RepoScan {
             let src_grp = file_to_group.get(file).map(String::as_str);
             let mut externals = Vec::new();
             let mut links = Vec::new();
-            let mut dst_groups = Vec::new();
+            let mut dst_groups = BTreeSet::new();
             let mut file_fidelity = ImportFidelityAccumulator::default();
             for span in index.file_imports(file) {
                 let outcome = index.resolve_import_for_scan_outcome(span);
                 if let Some((repo_files, ignore)) = fidelity_ctx {
                     file_fidelity.record(file, span, &outcome, ignore, repo_files);
                 }
-                if let Some(src_grp) = src_grp {
+                let Some(src_grp) = src_grp else {
+                    continue;
+                };
+                if wants("external") {
                     for ext in outcome.resolution.direct_external(span) {
                         externals.push(ext.import.specifier().to_owned());
                     }
-                    for target in outcome.resolution.direct_files(span) {
-                        let target_file = normalize_repo_path(&target.file);
-                        if target_file == file {
-                            continue;
-                        }
+                }
+                if !edges && !wants("cochange") {
+                    continue;
+                }
+                for target in outcome.resolution.direct_files(span) {
+                    let target_file = normalize_repo_path(&target.file);
+                    if target_file == file {
+                        continue;
+                    }
+                    if wants("cochange") {
                         links.push(file_pair(file, &target_file));
-                        if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
-                            && dst_grp != src_grp
-                        {
-                            dst_groups.push(dst_grp.as_str());
-                        }
+                    }
+                    if !edges {
+                        continue;
+                    }
+                    if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
+                        && dst_grp != src_grp
+                    {
+                        dst_groups.insert(dst_grp.as_str());
                     }
                 }
             }
             (src_grp, externals, links, dst_groups, file_fidelity)
         };
-        let mut files_to_resolve: Vec<&str> = if fidelity_ctx.is_some() {
-            index.parsed_files().collect()
+        let per_file = if imports || fidelity_ctx.is_some() {
+            let mut files_to_resolve: Vec<&str> = if fidelity_ctx.is_some() {
+                index.parsed_files().collect()
+            } else {
+                scope.files.clone()
+            };
+            files_to_resolve.sort_unstable();
+            crate::maybe_par_map(&files_to_resolve, |&file| (file, resolve_file(file)))
         } else {
-            scope.files.clone()
+            Vec::new()
         };
-        files_to_resolve.sort_unstable();
-        let per_file = crate::maybe_par_map(&files_to_resolve, |&file| (file, resolve_file(file)));
 
         let mut import_fidelity = ImportFidelityAccumulator::default();
         for (file, (src_grp, externals, links, dst_groups, file_fidelity)) in per_file {
@@ -698,13 +765,10 @@ impl RepoScan {
             }
             direct_file_links.extend(links);
             for dst_grp in dst_groups {
-                let entry = group_edges
+                group_edges
                     .entry((src_grp.to_owned(), dst_grp.to_owned()))
-                    .or_default();
-                entry.0.insert(file.to_owned());
-                if entry.1.len() < 3 && !entry.1.iter().any(|s| s == file) {
-                    entry.1.push(file.to_owned());
-                }
+                    .or_default()
+                    .push(file);
             }
         }
         let fidelity = fidelity_ctx.map(|(repo_files, ignore)| {
@@ -712,114 +776,103 @@ impl RepoScan {
         });
 
         // Adjacency, fan-in, fan-out, and Tarjan SCCs.
-        let all_groups: BTreeSet<String> = group_files.keys().cloned().collect();
-        let dependencies = DependencyGraph::new(&all_groups, group_edges.keys());
-        let mut cycle_members = BTreeSet::<String>::new();
-        let mut cycles = Vec::new();
-        for (scc, crossing_edges) in dependencies.cycles() {
-            cycle_members.extend(scc.iter().cloned());
-            cycles.push(GroupCycle {
-                groups: scc,
-                crossing_edges,
-            });
-        }
-
-        // Group rows ranked by descending LOC, then files, then name.
         let mut group_rows = Vec::new();
-        for (grp, files) in &group_files {
-            let loc: usize = files
-                .iter()
-                .map(|f| line_counts.get(f).copied().unwrap_or(0))
-                .sum();
-            let commits: usize = if git.status.has_usable_history() {
-                files
-                    .iter()
-                    .map(|f| git.file_commits.get(*f).copied().unwrap_or(0))
-                    .sum()
-            } else {
-                0
-            };
-            let (fan_in, fan_out) = dependencies.degrees(grp);
-            let instability = instability(fan_in, fan_out);
-            let mut owners_set = BTreeSet::new();
-            if let Some(bound) = bound {
-                for f in files {
-                    for owner in bound.file_components(f) {
-                        owners_set.insert(owner.id.as_str().to_owned());
-                    }
-                }
-            }
-            group_rows.push(GroupScanRow {
-                group: grp.clone(),
-                files: files.len(),
-                loc,
-                public_types: group_types.get(grp).copied().unwrap_or(0),
-                public_fns: group_fns.get(grp).copied().unwrap_or(0),
-                fan_in,
-                fan_out,
-                instability,
-                in_cycle: cycle_members.contains(grp),
-                commits,
-                owners: owners_set.into_iter().collect(),
-            });
-        }
-        group_rows.sort_by(|a, b| {
-            Reverse(a.loc)
-                .cmp(&Reverse(b.loc))
-                .then_with(|| Reverse(a.files).cmp(&Reverse(b.files)))
-                .then_with(|| a.group.cmp(&b.group))
-        });
-
-        // Neutral one-way edges.
-        let mut one_way = Vec::new();
-        for ((from, to), (files, samples)) in &group_edges {
-            if !group_edges.contains_key(&(to.clone(), from.clone())) {
-                one_way.push(NeutralOneWayEdge {
-                    from: from.clone(),
-                    to: to.clone(),
-                    importing_files: files.len(),
-                    samples: samples.clone(),
-                    precision: edge_precision,
+        let mut cycles = Vec::new();
+        if groups {
+            let all_groups: BTreeSet<String> = group_files.keys().cloned().collect();
+            let dependencies = DependencyGraph::new(&all_groups, group_edges.keys());
+            let mut cycle_members = BTreeSet::<String>::new();
+            for (scc, crossing_edges) in dependencies.cycles() {
+                cycle_members.extend(scc.iter().cloned());
+                cycles.push(GroupCycle {
+                    groups: scc,
+                    crossing_edges,
                 });
             }
-        }
-        one_way.sort_by(|a, b| {
-            Reverse(a.importing_files)
-                .cmp(&Reverse(b.importing_files))
-                .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
-        });
 
-        // Raw external imports per group (capped to 8 displayed targets per row when bounded).
-        const MAX_EXTERNAL_TARGETS_PER_ROW: usize = 8;
+            // Group rows ranked by descending LOC, then files, then name.
+            for (grp, files) in &group_files {
+                let loc: usize = files
+                    .iter()
+                    .map(|f| line_counts.get(f).copied().unwrap_or(0))
+                    .sum();
+                let commits: usize = if git.status.has_usable_history() {
+                    files
+                        .iter()
+                        .map(|f| git.file_commits.get(*f).copied().unwrap_or(0))
+                        .sum()
+                } else {
+                    0
+                };
+                let (fan_in, fan_out) = dependencies.degrees(grp);
+                let instability = instability(fan_in, fan_out);
+                let mut owners_set = BTreeSet::new();
+                if let Some(bound) = bound {
+                    for f in files {
+                        for owner in bound.file_components(f) {
+                            owners_set.insert(owner.id.as_str().to_owned());
+                        }
+                    }
+                }
+                group_rows.push(GroupScanRow {
+                    group: grp.clone(),
+                    files: files.len(),
+                    loc,
+                    public_types: group_types.get(grp).copied().unwrap_or(0),
+                    public_fns: group_fns.get(grp).copied().unwrap_or(0),
+                    fan_in,
+                    fan_out,
+                    instability,
+                    in_cycle: cycle_members.contains(grp),
+                    commits,
+                    owners: owners_set.into_iter().collect(),
+                });
+            }
+            group_rows.sort_by(|a, b| {
+                Reverse(a.loc)
+                    .cmp(&Reverse(b.loc))
+                    .then_with(|| Reverse(a.files).cmp(&Reverse(b.files)))
+                    .then_with(|| a.group.cmp(&b.group))
+            });
+        }
+        let mut one_way = Vec::new();
+        if wants("one-way") {
+            // Neutral one-way edges.
+            for ((from, to), files) in &group_edges {
+                if !group_edges.contains_key(&(to.clone(), from.clone())) {
+                    one_way.push(NeutralOneWayEdge {
+                        from: from.clone(),
+                        to: to.clone(),
+                        importing_files: files.len(),
+                        samples: files.iter().map(|file| (*file).to_owned()).collect(),
+                        precision: edge_precision,
+                    });
+                }
+            }
+            one_way.sort_by(|a, b| {
+                Reverse(a.importing_files)
+                    .cmp(&Reverse(b.importing_files))
+                    .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
+            });
+        }
         let mut external_rows: Vec<GroupExternalImports> = group_externals
             .into_iter()
             .filter(|(_, imps)| !imps.is_empty())
-            .map(|(group, imps)| {
-                let total_imports = imps.len();
-                let imports = if opts.limit == 0 {
-                    imps.into_iter().collect()
-                } else {
-                    imps.into_iter()
-                        .take(MAX_EXTERNAL_TARGETS_PER_ROW)
-                        .collect()
-                };
-                GroupExternalImports {
-                    group,
-                    imports,
-                    total_imports,
-                }
+            .map(|(group, imps)| GroupExternalImports {
+                group,
+                imports: imps.into_iter().collect(),
             })
             .collect();
         external_rows.sort_by(|a, b| {
-            Reverse(a.total_imports)
-                .cmp(&Reverse(b.total_imports))
+            Reverse(a.imports.len())
+                .cmp(&Reverse(b.imports.len()))
                 .then_with(|| a.group.cmp(&b.group))
         });
 
         // Git hotspots & co-change (hidden coupling `has_import = false` first!).
         let mut hotspots = Vec::new();
         let mut cochanges = Vec::new();
-        if git.status.has_usable_history() {
+        if wants("hotspots") && git.status.has_usable_history() {
             for &file in &scope.files {
                 let commits = git.file_commits.get(file).copied().unwrap_or(0);
                 if commits == 0 {
@@ -839,7 +892,8 @@ impl RepoScan {
                     .then_with(|| Reverse(a.commits).cmp(&Reverse(b.commits)))
                     .then_with(|| a.file.cmp(&b.file))
             });
-
+        }
+        if wants("cochange") && git.status.has_usable_history() {
             for pair in &git.cochanges {
                 if !scope.set.contains(pair.file_a.as_str())
                     || !scope.set.contains(pair.file_b.as_str())
@@ -866,7 +920,7 @@ impl RepoScan {
         }
 
         // Opt-in `--symbols`.
-        let symbols = if opts.symbols || pages.selected == Some("symbols") {
+        let symbols = if selected.map_or(opts.symbols, |s| s == "symbols") {
             let mut decls: BTreeMap<&str, Vec<&SymbolSpan>> = BTreeMap::new();
             for span in scope.symbols(opts.internal) {
                 decls.entry(span.file.as_str()).or_default().push(span);
@@ -920,7 +974,7 @@ impl RepoScan {
                     rows.push(ScanSymbolRow {
                         file: file.to_owned(),
                         symbol: span.qualified.clone(),
-                        kind: format!("{:?}", span.kind()).to_ascii_lowercase(),
+                        kind: span.kind().as_str().to_owned(),
                         line: span.start_line(),
                         internal: span.is_restricted(),
                         importer_count: count,
@@ -933,13 +987,13 @@ impl RepoScan {
                     .cmp(&Reverse(b.importer_count))
                     .then_with(|| (&a.file, &a.symbol).cmp(&(&b.file, &b.symbol)))
             });
-            Some(pages.page("symbols", rows))
+            Some(rows.into())
         } else {
             None
         };
 
         // Opt-in `--tests` (no test dump by default!).
-        let tests = if opts.tests || pages.selected == Some("tests") {
+        let tests = if selected.map_or(opts.tests, |s| s == "tests") {
             let links = test_to_prod_import_links(index);
             let mut rows = Vec::new();
             for test_file in index.verification_files() {
@@ -966,7 +1020,6 @@ impl RepoScan {
                 }
                 let sample_symbols = test_spans
                     .iter()
-                    .take(3)
                     .map(|s| s.canonical_name().into_owned())
                     .collect();
                 rows.push(ScanTestLinkRow {
@@ -982,7 +1035,7 @@ impl RepoScan {
                     .then_with(|| Reverse(a.test_symbols).cmp(&Reverse(b.test_symbols)))
                     .then_with(|| a.test_file.cmp(&b.test_file))
             });
-            Some(pages.page("tests", rows))
+            Some(rows.into())
         } else {
             None
         };
@@ -998,13 +1051,18 @@ impl RepoScan {
             generated,
         );
 
-        let units = scope.units(manifests).cloned().collect();
+        let units = if wants("units") {
+            scope.units(manifests).cloned().collect()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             group_by: resolved_mode,
             path_prefix: scope.path_prefix,
-            selected_section: pages.selected.map(str::to_owned),
+            selected_section: selected.map(str::to_owned),
             languages: languages_set.into_iter().collect(),
-            file_count: scope.files.len(),
+            file_count: files.as_ref().map_or(scope.files.len(), |rows| rows.total),
+            files,
             total_lines,
             public_type_count,
             public_fn_count,
@@ -1014,13 +1072,13 @@ impl RepoScan {
             suggested_ignores,
             ignore_summary,
             manifests: manifests.clone(),
-            build_units: pages.page("units", units),
-            groups: pages.page("groups", group_rows),
+            build_units: units.into(),
+            groups: group_rows.into(),
             cycles,
-            one_way_edges: pages.page("one-way", one_way),
-            external_imports: pages.page("external", external_rows),
-            hotspots: pages.page("hotspots", hotspots),
-            cochanges: pages.page("cochange", cochanges),
+            one_way_edges: one_way.into(),
+            external_imports: external_rows.into(),
+            hotspots: hotspots.into(),
+            cochanges: cochanges.into(),
             symbols,
             tests,
             fidelity,
@@ -1293,13 +1351,11 @@ mod nested {
     }
 
     #[test]
-    fn build_ignore_summary_truncates_long_configured_ignore_lists() {
+    fn build_ignore_summary_includes_all_configured_ignores() {
         let configured: Vec<String> = (1..=12).map(|i| format!("src/ignored_{i:02}.c")).collect();
         let summary = build_ignore_summary(&configured, &[]).expect("summary");
-        assert!(summary.contains("`src/ignored_01.c`"), "{summary}");
-        assert!(summary.contains("`src/ignored_08.c`"), "{summary}");
-        assert!(summary.contains("(+4 more)"), "{summary}");
-        assert!(!summary.contains("src/ignored_09.c"), "{summary}");
-        assert!(!summary.contains("src/ignored_12.c"), "{summary}");
+        for path in configured {
+            assert!(summary.contains(&path), "{summary}");
+        }
     }
 }

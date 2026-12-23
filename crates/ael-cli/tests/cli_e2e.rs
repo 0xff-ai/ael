@@ -96,15 +96,23 @@ fn success_stdout(output: Output, args: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("utf8 stdout")
 }
 
-fn portable_repo() -> TestRepo {
-    let mut repo = TestRepo::new();
+fn rust_package_repo(name: &str, edition: &str) -> TestRepo {
+    let repo = TestRepo::new();
     repo.write(
         "Cargo.toml",
-        "[package]\nname = \"portable_fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-    )
-    .write("src/lib.rs", "pub fn tick() {}\n")
-    .with_kcl_mod("portable_fixture", &[])
-    .spec("system.k", PORTABLE_SYSTEM_K);
+        &format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"{}\"\n",
+            edition
+        ),
+    );
+    repo
+}
+
+fn portable_repo() -> TestRepo {
+    let mut repo = rust_package_repo("portable_fixture", "2024");
+    repo.write("src/lib.rs", "pub fn tick() {}\n")
+        .with_kcl_mod("portable_fixture", &[])
+        .spec("system.k", PORTABLE_SYSTEM_K);
     let pinned = run_ael(repo.root(), &["pin"]);
     assert!(pinned.status.success(), "{pinned:?}");
     repo.commit("feat: portable fixture");
@@ -6391,4 +6399,174 @@ fn fidelity_reports_three_way_parse_recovery_and_warns_only_when_partial() {
     );
     let clean_md = ael_stdout(clean.root(), &["scan"]);
     assert!(!clean_md.contains("! Partial index:"), "{clean_md}");
+}
+
+#[test]
+fn scan_cli_flags_stdin_and_daemon_parity() {
+    let mut repo = rust_package_repo("svc", "2021");
+    repo.write("src/lib.rs", "pub mod config;\npub mod admin;\n")
+        .write(
+            "src/config/inner.rs",
+            "pub fn reload() -> bool { true }\npub fn dup() {}\n",
+        )
+        .write("src/config/mod.rs", "mod inner;\npub use inner::reload;\n")
+        .write(
+            "src/admin.rs",
+            "use crate::config::reload;\npub fn handle() -> bool { reload() }\npub fn dup() {}\n",
+        )
+        .write("src/skip.rs", "pub fn skip() {}\n")
+        .write(
+            "tests/check.rs",
+            "use svc::config::reload;\n#[test] fn it_reload() { assert!(reload()); }\n",
+        )
+        .with_kcl_mod("svc", &[])
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("config") { title = "Config", statement = "Config." }
+ael.Component("admin") { title = "Admin", statement = "Admin.", uses = [ref.component("config")] }
+ael.Operation(ref.component("config"), "reload") { title = "Reload", statement = "Reload." }
+impl.Bind(ref.component("config")) { code = [impl.glob("src/config/**")] }
+impl.Bind(ref.component("admin")) { code = [impl.file("src/admin.rs"), impl.file("src/lib.rs")] }
+impl.Bind(ref.component("config").operation("reload")) { code = [impl.symbol("reload")] }
+"#,
+            ),
+        );
+    let manifest = std::fs::read_to_string(repo.path(".ael/kcl.mod")).unwrap();
+    repo.spec(
+        "kcl.mod",
+        &format!("{manifest}\n[ael]\nignore = [\"src/skip.rs\"]\n"),
+    );
+    repo.commit("init");
+
+    let json =
+        |args: &[&str]| -> Value { serde_json::from_str(&ael_stdout(repo.root(), args)).unwrap() };
+    let piped = |args: &[&str], input: &str| -> String {
+        success_stdout(
+            ael_with_stdin(repo.root(), args, input.as_bytes(), None),
+            args,
+        )
+    };
+
+    // --refs --direction + exit 2 on ambiguous/missing target.
+    let out = json(&[
+        "scan",
+        "--refs",
+        "src/admin.rs#handle",
+        "--direction",
+        "out",
+        "--json",
+    ]);
+    assert!(
+        out["outgoing"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["file"] == "src/config/inner.rs")
+    );
+    for bad in ["dup", "missing"] {
+        assert_eq!(
+            run_ael(repo.root(), &["scan", "--refs", bad]).status.code(),
+            Some(2),
+            "{bad}"
+        );
+    }
+
+    // --anchors --stdin opt-in, --compact recipes, and --compact --json exit 2.
+    let target_args = [
+        "scan",
+        "--anchors",
+        "--json",
+        "--target",
+        "src/config/inner.rs#reload",
+    ];
+    let no_stdin: Value =
+        serde_json::from_str(&piped(&target_args, "src/admin.rs#handle\n")).unwrap();
+    assert_eq!(no_stdin["targets"].as_array().unwrap().len(), 1);
+    let with_stdin: Value = serde_json::from_str(&piped(
+        &[&target_args[..], &["--stdin"]].concat(),
+        "\nsrc/admin.rs#handle\nmissing\n",
+    ))
+    .unwrap();
+    assert_eq!(with_stdin["targets"].as_array().unwrap().len(), 3);
+    let compact = piped(
+        &[
+            "scan",
+            "--anchors",
+            "--compact",
+            "--target",
+            "src/config/inner.rs#reload",
+            "--target",
+            "tests/check.rs#it_reload",
+        ],
+        "",
+    );
+    let recipes: Vec<_> = compact.lines().filter(|l| l.starts_with("impl.")).collect();
+    assert_eq!(
+        recipes,
+        [r#"impl.symbol("reload")"#, r#"impl.symbol("it_reload")"#]
+    );
+    assert_eq!(
+        run_ael(repo.root(), &["scan", "--anchors", "--compact", "--json"])
+            .status
+            .code(),
+        Some(2)
+    );
+
+    // --section files, --symbols/--tests shortcuts, and removed --limit/--offset exit 2.
+    let files = json(&["scan", "--section", "files", "--json"]);
+    assert_eq!(files["files"]["total"], 4);
+    assert!(
+        files["files"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["file"] != "src/skip.rs")
+    );
+    for section in ["symbols", "tests"] {
+        assert_eq!(
+            json(&["scan", &format!("--{section}"), "--json"]),
+            json(&["scan", "--section", section, "--json"]),
+            "{section}"
+        );
+    }
+    for removed in [
+        vec!["scan", "--limit", "1"],
+        vec!["scan", "--section", "files", "--offset", "1"],
+    ] {
+        assert_eq!(
+            run_ael(repo.root(), &removed).status.code(),
+            Some(2),
+            "{removed:?}"
+        );
+    }
+
+    // Single UDS daemon lifecycle parity across refs, batched anchors, and files section.
+    let _guard = DaemonStopGuard {
+        root: repo.root().to_path_buf(),
+    };
+    for args in [
+        &["scan", "--refs", "src/config/inner.rs#reload", "--json"][..],
+        &[
+            "scan",
+            "--anchors",
+            "--json",
+            "--target",
+            "src/config/inner.rs#reload",
+        ][..],
+        &["scan", "--section", "files", "--json"][..],
+    ] {
+        assert_eq!(
+            ael_daemon_stdout(repo.root(), args),
+            ael_stdout(repo.root(), args),
+            "{args:?}"
+        );
+    }
+    let status: Value = serde_json::from_str(&ael_daemon_stdout(
+        repo.root(),
+        &["serve", "--status", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(status["running"], true, "expected live daemon: {status}");
 }
