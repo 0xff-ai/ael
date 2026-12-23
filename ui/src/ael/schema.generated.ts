@@ -1652,9 +1652,33 @@ export const MapRule = z.strictObject({
 });
 export type MapRule = z.infer<typeof MapRule>;
 
+export const SystemContext = z.strictObject({
+  description: z.string().nullable().optional(),
+  loc: z.union([SourceLoc, z.null()]).optional(),
+  rationale: z.string().nullable().optional(),
+  statement: z.string(),
+  title: z.string(),
+});
+export type SystemContext = z.infer<typeof SystemContext>;
+
+export const Term = z.strictObject({
+  avoid: z.array(z.string()).optional(),
+  loc: z.union([SourceLoc, z.null()]).optional(),
+  statement: z.string(),
+  title: z.string(),
+});
+export type Term = z.infer<typeof Term>;
+
+export const WorkspaceContext = z.strictObject({
+  system: z.union([SystemContext, z.null()]).optional(),
+  terms: z.array(Term).optional(),
+});
+export type WorkspaceContext = z.infer<typeof WorkspaceContext>;
+
 export const MapReport = z.strictObject({
   components: z.array(MapComponent),
   constraints: z.array(MapRule).optional(),
+  context: WorkspaceContext.optional(),
   corpus_status: CorpusStatus,
   external_components: z.array(z.string()).optional(),
   facets: MapFacets,

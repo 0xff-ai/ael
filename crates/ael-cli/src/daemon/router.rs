@@ -368,7 +368,10 @@ async fn daemon_health(State(state): State<Arc<DaemonState>>) -> impl IntoRespon
     })
 }
 
-async fn daemon_shutdown(State(state): State<Arc<DaemonState>>) -> impl IntoResponse {
+async fn daemon_shutdown(
+    State(state): State<Arc<DaemonState>>,
+    _body: axum::body::Bytes,
+) -> impl IntoResponse {
     state.request_shutdown();
     Json(json!({ "ok": true }))
 }
@@ -388,9 +391,10 @@ async fn cli_rpc<R: CliRpc>(
     Ok(json_response(StatusCode::OK, response))
 }
 
-/// Answer `R`, a request without fields, whatever body the caller sent.
+/// Answer `R`, a request without fields, draining any request body before replying.
 async fn cli_rpc_unit<R: CliRpc + Default>(
     state: State<Arc<DaemonState>>,
+    _body: axum::body::Bytes,
 ) -> Result<Response, ApiRejection> {
     cli_rpc(state, Json(R::default())).await
 }
@@ -1577,6 +1581,21 @@ mod tests {
         assert_eq!(resp["branches"].as_array().map(Vec::len), Some(1));
         assert_eq!(resp["commits"][0]["subject"], "init");
         assert_eq!(resp["tags"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn cli_rpc_unit_drains_json_body_over_uds() {
+        let repo = fixture_repo();
+        let mut server = serve_uds(&repo);
+        let map: Value = server
+            .client
+            .post_json_rpc("/_cli/map", &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(map["system"], "fixture");
+        assert_eq!(map["total_entities"], 2);
+        server.client.shutdown().await.unwrap();
+        (&mut server.task).await.unwrap();
     }
 
     #[tokio::test]
