@@ -1286,7 +1286,7 @@ impl<'a> BoundWorkspace<'a> {
         None
     }
 
-    fn path_root_keys(&self, path: &str) -> BTreeSet<&'a EntityKey> {
+    pub(crate) fn path_root_keys(&self, path: &str) -> BTreeSet<&'a EntityKey> {
         let norm = normalize_repo_path(path);
         let explicit_directory = norm.ends_with('/') || norm.is_empty();
         let norm = norm.trim_end_matches('/');
