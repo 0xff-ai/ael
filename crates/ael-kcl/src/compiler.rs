@@ -10,7 +10,7 @@
 //! - **Pass 3**: Separately evaluate `.ael/changes/*.k` (`change.Change.instances(True)`), then
 //!   build [`Graph::build_with_overlays`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -333,6 +333,7 @@ impl WorkspaceLayout {
                 .filter(|m| self.live_files.contains(&m.path)),
         );
         let discovered = hierarchy.discover_entities(&live_and_ext.modules, &mut diagnostics);
+        let discovered_binds = hierarchy.discover_impl_binds(&live_and_ext.modules);
         if diagnostics
             .iter()
             .any(|d| d.severity == Severity::Error && d.rule != Rule::SpecSchema)
@@ -381,8 +382,12 @@ impl WorkspaceLayout {
                 .collect()
         };
 
-        let declarations =
-            bundle.decode(discovered, discovered_context, &prepared.layout.ael_dir)?;
+        let declarations = bundle.decode(
+            discovered,
+            discovered_context,
+            discovered_binds,
+            &prepared.layout.ael_dir,
+        )?;
         let context =
             WorkspaceContext::build(declarations.systems, declarations.terms, &mut diagnostics);
 
@@ -816,6 +821,7 @@ impl LiveEvalBundle {
         self,
         discovered: Vec<DiscoveredEntity>,
         discovered_context: Vec<DiscoveredContext>,
+        discovered_binds: BTreeMap<EntityKey, Vec<SourceLoc>>,
         ael_dir: &Path,
     ) -> Result<CompiledDeclarations> {
         let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
@@ -881,11 +887,31 @@ impl LiveEvalBundle {
             entities.push(entity);
         }
 
+        let mut bind_locs: BTreeMap<EntityKey, BTreeMap<PathBuf, VecDeque<SourceLoc>>> =
+            BTreeMap::new();
+        for (key, locs) in discovered_binds {
+            let by_dir = bind_locs.entry(key).or_default();
+            for loc in locs {
+                let dir = loc.file.parent().unwrap_or(ael_dir).to_path_buf();
+                by_dir.entry(dir).or_default().push_back(loc);
+            }
+        }
         let mut impl_binds = Vec::with_capacity(self.impl_binds.len());
-        for (val, loc) in self.impl_binds {
+        for (val, fallback_loc) in self.impl_binds {
             let mut bind: ImplBinding = serde_json::from_value(val)
                 .map_err(|err| anyhow!("decoding impl.Bind from KCL output: {err}"))?;
-            bind.loc = Some(loc);
+            let target_dir = if fallback_loc.file.is_dir() {
+                fallback_loc.file.as_path()
+            } else {
+                fallback_loc.file.parent().unwrap_or(ael_dir)
+            };
+            let resolved_loc = bind_locs.get_mut(&bind.target).and_then(|by_dir| {
+                by_dir
+                    .get_mut(target_dir)
+                    .and_then(VecDeque::pop_front)
+                    .or_else(|| by_dir.values_mut().find_map(VecDeque::pop_front))
+            });
+            bind.loc = Some(resolved_loc.unwrap_or(fallback_loc));
             impl_binds.push(bind);
         }
 
@@ -1141,6 +1167,11 @@ fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
     };
     for entity in ws.graph.entities.values_mut() {
         if let Some(loc) = entity.loc.as_mut() {
+            strip_repo_root_prefix(&mut loc.file, repo_root);
+        }
+    }
+    for binding in ws.graph.impl_bindings.values_mut() {
+        for loc in &mut binding.locs {
             strip_repo_root_prefix(&mut loc.file, repo_root);
         }
     }

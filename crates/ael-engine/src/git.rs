@@ -250,7 +250,10 @@ fn is_indexed_input(file: &str, cfg: &IndexConfig) -> bool {
 enum CandidateMode<'a> {
     StatOnly,
     Preload(&'a IndexConfig),
-    SkipVerified(&'a BTreeMap<String, Vec<u8>>),
+    SkipVerified {
+        verified: &'a BTreeMap<String, Vec<u8>>,
+        fast_path: Option<&'a BTreeSet<String>>,
+    },
 }
 
 /// Every in-scope regular file under `repo_root` via pure-Rust `gix` (tracked index entries plus
@@ -326,7 +329,12 @@ fn gix_repo_scope_files(
                     }
                 }
             }
-            CandidateMode::SkipVerified(verified) if verified.contains_key(file.as_str()) => {
+            CandidateMode::SkipVerified {
+                verified,
+                fast_path,
+            } if verified.contains_key(file.as_str())
+                || fast_path.is_some_and(|fp| fp.contains(file.as_str())) =>
+            {
                 Ok(Some((file.to_string(), is_untracked, None)))
             }
             _ if dir.is_regular_file(&file)? => Ok(Some((file.to_string(), is_untracked, None))),
@@ -361,11 +369,11 @@ fn gix_repo_scope_files(
     ))
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct SourceSnapshot {
     pub files: RepoFiles,
     pub untracked: BTreeSet<String>,
-    pub bytes: BTreeMap<String, Vec<u8>>,
+    pub bytes: BTreeMap<String, Arc<[u8]>>,
     pub missing_verifiers: BTreeSet<String>,
 }
 
@@ -381,6 +389,10 @@ impl From<RepoFiles> for SourceSnapshot {
 #[derive(Debug, thiserror::Error)]
 #[error("worktree changed during indexing: {0}")]
 pub(crate) struct WorktreeChanged(String);
+
+pub(crate) fn worktree_changed(path: String) -> anyhow::Error {
+    WorktreeChanged(path).into()
+}
 
 /// Discard raced reads and retry from a new inventory. Persistent I/O
 /// failures and invalid input are returned immediately.
@@ -448,6 +460,7 @@ impl WorktreeSource {
         mut self,
         graph: Option<&Graph>,
         config: Option<&IndexConfig>,
+        fast_path: Option<&BTreeSet<String>>,
     ) -> Result<Arc<SourceSnapshot>> {
         if let Some(graph) = graph {
             self.capture_verifiers(graph)?;
@@ -465,7 +478,10 @@ impl WorktreeSource {
                     &root,
                     &repo,
                     &verify_dir,
-                    CandidateMode::SkipVerified(&bytes),
+                    CandidateMode::SkipVerified {
+                        verified: &bytes,
+                        fast_path,
+                    },
                 )?
                 .0
             }
@@ -526,7 +542,10 @@ impl WorktreeSource {
             );
         }
         Ok(Arc::new(SourceSnapshot {
-            bytes,
+            bytes: bytes
+                .into_iter()
+                .map(|(path, data)| (path, Arc::<[u8]>::from(data)))
+                .collect(),
             ..self.inventory
         }))
     }
@@ -767,7 +786,7 @@ impl GitRepo<'_> {
             let source = self.worktree_source_for_config(Some(config))?;
             let index =
                 SymbolIndex::build_from_source(&source, config, ael_langs::builtins(), None)?;
-            source.finish(None, Some(config))?;
+            source.finish(None, Some(config), None)?;
             Ok(index)
         })
     }
@@ -788,7 +807,7 @@ impl GitRepo<'_> {
                 "file changed since indexing: {file}"
             );
         }
-        source.finish(Some(graph), None)
+        source.finish(Some(graph), None, None)
     }
 
     pub(crate) fn index_snapshot(
@@ -800,7 +819,7 @@ impl GitRepo<'_> {
         let source = self.worktree_source_for_config(Some(config))?;
         let index =
             SymbolIndex::build_from_source(&source, config, ael_langs::builtins(), Some(cache))?;
-        Ok((index, source.finish(graph, Some(config))?))
+        Ok((index, source.finish(graph, Some(config), None)?))
     }
 
     /// Resolve the revision once and read all evidence from its pinned tree.
@@ -1284,8 +1303,7 @@ impl<'a> GitRepo<'a> {
                 let new_norm = snapshot
                     .bytes
                     .get(norm.as_ref())
-                    .cloned()
-                    .map(normalize_text_crlf);
+                    .map(|bytes| normalize_text_crlf(bytes.to_vec()));
                 diff_optional_bytes(old_norm.as_deref(), new_norm.as_deref())
             };
             out.insert(rel_path.clone(), pair);

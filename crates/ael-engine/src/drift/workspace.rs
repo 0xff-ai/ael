@@ -588,7 +588,7 @@ impl<'a> BoundWorkspace<'a> {
         let bytes = if let Some(bytes) = source_bytes {
             bytes
         } else if let Some(bytes) = self.snapshot.bytes.get(file) {
-            bytes.as_slice()
+            bytes.as_ref()
         } else {
             let root = self.repo_root()?;
             owned = std::fs::read(root.join(file)).ok()?;
