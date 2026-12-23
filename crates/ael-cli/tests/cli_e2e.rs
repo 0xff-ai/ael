@@ -6570,3 +6570,118 @@ impl.Bind(ref.component("config").operation("reload")) { code = [impl.symbol("re
     .unwrap();
     assert_eq!(status["running"], true, "expected live daemon: {status}");
 }
+
+#[test]
+fn contract_and_inspect_symbol_targets_batching_and_daemon_parity() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("contract_symbols", &[])
+        .write(
+            "src/lib.rs",
+            "pin_project! {\n    pub struct Pin {}\n}\npub fn alpha() {}\npub fn beta() {}\n#[test] fn check_both() {}\n",
+        )
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("core") { title = "Core", statement = "Runs core work." }
+ael.Requirement("valid") { title = "Valid", statement = "Inputs stay valid." }
+ael.Invariant("safe") { title = "Safe", statement = "State stays safe.", scope = [ref.component("core")] }
+ael.Decision("guard") { title = "Guard", statement = "Guard every entry.", rationale = "Safety.", affects = [ref.component("core")] }
+ael.Operation(ref.component("core"), "alpha") {
+    title = "Alpha", statement = "First operation."
+    satisfies = [ref.requirement("valid")], preserves = [ref.invariant("safe")]
+}
+ael.Operation(ref.component("core"), "beta") {
+    title = "Beta", statement = "Second operation."
+    satisfies = [ref.requirement("valid")], preserves = [ref.invariant("safe")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("valid")) {
+    verifiers = [impl.symbol("check_both", file = "src/lib.rs")]
+    gaps = [impl.Gap { reason = "Empty inputs are untested." }]
+}
+impl.Bind(ref.component("core").operation("alpha")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
+impl.Bind(ref.component("core").operation("beta")) { code = [impl.symbol("beta", file = "src/lib.rs")] }
+"#,
+            ),
+        );
+    let root = repo.root();
+
+    // FILE#SYMBOL + --symbol JSON focus.
+    let batch: Value = serde_json::from_str(&ael_stdout(
+        root,
+        &["contract", "--json", "src/lib.rs#alpha", "--symbol", "beta"],
+    ))
+    .unwrap();
+    let items = batch["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{batch}");
+    for (item, name) in items.iter().zip(["alpha", "beta"]) {
+        let c = &item["contract"];
+        assert_eq!(c["canonical"], format!("src/lib.rs#crate::{name}"));
+        assert_eq!(c["target_symbol"]["symbol"], format!("crate::{name}"));
+        assert_eq!(c["operations"].as_object().unwrap().len(), 1);
+        assert_eq!(c["requirements"][0]["entity"], "requirement.valid");
+        assert_eq!(c["verifiers"][0]["target"], "src/lib.rs#check_both");
+    }
+
+    // Unindexed symbol fallback (exit 0) vs missing symbol/file (exit 2).
+    let fallback = ael_stdout(root, &["contract", "src/lib.rs#pin_project!"]);
+    assert!(fallback.contains("pin_project!") && !fallback.contains("## Target symbol"));
+    for bad in [
+        vec!["contract", "--symbol", "MacroGenerated"],
+        vec!["contract", "src/missing.rs#MacroGenerated"],
+    ] {
+        assert_eq!(run_ael(root, &bad).status.code(), Some(2), "{bad:?}");
+    }
+
+    // Batched contracts lift shared governing evidence once above the items.
+    let batched = ael_stdout(root, &["contract", "src/lib.rs#alpha", "src/lib.rs#beta"]);
+    for fact in [
+        "Inputs stay valid.",
+        "State stays safe.",
+        "Guard every entry.",
+        "Empty inputs are untested.",
+    ] {
+        assert_eq!(batched.matches(fact).count(), 1, "{batched}");
+    }
+    assert!(batched.find("Inputs stay valid.").unwrap() < batched.find("# Edit contract").unwrap());
+
+    // `inspect FILE#SYMBOL` uses Essential scope by default and expands under `--full`;
+    // multi-target inspect promotes shared claims above the per-root sections.
+    let compact = ael_stdout(root, &["inspect", "src/lib.rs#alpha"]);
+    assert!(compact.contains("First operation.") && compact.contains("operation.core::alpha"));
+    assert!(
+        !compact.contains("Inputs stay valid."),
+        "single-root inspect should default to Essential scope:\n{compact}"
+    );
+    let full = ael_stdout(root, &["inspect", "--full", "src/lib.rs#alpha"]);
+    assert!(full.contains("Inputs stay valid."), "{full}");
+    let bare = ael_stdout(root, &["inspect", "beta"]);
+    assert!(bare.contains("Second operation.") && bare.contains("operation.core::beta"));
+    let multi = ael_stdout(
+        root,
+        &["inspect", "operation.core::alpha", "operation.core::beta"],
+    );
+    for fact in ["Inputs stay valid.", "State stays safe."] {
+        assert_eq!(multi.matches(fact).count(), 1, "{multi}");
+        assert!(multi.find(fact).unwrap() < multi.find("First operation.").unwrap());
+    }
+
+    // Single UDS daemon parity pass for both `contract` and `inspect`.
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+    for args in [
+        &["contract", "--json", "src/lib.rs#alpha", "--symbol", "beta"][..],
+        &["inspect", "src/lib.rs#alpha"][..],
+    ] {
+        assert_eq!(
+            ael_daemon_stdout(root, args),
+            ael_stdout(root, args),
+            "{args:?}"
+        );
+    }
+    let status: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["serve", "--status", "--json"])).unwrap();
+    assert_eq!(status["running"], true, "expected live daemon: {status}");
+}

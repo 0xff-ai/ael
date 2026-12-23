@@ -20,8 +20,10 @@ pub use context::{
 pub use contract::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
     DecisionRefDto, EditContract, EditContractBatch, EditContractItem, EffectForbidDto, FileKind,
-    ForbidRuleDto, ItemError, ItemErrorCode, OperationContractDto, OwnerClaim, OwnerRef,
-    OwnershipOutcome, PinState, ScopeLevel, ScopedRuleDto, SymbolOwnerDto,
+    ForbidRuleDto, ImportAvailability, ItemError, ItemErrorCode, ObservedImportersSummaryDto,
+    OperationContractDto, OwnerClaim, OwnerRef, OwnershipOutcome, PinState, ScopeLevel,
+    ScopedRuleDto, SymbolContractFocusDto, SymbolOwnerDto, TestFileProtectionDto,
+    TestFileProtectionKind,
 };
 pub use dependency::{DependencyDto, DependencyUsage, PartOrigin};
 pub use git::{
