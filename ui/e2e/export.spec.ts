@@ -20,14 +20,14 @@ test.beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'ael-export-'));
   const root = repoRoot();
   const out = join(dir, 'site');
-  const result = await runAel(root, [
+  // Spec-only fixtures: exporting this whole repository takes a debug build most of a minute.
+  const result = await runAel(fixtureSpec(root, 'sqlite'), [
     'export',
     out,
-    '--source',
     '--ui-dir',
     join(root, 'ui/e2e/artifacts/dist'),
     '--workspace',
-    `sqlite=${fixtureSpec(root, 'sqlite')}`,
+    `redis=${fixtureSpec(root, 'redis')}`,
   ]);
   expect(result.code, result.stderr).toBe(0);
   server = createServer(async (request, response) => {
@@ -68,31 +68,31 @@ test('an exported site browses, reloads and switches workspaces from its files a
   const map = page.getByTestId('graph');
   const doc = page.getByTestId('document');
   const perspectives = page.getByRole('navigation', { name: 'Perspectives' });
-  await expect(map.locator('[data-atlas-key="component.ael_engine"]')).toBeVisible();
+  await expect(map.locator('[data-atlas-key="component.btree"]')).toBeVisible();
   await expect(perspectives.getByRole('link', { name: 'Revision diff' })).toHaveCount(0);
   expect(new URL(page.url()).pathname).toBe(BASE);
 
-  await map.locator('[data-atlas-key="component.ael_engine"]').press('Enter');
-  await expect(page).toHaveURL(/#\/w\/self\?view=graph&at=component\.ael_engine$/);
+  await map.locator('[data-atlas-key="component.btree"]').press('Enter');
+  await expect(page).toHaveURL(/#\/w\/self\?view=graph&at=component\.btree$/);
   await perspectives.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(doc.getByTestId('system-map')).toBeVisible();
 
-  await page.goto(`${site}#/w/self/e/component.ael_engine`);
-  const sheet = doc.locator('[data-entity-key="component.ael_engine"]');
+  await page.goto(`${site}#/w/self/e/component.btree`);
+  const sheet = doc.locator('[data-entity-key="component.btree"]');
   await expect(sheet.getByRole('heading', { level: 1 })).toBeVisible();
   await page.reload();
   await expect(sheet.getByRole('heading', { level: 1 })).toBeVisible();
 
   // A line link carries its own fragment inside the route's.
-  await page.goto(`${site}#/w/self/file/crates/ael-cli/src/main.rs#L3-L5`);
+  await page.goto(`${site}#/w/self/file/.ael/system.k#L65-L70`);
   const pane = doc.getByTestId('source-pane');
   await expect(pane.locator('[data-selected]').first()).toBeInViewport();
   await doc.getByRole('button', { name: 'Edit contract', exact: true }).click();
   await expect(doc.getByTestId('edit-contract')).toBeVisible();
 
   await page.getByRole('combobox', { name: 'Workspace' }).click();
-  await page.getByRole('option', { name: 'sqlite', exact: true }).click();
-  await expect(page).toHaveURL(/#\/w\/sqlite/);
+  await page.getByRole('option', { name: 'redis', exact: true }).click();
+  await expect(page).toHaveURL(/#\/w\/redis/);
   await expect(map).toBeVisible();
   expect(failures).toEqual([]);
 });
