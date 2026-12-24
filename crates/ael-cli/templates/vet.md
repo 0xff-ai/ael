@@ -15,12 +15,6 @@ _Continue: `{{ cmd }}`_
 # AEL vet
 
 **Components:** {{ report.component_count }} | **Files:** {{ report.owned_files }} owned, {{ report.unowned_files }} unowned, {{ report.multi_owned_files }} multi-owned, {{ report.ignored_files }} ignored | **Git:** {{ super::git_status(report.git) }}{% if !report.focus_components.is_empty() %} | **Focus:** {{ report.focus_components.join(", ") }}{% endif %}
-{%- if report.selected_section.is_none() %}
-{%- for advisory in report.advisories %}
-{%- if let DepthAdvisory::CatchallComponent { .. } = advisory %}
-  [advisory] {{ advisory }}{% endif %}
-{%- endfor %}
-{%- endif %}
 {%- let clean = self.clean_sections() %}
 {%- if !clean.is_empty() %}
 
@@ -28,6 +22,10 @@ Clean: {{ clean.join(", ") }}
 {%- endif %}
 {%- endif %}
 {%- if report.selected_section.is_none() %}
+{%- if !report.advisories.is_empty() || !report.binding_advisories.is_empty() %}
+{% for advisory in report.advisories %}
+  [advisory] {{ advisory }}
+{%- endfor %}
 {%- for advisory in report.binding_advisories %}
 {%- match advisory %}
 {%- when BindingAdvisory::NonPublicCode { entity, file, symbol } %}
@@ -37,10 +35,12 @@ Clean: {{ clean.join(", ") }}
 {%- endmatch %}
 {%- endfor %}
 {%- endif %}
-{%- if self.show("questions") && report.questions.total > 0 %}
+{%- endif %}
+{%- let questions = self.questions() %}
+{%- if self.show("questions") && (!questions.is_empty() || report.questions.next_command.is_some()) %}
 
 ## Engineering questions (informational)
-{% for row in report.questions.items %}
+{% for row in questions %}
 {{ self::question(row) }}
 {%- endfor %}
 {{- brief_continuation(report.questions) }}
@@ -197,12 +197,12 @@ List metrics with `{{ self.section_command("cohesion") }}`.
 {%- endfor %}
 {{- pages::continuation(report.cohesion, spaced = true) }}
 {%- endif %}
-{%- if !report.cycles.is_empty() %}
+{%- endif %}
+{%- if (findings_only || self.show("cohesion")) && !report.cycles.is_empty() %}
 
 ### Declared-component import cycles
 {% for cycle in report.cycles %}
 - {{ cycle.components.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edges)
 {%- endfor %}
-{%- endif %}
 {%- endif %}
 {%- endif %}

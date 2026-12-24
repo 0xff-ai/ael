@@ -62,11 +62,29 @@ impl VetTemplate<'_> {
         clean
     }
 
+    // Depth findings also appear in the paged questions. Render them once
+    // from the complete advisory list unless a questions page was requested.
+    fn questions(&self) -> Vec<&Question> {
+        self.report
+            .questions
+            .items
+            .iter()
+            .filter(|q| {
+                self.report.selected_section.is_some()
+                    || !matches!(
+                        q,
+                        Question::NoTransitions { .. } | Question::IsolatedPhase { .. }
+                    )
+            })
+            .collect()
+    }
+
     fn show(&self, section: &str) -> bool {
         if self.findings_only {
             return matches!(
                 section,
-                "coverage"
+                "questions"
+                    | "coverage"
                     | "multi-owned"
                     | "gaps"
                     | "divergences"
