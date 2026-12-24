@@ -103,7 +103,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
    ael serve
    ```
 
-   To share it without a server, `ael export <DIR>` writes the Workbench as a static site for any file host. Project source stays out unless you pass `--source`; `--data-only` writes just the data file.
+   To share it without a server, `ael export <DIR>` writes the Workbench as a static site for any file host. The text of project files stays out unless you pass `--source`, but the site does show paths, commit subjects and authors, and the signatures of bound symbols, including the values of bound constants. `--data-only` writes just the data file.
 
 > Hooks invoke `ael` from `PATH`. On **Windows**, download `ael-x86_64-pc-windows-msvc.zip` from [GitHub Releases](https://github.com/0xff-ai/ael/releases).
 

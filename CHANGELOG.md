@@ -34,8 +34,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `ael export <DIR>` writes the Workbench as a static site for any file host:
-  the page plus one `workbench.jsonl` with the whole workspace. Project source
-  stays out unless you pass `--source`. `--data-only` writes just the data file.
+  the page plus one `workbench.jsonl` with the whole workspace. The text of
+  project files stays out unless you pass `--source`. `--data-only` writes just the data file.
 
 ### Fixed
 

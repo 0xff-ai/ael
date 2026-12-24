@@ -16,6 +16,7 @@ use ael_engine::{
     CheckOptions, ContextScope, DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, EngineError,
     EngineResult, ShowQuery, ShowReport,
 };
+use ael_model::{GitRevisions, Rule};
 use anyhow::{Context, Result};
 use fs_err as fs;
 use serde::Serialize;
@@ -23,13 +24,12 @@ use serde_json::{Value, json};
 
 use crate::daemon::NamedWorkspace;
 use crate::daemon::protocol::{CliContextRequest, CliRpc as _};
-use crate::daemon::router::{
-    REVISION_COMMIT_LIMIT, REVISION_REF_LIMIT, embedded_assets, relativized,
-    resolve_named_workspaces,
-};
+use crate::daemon::router::{embedded_assets, relativized, resolve_named_workspaces};
 
 /// The data file's name inside an exported site.
 const DATA_FILE: &str = "workbench.jsonl";
+/// Opens the tag that marks an exported page. [`ensure_replaceable`] looks for it.
+const SNAPSHOT_META: &str = "<meta name=\"ael-snapshot\"";
 const FORMAT: &str = "ael-workbench";
 /// Raise when a reader of the previous version would misread the file.
 const FORMAT_VERSION: u32 = 1;
@@ -188,17 +188,50 @@ pub(crate) fn run(root: &Path, args: &ExportArgs, out: &mut impl Write) -> Resul
             "Publish the directory on any static host. To view it here, serve it over HTTP, for example:\n  python3 -m http.server --directory {}",
             target.display()
         )?;
+        note_unignored_site(root, target, out)?;
+    }
+    Ok(())
+}
+
+/// Warn when the site lies in the workspace and `ael check` would read its scripts as source that
+/// no component owns.
+fn note_unignored_site(root: &Path, target: &Path, out: &mut impl Write) -> Result<()> {
+    let root = root.canonicalize()?;
+    let target = target.canonicalize()?;
+    let Ok(site) = target.strip_prefix(&root) else {
+        return Ok(());
+    };
+    let report = Engine::new(EngineConfig::new(root.clone()))?.check(&CheckOptions::default())?;
+    let unowned = report.diagnostics().iter().any(|diag| {
+        diag.rule == Rule::BindUnboundFile
+            && diag
+                .loc
+                .as_ref()
+                .is_some_and(|loc| loc.file.starts_with(site))
+    });
+    if unowned {
+        writeln!(
+            out,
+            "`ael check` now reports the exported scripts as unowned source. Add {} to .gitignore or to `ignore` in .ael/kcl.mod, or export outside the workspace.",
+            site.display()
+        )?;
     }
     Ok(())
 }
 
 /// Refuse to mix an export into a directory that holds anything else.
+///
+/// An export deletes `assets/`, so a data file alone is not proof: `--data-only` can write one into
+/// a site that has assets of its own. Only an exported page carries [`SNAPSHOT_META`].
 fn ensure_replaceable(dir: &Path) -> Result<()> {
     let mut entries = match fs::read_dir(dir) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         entries => entries?,
     };
-    if entries.next().is_some() && !dir.join(DATA_FILE).is_file() {
+    let exported = || {
+        fs::read_to_string(dir.join("index.html")).is_ok_and(|html| html.contains(SNAPSHOT_META))
+    };
+    if entries.next().is_some() && !(dir.join(DATA_FILE).is_file() && exported()) {
         return Err(EngineError::InvalidInput(format!(
             "{} is not empty and holds no earlier export",
             dir.display()
@@ -234,7 +267,7 @@ fn site_assets(ui_dir: Option<&Path>) -> Result<Vec<(String, Vec<u8>)>> {
         .split_once("<head>")
         .context("the Workbench's index.html has no <head>")?;
     index.1 = format!(
-        "{before}<head>\n    <meta name=\"ael-snapshot\" content=\"{DATA_FILE}\" />{}",
+        "{before}<head>\n    {SNAPSHOT_META} content=\"{DATA_FILE}\" />{}",
         after.replace("=\"/assets/", "=\"./assets/")
     )
     .into_bytes();
@@ -293,10 +326,8 @@ fn export_workspace(
         relativized(&engine.check(&CheckOptions::default())?, root)?,
     )?;
     save("scan", relativized(&engine.scan()?, root)?)?;
-    save(
-        "revisions",
-        json!(engine.git_revisions(REVISION_REF_LIMIT, REVISION_COMMIT_LIMIT)),
-    )?;
+    // A snapshot has no revision pickers. Publishing local branch names would serve no reader.
+    save("revisions", json!(GitRevisions::default()))?;
     save("git", json!(engine.git_state()))?;
 
     let entities = map_with_engines(matches, &open, |engine, detail| {
@@ -479,7 +510,7 @@ pub(crate) struct ExportArgs {
     /// Write only the JSON Lines data file, without the Workbench.
     #[arg(long, conflicts_with = "ui_dir")]
     pub(crate) data_only: bool,
-    /// Include the text of every project file the specification binds. Without it the export holds the text of `.ael/` only.
+    /// Include the text of every project file the specification binds. Without it the export holds the text of `.ael/` and the signatures of bound symbols, which for a constant include its value.
     #[arg(long)]
     pub(crate) source: bool,
     /// Also export the workspace in DIR as NAME (repeatable). `--root` is always `self`.

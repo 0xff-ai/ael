@@ -660,9 +660,9 @@ async fn api_git(
 }
 
 /// Local branches and tags (at most this many each) offered as `diff` endpoints.
-pub(crate) const REVISION_REF_LIMIT: usize = 50;
+const REVISION_REF_LIMIT: usize = 50;
 /// Recent HEAD commits offered as `diff` endpoints.
-pub(crate) const REVISION_COMMIT_LIMIT: usize = 30;
+const REVISION_COMMIT_LIMIT: usize = 30;
 
 /// `GET /api/w/{ws}/revisions`: branches, tags, and recent commits for revision pickers.
 async fn api_revisions(

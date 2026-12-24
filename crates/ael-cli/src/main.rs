@@ -833,9 +833,10 @@ fn main() -> ExitCode {
         other => {
             let policy = match &other {
                 Commands::Hook { .. } => CommandFailurePolicy::Hook,
-                Commands::Pin { .. } | Commands::Vet { .. } | Commands::Diff { .. } => {
-                    CommandFailurePolicy::RejectInvalidSpec
-                }
+                Commands::Pin { .. }
+                | Commands::Vet { .. }
+                | Commands::Diff { .. }
+                | Commands::Export(_) => CommandFailurePolicy::RejectInvalidSpec,
                 Commands::Map { .. }
                 | Commands::Contract(_)
                 | Commands::Inspect(_)
@@ -1993,8 +1994,8 @@ fn command_error_code(err: &anyhow::Error) -> Option<ApiErrorCode> {
 }
 
 /// Map a structured command error to its CLI exit code according to the failing command's policy:
-/// a missing spec is a lookup error only for read commands, and a spec that `ael pin`
-/// or `ael vet` refuses is a failure the user fixes.
+/// a missing spec is a lookup error only for read commands, and a spec that `ael pin`,
+/// `ael vet` or `ael export` refuses is a failure the user fixes.
 fn command_error_exit(err: &anyhow::Error, policy: CommandFailurePolicy) -> ExitCode {
     if matches!(policy, CommandFailurePolicy::Hook) {
         return ExitCode::from(INTERNAL_ERROR_EXIT_CODE);

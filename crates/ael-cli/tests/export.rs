@@ -143,6 +143,21 @@ fn export_site_reads_its_own_data_and_replaces_only_an_earlier_export() {
     assert!(!site.join("assets/stale.js").exists());
     assert!(site.join("assets/app.js").exists());
 
+    // `--data-only` can put a data file into a site that is not an export.
+    let own = out.path().join("own");
+    std::fs::create_dir_all(own.join("assets")).unwrap();
+    std::fs::write(own.join("index.html"), "<html><head></head></html>").unwrap();
+    std::fs::write(own.join("assets/logo.svg"), "logo").unwrap();
+    let data = own.join("workbench.jsonl");
+    assert!(
+        export(repo.root(), &[data.to_str().unwrap(), "--data-only"])
+            .status
+            .success()
+    );
+    let refused = export(repo.root(), &[own.to_str().unwrap(), args[1], args[2]]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(own.join("assets/logo.svg").exists());
+
     std::fs::remove_file(site.join("workbench.jsonl")).unwrap();
     let refused = export(repo.root(), &args);
     assert_eq!(refused.status.code(), Some(2));
@@ -170,10 +185,48 @@ fn export_refuses_a_spec_that_does_not_compile() {
     );
     let out = tempfile::tempdir().unwrap();
     let file = out.path().join("out.jsonl");
-    assert!(
-        !export(repo.root(), &[file.to_str().unwrap(), "--data-only"])
-            .status
-            .success()
-    );
+    let result = export(repo.root(), &[file.to_str().unwrap(), "--data-only"]);
+    assert_eq!(result.status.code(), Some(1));
     assert!(!file.exists());
+}
+
+#[test]
+fn export_leaves_out_local_branch_names() {
+    let repo = fixture();
+    let branch = Command::new("git")
+        .current_dir(repo.root())
+        .args(["branch", "private-branch-name"])
+        .status()
+        .unwrap();
+    assert!(branch.success());
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("out.jsonl");
+    let result = export(repo.root(), &[file.to_str().unwrap(), "--data-only"]);
+    assert!(result.status.success(), "{result:?}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("private-branch-name"));
+}
+
+#[test]
+fn export_into_the_workspace_says_how_to_keep_check_clean() {
+    let repo = fixture();
+    let ui = tempfile::tempdir().unwrap();
+    std::fs::create_dir(ui.path().join("assets")).unwrap();
+    std::fs::write(ui.path().join("index.html"), "<html><head></head></html>").unwrap();
+    std::fs::write(ui.path().join("assets/app.js"), "export const a = 1;").unwrap();
+    let site = repo.root().join("site");
+    let args = [
+        site.to_str().unwrap(),
+        "--ui-dir",
+        ui.path().to_str().unwrap(),
+    ];
+
+    let noted = export(repo.root(), &args);
+    assert!(noted.status.success(), "{noted:?}");
+    assert!(String::from_utf8_lossy(&noted.stdout).contains(".gitignore"));
+
+    repo.write(".gitignore", "/site/\n");
+    let ignored = export(repo.root(), &args);
+    assert!(ignored.status.success(), "{ignored:?}");
+    assert!(!String::from_utf8_lossy(&ignored.stdout).contains(".gitignore"));
 }
