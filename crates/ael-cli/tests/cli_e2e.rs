@@ -2124,8 +2124,8 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
         listed,
         [
             "setup", "skill", "map", "contract", "inspect", "history", "check", "diff", "watch",
-            "pin", "scan", "vet", "init", "doc", "dev", "hook", "serve", "features", "doctor",
-            "help",
+            "pin", "scan", "vet", "init", "doc", "dev", "hook", "serve", "export", "features",
+            "doctor", "help",
         ],
         "{root_help}"
     );
