@@ -582,6 +582,8 @@ fn rust_trait_members_inherit_visibility() {
 pub trait Api { fn required(); fn provided() {} const LIMIT: usize; type Item; }
 trait Local { fn required(); }
 pub(crate) trait Shared { fn required(); }
+mod sealed { pub mod nested { pub trait Sealed { fn seal(); type Token; const ID: u8; } } }
+pub(crate) mod inner { pub trait Internal { fn call(); } }
 struct Impl;
 impl Impl { fn helper() {} }
 ",
@@ -600,6 +602,12 @@ impl Impl { fn helper() {} }
         ("Api::Item", "pub"),
         ("Local::required", "private"),
         ("Shared::required", "internal"),
+        ("Sealed", "private"),
+        ("Sealed::seal", "private"),
+        ("Sealed::Token", "private"),
+        ("Sealed::ID", "private"),
+        ("Internal", "internal"),
+        ("Internal::call", "internal"),
         ("Impl::helper", "private"),
     ] {
         let row = report

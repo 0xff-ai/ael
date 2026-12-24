@@ -236,23 +236,22 @@ fn is_test_attr_node(path: Node<'_>, source: &str) -> bool {
     ) || (trimmed.starts_with("core::prelude::") && trimmed.ends_with("::test"))
 }
 
-#[derive(Clone, Copy, Default)]
-struct RustVisibility {
-    is_any_pub: bool,
-    is_plain_pub: bool,
-    is_restricted: bool,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum RustVisibility {
+    Private,
+    Restricted,
+    Public,
 }
 
 fn rust_visibility(node: Node<'_>, source: &str, vis_kind: u16) -> RustVisibility {
-    let Some(vis) = node.child_iter().find(|child| child.kind_id() == vis_kind) else {
-        return RustVisibility::default();
-    };
-    let text = vis.text(source).trim();
-    let is_any_pub = text.starts_with("pub");
-    RustVisibility {
-        is_any_pub,
-        is_plain_pub: text == "pub",
-        is_restricted: is_any_pub && text.contains('('),
+    match node
+        .child_iter()
+        .find(|child| child.kind_id() == vis_kind)
+        .map(|vis| vis.text(source).trim())
+    {
+        Some("pub") => RustVisibility::Public,
+        Some(text) if text.starts_with("pub") => RustVisibility::Restricted,
+        _ => RustVisibility::Private,
     }
 }
 
@@ -271,6 +270,7 @@ fn extract(
         module_path: Rc<str>,
         enclosing_type: Option<Rc<str>>,
         in_cfg_test: bool,
+        module_visibility: RustVisibility,
         trait_visibility: Option<RustVisibility>,
         attrs: PendingAttrs,
     }
@@ -287,6 +287,7 @@ fn extract(
                 module_path,
                 enclosing_type,
                 in_cfg_test,
+                module_visibility: RustVisibility::Public,
                 trait_visibility: None,
                 attrs: PendingAttrs::default(),
             }
@@ -332,7 +333,8 @@ fn extract(
 
         if kind_id == ids.use_declaration {
             if let Some(arg) = node.child_by_field_name("argument") {
-                let is_reexport = rust_visibility(node, source, ids.visibility_modifier).is_any_pub;
+                let is_reexport = rust_visibility(node, source, ids.visibility_modifier)
+                    != RustVisibility::Private;
                 for imp in rust_imports_detailed(arg, source) {
                     out.push_import_in(
                         imp.node,
@@ -363,16 +365,14 @@ fn extract(
                     nested.clone(),
                     name,
                     nested.clone(),
-                    !item_cfg_test && vis.is_plain_pub,
+                    !item_cfg_test && vis == RustVisibility::Public,
                     item_role,
                 );
                 let next_enclosing = frame.enclosing_type.clone();
-                stack.push(ContainerFrame::new(
-                    body,
-                    Rc::from(nested),
-                    next_enclosing,
-                    item_cfg_test,
-                ));
+                let mut module =
+                    ContainerFrame::new(body, Rc::from(nested), next_enclosing, item_cfg_test);
+                module.module_visibility = frame.module_visibility.min(vis);
+                stack.push(module);
             }
             continue;
         }
@@ -400,13 +400,17 @@ fn extract(
                 .field_kind("name", ids.type_identifier)
                 .map(|n| n.text(source))
             {
-                let vis = rust_visibility(node, source, ids.visibility_modifier);
+                let vis = frame.module_visibility.min(rust_visibility(
+                    node,
+                    source,
+                    ids.visibility_modifier,
+                ));
                 out.push_decl(
                     DeclSpec::new(node, DeclKind::Trait, name)
                         .qualified(name.to_owned())
                         .module_path(frame.module_path.to_string())
-                        .public(!item_cfg_test && vis.is_plain_pub)
-                        .restricted(vis.is_restricted)
+                        .public(!item_cfg_test && vis == RustVisibility::Public)
+                        .restricted(vis == RustVisibility::Restricted)
                         .role(item_role)
                         .signature(rust_signature(node, source)),
                 );
@@ -452,8 +456,8 @@ fn extract(
             DeclSpec::new(node, kind, name)
                 .qualified(qualified)
                 .module_path(frame.module_path.to_string())
-                .public(!item_cfg_test && vis.is_plain_pub)
-                .restricted(vis.is_restricted)
+                .public(!item_cfg_test && vis == RustVisibility::Public)
+                .restricted(vis == RustVisibility::Restricted)
                 .role(role)
                 .test_entry(is_test)
                 .signature(rust_signature(node, source)),
