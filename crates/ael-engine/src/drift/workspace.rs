@@ -643,7 +643,7 @@ impl<'a> BoundWorkspace<'a> {
     }
 }
 
-impl BoundWorkspace<'_> {
+impl<'a> BoundWorkspace<'a> {
     /// Check ownership of non-AST tracked assets, returning true if any tracked assets matched.
     pub(crate) fn check_unowned_tracked_assets(
         &self,
@@ -804,6 +804,24 @@ impl BoundWorkspace<'_> {
         })
     }
 
+    pub(super) fn unowned_source(&self, file: &str, prefix: &str) -> Diagnostic {
+        let mut message = if crate::anchor_recipe::file_only(self.index(), file) {
+            format!(
+                "{prefix}source file `{file}` has no owner and no bindable declarations. Bind by file with `{}`",
+                crate::anchor_recipe::file_recipe(file)
+            )
+        } else {
+            format!(
+                "{prefix}source file `{file}` has no component ownership glob, file, or symbol binding"
+            )
+        };
+        if let Some(hint) = self.sibling_owner_hint(file) {
+            message.push_str(". ");
+            message.push_str(&hint);
+        }
+        unbound_file_diag(file, message)
+    }
+
     pub(crate) fn check_unbound_code(&self, diagnostics: &mut Vec<Diagnostic>) {
         for file in self.index().parsed_files() {
             if !self.file_default_owners(file).is_empty() {
@@ -814,32 +832,13 @@ impl BoundWorkspace<'_> {
                 .iter()
                 .filter(|span| span.as_decl().is_some() && span.is_production())
                 .collect();
-            if declarations.is_empty() {
-                let has_any_decl = spans.iter().any(|span| span.as_decl().is_some());
-                let message = if has_any_decl {
-                    format!(
-                        "source file `{file}` has no component ownership glob, file, or symbol binding"
-                    )
-                } else {
-                    format!(
-                        "source file `{file}` has no component ownership glob (pure re-export/barrel file with no concrete declarations; exclude via `[ael] ignore` in `.ael/kcl.mod` if intentional)"
-                    )
-                };
-                diagnostics.push(unbound_file_diag(file, message));
-                continue;
-            }
             let unbound: Vec<&SymbolSpan> = declarations
                 .iter()
                 .copied()
                 .filter(|span| self.symbol_owners(span).is_empty())
                 .collect();
             if unbound.len() == declarations.len() {
-                diagnostics.push(unbound_file_diag(
-                    file,
-                    format!(
-                        "source file `{file}` has no component ownership glob, file, or symbol binding"
-                    ),
-                ));
+                diagnostics.push(self.unowned_source(file, ""));
                 continue;
             }
             for span in &unbound {
@@ -968,10 +967,24 @@ impl BoundWorkspace<'_> {
     pub(super) fn file_forbidden_imports(
         &self,
         file: &str,
+        unavailable: Option<&mut BTreeSet<String>>,
+        advice: Option<&mut Vec<Diagnostic>>,
+    ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
+        self.forbidden_imports_for(
+            file,
+            self.primary_file_components(file),
+            unavailable,
+            advice,
+        )
+    }
+
+    pub(crate) fn forbidden_imports_for(
+        &self,
+        file: &str,
+        all_owners: BTreeSet<&'a EntityKey>,
         mut unavailable: Option<&mut BTreeSet<String>>,
         mut advice: Option<&mut Vec<Diagnostic>>,
     ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
-        let all_owners = self.primary_file_components(file);
         let all_sources: Vec<_> = all_owners
             .iter()
             .copied()

@@ -376,7 +376,13 @@ export const MacroTestSuiteRow = z.strictObject({
 });
 export type MacroTestSuiteRow = z.infer<typeof MacroTestSuiteRow>;
 
-export const AnchorTargetStatus = z.enum(['resolved', 'ambiguous', 'not_found', 'invalid_target']);
+export const AnchorTargetStatus = z.enum([
+  'hidden',
+  'resolved',
+  'ambiguous',
+  'not_found',
+  'invalid_target',
+]);
 export type AnchorTargetStatus = z.infer<typeof AnchorTargetStatus>;
 
 export const AnchorTargetResult = z.strictObject({
@@ -391,6 +397,7 @@ export type AnchorTargetResult = z.infer<typeof AnchorTargetResult>;
 export const AnchorScanReport = z.strictObject({
   declarations: Findings_AnchorDeclRow,
   fidelity: z.union([IndexFidelity, z.null()]).optional(),
+  file_only_recipes: z.array(z.string()).optional(),
   files_scanned: z
     .number()
     .min(0)
@@ -442,6 +449,17 @@ export type AssumptionStatus = z.infer<typeof AssumptionStatus>;
 
 export const AssumptionSpec = z.strictObject({ if_broken: z.string(), status: AssumptionStatus });
 export type AssumptionSpec = z.infer<typeof AssumptionSpec>;
+
+export const BindingAdvisory = z.discriminatedUnion('kind', [
+  z.strictObject({
+    entity: EntityKey,
+    file: z.string(),
+    kind: z.literal('non_public_code'),
+    symbol: z.string(),
+  }),
+  z.strictObject({ entity: EntityKey, file: z.string(), kind: z.literal('whole_file_tests') }),
+]);
+export type BindingAdvisory = z.infer<typeof BindingAdvisory>;
 
 export const FiniteF64 = z.number();
 export type FiniteF64 = z.infer<typeof FiniteF64>;
@@ -3006,6 +3024,7 @@ export const VetReport = z.strictObject({
   absences: PagedSection_DeclaredEdgeRow,
   advisories: z.array(DepthAdvisory),
   agreements: PagedSection_VetEdgeRow,
+  binding_advisories: z.array(BindingAdvisory),
   cohesion: PagedSection_ComponentCohesionRow,
   component_count: z
     .number()

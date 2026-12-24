@@ -2281,7 +2281,7 @@ fn scan_cli_flags_smoke_test() {
     let jsonl = ael_stdout(root, &["scan", "--jsonl"]);
     assert!(jsonl.contains("\"record_type\":\"file\""), "{jsonl}");
     let vet_md = ael_stdout(root, &["vet"]);
-    assert!(vet_md.contains("# AEL vet"), "{vet_md}");
+    assert!(vet_md.contains("No findings"), "{vet_md}");
     let onboarding = ael_stdout(root, &["doc", "onboarding"]);
     assert!(
         onboarding.contains("# Brownfield onboarding"),
@@ -2566,7 +2566,7 @@ ael.State(ref.component("fixture"), "cycle") {
     repo.spec("system.k", &spec);
     let default = ael_stdout(repo.root(), &["check", "--allow-spec-edit"]);
     assert!(!default.contains("depth/"), "{default}");
-    let depth = ael_stdout(repo.root(), &["vet"]);
+    let depth = ael_stdout(repo.root(), &["vet", "--full"]);
     let lines: Vec<_> = depth
         .lines()
         .filter(|line| line.contains("depth/"))
@@ -2632,7 +2632,7 @@ impl.Bind(ref.component("auth_plugin")) {
         );
     ael_stdout(repo.root(), &["pin"]);
 
-    let depth = ael_stdout(repo.root(), &["vet"]);
+    let depth = ael_stdout(repo.root(), &["vet", "--full"]);
     let lines: Vec<_> = depth
         .lines()
         .filter(|line| line.contains("depth/"))
@@ -7378,4 +7378,186 @@ fn readonly_spec_edit_review_exits_3_and_surfaces_additional_diagnostics() {
         with_extra.contains("pin/needs-update") && with_extra.contains("Additional diagnostics"),
         "exit-3 review must not hide pin/needs-update: {with_extra}"
     );
+}
+
+#[test]
+fn vet_defaults_to_actionable_bindings_and_omits_clean_sections() {
+    let repo = portable_repo();
+    let clean = ael_stdout(repo.root(), &["vet"]);
+    assert_eq!(clean.lines().count(), 1, "{clean}");
+    assert!(clean.contains("No findings"));
+    repo.write("src/lib.rs", "fn tick() {}\n")
+        .write("tests/check.rs", "#[test] fn runs() {}\n")
+        .write("proof.txt", "ok")
+        .spec(
+            "system.k",
+            &format!(
+                r#"{PORTABLE_SYSTEM_K}
+impl.Bind(ref.component("fixture").operation("tick")) {{
+    verifiers = [impl.file("tests/check.rs"), impl.file("proof.txt")]
+}}"#
+            ),
+        );
+    use ael_engine::{BindingAdvisory, VetReport};
+    let report: VetReport =
+        serde_json::from_str(&ael_stdout(repo.root(), &["vet", "--json"])).unwrap();
+    assert!(matches!(report.binding_advisories.as_slice(), [
+        BindingAdvisory::NonPublicCode { file, symbol, .. },
+        BindingAdvisory::WholeFileTests { file: test, .. }
+    ] if file == "src/lib.rs" && symbol == "tick" && test == "tests/check.rs"));
+    let findings = ael_stdout(repo.root(), &["vet"]);
+    assert!(
+        findings.contains("tick") && findings.contains("rename"),
+        "{findings}"
+    );
+    assert!(
+        findings.contains("tests/check.rs") && findings.contains("by name"),
+        "{findings}"
+    );
+    assert!(findings.contains("vet/missing-file-purpose") && !findings.contains("cohesion"));
+    let full = ael_stdout(repo.root(), &["vet", "--full"]);
+    assert!(
+        full.contains("proof.txt") && full.contains("cohesion"),
+        "{full}"
+    );
+}
+
+/// Match each reported problem once using its rule, subject or directed edge.
+fn assert_vet_parity(repo: &TestRepo) -> ael_engine::VetReport {
+    use ael_engine::{BindingAdvisory, Question, VetReport};
+    let report: VetReport =
+        serde_json::from_str(&ael_stdout(repo.root(), &["vet", "--json"])).unwrap();
+    let md = ael_stdout(repo.root(), &["vet"]);
+    let mut rows: Vec<_> = md
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("- ") || line.starts_with("[advisory]"))
+        .collect();
+    let clean = rows.is_empty();
+    let mut take = |ids: &[&str]| {
+        let i = rows
+            .iter()
+            .position(|row| ids.iter().all(|id| row.contains(id)))
+            .unwrap_or_else(|| panic!("missing {ids:?} in {md}"));
+        rows.swap_remove(i);
+    };
+    for row in &report.advisories {
+        take(&[&row.to_string()]);
+    }
+    for q in &report.questions.items {
+        let (rule, entity) = match q {
+            Question::NoTransitions { .. } | Question::IsolatedPhase { .. } => continue,
+            Question::UnconnectedState { entity } => ("vet/unconnected-state", entity),
+            Question::InvariantWithoutEvidence { entity } => {
+                ("vet/invariant-without-evidence", entity)
+            }
+            Question::UnresolvedVerifier { entity } => ("vet/unresolved-verifier", entity),
+            Question::UnconditionedConfigRef { entity } => ("vet/unconditioned-config-ref", entity),
+            Question::MissingFilePurpose { entity, file } => {
+                take(&["vet/missing-file-purpose", &entity.to_string(), file]);
+                continue;
+            }
+            Question::SoleFileEvidence { file, .. } => {
+                take(&["vet/sole-file-evidence", file]);
+                continue;
+            }
+        };
+        take(&[rule, &entity.to_string()]);
+    }
+    for row in &report.binding_advisories {
+        match row {
+            BindingAdvisory::NonPublicCode {
+                entity,
+                file,
+                symbol,
+            } => take(&[
+                "vet/non-public-code",
+                &entity.to_string(),
+                &format!("{file}#{symbol}"),
+            ]),
+            BindingAdvisory::WholeFileTests { entity, file } => {
+                take(&["vet/whole-file-tests", &entity.to_string(), file])
+            }
+        }
+    }
+    for row in &report.gaps.items {
+        take(&[&row.entity, &row.reason]);
+    }
+    for row in &report.cycles {
+        take(&[&row.components.join(" ↔ ")]);
+    }
+    for row in &report.unowned_prefixes.items {
+        take(&[&row.prefix, &row.samples.join(", ")]);
+    }
+    for row in &report.multi_owned.items {
+        take(&[&row.file, &row.components.join(", ")]);
+    }
+    for row in &report.absences.items {
+        take(&[&format!("{} → {}", row.from, row.to)]);
+    }
+    for row in &report.divergences.items {
+        take(&[&format!("{} → {}", row.from, row.to)]);
+    }
+    for row in &report.failing_forbids.items {
+        take(&[&format!("{} → {}", row.from, row.to), "violations"]);
+    }
+    assert!(rows.is_empty(), "unexpected findings {rows:?}");
+    assert_eq!(md.trim() == "No findings.", clean);
+    report
+}
+
+#[test]
+fn vet_reports_every_problem_in_a_cyclic_draft() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("cyclic", &[])
+        .write(
+            "src/a/a.ts",
+            "import { b } from '../b/b'; export function a() { b(); }",
+        )
+        .write(
+            "src/b/b.ts",
+            "import { a } from '../a/a'; export function b() { a(); }",
+        )
+        .spec(
+            "system.k",
+            r#"
+import ael
+import ael.impl
+import ael.ref
+
+ael.Component("a") { title = "A", statement = "A.", uses = [ref.component("b")] }
+ael.Component("b") { title = "B", statement = "B.", uses = [ref.component("a")] }
+impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
+impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
+ael.Operation(ref.component("a"), "tick") { title = "Tick", statement = "Tick." }
+ael.State(ref.component("a"), "dead_state") {
+    title = "Dead", statement = "Dead.", form = "model", phases = ["ready", "done"]
+}
+ael.Invariant("no_evidence") { title = "I", statement = "I.", scope = [ref.component("a")] }
+ael.Invariant("broken_verifier") { title = "B", statement = "B.", scope = [ref.component("b")] }
+impl.Bind(ref.invariant("broken_verifier")) { verifiers = [impl.symbol("missing")] }
+"#,
+        );
+    let report = assert_vet_parity(&repo);
+    assert_eq!(report.questions.total, 4);
+    assert_eq!(report.cycles.len(), 1);
+}
+
+#[test]
+fn vet_reports_every_problem_in_the_repository_model() {
+    let repo = TestRepo::non_git();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tracked = ael_testkit::git_cmd(&root, &["ls-files", "-z"]);
+    assert!(tracked.status.success());
+    for path in std::str::from_utf8(&tracked.stdout)
+        .unwrap()
+        .split_terminator('\0')
+    {
+        let file = root.join(path);
+        if file.is_file() {
+            repo.write_bytes(path, &fs::read(file).unwrap());
+        }
+    }
+    let report = assert_vet_parity(&repo);
+    assert!(report.gaps.total > 0);
 }

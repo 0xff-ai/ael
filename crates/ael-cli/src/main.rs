@@ -492,6 +492,9 @@ enum Commands {
     /// Works without `.ael/`, on empty workspaces (zero `.k` files) and partial, ownership-only drafts without
     /// aborting on `bind/unbound-file` or `arch/forbidden-dep`.
     Vet {
+        /// Include review questions, clean sections and Git and cohesion summaries in Markdown.
+        #[arg(long, conflicts_with = "section")]
+        full: bool,
         /// Focus edges, cohesion, and co-change on the named component(s) and immediate neighbors (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
@@ -1171,6 +1174,7 @@ fn dispatch(
             Ok(ExitCode::SUCCESS)
         }
         Commands::Vet {
+            full,
             components,
             section,
             offset,
@@ -1187,7 +1191,7 @@ fn dispatch(
             };
             let report = call_or_local(root, use_daemon, &request)?;
             write_report(out, output.json, output.pretty, &report, || {
-                render::vet(&report)
+                render::vet(&report, full)
             })?;
             Ok(ExitCode::SUCCESS)
         }

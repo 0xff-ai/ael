@@ -363,7 +363,7 @@
         "type": "object"
       },
       "AnchorTargetStatus": {
-        "enum": ["resolved", "ambiguous", "not_found", "invalid_target"],
+        "enum": ["hidden", "resolved", "ambiguous", "not_found", "invalid_target"],
         "type": "string"
       },
       "BoundByEntry": {
@@ -759,6 +759,13 @@
             "type": "null"
           }
         ]
+      },
+      "file_only_recipes": {
+        "description": "Production files with no declarations in the index.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "files_scanned": {
         "format": "uint",
@@ -14201,6 +14208,47 @@
   },
   "VetReport": {
     "$defs": {
+      "BindingAdvisory": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "non_public_code",
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "entity", "file", "symbol"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "whole_file_tests",
+                "type": "string"
+              }
+            },
+            "required": ["kind", "entity", "file"],
+            "type": "object"
+          }
+        ]
+      },
       "BoundOp": {
         "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
@@ -15291,6 +15339,13 @@
       "agreements": {
         "$ref": "#/$defs/PagedSection_VetEdgeRow"
       },
+      "binding_advisories": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/BindingAdvisory"
+        },
+        "type": "array"
+      },
       "cohesion": {
         "$ref": "#/$defs/PagedSection_ComponentCohesionRow"
       },
@@ -15388,6 +15443,7 @@
       "questions",
       "evidence",
       "advisories",
+      "binding_advisories",
       "has_c_files",
       "component_count",
       "owned_files",

@@ -2,7 +2,7 @@
 
 mod evidence;
 use ael_model::views::contract::UnverifiedGap;
-pub use evidence::{FileEvidence, Question};
+pub use evidence::{BindingAdvisory, FileEvidence, Question};
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -405,6 +405,8 @@ pub struct VetReport {
     pub questions: PagedSection<Question>,
     pub evidence: PagedSection<FileEvidence>,
     pub advisories: Vec<DepthAdvisory>,
+    #[serde(default)]
+    pub binding_advisories: Vec<BindingAdvisory>,
     pub has_c_files: bool,
     pub component_count: usize,
     pub owned_files: usize,
@@ -644,6 +646,7 @@ impl VetReport {
             questions: PagedSection::default(),
             evidence: PagedSection::default(),
             advisories: Vec::new(),
+            binding_advisories: Vec::new(),
             has_c_files: has_transitive_includes(index),
             component_count: 0,
             owned_files: 0,
@@ -1113,6 +1116,7 @@ impl VetReport {
             questions: pages.page("questions", review.questions),
             evidence: pages.page("evidence", review.evidence),
             advisories: review.advisories,
+            binding_advisories: review.binding_advisories,
             has_c_files: has_transitive_includes(index),
             component_count: component_keys.len(),
             owned_files,

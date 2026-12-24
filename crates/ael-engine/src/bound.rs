@@ -906,6 +906,69 @@ impl<'a> BoundWorkspace<'a> {
         )
     }
 
+    /// Suggest only an uncontested exact-file owner. A directory glob would
+    /// also claim assets and ignored sources, so offer it only for pure source directories.
+    pub(crate) fn sibling_owner_hint(&self, file: &str) -> Option<String> {
+        let (dir, _) = file.rsplit_once('/')?;
+        if self.ownership.file_claims.is_empty() || !self.index.contains_file(file) {
+            return None;
+        }
+        let mut owner = None;
+        let mut source_only = true;
+        let prefix = format!("{dir}/");
+        for sibling in self.repo_files().with_prefix(&prefix) {
+            if sibling == file || ael_ast::dir_of(sibling) != dir {
+                continue;
+            }
+            if !self.index.contains_file(sibling) {
+                source_only = false;
+                continue;
+            }
+            let claims = self.ownership.file_claims.get(sibling)?;
+            let candidate = claims.first()?;
+            if self.file_components(sibling).len() != 1
+                || owner.is_some_and(|prev| prev != candidate)
+            {
+                return None;
+            }
+            owner = Some(candidate);
+        }
+        let owner = self.graph_key(owner?);
+        if !self.file_components(file).is_empty()
+            || !self
+                .forbidden_imports_for(file, BTreeSet::from([owner]), None, None)
+                .is_empty()
+        {
+            return None;
+        }
+        // Future siblings have no name yet. Only offer a suggestion if every
+        // foreign glob's literal prefix rules out this directory.
+        for key in &self.ownership.declares_ownership {
+            if key == owner {
+                continue;
+            }
+            for pattern in self.graph.owned_globs(key) {
+                let literal = pattern.split(['*', '?', '[', '{', '\\']).next().unwrap();
+                if literal.starts_with(&prefix)
+                    || (literal != pattern && prefix.starts_with(literal))
+                {
+                    return None;
+                }
+            }
+        }
+        let exact = crate::anchor_recipe::file_recipe(file);
+        let mut hint = format!(
+            "All production siblings are listed by `{owner}`. Consider adding `{exact}` to its code bindings."
+        );
+        if source_only {
+            let glob = serde_json::Value::String(format!("{}/*", ael_ast::escape_glob_path(dir)));
+            hint.push_str(&format!(
+                " If future files belong there too, consider `impl.glob({glob})`."
+            ));
+        }
+        Some(hint)
+    }
+
     /// All components claiming a repository-relative path through `Glob`, `File`, or a
     /// `Symbol` claim on at least one declaration in that file.
     ///
