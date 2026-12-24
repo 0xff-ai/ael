@@ -3,7 +3,7 @@
 /// Whether an absolute import of `name` loads a standard library module. A first-party file with
 /// the same name lower in the tree is then no evidence of a missing source root.
 pub(crate) fn is_stdlib_module(name: &str) -> bool {
-    STDLIB_MODULES.binary_search(&name).is_ok()
+    STDLIB_MODULES.contains(&name)
 }
 
 /// The public names of `sys.stdlib_module_names` in Python 3.12 to 3.15, sorted.
