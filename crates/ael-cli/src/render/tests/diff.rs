@@ -206,7 +206,7 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
     assert!(unpinned_diff.has_breaking_changes() && fail_md.contains("**Gate:** FAIL"));
 
     let pin_report = engine.pin().expect("refresh pins");
-    let pin_txt = render::pin(&pin_report);
+    let pin_txt = render::pin(&pin_report, false);
     assert!(
         pin_txt.contains("delta:     1 changed")
             && pin_txt.contains("label `wal_barrier` on `invariant.wal_before_balance` (updated)")

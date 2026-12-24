@@ -55,6 +55,11 @@ pub(crate) fn diff_label_scope_hashes<'a, 'b>(
     }
 }
 
+pub(crate) fn is_missing_repo_file(bound: &BoundWorkspace<'_>, path: &str) -> bool {
+    let norm = normalize_repo_path(path);
+    !SpecDir::is_safe_relative_path(norm.as_ref()) || !bound.repo_files().contains(norm.as_ref())
+}
+
 pub(crate) fn governing_decision(graph: &Graph, key: &EntityKey) -> Option<GoverningDecision> {
     GoverningDecision::from_entity(graph.entities.get(key)?)
 }
@@ -128,10 +133,7 @@ impl BoundWorkspace<'_> {
                     }
                 }
                 for file_ref in graph.file_refs(&entity.key) {
-                    let norm = normalize_repo_path(&file_ref.path);
-                    if !SpecDir::is_safe_relative_path(norm.as_ref())
-                        || !self.repo_files().contains(norm.as_ref())
-                    {
+                    if is_missing_repo_file(self, &file_ref.path) {
                         findings.push(
                             Diagnostic::new(
                                 Rule::BindBrokenAnchor,

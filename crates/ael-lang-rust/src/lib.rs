@@ -21,7 +21,7 @@ mod resolve;
 use ael_ast::{
     RepoPath,
     core::{self, LanguageMeta, ResolveCx},
-    model::{LanguageCapabilities, LanguageMaturity, SignatureMode},
+    model::{ImportSupport, LanguageCapabilities, LanguageMaturity, SignatureMode, TestDetection},
     paths::enclosing_dirs,
     resolve::{ResolutionIssue, ResolutionOutcome, Role},
 };
@@ -47,8 +47,13 @@ pub static META: LanguageMeta = LanguageMeta {
         "Imports inside `#[cfg(test)]` code do not count for `arch/forbidden-dep`.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: true,
-        has_transitive_includes: false,
+        imports: ImportSupport::SymbolReexport,
+        test_detection: TestDetection::Attribute,
+        known_limits: &[
+            "trait dispatch",
+            "macros and macro-generated tests",
+            "cfg-gated modules",
+        ],
         flat_namespace: false,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: false,
@@ -81,6 +86,7 @@ ael_ast::define_kind_ids! {
         struct_item,
         enum_item,
         type_item,
+        associated_type,
         const_item,
         static_item,
         function_item,
@@ -106,7 +112,7 @@ impl RustKindIds {
             Some((DeclKind::Struct, self.type_identifier))
         } else if kind_id == self.enum_item {
             Some((DeclKind::Enum, self.type_identifier))
-        } else if kind_id == self.type_item {
+        } else if kind_id == self.type_item || kind_id == self.associated_type {
             Some((DeclKind::TypeAlias, self.type_identifier))
         } else if kind_id == self.const_item {
             Some((DeclKind::Const, self.identifier))
@@ -167,10 +173,7 @@ impl PendingAttrs {
         };
         let head_text = head.text(source);
         if head_text == "cfg" {
-            if attr
-                .child_by_field_name("arguments")
-                .is_some_and(|tree| cfg_test_only(tree, source))
-            {
+            if is_cfg_test_attribute(attr, source) {
                 self.cfg_test = true;
             }
             return;
@@ -194,43 +197,61 @@ impl PendingAttrs {
     }
 }
 
+fn is_cfg_test_attribute(attr: Node<'_>, source: &str) -> bool {
+    attr.named_child(0)
+        .is_some_and(|head| head.text(source) == "cfg")
+        && attr
+            .child_by_field_name("arguments")
+            .is_some_and(|tree| cfg_test_only(tree, source))
+}
+
+fn is_inner_cfg_test(node: Node<'_>, source: &str) -> bool {
+    node.named_child(0)
+        .is_some_and(|attr| is_cfg_test_attribute(attr, source))
+}
+
 fn is_test_attr_node(path: Node<'_>, source: &str) -> bool {
-    // Fast path for plain `#[test]` / `#[rstest]` / `#[wasm_bindgen_test]` identifiers.
+    // Fast path for plain `#[test]` / `#[bench]` / `#[rstest]` / `#[test_case]` / `#[wasm_bindgen_test]` identifiers.
     if path.child_count() == 0 {
-        return matches!(path.text(source), "test" | "rstest" | "wasm_bindgen_test");
+        return matches!(
+            path.text(source),
+            "test" | "bench" | "rstest" | "test_case" | "wasm_bindgen_test"
+        );
     }
     let text = use_path(path, source);
     let trimmed = text.trim_start_matches("::");
     matches!(
         trimmed,
         "test"
+            | "bench"
             | "tokio::test"
             | "async_std::test"
             | "rstest"
             | "rstest::rstest"
+            | "test_case"
+            | "test_case::test_case"
             | "actix_rt::test"
             | "actix_web::test"
             | "wasm_bindgen_test"
     ) || (trimmed.starts_with("core::prelude::") && trimmed.ends_with("::test"))
 }
 
-#[derive(Default)]
-struct RustVisibility {
-    is_any_pub: bool,
-    is_plain_pub: bool,
-    is_restricted: bool,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum RustVisibility {
+    Private,
+    Restricted,
+    Public,
 }
 
 fn rust_visibility(node: Node<'_>, source: &str, vis_kind: u16) -> RustVisibility {
-    let Some(vis) = node.child_iter().find(|child| child.kind_id() == vis_kind) else {
-        return RustVisibility::default();
-    };
-    let text = vis.text(source).trim();
-    let is_any_pub = text.starts_with("pub");
-    RustVisibility {
-        is_any_pub,
-        is_plain_pub: text == "pub",
-        is_restricted: is_any_pub && text.contains('('),
+    match node
+        .child_iter()
+        .find(|child| child.kind_id() == vis_kind)
+        .map(|vis| vis.text(source).trim())
+    {
+        Some("pub") => RustVisibility::Public,
+        Some(text) if text.starts_with("pub") => RustVisibility::Restricted,
+        _ => RustVisibility::Private,
     }
 }
 
@@ -249,6 +270,8 @@ fn extract(
         module_path: Rc<str>,
         enclosing_type: Option<Rc<str>>,
         in_cfg_test: bool,
+        module_visibility: RustVisibility,
+        trait_visibility: Option<RustVisibility>,
         attrs: PendingAttrs,
     }
 
@@ -264,6 +287,8 @@ fn extract(
                 module_path,
                 enclosing_type,
                 in_cfg_test,
+                module_visibility: RustVisibility::Public,
+                trait_visibility: None,
                 attrs: PendingAttrs::default(),
             }
         }
@@ -289,6 +314,12 @@ fn extract(
             frame.attrs.record_attribute_item(node, source);
             continue;
         }
+        if kind_id == ids.inner_attribute_item {
+            if is_inner_cfg_test(node, source) {
+                frame.in_cfg_test = true;
+            }
+            continue;
+        }
         if kind_id == ids.line_comment || kind_id == ids.block_comment {
             continue;
         }
@@ -302,7 +333,8 @@ fn extract(
 
         if kind_id == ids.use_declaration {
             if let Some(arg) = node.child_by_field_name("argument") {
-                let is_reexport = rust_visibility(node, source, ids.visibility_modifier).is_any_pub;
+                let is_reexport = rust_visibility(node, source, ids.visibility_modifier)
+                    != RustVisibility::Private;
                 for imp in rust_imports_detailed(arg, source) {
                     out.push_import_in(
                         imp.node,
@@ -333,16 +365,14 @@ fn extract(
                     nested.clone(),
                     name,
                     nested.clone(),
-                    !item_cfg_test && vis.is_plain_pub,
+                    !item_cfg_test && vis == RustVisibility::Public,
                     item_role,
                 );
                 let next_enclosing = frame.enclosing_type.clone();
-                stack.push(ContainerFrame::new(
-                    body,
-                    Rc::from(nested),
-                    next_enclosing,
-                    item_cfg_test,
-                ));
+                let mut module =
+                    ContainerFrame::new(body, Rc::from(nested), next_enclosing, item_cfg_test);
+                module.module_visibility = frame.module_visibility.min(vis);
+                stack.push(module);
             }
             continue;
         }
@@ -370,13 +400,17 @@ fn extract(
                 .field_kind("name", ids.type_identifier)
                 .map(|n| n.text(source))
             {
-                let vis = rust_visibility(node, source, ids.visibility_modifier);
+                let vis = frame.module_visibility.min(rust_visibility(
+                    node,
+                    source,
+                    ids.visibility_modifier,
+                ));
                 out.push_decl(
                     DeclSpec::new(node, DeclKind::Trait, name)
                         .qualified(name.to_owned())
                         .module_path(frame.module_path.to_string())
-                        .public(!item_cfg_test && vis.is_plain_pub)
-                        .restricted(vis.is_restricted)
+                        .public(!item_cfg_test && vis == RustVisibility::Public)
+                        .restricted(vis == RustVisibility::Restricted)
                         .role(item_role)
                         .signature(rust_signature(node, source)),
                 );
@@ -386,12 +420,10 @@ fn extract(
                         .clone()
                         .or_else(|| Some(Rc::<str>::from(name)));
                     let module_path = Rc::clone(&frame.module_path);
-                    stack.push(ContainerFrame::new(
-                        body,
-                        module_path,
-                        enclosing,
-                        item_cfg_test,
-                    ));
+                    let mut members =
+                        ContainerFrame::new(body, module_path, enclosing, item_cfg_test);
+                    members.trait_visibility = Some(vis);
+                    stack.push(members);
                 }
             }
             continue;
@@ -416,15 +448,18 @@ fn extract(
         };
         let is_test = kind == DeclKind::Function && kind_id == ids.function_item && attrs.is_test;
         let role = if is_test { Role::Test } else { item_role };
-        let vis = rust_visibility(node, source, ids.visibility_modifier);
+        let vis = frame
+            .trait_visibility
+            .unwrap_or_else(|| rust_visibility(node, source, ids.visibility_modifier));
 
         out.push_decl(
             DeclSpec::new(node, kind, name)
                 .qualified(qualified)
                 .module_path(frame.module_path.to_string())
-                .public(!item_cfg_test && vis.is_plain_pub)
-                .restricted(vis.is_restricted)
+                .public(!item_cfg_test && vis == RustVisibility::Public)
+                .restricted(vis == RustVisibility::Restricted)
                 .role(role)
+                .test_entry(is_test)
                 .signature(rust_signature(node, source)),
         );
     }
@@ -693,14 +728,17 @@ impl InlineImports<'_, '_> {
                 frame.attrs.record_attribute_item(node, src);
                 continue;
             }
+            if kind_id == ids.inner_attribute_item {
+                if is_inner_cfg_test(node, src) {
+                    frame.in_cfg_test = true;
+                }
+                continue;
+            }
             if kind_id == ids.line_comment || kind_id == ids.block_comment {
                 continue;
             }
             let attrs = frame.attrs.take();
-            if kind_id == ids.inner_attribute_item
-                || kind_id == ids.visibility_modifier
-                || kind_id == ids.macro_definition
-            {
+            if kind_id == ids.visibility_modifier || kind_id == ids.macro_definition {
                 continue;
             }
             let in_test = frame.in_cfg_test || attrs.cfg_test || attrs.is_test;
@@ -741,9 +779,28 @@ impl InlineImports<'_, '_> {
                 {
                     self.file_import(node, path, role);
                 }
+                let module = Rc::clone(&frame.module);
+                // Index scoped macro paths even when the token tree is skipped (e.g. `quote!`),
+                // then scan code-bearing macro token trees via `token_tree` instead of AST descent.
+                if let Some(macro_path) = node.child_by_field_name("macro")
+                    && (macro_path.kind_id() == ids.scoped_identifier
+                        || macro_path.kind_id() == ids.scoped_type_identifier)
+                    && let Some(path) = extract_scoped_rust_path(macro_path, src)
+                    && should_emit_inline_rust_path(&path)
+                {
+                    self.emit(macro_path, &module, path, role);
+                }
                 if is_non_code_rust_macro(node, src) {
                     continue;
                 }
+                if let Some(tree) = node
+                    .named_child_iter()
+                    .find(|n| n.kind_id() == ids.token_tree)
+                    && memchr::memmem::find(tree.text(src).as_bytes(), b"::").is_some()
+                {
+                    self.token_tree(tree, &module, role);
+                }
+                continue;
             } else if kind_id == ids.use_declaration {
                 if frame.parent_is_decl_container {
                     continue;
@@ -833,6 +890,13 @@ impl InlineImports<'_, '_> {
             }
             let head = text(child);
             if child.kind() != "identifier" && !matches!(head, "crate" | "self" | "super") {
+                continue;
+            }
+            let mut before = i;
+            while before > 0 && text(children[before - 1]) == "::" {
+                before -= 1;
+            }
+            if before > 0 && text(children[before - 1]) == "use" {
                 continue;
             }
             let mut path = head.trim_start_matches("r#").to_owned();
@@ -997,6 +1061,10 @@ fn is_non_code_macro_name(name: &str) -> bool {
         "compile_error",
         "cfg",
         "cfg_attr",
+        "quote",
+        "quote_spanned",
+        "parse_quote",
+        "parse_quote_spanned",
     ];
     MACROS.contains(&name)
 }
@@ -1281,26 +1349,19 @@ impl core::Language for RustLang {
         } else {
             p
         };
-        if rel.starts_with("tests/") || rel.starts_with("benches/") {
+        if rel.starts_with("tests/")
+            || rel.starts_with("benches/")
+            || rel == "src/tests.rs"
+            || rel.starts_with("src/tests/")
+            || p.ends_with("/src/tests.rs")
+            || p.contains("/src/tests/")
+        {
             Role::Test
         } else if rel.starts_with("examples/") {
             Role::Irrelevant
         } else {
             Role::Production
         }
-    }
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        let p = path.as_str();
-        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
-        let Some(stem) = name.strip_suffix(".rs") else {
-            return Vec::new();
-        };
-        let prefix = if dir.is_empty() {
-            String::new()
-        } else {
-            format!("{dir}/")
-        };
-        vec![format!("{prefix}{stem}_test.rs")]
     }
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
         tree_sitter_rust::LANGUAGE.into()
@@ -1649,7 +1710,7 @@ trait RustCxExt {
     fn rust_crates(&self) -> &RustCrates;
     fn rust_custom_prefix(&self, root: &str) -> Option<&str>;
     fn rust_root_for_file<'a>(&'a self, file: &str, module: &'a str) -> &'a str;
-    fn rust_import<'a>(&'a self, file: &str, ident: &'a str) -> RustImport<'a>;
+    fn rust_import<'a>(&'a self, file: &str, ident: &'a str, test_scoped: bool) -> RustImport<'a>;
     fn rust_effective_target_scope(&self, file: &str) -> RustTargetScope;
 }
 
@@ -1696,7 +1757,7 @@ impl RustCxExt for ResolveCx<'_, RustLang> {
     }
 
     /// Explicit dependencies are authoritative even if their target is absent from the index.
-    fn rust_import<'a>(&'a self, file: &str, ident: &'a str) -> RustImport<'a> {
+    fn rust_import<'a>(&'a self, file: &str, ident: &'a str, test_scoped: bool) -> RustImport<'a> {
         use self::CargoDepTarget::{External, LocalPath, Workspace};
         let crates = self.rust_crates();
         let mut routes = RustImport::default();
@@ -1710,11 +1771,17 @@ impl RustCxExt for ResolveCx<'_, RustLang> {
             let build = Path::new(file)
                 .strip_prefix(dir)
                 .is_ok_and(|path| path == Path::new("build.rs"));
+            let test_unit = !build && (test_scoped || self.files.role(file) == Some(Role::Test));
             let cargo = &self.models.get::<CargoModel>().data;
             let workspace = cargo.workspace(dir);
             let mut declared = false;
             for dep in &pkg.dependencies {
-                if build != (dep.kind == CargoDepKind::Build) {
+                let allowed = match dep.kind {
+                    CargoDepKind::Build => build,
+                    CargoDepKind::Normal => !build,
+                    CargoDepKind::Dev => test_unit,
+                };
+                if !allowed {
                     continue;
                 }
                 let target = dep.target.resolve(workspace).ok();
@@ -1756,6 +1823,10 @@ impl RustCxExt for ResolveCx<'_, RustLang> {
                 routes
                     .local
                     .extend(crates.by_dir.get(dir).map(String::as_str));
+                return routes;
+            }
+            // A package may only resolve cross-crate names declared by its Cargo unit.
+            if crates.by_ident.contains_key(ident) {
                 return routes;
             }
         }

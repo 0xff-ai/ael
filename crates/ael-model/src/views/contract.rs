@@ -72,6 +72,7 @@ pub enum ItemErrorCode {
     OutsideRepo,
     InvalidPath,
     UnknownTarget,
+    AmbiguousTarget,
     WorkspaceError,
 }
 
@@ -121,6 +122,11 @@ pub enum OwnershipOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EditContract {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<ScopedRuleDto>,
+    pub canonical: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_note: Option<String>,
     pub kind: FileKind,
     pub ownership: OwnershipOutcome,
     pub exists: bool,
@@ -170,6 +176,82 @@ pub struct EditContract {
     /// Other entities in scope that the contract does not list, for `ael inspect`.
     #[serde(default, skip_serializing_if = "AlsoInScopeDto::is_empty")]
     pub also_in_scope: AlsoInScopeDto,
+    /// Focused symbol details when queried via `FILE#SYMBOL` or `--symbol NAME`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_symbol: Option<SymbolContractFocusDto>,
+    /// Test-file verifier protection summary when this file is a test/verifier or has claims.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_protection: Option<TestFileProtectionDto>,
+}
+
+/// Protection level of a test or verifier file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum TestFileProtectionKind {
+    WholeFile,
+    SymbolPinned,
+    Unpinned,
+}
+
+/// Protection summary for a test or verifier file projected onto an edit contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TestFileProtectionDto {
+    pub protection: TestFileProtectionKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub whole_file_claims: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_symbols: Vec<String>,
+}
+
+/// Import-resolution availability for a target language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::Display)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ImportAvailability {
+    Available,
+    Partial,
+    Unsupported,
+}
+
+/// Observed import-level consumers of a queried symbol or file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ObservedImportersSummaryDto {
+    pub production_count: usize,
+    pub test_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<String>,
+    pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<ImportAvailability>,
+}
+
+/// Focused details for a single symbol queried through `ael contract`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SymbolContractFocusDto {
+    /// Clean repo-relative path without `#symbol`.
+    pub file: String,
+    /// Canonical qualified symbol name.
+    pub symbol: String,
+    /// AST symbol kind.
+    pub kind: String,
+    /// Inclusive source line range.
+    pub lines: [usize; 2],
+    pub is_test_entry: bool,
+    /// Resolved symbol owners (`BoundWorkspace::symbol_owners`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owners: Vec<String>,
+    /// Entities binding this symbol via `code` or `verifiers`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_entities: Vec<String>,
+    /// Verifiers for entities anchored on this symbol, or for claims verified by a test symbol.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_verifiers: Vec<BoundVerifierDto>,
+    pub observed_importers: ObservedImportersSummaryDto,
 }
 
 /// IDs of entities in scope beyond the contract's own sections, by kind.
@@ -596,7 +678,7 @@ pub enum ScopeLevel {
 }
 
 /// Bound verifier projected onto a file's edit contract.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BoundVerifierDto {
     pub entity: String,
@@ -606,6 +688,8 @@ pub struct BoundVerifierDto {
     pub line: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_state: Option<PinState>,
 }
 
 impl BoundVerifierDto {
@@ -649,6 +733,7 @@ impl BoundVerifierDto {
             file: verifier.file_path().map(str::to_owned),
             line: None,
             purpose: verifier.purpose().map(str::to_owned),
+            pin_state: None,
         }
     }
 }
@@ -659,6 +744,10 @@ impl BoundVerifierDto {
 pub struct DecisionRefDto {
     pub entity: String,
     pub via: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statement: Option<String>,
 }
 
 /// Informational note attached to an [`EditContract`].

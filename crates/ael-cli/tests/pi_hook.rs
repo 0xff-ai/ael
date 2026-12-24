@@ -123,11 +123,19 @@ impl Hook {
 }
 
 #[test]
-fn session_start_offers_the_system_map_as_context() {
+fn session_start_is_quiet_by_default_and_offers_map_with_include_map() {
     let hook = Hook::fixture();
-    let response = hook.hook("session-start", &[]).expect("a map context");
+    assert!(hook.hook("session-start", &[]).is_none());
+    let response = hook
+        .hook("session-start", &["--include-map"])
+        .expect("a map context");
     assert_eq!(response.decision, Decision::Context);
     // The map lists the components the fixture spec declares.
+    assert!(
+        response.message.contains("# System map:"),
+        "{}",
+        response.message
+    );
     assert!(response.message.contains("caller"), "{}", response.message);
 }
 

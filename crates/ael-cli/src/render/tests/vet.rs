@@ -29,7 +29,7 @@ fn vet_handles_empty_workspace_without_k_files() {
         ),
         (0, 2, 2)
     );
-    let md = crate::render::vet(&report);
+    let md = crate::render::vet(&report, true);
     assert!(md.starts_with("# AEL vet") && md.contains("src/api") && md.contains("## Coverage"));
     assert!(!md.contains("| Directory prefix") && !md.contains("## Agreements"));
 }
@@ -81,7 +81,7 @@ impl.Bind(ref.component("axios")) { code = [impl.package("axios")] }
     assert_eq!((row("core").owned_files, row("core").cohesion), (1, None));
     assert_eq!(row("core_sub").owned_files, 2);
 
-    let summary = crate::render::vet(&report);
+    let summary = crate::render::vet(&report, true);
     let clean = summary
         .lines()
         .find(|line| line.starts_with("Clean: "))
@@ -105,6 +105,7 @@ impl.Bind(ref.component("axios")) { code = [impl.package("axios")] }
                 ..no_git()
             })
             .unwrap(),
+        false,
     );
     assert!(detail.contains("Fan-in") && detail.contains("`core_sub`"));
 }
@@ -143,7 +144,7 @@ impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/server.h")] }
         .unwrap();
     assert_eq!(absence.transitive, 1);
     assert!(
-        crate::render::vet(&report)
+        crate::render::vet(&report, true)
             .contains("0 direct, 1 transitive *(likely umbrella-header mediated)*")
     );
 }
@@ -173,6 +174,7 @@ impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
                 ..no_git()
             })
             .unwrap(),
+        false,
     );
     assert!(
         md.contains("\n\n## Component cohesion (2)\n\n| Component |")
@@ -187,6 +189,7 @@ impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
                 ..no_git()
             })
             .unwrap(),
+        true,
     );
     assert!(
         focused_md.contains("List metrics with `ael vet --section cohesion --component a`.")

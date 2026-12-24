@@ -6,7 +6,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::model::ImportResolution;
+use ael_ast::model::{ImportResolution, TypeOnlyOrigin};
 use ael_ast::{IgnoreFilter, NamedImport, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
     Diagnostic, EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, GoverningDecision, Graph, Pinfile,
@@ -428,7 +428,7 @@ fn unowned_asset(file: &str, prefix: &str) -> Diagnostic {
 }
 
 #[derive(Default)]
-struct MixedFileCache {
+pub(crate) struct MixedFileCache {
     max_line: Option<usize>,
     loaded: bool,
     declarations: Option<Vec<MixedDeclaration>>,
@@ -440,11 +440,22 @@ struct MixedDeclaration {
 }
 
 impl<'a> BoundWorkspace<'a> {
-    fn attribute_mixed_import(
+    pub(crate) fn attribute_mixed_import(
         &self,
         file: &str,
         span: &SymbolSpan,
         all_owners: &BTreeSet<&'a EntityKey>,
+        cache: &mut MixedFileCache,
+    ) -> (BTreeSet<&'a EntityKey>, bool) {
+        self.attribute_mixed_import_with_bytes(file, span, all_owners, None, cache)
+    }
+
+    pub(crate) fn attribute_mixed_import_with_bytes(
+        &self,
+        file: &str,
+        span: &SymbolSpan,
+        all_owners: &BTreeSet<&'a EntityKey>,
+        source_bytes: Option<&[u8]>,
         cache: &mut MixedFileCache,
     ) -> (BTreeSet<&'a EntityKey>, bool) {
         // 1. Scoped imports attribute strictly to the narrowest enclosing production declaration.
@@ -501,7 +512,7 @@ impl<'a> BoundWorkspace<'a> {
         };
         if !cache.loaded {
             cache.loaded = true;
-            cache.declarations = self.load_mixed_declarations(file);
+            cache.declarations = self.load_mixed_declarations(file, source_bytes);
         }
         let Some(declarations) = cache.declarations.as_ref() else {
             return (self.mixed_default_fallback(file, all_owners), true);
@@ -568,10 +579,22 @@ impl<'a> BoundWorkspace<'a> {
         (!names.is_empty()).then_some(names)
     }
 
-    fn load_mixed_declarations(&self, file: &str) -> Option<Vec<MixedDeclaration>> {
-        let root = self.repo_root()?;
-        let bytes = std::fs::read(root.join(file)).ok()?;
-        let source = String::from_utf8(bytes).ok()?;
+    fn load_mixed_declarations(
+        &self,
+        file: &str,
+        source_bytes: Option<&[u8]>,
+    ) -> Option<Vec<MixedDeclaration>> {
+        let owned;
+        let bytes = if let Some(bytes) = source_bytes {
+            bytes
+        } else if let Some(bytes) = self.snapshot.bytes.get(file) {
+            bytes.as_ref()
+        } else {
+            let root = self.repo_root()?;
+            owned = std::fs::read(root.join(file)).ok()?;
+            owned.as_slice()
+        };
+        let source = std::str::from_utf8(bytes).ok()?;
         let decls: Vec<SymbolSpan> = self
             .index()
             .file(file)
@@ -584,7 +607,7 @@ impl<'a> BoundWorkspace<'a> {
         }
         let ranges: Vec<_> = decls.iter().map(|decl| decl.span).collect();
         let mut reach =
-            ael_ast::declaration_identifiers(self.index().registry(), file, &source, &ranges)?;
+            ael_ast::declaration_identifiers(self.index().registry(), file, source, &ranges)?;
         let names: Vec<String> = decls.iter().map(|decl| decl.name.clone()).collect();
         let mut to_add = Vec::new();
         loop {
@@ -620,7 +643,7 @@ impl<'a> BoundWorkspace<'a> {
     }
 }
 
-impl BoundWorkspace<'_> {
+impl<'a> BoundWorkspace<'a> {
     /// Check ownership of non-AST tracked assets, returning true if any tracked assets matched.
     pub(crate) fn check_unowned_tracked_assets(
         &self,
@@ -781,6 +804,24 @@ impl BoundWorkspace<'_> {
         })
     }
 
+    pub(super) fn unowned_source(&self, file: &str, prefix: &str) -> Diagnostic {
+        let mut message = if crate::anchor_recipe::file_only(self.index(), file) {
+            format!(
+                "{prefix}source file `{file}` has no owner and no bindable declarations. Bind by file with `{}`",
+                crate::anchor_recipe::file_recipe(file)
+            )
+        } else {
+            format!(
+                "{prefix}source file `{file}` has no component ownership glob, file, or symbol binding"
+            )
+        };
+        if let Some(hint) = self.sibling_owner_hint(file) {
+            message.push_str(". ");
+            message.push_str(&hint);
+        }
+        unbound_file_diag(file, message)
+    }
+
     pub(crate) fn check_unbound_code(&self, diagnostics: &mut Vec<Diagnostic>) {
         for file in self.index().parsed_files() {
             if !self.file_default_owners(file).is_empty() {
@@ -791,32 +832,13 @@ impl BoundWorkspace<'_> {
                 .iter()
                 .filter(|span| span.as_decl().is_some() && span.is_production())
                 .collect();
-            if declarations.is_empty() {
-                let has_any_decl = spans.iter().any(|span| span.as_decl().is_some());
-                let message = if has_any_decl {
-                    format!(
-                        "source file `{file}` has no component ownership glob, file, or symbol binding"
-                    )
-                } else {
-                    format!(
-                        "source file `{file}` has no component ownership glob (pure re-export/barrel file with no concrete declarations; exclude via `[ael] ignore` in `.ael/kcl.mod` if intentional)"
-                    )
-                };
-                diagnostics.push(unbound_file_diag(file, message));
-                continue;
-            }
             let unbound: Vec<&SymbolSpan> = declarations
                 .iter()
                 .copied()
                 .filter(|span| self.symbol_owners(span).is_empty())
                 .collect();
             if unbound.len() == declarations.len() {
-                diagnostics.push(unbound_file_diag(
-                    file,
-                    format!(
-                        "source file `{file}` has no component ownership glob, file, or symbol binding"
-                    ),
-                ));
+                diagnostics.push(self.unowned_source(file, ""));
                 continue;
             }
             for span in &unbound {
@@ -945,10 +967,24 @@ impl BoundWorkspace<'_> {
     pub(super) fn file_forbidden_imports(
         &self,
         file: &str,
+        unavailable: Option<&mut BTreeSet<String>>,
+        advice: Option<&mut Vec<Diagnostic>>,
+    ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
+        self.forbidden_imports_for(
+            file,
+            self.primary_file_components(file),
+            unavailable,
+            advice,
+        )
+    }
+
+    pub(crate) fn forbidden_imports_for(
+        &self,
+        file: &str,
+        all_owners: BTreeSet<&'a EntityKey>,
         mut unavailable: Option<&mut BTreeSet<String>>,
         mut advice: Option<&mut Vec<Diagnostic>>,
     ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
-        let all_owners = self.primary_file_components(file);
         let all_sources: Vec<_> = all_owners
             .iter()
             .copied()
@@ -971,6 +1007,11 @@ impl BoundWorkspace<'_> {
         let mut inline_hits = BTreeMap::new();
         let mut mixed_cache = MixedFileCache::default();
         for span in self.index().file_imports(file) {
+            // A proven typing guard is type-only: it never runs at runtime, so it
+            // cannot violate a runtime dependency firewall.
+            if self.index().import_type_only_origin(span) == TypeOnlyOrigin::ProvenTypingGuard {
+                continue;
+            }
             let inline = span.is_inline_import();
             let resolution = self.index().resolve_import(span);
             if advise && let Some(warnings) = &mut advice {

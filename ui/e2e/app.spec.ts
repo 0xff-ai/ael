@@ -12,7 +12,9 @@ function trackErrors(page: Page) {
 test('core perspectives load live data with zero browser errors', async ({ page }) => {
   const assertNoErrors = trackErrors(page);
 
+  const mapResponse = page.waitForResponse('**/api/w/self/map');
   await page.goto('/w/self?theme=light');
+  expect((await mapResponse).ok()).toBe(true);
   // A workspace opens on its System Map, the first perspective.
   await expect(page).toHaveURL(/[?&]view=graph/);
   await expect(page.getByRole('region', { name: 'System graph' })).toBeVisible();
@@ -20,10 +22,8 @@ test('core perspectives load live data with zero browser errors', async ({ page 
   const perspectives = page.getByRole('navigation', { name: 'Perspectives' });
   await expect(perspectives.getByRole('link').first()).toHaveText('System map');
 
-  const mapResponse = page.waitForResponse('**/api/w/self/map');
   await perspectives.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(page).toHaveURL(/[?&]view=overview/);
-  expect((await mapResponse).ok()).toBe(true);
   await expect(page.getByRole('heading', { level: 1, name: 'System' })).toBeVisible();
 
   await perspectives.getByRole('link', { name: 'Document', exact: true }).click();

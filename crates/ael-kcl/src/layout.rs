@@ -125,6 +125,14 @@ impl KclManifest {
         })
     }
 
+    /// Parse a `kcl.mod` TOML document directly from memory.
+    ///
+    /// # Errors
+    /// Returns an error if `text` is invalid TOML or does not match [`KclManifest`].
+    pub fn from_toml(text: &str) -> Result<Self> {
+        toml::from_str(text).context("parsing kcl.mod")
+    }
+
     /// Load and parse `<ael_dir>/kcl.mod`, returning [`KclManifest::default`] when absent.
     ///
     /// # Errors
@@ -140,7 +148,7 @@ impl KclManifest {
             Err(err) => return Err(err.into()),
         }
         let text = fs::read_to_string(&manifest)?;
-        toml::from_str(&text).with_context(|| format!("parsing {}", manifest.display()))
+        Self::from_toml(&text).with_context(|| format!("parsing {}", manifest.display()))
     }
 
     /// Declared external package names (always including built-in `ael`, plus `packs`

@@ -1,16 +1,25 @@
-use ael_engine::{DepthAdvisory, Question, VetReport};
+use ael_engine::{BindingAdvisory, DepthAdvisory, Question, VetReport};
 use askama::Template;
 
 /// Render the vet report as compact Markdown.
 #[must_use]
-pub fn vet(report: &VetReport) -> String {
-    super::render_with_newline(VetTemplate { report })
+pub fn vet(report: &VetReport, full: bool) -> String {
+    let findings_only = !full && report.selected_section.is_none();
+    let rendered = super::render_with_newline(VetTemplate {
+        report,
+        findings_only,
+    });
+    if rendered.trim().is_empty() {
+        return "No findings.\n".into();
+    }
+    rendered.trim_start().to_owned()
 }
 
 #[derive(Template)]
 #[template(path = "vet.md", escape = "none")]
 struct VetTemplate<'a> {
     report: &'a VetReport,
+    findings_only: bool,
 }
 
 impl VetTemplate<'_> {
@@ -53,7 +62,36 @@ impl VetTemplate<'_> {
         clean
     }
 
+    // Depth findings also appear in the paged questions. Render them once
+    // from the complete advisory list unless a questions page was requested.
+    fn questions(&self) -> Vec<&Question> {
+        self.report
+            .questions
+            .items
+            .iter()
+            .filter(|q| {
+                self.report.selected_section.is_some()
+                    || !matches!(
+                        q,
+                        Question::NoTransitions { .. } | Question::IsolatedPhase { .. }
+                    )
+            })
+            .collect()
+    }
+
     fn show(&self, section: &str) -> bool {
+        if self.findings_only {
+            return matches!(
+                section,
+                "questions"
+                    | "coverage"
+                    | "multi-owned"
+                    | "gaps"
+                    | "divergences"
+                    | "absences"
+                    | "failing-forbids"
+            );
+        }
         self.report
             .selected_section
             .as_deref()

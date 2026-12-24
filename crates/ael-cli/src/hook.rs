@@ -40,6 +40,8 @@ impl ClaudeHookInput {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookSessionState {
+    #[serde(default)]
+    initialized: bool,
     #[serde(with = "error_counts")]
     open_errors: BTreeMap<FindingId, usize>,
     last_stop_blocked: bool,
@@ -181,11 +183,6 @@ pub fn write_output(mut writer: impl Write, response: Option<Value>) -> Result<(
     Ok(())
 }
 
-#[cfg(test)]
-pub fn handle_session_start(map_markdown: &str) -> Value {
-    Response::Context(map_markdown.to_owned()).into_claude("SessionStart")
-}
-
 /// What an agent hook tells the agent, before an agent's wire format renders it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Response {
@@ -235,6 +232,31 @@ impl HookCheck {
     }
 }
 
+/// Seed the session's open errors from the repository baseline at session start.
+pub fn seed_session_start(check: &HookCheck, state: &mut HookSessionState) -> Option<Response> {
+    if state.initialized {
+        return None;
+    }
+    let report = &check.delta;
+    if report.verification_blocked() {
+        return Some(Response::Context(crate::render::check(report)));
+    }
+    state.initialized = true;
+    let mut current = BTreeMap::new();
+    for diagnostic in errors(report) {
+        *current.entry(FindingId::of(diagnostic)).or_insert(0) += 1;
+    }
+    state.open_errors = current;
+    state.last_stop_blocked = false;
+    if state.open_errors.is_empty() {
+        return None;
+    }
+    let (count, noun, _) = error_count(state.open_errors.values().sum());
+    Some(Response::Context(format!(
+        "AEL protects this repository ({count} pre-existing {noun}; run `ael check` to inspect). Use `ael map` or `ael contract <file>` when exploring."
+    )))
+}
+
 pub fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Value> {
     post_tool_use(check, state).map(|response| response.into_claude("PostToolUse"))
 }
@@ -246,6 +268,7 @@ pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<
         // An incomplete run cannot establish that previously open errors were resolved.
         return Some(Response::Block(crate::render::check(report)));
     }
+    state.initialized = true;
     let mut current = BTreeMap::new();
     let mut added = Vec::new();
     for diagnostic in errors(report) {
@@ -321,6 +344,7 @@ pub fn stop(
         });
     }
     let errors: Vec<_> = errors(report).collect();
+    state.initialized = true;
     state.last_stop_blocked = !stop_hook_active && !errors.is_empty();
 
     if !errors.is_empty() {
@@ -431,6 +455,7 @@ mod tests {
                 total_verifiers: 0,
             })),
             known: None,
+            review: None,
         }
     }
 
@@ -463,6 +488,53 @@ mod tests {
             "signature of `Writer::write` on operation.write is not in `.ael/ael.pins`. Run `ael pin`.",
             line,
         )
+    }
+
+    #[test]
+    fn session_start_seeding_lifecycle() {
+        let mut state = HookSessionState::default();
+        let pre_existing = evaluated(vec![error()]);
+        let response = seed_session_start(&pre_existing, &mut state).expect("a baseline notice");
+        assert_eq!(
+            response,
+            Response::Context(
+                "AEL protects this repository (1 pre-existing error; run `ael check` to inspect). Use `ael map` or `ael contract <file>` when exploring."
+                    .into()
+            )
+        );
+        assert_eq!(state.open_errors.len(), 1);
+        assert_eq!(state.open_errors.values().sum::<usize>(), 1);
+        assert_eq!(post_tool_use(&pre_existing, &mut state), None);
+
+        // Re-running session-start (e.g. after compaction) does not overwrite open errors.
+        let mut new_error = error();
+        new_error.message = "A second, distinct error.".into();
+        new_error.loc.as_mut().unwrap().line = 30;
+        let with_new = evaluated(vec![error(), new_error]);
+        assert_eq!(seed_session_start(&with_new, &mut state), None);
+        assert_eq!(state.open_errors.len(), 1);
+
+        // PostToolUse blocks only on the new error, not the seeded baseline.
+        let response = post_tool_use(&with_new, &mut state).expect("a new error blocks");
+        match response {
+            Response::Block(reason) => {
+                assert!(reason.starts_with("ael check: 1 new error."), "{reason}");
+                assert!(reason.contains("A second, distinct error."), "{reason}");
+                assert!(!reason.contains("The write signature changed."), "{reason}");
+            }
+            other => panic!("expected a block, got {other:?}"),
+        }
+        assert_eq!(state.open_errors.len(), 2);
+
+        // Resolving all errors (including the seeded baseline) reports resolution.
+        assert_eq!(seed_session_start(&evaluated(vec![]), &mut state), None);
+        assert_eq!(
+            post_tool_use(&evaluated(vec![]), &mut state),
+            Some(Response::Context(
+                "ael check: resolved drift/signature-changed. No open findings.".into()
+            ))
+        );
+        assert!(state.open_errors.is_empty());
     }
 
     #[test]
@@ -563,7 +635,8 @@ mod tests {
         .unwrap();
         assert!(!start_input.stop_hook_active);
         assert_eq!(
-            handle_session_start("# System map: demo\nFollow the contract."),
+            Response::Context("# System map: demo\nFollow the contract.".into())
+                .into_claude("SessionStart"),
             json!({"hookSpecificOutput": {
                 "hookEventName": "SessionStart",
                 "additionalContext": "# System map: demo\nFollow the contract."
@@ -690,7 +763,8 @@ mod tests {
         write_output(&mut output, None).unwrap();
         assert!(output.is_empty());
 
-        let response = handle_session_start("# System map: demo\nRun the contract.");
+        let response = Response::Context("# System map: demo\nRun the contract.".into())
+            .into_claude("SessionStart");
         write_output(&mut output, Some(response.clone())).unwrap();
         assert_eq!(output.iter().filter(|&&byte| byte == b'\n').count(), 1);
         assert_eq!(output.last(), Some(&b'\n'));

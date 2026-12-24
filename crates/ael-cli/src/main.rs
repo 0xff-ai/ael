@@ -22,8 +22,8 @@ use std::process::ExitCode;
 use ael_engine::schema::{RenderedContext, SchemaIndex, schema_by_name, schema_registry};
 use ael_engine::{
     CheckOptions, ContextScope, DEFAULT_GIT_WINDOW, DEFAULT_HISTORY_COMMIT_LIMIT,
-    DEFAULT_SCAN_LIMIT, DEFAULT_VET_LIMIT, EditContractItem, Engine, EngineConfig, EngineError,
-    GitRepo, GitRev, HistoryBatch, HistoryBatchItem, KclError, MapReport, ScanGroupBy, ScanOptions,
+    DEFAULT_VET_LIMIT, EditContractItem, Engine, EngineConfig, EngineError, GitRepo, GitRev,
+    HistoryBatch, HistoryBatchItem, KclError, MapReport, ScanGroupBy, ScanOptions, TargetSpec,
     VetOptions, init_workspace_with_auto_ignores,
 };
 use ael_model::diff::render_change_rules_help;
@@ -35,9 +35,9 @@ use serde_json::Value;
 
 use crate::daemon::client::{ClientError, DaemonPaths, ensure_daemon, stop_existing_daemon};
 use crate::daemon::protocol::{
-    ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffRequest,
-    CliHistoryRequest, CliMapRequest, CliPinRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
-    CliShowRequest, DaemonInfo, ScanPath,
+    ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffImpactRequest,
+    CliDiffRequest, CliHistoryRequest, CliMapRequest, CliPinRequest, CliRefsScanRequest, CliRpc,
+    CliScanJsonlRequest, CliScanRequest, CliShowRequest, DaemonInfo, ScanPath,
 };
 use crate::daemon::{
     DEFAULT_IDLE_SECS, DaemonRunConfig, ExposeMode, NamedWorkspace, ServerMode, UiMode, block_on,
@@ -129,11 +129,14 @@ struct ContractArgs {
     /// Expand the Markdown contract with titles, rationale and navigation.
     #[arg(long)]
     full: bool,
-    /// Repository files or directories, existing or not yet created. `-` reads a list from stdin,
-    /// such as the output of `ael check --ndjson`. A JSON object names its file in `file`,
-    /// `path` or `loc.file`.
-    #[arg(required = true, value_name = "FILE")]
+    /// Repository paths, `FILE#SYMBOL`, qualified or bare symbols. Paths may be prospective.
+    /// `-` reads a list from stdin, such as the output of `ael check --ndjson`. A JSON object names
+    /// its file in `file`, `path` or `loc.file`.
+    #[arg(required_unless_present = "symbols", value_name = "FILE")]
     files: Vec<String>,
+    /// Focus one symbol by qualified or bare name (repeatable; searches production and test spans).
+    #[arg(long = "symbol", value_name = "NAME")]
+    symbols: Vec<String>,
     #[command(flatten)]
     stdin: StdinArgs,
     #[command(flatten)]
@@ -226,6 +229,9 @@ enum HookClient {
         /// A blocked stop continued the run, so this stop does not block again.
         #[arg(long)]
         stop_hook_active: bool,
+        /// Include the full system map in the session-start response.
+        #[arg(long)]
+        include_map: bool,
         /// Base revision for checks [default: HEAD].
         #[arg(long, env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
@@ -247,6 +253,23 @@ impl HookEvent {
             Self::SessionStart => "SessionStart",
             Self::PostToolUse => "PostToolUse",
             Self::Stop => "Stop",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum CliRefsDirection {
+    In,
+    Out,
+    Both,
+}
+
+impl From<CliRefsDirection> for ael_engine::RefsDirection {
+    fn from(value: CliRefsDirection) -> Self {
+        match value {
+            CliRefsDirection::In => Self::In,
+            CliRefsDirection::Out => Self::Out,
+            CliRefsDirection::Both => Self::Both,
         }
     }
 }
@@ -303,12 +326,17 @@ enum Commands {
     /// Read agent workflows or manage project skills.
     #[command(subcommand)]
     Skill(skill::Command),
-    /// Print the system map: each component's ownership, forbids and statement, then the rules
-    /// that apply across the system.
+    /// Print the system map: workspace Context (`ael.System` and `ael.Term`), each component's
+    /// ownership, forbids and statement, then the rules that apply across the system.
     ///
+    /// Pass optional keyword(s) to filter the map to matching components, rules, context, and
+    /// entities.
     /// The header says whether `.ael/ael.pins` is present; the map does not check it. The map
     /// ends with the commands to run next. It reads the spec only, never the code.
     Map {
+        /// Optional keyword(s) filtering components, rules, context, and entities in the map.
+        #[arg(value_name = "QUERY")]
+        query: Vec<String>,
         #[command(flatten)]
         output: OutputArgs,
     },
@@ -363,6 +391,9 @@ enum Commands {
         /// Base revision. `.ael/` is read-only when the base contains it [default: HEAD].
         #[arg(long, env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
+        /// Emit a compact post-edit verification and change review (non-interactive).
+        #[arg(long)]
+        review: bool,
     },
     /// Compare two snapshots: structural breaks, drift, and review-required deltas.
     ///
@@ -388,6 +419,12 @@ enum Commands {
         /// Also write the GitHub comment to FILE (empty for a clean comparison).
         #[arg(long, value_name = "FILE", conflicts_with = "pr_comment")]
         pr_comment_out: Option<PathBuf>,
+        /// Report source/import/test impact across both snapshots (works without `.ael/`).
+        #[arg(long, conflicts_with_all = ["pr_comment", "pr_comment_out"])]
+        impact: bool,
+        /// With `--impact`, restrict to a file or directory prefix (repeatable).
+        #[arg(long = "path", requires = "impact", value_name = "FILE")]
+        paths: Vec<String>,
     },
     /// Stream live architecture check results as the workspace changes.
     Watch(watch::WatchArgs),
@@ -401,6 +438,9 @@ enum Commands {
     ///
     /// The new pin file is a `.ael/` change, so `ael check` asks to accept it when the base contains `.ael/`.
     Pin {
+        /// Preview the exact pin changes without writing the pinfile.
+        #[arg(long, conflicts_with = "migrate")]
+        dry_run: bool,
         /// Upgrade a clean pinfile to the current scheme. Refuse stale or missing pins.
         #[arg(long)]
         migrate: bool,
@@ -408,34 +448,38 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Bounded, neutral repository fact queries (works with or without `.ael/`).
+    /// Neutral repository fact queries (works with or without `.ael/`).
     Scan {
         /// Grouping level (`unit`, `dir`, or `file`; default: `unit` if multi-unit manifest exists, else `dir`).
         #[arg(long = "group-by", value_enum)]
         group_by: Option<CliScanGroupBy>,
         #[command(flatten)]
         path: ScanPath,
-        /// Restrict output to one section for paging (`units`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`).
+        /// Resolve import-level incoming/outgoing references for a file, symbol, or `file#symbol`.
+        #[arg(
+            long,
+            value_name = "TARGET",
+            conflicts_with_all = ["path", "anchors", "symbols", "tests", "jsonl", "section"]
+        )]
+        refs: Option<String>,
+        /// With `--refs`, select direction (`in`, `out`, or `both`; default: `in`).
+        #[arg(long, value_enum, requires = "refs", default_value_t = CliRefsDirection::In)]
+        direction: CliRefsDirection,
+        /// Restrict output to one section (`units`, `files`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`, `fidelity`).
         #[arg(long, value_name = "NAME")]
         section: Option<String>,
-        /// Starting row offset within `--section`.
-        #[arg(long, default_value_t = 0, requires = "section", value_name = "N")]
-        offset: usize,
-        /// Max rows per ranked table (`0` = unlimited).
-        #[arg(long, default_value_t = DEFAULT_SCAN_LIMIT, value_name = "N")]
-        limit: usize,
-        /// Include ranked/paged public declarations (respects `--limit` / `--offset`).
+        /// Shortcut for `--section symbols`. Combine with `--tests` for the overview with both tables.
         #[arg(long)]
         symbols: bool,
         /// With `--symbols` or `--anchors`, include visibility-labeled internal declarations.
         #[arg(long)]
         internal: bool,
-        /// Include detected tests and AST test-to-prod import links.
+        /// Shortcut for `--section tests` (detected tests and test-to-production imports).
         #[arg(long)]
         tests: bool,
         /// Max recent first-parent commits for churn/co-change (`0` = off).
-        #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
-        git_window: usize,
+        #[arg(long, value_name = "N")]
+        git_window: Option<usize>,
         /// Print structured JSON report.
         #[arg(long, conflicts_with = "jsonl")]
         json: bool,
@@ -448,6 +492,9 @@ enum Commands {
     /// Works without `.ael/`, on empty workspaces (zero `.k` files) and partial, ownership-only drafts without
     /// aborting on `bind/unbound-file` or `arch/forbidden-dep`.
     Vet {
+        /// Include review questions, clean sections and Git and cohesion summaries in Markdown.
+        #[arg(long, conflicts_with = "section")]
+        full: bool,
         /// Focus edges, cohesion, and co-change on the named component(s) and immediate neighbors (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
@@ -539,8 +586,11 @@ enum Commands {
         #[arg(long, requires = "status")]
         json: bool,
     },
-    /// List compiled languages and packs with their effective workspace settings.
+    /// List compiled languages and packs with their effective workspace settings and capabilities.
     Features {
+        /// Filter to a single language adapter (e.g. `rust` or `lang:rust`).
+        #[arg(long, value_name = "ID")]
+        lang: Option<String>,
         #[command(flatten)]
         output: OutputArgs,
     },
@@ -555,7 +605,60 @@ enum Commands {
     },
 }
 
+fn rebase_target(base: &Path, cwd: &Path, raw: &mut String, normalize_key: bool) -> Result<()> {
+    let rebase_file = |file: &str| -> Result<Option<String>> {
+        if normalize_key {
+            let candidate = cwd.join(file);
+            return Ok(candidate
+                .to_str()
+                .and_then(|p| ael_engine::lexical_path_key(Some(base), p)));
+        }
+        let prefix = cwd.strip_prefix(base)?;
+        let joined = prefix
+            .join(file)
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("file path is not UTF-8"))?;
+        Ok(Some(joined))
+    };
+    match TargetSpec::in_workspace(cwd, raw) {
+        TargetSpec::Symbol(_) => {}
+        TargetSpec::File(file) => {
+            if (!normalize_key || file.contains('/') || cwd.join(&file).is_file())
+                && let Some(rebased) = rebase_file(&file)?
+            {
+                *raw = rebased;
+            }
+        }
+        TargetSpec::FileSymbol { file, symbol } => {
+            if let Some(rebased) = rebase_file(&file)? {
+                *raw = format!("{rebased}#{symbol}");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
+    let explicit = cli.root.is_some();
+    let root = discover_workspace_root(cli)?;
+    if let Commands::Scan { path, .. } = &mut cli.command
+        && !path.targets.is_empty()
+    {
+        let base = std::path::absolute(&root)?;
+        let cwd = if explicit {
+            base.clone()
+        } else {
+            std::env::current_dir()?
+        };
+        for target in &mut path.targets {
+            rebase_target(&base, &cwd, target, true)?;
+        }
+    }
+    Ok(root)
+}
+
+fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
     if let Some(root) = cli.root.take() {
         return Ok(root);
     }
@@ -607,12 +710,16 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                 ),
                 Commands::Contract(args) => {
                     for file in &mut args.files {
-                        if file != "-" {
-                            rebase(file)?;
+                        if file == "-" {
+                            continue;
                         }
+                        rebase_target(dir, &cwd, file, false)?;
                     }
                 }
-                Commands::Scan { path, .. } => {
+                Commands::Scan { path, refs, .. } => {
+                    if let Some(target) = refs {
+                        rebase_target(dir, &cwd, target, false)?;
+                    }
                     if let Some(file) = &mut path.path {
                         rebase(file)?;
                         *file = ael_engine::lexical_path_key(Some(dir), file)
@@ -872,6 +979,7 @@ fn dispatch(
             incremental,
             strict,
             base,
+            review,
         } => {
             let format = CheckOutputFormat::from_flags(json, ndjson, sarif, pretty);
             let mut request = CheckOptions {
@@ -879,10 +987,12 @@ fn dispatch(
                 base,
                 allow_spec_edit,
                 incremental,
+                review,
             };
             let mut report = call_or_local(root, use_daemon, &request)?;
             if matches!(format, CheckOutputFormat::Text)
                 && report.is_readonly_spec_violation()
+                && !review
                 && io::stdin().is_terminal()
                 && io::stderr().is_terminal()
                 && accept_spec_change(&report)?
@@ -910,20 +1020,32 @@ fn dispatch(
                     write_json(out, &report, true)?;
                 }
                 CheckOutputFormat::Text => {
-                    write!(out, "{}", render::check(&report))?;
+                    if review && let Some(review_data) = &report.review {
+                        write!(
+                            out,
+                            "{}",
+                            ael_engine::render_check_review_markdown(&report, review_data)
+                        )?;
+                    } else {
+                        write!(out, "{}", render::check(&report))?;
+                    }
                 }
             }
             Ok(exit)
         }
-        Commands::Pin { json, migrate } => {
+        Commands::Pin {
+            json,
+            migrate,
+            dry_run,
+        } => {
             // An older daemon would treat a migration as unconditional acceptance.
             let report = if migrate {
                 configure_rayon(RayonMode::Cli);
                 open_engine(root)?.migrate_pins()?
             } else {
-                call_or_local(root, use_daemon, &CliPinRequest {})?
+                call_or_local(root, use_daemon, &CliPinRequest { dry_run })?
             };
-            write_report(out, json, true, &report, || render::pin(&report))?;
+            write_report(out, json, true, &report, || render::pin(&report, dry_run))?;
             Ok(ExitCode::SUCCESS)
         }
         Commands::Diff {
@@ -933,7 +1055,19 @@ fn dispatch(
             json,
             pr_comment,
             pr_comment_out,
+            impact,
+            paths,
         } => {
+            if impact {
+                let request = CliDiffImpactRequest { base, head, paths };
+                let report = call_or_local(root, use_daemon, &request)?;
+                write_report(out, json, false, &report, || {
+                    ael_engine::render_diff_impact_markdown(&report)
+                })?;
+                return Ok(exit_from_bool(
+                    !(fail_on_breaking && report.has_breaking_changes),
+                ));
+            }
             let report = call_or_local(root, use_daemon, &CliDiffRequest { base, head })?;
             if let Some(path) = pr_comment_out {
                 std::fs::write(path, render::pr_comment(&report))?;
@@ -949,15 +1083,27 @@ fn dispatch(
                 !(fail_on_breaking && report.has_breaking_changes()),
             ))
         }
-        Commands::Features { output } => {
-            let features = ael_engine::workspace_features(root)?;
+        Commands::Features { lang, output } => {
+            let mut features = ael_engine::workspace_features(root)?;
+            if let Some(filter) = lang {
+                let target = format!("lang:{}", filter.strip_prefix("lang:").unwrap_or(&filter));
+                features.retain(|f| f.id.eq_ignore_ascii_case(&target));
+                if features.is_empty() {
+                    return Err(EngineError::InvalidInput(format!(
+                        "unknown language `{filter}`; run `ael features` to list available languages"
+                    ))
+                    .into());
+                }
+            }
             write_report(out, output.json, output.pretty, &features, || {
                 render::features(&features)
             })?;
             Ok(ExitCode::SUCCESS)
         }
-        Commands::Map { output } => {
-            let report = system_map(root, use_daemon)?;
+        Commands::Map { query, output } => {
+            let joined = query.join(" ");
+            let filter = (!joined.trim().is_empty()).then_some(joined);
+            let report = system_map(root, filter, use_daemon)?;
             write_report(out, output.json, output.pretty, &report, || {
                 render::map(&report)
             })?;
@@ -1010,12 +1156,14 @@ fn dispatch(
                     event,
                     session_id,
                     stop_hook_active,
+                    include_map,
                     base,
                 },
         } => {
             let request = HookRequest::Pi {
                 session_id,
                 stop_hook_active,
+                include_map,
             };
             agent_hook_exit(run_agent_hook(root, request, event, base, use_daemon, out))
         }
@@ -1026,6 +1174,7 @@ fn dispatch(
             Ok(ExitCode::SUCCESS)
         }
         Commands::Vet {
+            full,
             components,
             section,
             offset,
@@ -1042,16 +1191,16 @@ fn dispatch(
             };
             let report = call_or_local(root, use_daemon, &request)?;
             write_report(out, output.json, output.pretty, &report, || {
-                render::vet(&report)
+                render::vet(&report, full)
             })?;
             Ok(ExitCode::SUCCESS)
         }
         Commands::Scan {
             group_by,
             path,
+            refs,
+            direction,
             section,
-            offset,
-            limit,
             symbols,
             internal,
             tests,
@@ -1059,20 +1208,52 @@ fn dispatch(
             json,
             jsonl,
         } => {
-            if let Some(request) = path.anchor_request(internal, git_window) {
-                write!(out, "{}", call_or_local(root, use_daemon, &request)?)?;
+            if let Some(target) = refs {
+                let request = CliRefsScanRequest {
+                    options: ael_engine::RefsScanOptions {
+                        target,
+                        direction: direction.into(),
+                    },
+                };
+                let report = call_or_local(root, use_daemon, &request)?;
+                write_report(out, json, false, &report, || {
+                    ael_engine::render_refs_markdown(&report)
+                })?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            if let Some(mut request) = path.anchor_request(internal) {
+                if path.stdin {
+                    for line in io::stdin().lines() {
+                        let line = line.context("reading anchor targets")?;
+                        if !line.trim().is_empty() {
+                            request.options.targets.push(line.trim().to_owned());
+                        }
+                    }
+                    if request.options.targets.is_empty() {
+                        return Err(EngineError::InvalidInput(
+                            "expected an anchor target on stdin".to_owned(),
+                        )
+                        .into());
+                    }
+                }
+                let report = call_or_local(root, use_daemon, &request)?;
+                write_report(out, json, false, &report, || {
+                    if path.compact {
+                        report.render_compact()
+                    } else {
+                        ael_engine::render_anchor_scan_markdown(&report)
+                    }
+                })?;
                 return Ok(ExitCode::SUCCESS);
             }
             let options = ScanOptions {
                 group_by: group_by.map_or(ScanGroupBy::Auto, Into::into),
                 path: path.as_deref().map(str::to_owned),
                 section,
-                offset,
-                limit,
                 symbols,
                 internal,
                 tests,
-                git_window,
+                git_window: git_window.unwrap_or(DEFAULT_GIT_WINDOW),
             };
             if jsonl {
                 let request = CliScanJsonlRequest { options };
@@ -1096,25 +1277,34 @@ fn contract(
     let ContractArgs {
         full,
         files,
+        symbols,
         stdin,
         output,
     } = args;
-    let mut paths = expand_stdin(files, stdin.stdin_format, true)?;
+    let files = expand_stdin(files, stdin.stdin_format, true)?;
     let canonical_root = root.canonicalize().ok();
-    let mut seen = HashSet::new();
     // Keep the first spelling for item errors. The engine resolves filesystem aliases and validates
-    // confinement, while this key collapses lexical aliases before serializing the request.
-    paths.retain(|path| {
-        seen.insert(
-            ael_engine::lexical_path_key(canonical_root.as_deref(), path)
-                .ok_or_else(|| path.clone()),
-        )
+    // confinement, while this key collapses lexical aliases and `(path, symbol)` duplicates before
+    // serializing the request.
+    let paths = dedup_targets(files, |raw| {
+        contract_target_key(canonical_root.as_deref(), raw)
     });
-    let request = CliContractsRequest { paths };
+    let symbols = dedup_targets(symbols, |raw| raw.trim().to_owned());
+    let request = CliContractsRequest { paths, symbols };
     let batch = call_or_local(root, use_daemon, &request)?;
     write_report(out, output.json, output.pretty, &batch, || {
         render::contract(&batch, full)
     })?;
+    if batch.items.len() == 1
+        && let Some(EditContractItem::Error { error, .. }) = batch.items.first()
+        && matches!(
+            error.code,
+            ItemErrorCode::UnknownTarget | ItemErrorCode::AmbiguousTarget
+        )
+    {
+        eprintln!("error: {}", error.message);
+        return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
+    }
     let errors = batch.items.iter().filter_map(|item| match item {
         EditContractItem::Error { file, .. } => Some(file.as_str()),
         EditContractItem::Ok { .. } => None,
@@ -1125,6 +1315,24 @@ fn contract(
         batch.items.len(),
         "edit contracts",
     ))
+}
+
+fn dedup_targets(values: Vec<String>, key: impl Fn(&str) -> String) -> Vec<String> {
+    let mut seen = HashSet::new();
+    values
+        .into_iter()
+        .filter(|raw| !raw.trim().is_empty())
+        .filter(|raw| seen.insert(key(raw)))
+        .collect()
+}
+
+fn contract_target_key(root: Option<&Path>, raw: &str) -> String {
+    let key = |path: String| ael_engine::lexical_path_key(root, &path).unwrap_or(path);
+    match TargetSpec::in_workspace(root.unwrap_or(Path::new(".")), raw) {
+        TargetSpec::File(path) => format!("P:{}", key(path)),
+        TargetSpec::FileSymbol { file, symbol } => format!("S:{}#{symbol}", key(file)),
+        TargetSpec::Symbol(symbol) => format!("S:{symbol}"),
+    }
 }
 
 fn inspect(
@@ -1455,6 +1663,7 @@ enum HookRequest {
     Pi {
         session_id: String,
         stop_hook_active: bool,
+        include_map: bool,
     },
 }
 
@@ -1510,6 +1719,12 @@ fn agent_hook_exit(result: Result<ExitCode>) -> Result<ExitCode> {
     }
 }
 
+fn readonly_spec_notice(rev: &GitRev, count: usize) -> String {
+    format!(
+        "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({count} file(s)). Ask the user to review intentional changes."
+    )
+}
+
 fn run_agent_hook(
     root: &Path,
     request: HookRequest,
@@ -1525,40 +1740,76 @@ fn run_agent_hook(
     let root = resolved_root.as_path();
     let allow_spec_edit = env_flag("AEL_ALLOW_SPEC_EDIT");
     if matches!(event, HookEvent::SessionStart) {
-        match system_map(root, use_daemon) {
-            Ok(map) => {
-                return hook::write_output(
-                    out,
-                    Some(request.encode(event, hook::Response::Context(render::map(&map)))),
-                )
-                .map(|()| ExitCode::SUCCESS);
-            }
-            Err(err) => {
-                if !allow_spec_edit {
-                    let rev = base.unwrap_or_else(GitRev::head);
-                    if let Ok(diags) = GitRepo::new(root).check_readonly_spec(&rev)
-                        && !diags.is_empty()
-                    {
-                        let notice = format!(
-                            "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({} file(s)). Ask the user to review intentional changes.",
-                            diags.len()
-                        );
-                        return hook::write_output(
-                            out,
-                            Some(request.encode(event, hook::Response::Context(notice))),
-                        )
-                        .map(|()| ExitCode::SUCCESS);
+        let check_request = CheckOptions {
+            strict: false,
+            base: base.clone(),
+            allow_spec_edit,
+            incremental: true,
+            review: false,
+        };
+        let state_path = hook::session_state_path(root, request.session_id())?;
+        let response = hook::with_session_state(&state_path, |state| {
+            match call_or_local(root, use_daemon, &check_request) {
+                Ok(report) => {
+                    if report.is_readonly_spec_violation() && !allow_spec_edit {
+                        let rev = base.unwrap_or_else(GitRev::head);
+                        let notice = readonly_spec_notice(&rev, report.diagnostics().len());
+                        return Ok(Some(request.encode(event, hook::Response::Context(notice))));
                     }
+                    let check = hook::HookCheck::new(report);
+                    let seeded = hook::seed_session_start(&check, state);
+                    let wants_map = matches!(
+                        &request,
+                        HookRequest::Pi {
+                            include_map: true,
+                            ..
+                        }
+                    ) || env_flag("AEL_HOOK_MAP");
+                    if wants_map {
+                        let map = system_map(root, None, use_daemon)?;
+                        return Ok(Some(
+                            request.encode(event, hook::Response::Context(render::map(&map))),
+                        ));
+                    }
+                    if let Some(response) = seeded {
+                        return Ok(Some(request.encode(event, response)));
+                    }
+                    if matches!(&request, HookRequest::Claude(_)) {
+                        return Ok(Some(request.encode(
+                            event,
+                            hook::Response::Context(
+                                "AEL protects this repository. Use `ael map` or `ael contract <file>` when exploring; edits are checked automatically."
+                                    .into(),
+                            ),
+                        )));
+                    }
+                    Ok(None)
                 }
-                return Err(err);
+                Err(err) => {
+                    if !allow_spec_edit {
+                        let rev = base.unwrap_or_else(GitRev::head);
+                        if let Ok(diags) = GitRepo::new(root).check_readonly_spec(&rev)
+                            && !diags.is_empty()
+                        {
+                            let notice = readonly_spec_notice(&rev, diags.len());
+                            return Ok(Some(
+                                request.encode(event, hook::Response::Context(notice)),
+                            ));
+                        }
+                    }
+                    Err(err)
+                }
             }
-        }
+        })?;
+        hook::write_output(out, response)?;
+        return Ok(ExitCode::SUCCESS);
     }
     let check_request = CheckOptions {
         strict: false,
         base,
         allow_spec_edit,
         incremental: true,
+        review: false,
     };
     let state_path = hook::session_state_path(root, request.session_id())?;
     let (response, blocked) = hook::with_session_state(&state_path, |state| {
@@ -1617,8 +1868,8 @@ fn open_engine(root: &Path) -> Result<Engine> {
     Ok(Engine::new(EngineConfig::new(root))?)
 }
 
-fn system_map(root: &Path, use_daemon: bool) -> Result<MapReport> {
-    call_or_local(root, use_daemon, &CliMapRequest {})
+fn system_map(root: &Path, query: Option<String>, use_daemon: bool) -> Result<MapReport> {
+    call_or_local(root, use_daemon, &CliMapRequest { query })
 }
 
 /// List the `.ael/` files that differ from the base and ask on the terminal whether to accept them.

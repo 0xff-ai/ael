@@ -87,6 +87,11 @@ const ENTRIES: &[SchemaEntry] = &[
         generate: || json_schema_for::<ael_model::AgentDiagnostic>(),
     },
     SchemaEntry {
+        name: "AnchorScanReport",
+        cli_command: "ael scan --anchors --json",
+        generate: || json_schema_for::<crate::AnchorScanReport>(),
+    },
+    SchemaEntry {
         name: "CheckReport",
         cli_command: "ael check --json",
         generate: || json_schema_for::<crate::CheckReport>(),
@@ -95,6 +100,11 @@ const ENTRIES: &[SchemaEntry] = &[
         name: "ContextEnvelope",
         cli_command: "ael inspect ENTITY --json",
         generate: || json_schema_for::<crate::ContextEnvelope>(),
+    },
+    SchemaEntry {
+        name: "DiffImpactReport",
+        cli_command: "ael diff --impact --json",
+        generate: || json_schema_for::<crate::DiffImpactReport>(),
     },
     SchemaEntry {
         name: "DiffReport",
@@ -135,6 +145,11 @@ const ENTRIES: &[SchemaEntry] = &[
         name: "MapReport",
         cli_command: "ael map --json",
         generate: || json_schema_for::<crate::MapReport>(),
+    },
+    SchemaEntry {
+        name: "RefsScanReport",
+        cli_command: "ael scan --refs TARGET --json",
+        generate: || json_schema_for::<crate::RefsScanReport>(),
     },
     SchemaEntry {
         name: "RenderedContext",
@@ -350,8 +365,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "AgentDiagnostic",
+                "AnchorScanReport",
                 "CheckReport",
                 "ContextEnvelope",
+                "DiffImpactReport",
                 "DiffReport",
                 "DocReport",
                 "EditContractBatch",
@@ -360,6 +377,7 @@ mod tests {
                 "HistoryBatch",
                 "HistoryReport",
                 "MapReport",
+                "RefsScanReport",
                 "RenderedContext",
                 "RenderedDiff",
                 "RepoScan",
@@ -439,6 +457,12 @@ impl.Bind(ref.component("store")) {
             "DiffReport",
             engine
                 .diff(&base, &DiffTarget::Revision(base.clone()))
+                .unwrap(),
+        );
+        assert_report_schema(
+            "DiffImpactReport",
+            engine
+                .diff_impact(&base, &DiffTarget::Worktree, &[])
                 .unwrap(),
         );
         assert_report_schema("GitState", engine.git_state());

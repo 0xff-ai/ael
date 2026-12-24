@@ -5,10 +5,11 @@ use askama::Template;
 #[template(path = "pin.txt", escape = "none")]
 struct PinTemplate<'a> {
     report: &'a PinReport,
+    preview: bool,
 }
 
-/// Render a concise human-readable summary of the refreshed pinfile.
+/// Render a concise human-readable summary (or dry-run preview) of pinfile changes.
 #[must_use]
-pub fn pin(report: &PinReport) -> String {
-    super::render_with_newline(PinTemplate { report })
+pub fn pin(report: &PinReport, preview: bool) -> String {
+    super::render_with_newline(PinTemplate { report, preview })
 }

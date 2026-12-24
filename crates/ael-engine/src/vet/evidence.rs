@@ -12,7 +12,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::DepthAdvisory;
-use crate::bound::BoundWorkspace;
+use crate::bound::{AnchorResolution, BoundWorkspace};
+use crate::target::file_declarations;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule")]
@@ -57,7 +58,55 @@ pub struct FileEvidence {
     pub claims: Vec<FileClaim>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BindingAdvisory {
+    NonPublicCode {
+        entity: EntityKey,
+        file: String,
+        symbol: String,
+    },
+    WholeFileTests {
+        entity: EntityKey,
+        file: String,
+    },
+}
+
+impl BindingAdvisory {
+    fn collect(bound: &BoundWorkspace<'_>, subjects: &BTreeSet<&EntityKey>) -> Vec<Self> {
+        let graph = bound.graph();
+        let mut findings = BTreeSet::new();
+        for &key in subjects {
+            for reference in graph.symbol_refs(key) {
+                if let (AnchorResolution::Unique(span), _) =
+                    bound.resolve_symbol_for(key, reference)
+                    && !span.is_public()
+                {
+                    findings.insert(Self::NonPublicCode {
+                        entity: key.clone(),
+                        file: span.file.to_string(),
+                        symbol: span.qualified.to_string(),
+                    });
+                }
+            }
+            for verifier in graph.verifier_refs(key) {
+                if let VerifierRef::File(anchor) = verifier
+                    && file_declarations(bound.index(), &anchor.path, true)
+                        .any(ael_ast::SymbolSpan::is_test_entry)
+                {
+                    findings.insert(Self::WholeFileTests {
+                        entity: key.clone(),
+                        file: normalize_repo_path(&anchor.path).into_owned(),
+                    });
+                }
+            }
+        }
+        findings.into_iter().collect()
+    }
+}
+
 pub(super) struct Review {
+    pub binding_advisories: Vec<BindingAdvisory>,
     pub gaps: Vec<UnverifiedGap>,
     pub questions: Vec<Question>,
     pub evidence: Vec<FileEvidence>,
@@ -160,6 +209,7 @@ impl Review {
             }
         }
         Self {
+            binding_advisories: BindingAdvisory::collect(bound, &subjects),
             gaps: UnverifiedGap::collect(graph, subjects),
             questions,
             evidence,

@@ -1,21 +1,35 @@
 use crate::render::{code_list, md_cell};
+use ael_model::Term;
 use ael_model::views::{CorpusStatus, MapComponent, MapReport, MapRule};
 use askama::Template;
 
 /// Render the map as Markdown. Its last lines tell an agent what to run next.
 #[must_use]
 pub fn map(report: &MapReport) -> String {
+    let invariants_heading = if report.query.is_some() {
+        "Invariants"
+    } else {
+        "System invariants"
+    };
     super::render_with_newline(MapTemplate {
         map: report,
         rule_sections: [
             ("Constraints", &report.constraints),
-            ("System invariants", &report.invariants),
+            (invariants_heading, &report.invariants),
         ],
     })
 }
 
 fn ownership(component: &MapComponent) -> String {
     code_list(component.owns.iter().map(|glob| md_cell(glob)))
+}
+
+fn avoid_list(term: &Term) -> String {
+    term.avoid
+        .iter()
+        .map(|entry| md_cell(entry))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[derive(Template)]
@@ -29,7 +43,10 @@ struct MapTemplate<'a> {
 mod tests {
     use ael_model::Workspace;
     use ael_model::views::MapPinStatus;
-    use ael_model::{CodeRef, Diagnostic, Entity, GlobRef, Graph, ImplBinding, Rule};
+    use ael_model::{
+        CodeRef, Diagnostic, Entity, GlobRef, Graph, ImplBinding, Rule, SourceLoc, Term,
+        WorkspaceContext,
+    };
     use serde_json::{Value, json};
 
     use super::*;
@@ -169,6 +186,64 @@ mod tests {
             ),
             ..Workspace::default()
         }
+    }
+
+    #[test]
+    fn map_filtered_template_renders_header_sections_and_zero_matches() {
+        let mut ws = hono_workspace();
+        let mut op = entity(json!({
+            "kind": "operation",
+            "id": "authenticate",
+            "component": component_ref("auth_middleware"),
+            "statement": "Authenticate incoming requests."
+        }));
+        op.loc = Some(SourceLoc {
+            file: ".ael/behavior.k".into(),
+            line: 42,
+        });
+        ws.graph.entities.insert(op.key.clone(), op);
+        ws.context = WorkspaceContext {
+            system: None,
+            terms: vec![Term {
+                title: "Auth".into(),
+                statement: "Authenticate incoming requests.".into(),
+                avoid: vec![],
+                loc: None,
+            }],
+        };
+
+        let filtered =
+            MapReport::from_workspace_filtered(&ws, MapPinStatus::Present, Some("authenticate"));
+        let md = super::map(&filtered);
+        assert!(
+            md.starts_with("# System map: hono (filter: authenticate)\n"),
+            "{md}"
+        );
+        assert!(md.contains("## Context\n\n### Terms\n"), "{md}");
+        assert!(md.contains("**Auth**"), "{md}");
+        assert!(md.contains("## Components"), "{md}");
+        assert!(!md.contains("## System invariants"), "{md}");
+        assert!(!md.contains("Requirements:"), "{md}");
+        assert!(
+            md.contains(
+                "## Matching entities\n- `operation.authenticate` (`.ael/behavior.k:42`) [auth_middleware] — Authenticate incoming requests."
+            ),
+            "{md}"
+        );
+
+        let zero =
+            MapReport::from_workspace_filtered(&ws, MapPinStatus::Present, Some("nothingmatches"));
+        let zero_md = super::map(&zero);
+        assert!(
+            zero_md.starts_with("# System map: hono (filter: nothingmatches)\n"),
+            "{zero_md}"
+        );
+        assert!(
+            zero_md.contains("No modeled entities matched `nothingmatches`."),
+            "{zero_md}"
+        );
+        assert!(!zero_md.contains("## Components"), "{zero_md}");
+        assert!(!zero_md.contains("## Matching entities"), "{zero_md}");
     }
 
     #[test]

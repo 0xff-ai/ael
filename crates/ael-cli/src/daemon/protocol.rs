@@ -4,9 +4,9 @@ use std::{fmt, path::PathBuf};
 
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
-    CheckOptions, CheckReport, ContextOptions, ContextScope, DEFAULT_GIT_WINDOW, DiffReport,
-    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport,
-    PinReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
+    CheckOptions, CheckReport, ContextScope, DiffImpactReport, DiffReport, DiffTarget,
+    EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport, PinReport, RepoScan,
+    ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -115,20 +115,30 @@ impl CliRpc for CheckOptions {
 
 /// Request body for `POST /_cli/pin`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct CliPinRequest {}
+pub(crate) struct CliPinRequest {
+    #[serde(default)]
+    pub dry_run: bool,
+}
 
 impl CliRpc for CliPinRequest {
     const PATH: &'static str = "/_cli/pin";
     type Response = PinReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<PinReport> {
-        engine.pin()
+        if self.dry_run {
+            engine.preview_pins()
+        } else {
+            engine.pin()
+        }
     }
 }
 
 /// Request body for `POST /_cli/map`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct CliMapRequest {}
+pub(crate) struct CliMapRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) query: Option<String>,
+}
 
 impl CliRpc for CliMapRequest {
     const PATH: &'static str = "/_cli/map";
@@ -136,7 +146,7 @@ impl CliRpc for CliMapRequest {
     type Response = MapReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<MapReport> {
-        engine.map()
+        engine.map_filtered(self.query.as_deref())
     }
 }
 
@@ -157,6 +167,28 @@ impl CliRpc for CliDiffRequest {
             .clone()
             .map_or(DiffTarget::Worktree, DiffTarget::Revision);
         engine.diff(&self.base, &head)
+    }
+}
+
+/// Request body for `POST /_cli/diff_impact`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CliDiffImpactRequest {
+    pub(crate) base: GitRev,
+    pub(crate) head: Option<GitRev>,
+    #[serde(default)]
+    pub(crate) paths: Vec<String>,
+}
+
+impl CliRpc for CliDiffImpactRequest {
+    const PATH: &'static str = "/_cli/diff_impact";
+    type Response = DiffImpactReport;
+
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<DiffImpactReport> {
+        let head = self
+            .head
+            .clone()
+            .map_or(DiffTarget::Worktree, DiffTarget::Revision);
+        engine.diff_impact(&self.base, &head, &self.paths)
     }
 }
 
@@ -185,6 +217,8 @@ impl CliRpc for CliShowRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CliContractsRequest {
     pub(crate) paths: Vec<String>,
+    #[serde(default)]
+    pub(crate) symbols: Vec<String>,
 }
 
 impl CliRpc for CliContractsRequest {
@@ -192,7 +226,7 @@ impl CliRpc for CliContractsRequest {
     type Response = EditContractBatch;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<EditContractBatch> {
-        engine.edit_contracts(&self.paths)
+        engine.edit_contracts_with_symbols(&self.paths, &self.symbols)
     }
 }
 
@@ -229,11 +263,11 @@ impl CliRpc for CliContextRequest {
 
     /// Render here, where the engine ran: the envelope's rendering inputs do not serialize.
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<RenderedContext> {
-        let opts = ContextOptions {
-            snippets: self.snippets.then(SnippetOptions::default),
-            scope: self.scope,
-        };
-        let envelope = engine.context(&self.targets, &opts)?;
+        let envelope = engine.context_for_display(
+            &self.targets,
+            self.snippets.then(SnippetOptions::default),
+            (!self.compact).then_some(self.scope),
+        )?;
         Ok(RenderedContext {
             markdown: if self.compact {
                 crate::render::compact_context(&envelope)
@@ -243,10 +277,6 @@ impl CliRpc for CliContextRequest {
             envelope,
         })
     }
-}
-
-const fn default_git_window() -> usize {
-    DEFAULT_GIT_WINDOW
 }
 
 impl CliRpc for VetOptions {
@@ -290,20 +320,34 @@ impl CliRpc for CliScanJsonlRequest {
     }
 }
 
-#[derive(Debug, Clone, Default, Args, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, Default, Args)]
 pub(crate) struct ScanPath {
     /// Scope to files under this path, relative to the current directory or explicit --root.
     #[arg(long, value_name = "PREFIX")]
     pub(crate) path: Option<String>,
-    /// Print exact paste-ready bindings for `--path` (file or small directory prefix).
-    #[arg(long, requires = "path", conflicts_with_all = ["symbols", "tests", "json", "jsonl"])]
-    #[serde(skip)]
-    anchors: bool,
-    /// With `--anchors`, filter declarations/tests containing NAME.
+    /// Print bindings for public production declarations, test entries, labels and files.
+    #[arg(long, conflicts_with_all = ["symbols", "tests", "jsonl", "section", "git_window"])]
+    pub(crate) anchors: bool,
+    /// Rank declarations containing NAME.
     #[arg(long = "match", requires = "anchors", value_name = "NAME")]
-    #[serde(skip)]
     anchor_match: Option<String>,
+    /// Find a qualified or leaf name exactly. Add --internal to include private declarations.
+    #[arg(
+        long = "exact",
+        requires = "anchors",
+        conflicts_with = "anchor_match",
+        value_name = "NAME"
+    )]
+    anchor_exact: Option<String>,
+    /// Resolve a file, file#symbol or exact symbol. Repeat for a batch.
+    #[arg(long = "target", requires = "anchors", conflicts_with_all = ["path", "anchor_match", "anchor_exact"], value_name = "SPEC")]
+    pub(crate) targets: Vec<String>,
+    /// Append one target per non-empty stdin line (paths relative to the workspace).
+    #[arg(long, requires = "anchors", conflicts_with_all = ["path", "anchor_match", "anchor_exact"])]
+    pub(crate) stdin: bool,
+    /// Print just anchor recipes in Markdown.
+    #[arg(long, requires = "anchors", conflicts_with = "json")]
+    pub(crate) compact: bool,
 }
 
 impl ScanPath {
@@ -311,40 +355,48 @@ impl ScanPath {
         self.path.as_deref()
     }
 
-    pub(crate) fn anchor_request(
-        &self,
-        internal: bool,
-        git_window: usize,
-    ) -> Option<CliAnchorScanRequest> {
+    pub(crate) fn anchor_request(&self, internal: bool) -> Option<CliAnchorScanRequest> {
         self.anchors.then(|| CliAnchorScanRequest {
-            file: self.path.clone().expect("--anchors requires --path"),
-            name: self.anchor_match.clone(),
-            internal,
-            git_window,
+            options: ael_engine::AnchorScanOptions {
+                path: self.path.clone(),
+                match_name: self
+                    .anchor_exact
+                    .clone()
+                    .or_else(|| self.anchor_match.clone()),
+                exact: self.anchor_exact.is_some(),
+                targets: self.targets.clone(),
+                internal,
+            },
         })
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CliAnchorScanRequest {
-    pub(crate) file: String,
-    pub(crate) name: Option<String>,
-    #[serde(default)]
-    pub(crate) internal: bool,
-    #[serde(default = "default_git_window")]
-    pub(crate) git_window: usize,
+    #[serde(flatten)]
+    pub(crate) options: ael_engine::AnchorScanOptions,
 }
 
 impl CliRpc for CliAnchorScanRequest {
     const PATH: &'static str = "/_cli/anchors";
-    type Response = String;
+    type Response = ael_engine::AnchorScanReport;
 
-    fn evaluate(&self, engine: &mut Engine) -> EngineResult<String> {
-        engine.scan_anchors(
-            &self.file,
-            self.name.as_deref(),
-            self.internal,
-            self.git_window,
-        )
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<Self::Response> {
+        engine.scan_anchors_report(&self.options)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CliRefsScanRequest {
+    #[serde(flatten)]
+    pub(crate) options: ael_engine::RefsScanOptions,
+}
+
+impl CliRpc for CliRefsScanRequest {
+    const PATH: &'static str = "/_cli/refs";
+    type Response = ael_engine::RefsScanReport;
+
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<Self::Response> {
+        engine.scan_refs_report(&self.options)
     }
 }

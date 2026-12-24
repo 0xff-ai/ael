@@ -159,11 +159,28 @@ mod suite {
             ("pkg/sibling.py", "def sib(): pass\n"),
             (
                 "pkg/mod.py",
-                "from . import sibling\nclass C:\n    @staticmethod\n    def make(): pass\n",
+                "from . import sibling\nfrom . import init_fn\nclass C:\n    @staticmethod\n    def make(): pass\n",
             ),
         ]);
-        let targets: BTreeSet<String> = rel.imports("pkg/mod.py").into_iter().flatten().collect();
-        assert!(targets.contains("pkg/sibling.py") && targets.contains("pkg/__init__.py"));
+        let by_line: Vec<(String, BTreeSet<String>)> = rel
+            .file_imports("pkg/mod.py")
+            .map(|s| {
+                (
+                    s.imported_module().into_owned(),
+                    rel.resolve_import_targets(s).into_iter().collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            by_line,
+            vec![
+                (".sibling".into(), BTreeSet::from(["pkg/sibling.py".into()])),
+                (
+                    ".init_fn".into(),
+                    BTreeSet::from(["pkg/__init__.py".into()])
+                ),
+            ]
+        );
         assert_decls(rel.file("pkg/mod.py"), &[(K::Method, "C::make", None)], &[]);
     }
 
@@ -250,7 +267,7 @@ mod suite {
             vec![],
             vec![hop("backend/__init__.py", "facade/__init__.py", 1)],
             vec![hop("backend/__init__.py", "facade/__init__.py", 1)],
-            vec![direct("backend/__init__.py"), direct("backend/noise.py")],
+            vec![direct("backend/noise.py")],
         ]
     )]
     fn python_star_imports_route_through_init_barrels(
@@ -270,16 +287,10 @@ mod suite {
         let caller = "pkg/app.py";
         let index = REGISTRY.fixture_index(&fixture);
         let local = vec![
-            vec![
-                ResolvedImportTarget {
-                    file: "pkg/__init__.py".into(),
-                    via_reexport: None,
-                },
-                ResolvedImportTarget {
-                    file: "pkg/cli.py".into(),
-                    via_reexport: None,
-                },
-            ],
+            vec![ResolvedImportTarget {
+                file: "pkg/cli.py".into(),
+                via_reexport: None,
+            }],
             vec![
                 ResolvedImportTarget {
                     file: "pkg/cli.py".into(),
@@ -596,5 +607,39 @@ mod suite {
             body_hash(&base_fn.replace("y = x + 1", "# note\n    y  =  x + 1"))
         );
         assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
+    }
+
+    #[test]
+    fn python_relative_from_submodule_skips_parent_init_and_keeps_symbol_lookup() {
+        let index = REGISTRY.test_index(&[
+            ("app/__init__.py", "def root_fn(): pass\nshadowed = object()\n"),
+            ("app/plugins/__init__.py", "def run(): pass\n"),
+            ("app/shadowed/__init__.py", "def run(): pass\n"),
+            ("app/helper.py", "def help_fn(): pass\n"),
+            (
+                "app/core/mod.py",
+                "from .. import plugins\nfrom .. import helper\nfrom .. import root_fn\nfrom .. import plugins, root_fn\nfrom .. import shadowed\n",
+            ),
+        ]);
+        let got: Vec<(String, Vec<String>)> = index
+            .file_imports("app/core/mod.py")
+            .map(|s| {
+                (
+                    s.imported_module().into_owned(),
+                    index.resolve_import_targets(s),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("..plugins".into(), vec!["app/plugins/__init__.py".into()]),
+                ("..helper".into(), vec!["app/helper.py".into()]),
+                ("..root_fn".into(), vec!["app/__init__.py".into()]),
+                ("..plugins".into(), vec!["app/plugins/__init__.py".into()]),
+                ("..root_fn".into(), vec!["app/__init__.py".into()]),
+                ("..shadowed".into(), vec!["app/__init__.py".into()]),
+            ]
+        );
     }
 }
