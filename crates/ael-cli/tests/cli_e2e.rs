@@ -76,6 +76,7 @@ fn run_ael(root: &Path, args: &[&str]) -> Output {
     ael(root)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(Stdio::null())
         .args(args)
         .output()
         .expect("spawn ael")
@@ -7115,4 +7116,250 @@ fn diff_impact_keeps_obligations_and_uncovered_paths_advisory() {
         &["diff", "--impact", "--base", "HEAD~1", &rev, "--json"],
     );
     assert_eq!(committed["changed_obligations"], *summary);
+}
+
+const REVIEW_ALPHA_SOURCE: &str = "pub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 2 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_alpha() { assert_eq!(super::alpha(), 1); }\n}\n";
+
+fn review_repo(spec_body: &str, files: &[(&str, &str)], with_cargo: bool) -> TestRepo {
+    let mut repo = TestRepo::new();
+    if with_cargo {
+        repo.write(
+            "Cargo.toml",
+            "[package]\nname = \"review_demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+    }
+    for (path, content) in files {
+        repo.write(path, content);
+    }
+    repo.with_kcl_mod("review_demo", &[]).spec(
+        "system.k",
+        &format!("import ael\nimport ael.impl\nimport ael.ref\n\n{spec_body}"),
+    );
+    let pin = run_ael(repo.root(), &["pin"]);
+    assert!(
+        pin.status.success(),
+        "ael pin failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&pin.stdout),
+        String::from_utf8_lossy(&pin.stderr)
+    );
+    repo.commit("baseline");
+    repo
+}
+
+fn review_alpha_repo() -> TestRepo {
+    review_repo(
+        r#"
+ael.Component("core") {
+    title = "Core"
+    statement = "Core module."
+}
+ael.Requirement("req_alpha") {
+    title = "Alpha works"
+    statement = "Alpha returns one."
+}
+ael.Invariant("inv_core") {
+    title = "Core invariant"
+    statement = "Core stays safe."
+    scope = [ref.component("core")]
+}
+ael.Operation(ref.component("core"), "alpha") {
+    title = "Alpha"
+    statement = "Returns one."
+    satisfies = [ref.requirement("req_alpha")]
+    preserves = [ref.invariant("inv_core")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("req_alpha")) { verifiers = [impl.symbol("test_alpha")] }
+impl.Bind(ref.invariant("inv_core")) { verifiers = [impl.symbol("test_alpha")] }
+impl.Bind(ref.component("core").operation("alpha")) {
+    code = [impl.symbol("alpha", file = "src/lib.rs")]
+    verifiers = [impl.symbol("test_alpha")]
+}
+"#,
+        &[("src/lib.rs", REVIEW_ALPHA_SOURCE)],
+        true,
+    )
+}
+
+fn review_run(repo: &TestRepo, args: &[&str], code: i32) -> String {
+    let out = run_ael(repo.root(), args);
+    assert_eq!(
+        out.status.code(),
+        Some(code),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn check_review_clean_lifecycle_and_json_schema() {
+    let mut repo = review_alpha_repo();
+
+    let zero = review_run(&repo, &["check", "--review"], 0);
+    assert!(zero.len() <= 400, "review exceeded 400 bytes: {zero:?}");
+    assert!(zero.starts_with("AEL clean · 0 changed files"), "{zero}");
+    assert!(
+        zero.contains("No new findings or protected changes."),
+        "{zero}"
+    );
+    assert!(zero.contains("tests were not executed by AEL"), "{zero}");
+
+    repo.write(
+        "src/lib.rs",
+        &REVIEW_ALPHA_SOURCE.replace("alpha() -> i32 { 1 }", "alpha() -> i32 { 2 }"),
+    );
+    let edited = review_run(&repo, &["check", "--review"], 0);
+    assert!(edited.len() <= 400, "review exceeded 400 bytes: {edited:?}");
+    assert!(edited.starts_with("AEL clean · 1 changed file"), "{edited}");
+    assert!(edited.contains("operation.core::alpha"), "{edited}");
+    assert!(
+        edited.contains("tests were not executed by AEL"),
+        "{edited}"
+    );
+
+    let report: Value =
+        serde_json::from_str(&review_run(&repo, &["check", "--review", "--json"], 0)).unwrap();
+    assert_eq!(report["review"]["changed_files"], 1, "{report:#}");
+    assert_eq!(
+        report["review"]["changed_paths"],
+        json!(["src/lib.rs"]),
+        "{report:#}"
+    );
+    assert_eq!(
+        report["review"]["affected_operations"][0]["entity"], "operation.core::alpha",
+        "{report:#}"
+    );
+    let schema = ael_engine::schema::schema_by_name("CheckReport").expect("CheckReport schema");
+    assert!(
+        ael_testkit::matches_schema(&schema, &schema, &report),
+        "CheckReport JSON does not match schema:\n{report:#}"
+    );
+
+    let plain: Value = serde_json::from_str(&review_run(&repo, &["check", "--json"], 0)).unwrap();
+    assert!(
+        plain.get("review").is_none(),
+        "plain JSON contains review: {plain:#}"
+    );
+    assert!(ael_testkit::matches_schema(&schema, &schema, &plain));
+
+    let spec_path = repo.path(".ael/system.k");
+    let with_gap = fs::read_to_string(&spec_path).unwrap().replace(
+        "verifiers = [impl.symbol(\"test_alpha\")]\n}",
+        "verifiers = [impl.symbol(\"test_alpha\")]\n    gaps = [impl.Gap { reason = \"Timeout path untested.\" }]\n}",
+    );
+    fs::write(&spec_path, with_gap).unwrap();
+    assert!(run_ael(repo.root(), &["pin"]).status.success());
+    repo.commit("add gap");
+    repo.write(
+        "src/lib.rs",
+        &REVIEW_ALPHA_SOURCE.replace("alpha() -> i32 { 1 }", "alpha() -> i32 { 3 }"),
+    );
+    let gapped = review_run(&repo, &["check", "--review"], 0);
+    assert!(
+        gapped.len() <= 600,
+        "gap review exceeded 600 bytes: {gapped:?}"
+    );
+    assert!(gapped.starts_with("AEL clean · 1 changed file"), "{gapped}");
+    assert!(
+        gapped.contains("Gap: `operation.core::alpha` — Timeout path untested."),
+        "{gapped}"
+    );
+    assert!(
+        gapped.contains("tests were not executed by AEL"),
+        "{gapped}"
+    );
+}
+
+#[test]
+fn shared_whole_file_verifier_drift_reports_fanout() {
+    let repo = review_repo(
+        r#"
+ael.Component("core") { title = "Core", statement = "Core module." }
+ael.Requirement("r1") { title = "R1", statement = "Requirement one." }
+ael.Requirement("r2") { title = "R2", statement = "Requirement two." }
+ael.Requirement("r3") { title = "R3", statement = "Requirement three." }
+ael.Operation(ref.component("core"), "alpha") { title = "Alpha", statement = "Returns one." }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("r1")) { verifiers = [impl.file("tests/suite.rs")] }
+impl.Bind(ref.requirement("r2")) { verifiers = [impl.file("tests/suite.rs")] }
+impl.Bind(ref.requirement("r3")) { verifiers = [impl.file("tests/suite.rs")] }
+impl.Bind(ref.component("core").operation("alpha")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
+"#,
+        &[
+            ("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n"),
+            ("tests/suite.rs", "// shared suite\n"),
+        ],
+        false,
+    );
+    repo.write("tests/suite.rs", "// changed suite\n");
+    let text = review_run(&repo, &["check", "--review"], 1);
+    assert!(text.contains("AEL check failed · 3 errors"), "{text}");
+    assert!(text.contains("drift/verifier-modified"), "{text}");
+    assert!(text.contains("Protected verifier fan-out:"), "{text}");
+    assert!(
+        text.contains("whole-file verifier shared by 3 claims"),
+        "{text}"
+    );
+    for claim in ["requirement.r1", "requirement.r2", "requirement.r3"] {
+        assert!(text.contains(claim), "missing {claim}: {text}");
+    }
+    assert!(
+        text.contains("separate test file") && text.contains("ael-edit"),
+        "{text}"
+    );
+
+    let report: Value =
+        serde_json::from_str(&review_run(&repo, &["check", "--review", "--json"], 1)).unwrap();
+    let fanout = report["review"]["verifier_fanout"].as_array().unwrap();
+    assert_eq!(fanout.len(), 1, "{report:#}");
+    assert_eq!(fanout[0]["file"], "tests/suite.rs");
+    assert_eq!(fanout[0]["whole_file"], true);
+    assert_eq!(fanout[0]["claim_count"], 3);
+    assert_eq!(
+        fanout[0]["claims"],
+        json!(["requirement.r1", "requirement.r2", "requirement.r3"])
+    );
+}
+
+#[test]
+fn readonly_spec_edit_review_exits_3_and_surfaces_additional_diagnostics() {
+    let repo = review_alpha_repo();
+    let spec_path = repo.path(".ael/system.k");
+    let orig = fs::read_to_string(&spec_path).unwrap();
+
+    fs::write(
+        &spec_path,
+        orig.replace("title = \"Core\"", "title = \"Core edited\""),
+    )
+    .unwrap();
+    let readonly = review_run(&repo, &["check", "--review"], 3);
+    assert!(
+        readonly.starts_with("Review required · protected .ael/ specification changed (exit 3)"),
+        "{readonly}"
+    );
+    assert!(
+        readonly.contains("spec/readonly") && readonly.contains(".ael/system.k:"),
+        "{readonly}"
+    );
+    assert!(
+        readonly.contains("Ask the user to review") && !readonly.contains("--allow-spec-edit"),
+        "{readonly}"
+    );
+
+    fs::write(
+        &spec_path,
+        orig.replace(
+            r#"code = [impl.symbol("alpha", file = "src/lib.rs")]"#,
+            r#"code = [impl.symbol("alpha", file = "src/lib.rs"), impl.symbol("beta", file = "src/lib.rs")]"#,
+        ),
+    )
+    .unwrap();
+    let with_extra = review_run(&repo, &["check", "--strict", "--review"], 3);
+    assert!(with_extra.contains("spec/readonly"), "{with_extra}");
+    assert!(
+        with_extra.contains("pin/needs-update") && with_extra.contains("Additional diagnostics"),
+        "exit-3 review must not hide pin/needs-update: {with_extra}"
+    );
 }
