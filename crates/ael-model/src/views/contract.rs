@@ -384,6 +384,8 @@ pub struct SymbolOwnerDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ForbidRuleDto {
+    #[serde(default, skip_serializing_if = "crate::entity::is_false")]
+    pub allow_explicit_type_only_imports: bool,
     pub target: String,
     pub declared_by: String,
     pub reason: Option<String>,

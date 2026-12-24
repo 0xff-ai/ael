@@ -145,6 +145,11 @@ fn breaking_item(
                 .expect("breaking field belongs to an entity change");
             format!("{} — {}", name(key), field_delta(delta))
         }
+        BreakingChange::TypeOnlyBoundaryWeakened { key, target } => format!(
+            "{} — **Explicit type-only imports/exports now allowed** — effective boundary to {}",
+            name(key),
+            name(target)
+        ),
         BreakingChange::ConfigChanged { field, detail } => {
             format!("{} — {}", escape(field), escape(detail))
         }
@@ -380,9 +385,12 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
         .pinned_changes
         .iter()
         .map(|d| PinnedChangeView {
-            badge: match d.status {
-                PinnedChangeStatus::Repinned => "repinned",
-                PinnedChangeStatus::RemovedOrRepointed => "removed/repointed",
+            badge: match (d.status, &d.compat) {
+                (PinnedChangeStatus::Repinned, Some(compat)) => {
+                    format!("repinned: {}", compat.class)
+                }
+                (PinnedChangeStatus::Repinned, None) => "repinned".to_owned(),
+                (PinnedChangeStatus::RemovedOrRepointed, _) => "removed/repointed".to_owned(),
             },
             kind: match d.kind {
                 PinnedChangeKind::Signature => "signature",
@@ -394,6 +402,11 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
             entity: &d.entity,
             file: d.file.as_deref(),
             detail: &d.detail,
+            compat_reasons: d
+                .compat
+                .as_ref()
+                .filter(|c| !c.reasons.is_empty())
+                .map(|c| c.reasons.join("; ")),
         })
         .collect();
 
@@ -473,12 +486,13 @@ impl DiffTemplate<'_> {
 }
 
 struct PinnedChangeView<'a> {
-    badge: &'static str,
+    badge: String,
     kind: &'static str,
     target_short: String,
     entity: &'a EntityKey,
     file: Option<&'a str>,
     detail: &'a str,
+    compat_reasons: Option<String>,
 }
 
 struct SemanticEntryView {

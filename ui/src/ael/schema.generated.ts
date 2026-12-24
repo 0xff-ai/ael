@@ -500,6 +500,11 @@ export type VerifierKind = z.infer<typeof VerifierKind>;
 export const BreakingChange = z.discriminatedUnion('kind', [
   z.strictObject({ key: EntityKey, kind: z.literal('entity_removed') }),
   z.strictObject({ field: z.string(), key: EntityKey, kind: z.literal('field_changed') }),
+  z.strictObject({
+    key: EntityKey,
+    kind: z.literal('type_only_boundary_weakened'),
+    target: EntityKey,
+  }),
   z.strictObject({ detail: z.string(), field: z.string(), kind: z.literal('config_changed') }),
   z.strictObject({
     entity: z.union([EntityKey, z.null()]),
@@ -752,6 +757,9 @@ export const CodeSnippet = z.strictObject({
 });
 export type CodeSnippet = z.infer<typeof CodeSnippet>;
 
+export const CompatClass = z.enum(['compatible', 'review', 'breaking']);
+export type CompatClass = z.infer<typeof CompatClass>;
+
 export const ComponentCohesionRow = z.strictObject({
   cohesion: z.number().nullable().optional(),
   component: z.string(),
@@ -813,6 +821,7 @@ export type ForbidRule = z.infer<typeof ForbidRule>;
 export const ComponentForbid = z.union([
   ComponentRef,
   z.strictObject({
+    allow_explicit_type_only_imports: z.boolean().optional(),
     per: z.array(ForbidRule).optional(),
     reason: z.string().optional(),
     target: ComponentRef,
@@ -918,6 +927,7 @@ export const EntityConfigGate = z.strictObject({
 export type EntityConfigGate = z.infer<typeof EntityConfigGate>;
 
 export const EffectiveForbid = z.strictObject({
+  allow_explicit_type_only_imports: z.boolean().optional(),
   declared_by: z.strictObject({ id: EntityId, kind: EntityKind }).optional(),
   reason: z.string().optional(),
   target: EntityKey,
@@ -1683,6 +1693,12 @@ export const GapChange = z.strictObject({
 });
 export type GapChange = z.infer<typeof GapChange>;
 
+export const PinnedChangeCompat = z.strictObject({
+  class: CompatClass,
+  reasons: z.array(z.string()),
+});
+export type PinnedChangeCompat = z.infer<typeof PinnedChangeCompat>;
+
 export const PinnedChangeKind = z.enum(['signature', 'verifier_symbol', 'verifier_file', 'label']);
 export type PinnedChangeKind = z.infer<typeof PinnedChangeKind>;
 
@@ -1690,6 +1706,7 @@ export const PinnedChangeStatus = z.enum(['repinned', 'removed_or_repointed']);
 export type PinnedChangeStatus = z.infer<typeof PinnedChangeStatus>;
 
 export const PinnedChange = z.strictObject({
+  compat: z.union([PinnedChangeCompat, z.null()]).optional(),
   detail: z.string(),
   entity: EntityKey,
   file: z.string().optional(),
@@ -1868,6 +1885,7 @@ export const EffectForbidDto = z.strictObject({
 export type EffectForbidDto = z.infer<typeof EffectForbidDto>;
 
 export const ForbidRuleDto = z.strictObject({
+  allow_explicit_type_only_imports: z.boolean().optional(),
   declared_by: z.string(),
   per: z.array(z.string()),
   reason: z.string().nullable(),
@@ -2441,6 +2459,7 @@ export type ManifestFacts = z.infer<typeof ManifestFacts>;
 
 export const MapComponent = z.strictObject({
   forbids: z.array(z.string()).optional(),
+  forbids_allowing_explicit_type_only_imports: z.array(z.string()).optional(),
   id: z.string(),
   owns: z.array(z.string()).optional(),
   parent: z.string().nullable().optional(),

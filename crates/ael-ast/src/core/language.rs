@@ -11,8 +11,11 @@ use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::project_model::{ModelLoad, ModelStore, ProjectModel};
 use crate::core::registry::LanguageMeta;
-use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin};
+use crate::model::{
+    DeclKind, SignatureMode, SourceRootHint, SymbolKind, SymbolSpan, TypeOnlyOrigin,
+};
 use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Role};
+use crate::signature_compat::SignatureCompat;
 
 /// Read-only view of loaded project models exposed to path classification and advisory hooks.
 #[derive(Clone, Copy)]
@@ -191,6 +194,16 @@ pub trait Language: Send + Sync + 'static {
     /// keeping `extract()` and `LoweringCache` pure and model-independent.
     fn classify_path(&self, _path: &RepoPath, _models: &ModelViews<'_>) -> Role {
         Role::Production
+    }
+
+    /// Explain a change between stored signatures when both headers are understood.
+    fn classify_signature(
+        &self,
+        _kind: SymbolKind,
+        _before: &str,
+        _after: &str,
+    ) -> Option<SignatureCompat> {
+        None
     }
 
     /// Optional advisory hook for `ael init` / `ael scan`: suggest an explicit `[ael] ignore`

@@ -347,6 +347,7 @@ impl DiffReport {
             match change {
                 BreakingChange::EntityRemoved { key }
                 | BreakingChange::FieldChanged { key, .. }
+                | BreakingChange::TypeOnlyBoundaryWeakened { key, .. }
                 | BreakingChange::Drift {
                     entity: Some(key), ..
                 } => {

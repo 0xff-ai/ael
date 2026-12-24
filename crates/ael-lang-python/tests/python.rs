@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use ael_ast::signature_compat::CompatClass::{self, Breaking, Compatible, Review};
 use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind};
 use rstest::rstest;
 
@@ -640,6 +641,132 @@ mod suite {
                 ("..root_fn".into(), vec!["app/__init__.py".into()]),
                 ("..shadowed".into(), vec!["app/__init__.py".into()]),
             ]
+        );
+    }
+}
+
+fn compatibility(before: &str, after: &str) -> ael_ast::signature_compat::SignatureCompat {
+    let mut index = SymbolIndex::new(&REGISTRY);
+    index.insert("pkg/mod.py", &format!("{before}:\n    pass\n"));
+    let old = index.resolve("f").next().unwrap().clone();
+    index.replace_file("pkg/mod.py", &format!("{after}:\n    pass\n"));
+    let new = index.resolve("f").next().unwrap();
+    index.classify_signature(&old, new).unwrap()
+}
+
+#[rstest]
+#[case("a", "a, *, b=1", Compatible, "optional parameter `b`")]
+#[case("a", "a, b=1", Compatible, "optional parameter `b`")]
+#[case("a, *args", "a, b=1, *args", Breaking, "*args")]
+#[case("a, b=2", "a, c=1, b=2", Breaking, "inserted")]
+#[case("a", "a, b", Breaking, "required parameter `b`")]
+#[case("a", "a, *args", Compatible, "`*args` added")]
+#[case("a", "a, **kw", Compatible, "`**kwargs` added")]
+#[case("a, *args", "a", Breaking, "`*args` removed")]
+#[case("a, **kw", "a", Breaking, "`**kwargs` removed")]
+#[case(
+    "a, /",
+    "b, /",
+    Compatible,
+    "positional-only parameter `a` renamed to `b`"
+)]
+#[case(
+    "a, lock",
+    "a, snapshot",
+    Breaking,
+    "keyword callers using `lock=` fail"
+)]
+#[case(
+    "a, *, lock",
+    "a, *, snapshot",
+    Breaking,
+    "keyword callers using `lock=` fail"
+)]
+#[case(
+    "a, lock",
+    "a, snapshot, **kw",
+    Breaking,
+    "keyword callers using `lock=` fail"
+)]
+#[case(
+    "lock=None",
+    "snapshot=None, **kw",
+    Review,
+    "`lock=` now goes into `**kwargs`"
+)]
+#[case("a, b", "a", Breaking, "parameter `b` removed")]
+#[case("a=1", "a", Breaking, "lost its default")]
+#[case("a", "a=1", Compatible, "gained a default")]
+#[case("a=1", "a=2", Compatible, "default of `a` changed")]
+#[case("a", "*, a", Breaking, "positional callers fail")]
+#[case("a", "a, /", Breaking, "keyword callers using `a=` fail")]
+#[case("a, *, b", "a, b", Compatible, "`b` now accepts")]
+#[case("a, /", "a", Compatible, "`a` now accepts")]
+#[case("a, /, **kw", "a, **kw", Breaking, "two values")]
+#[case("*args, a", "a, *args", Breaking, "captures positional arguments")]
+#[case("a, b", "b, a", Breaking, "reordered")]
+#[case("a: int", "a: str", Review, "annotation of `a`")]
+#[case("a", "a: int", Review, "annotation of `a`")]
+fn parameter_compatibility(
+    #[case] before: &str,
+    #[case] after: &str,
+    #[case] class: CompatClass,
+    #[case] reason: &str,
+) {
+    let result = compatibility(&format!("def f({before})"), &format!("def f({after})"));
+    assert_eq!(result.class, class);
+    assert!(
+        result.reasons.iter().any(|r| r.contains(reason)),
+        "{result:?}"
+    );
+}
+
+#[rstest]
+#[case("def f() -> int", "def f() -> str", Review, "return annotation")]
+#[case("def f()", "async def f()", Breaking, "now `async`")]
+#[case("async def f()", "def f()", Breaking, "no longer `async`")]
+fn callable_compatibility(
+    #[case] before: &str,
+    #[case] after: &str,
+    #[case] class: CompatClass,
+    #[case] reason: &str,
+) {
+    let result = compatibility(before, after);
+    assert_eq!(result.class, class);
+    assert_eq!(result.reasons.len(), 1);
+    assert!(result.reasons[0].contains(reason));
+}
+
+#[rstest]
+#[case("cls, data", "data")]
+#[case("self, data", "data")]
+fn a_plain_function_keeps_cls_and_self(#[case] before: &str, #[case] after: &str) {
+    let result = compatibility(&format!("def f({before})"), &format!("def f({after})"));
+    assert_eq!(result.class, Breaking);
+}
+
+#[test]
+fn identical_signatures_are_compatible_without_reasons() {
+    let header = "def f(a=1, *, b, **kwargs)";
+    let result = compatibility(header, header);
+    assert_eq!(result.class, Compatible);
+    assert!(result.reasons.is_empty());
+}
+
+#[test]
+fn most_severe_change_wins_and_all_reasons_survive() {
+    assert!(Compatible < Review && Review < Breaking);
+    let result = compatibility("def f(a: int, b)", "def f(a: str, b, d, *, c=1)");
+    assert_eq!(result.class, Breaking);
+    assert_eq!(result.reasons.len(), 3);
+    for expected in [
+        "annotation of `a`",
+        "optional parameter `c`",
+        "required parameter `d`",
+    ] {
+        assert!(
+            result.reasons.iter().any(|r| r.contains(expected)),
+            "{result:?}"
         );
     }
 }
