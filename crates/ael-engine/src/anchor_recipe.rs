@@ -296,6 +296,7 @@ impl MacroTestSuiteRow {
 #[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum AnchorTargetStatus {
+    Hidden,
     Resolved,
     Ambiguous,
     NotFound,
@@ -498,6 +499,12 @@ impl AnchorScanOptions {
         self.match_name.as_deref().filter(|name| !name.is_empty())
     }
 
+    fn visible(&self, index: &SymbolIndex, span: &SymbolSpan) -> bool {
+        self.internal
+            || span.is_test_entry()
+            || (span.is_production() && span.is_public() && index.contains_file(span.file.as_str()))
+    }
+
     fn matches(&self, span: &SymbolSpan) -> bool {
         self.name().is_none_or(|name| {
             if self.exact {
@@ -556,7 +563,7 @@ fn resolve_target<'a>(
         return (Resolved, Some(path.to_string()), Vec::new());
     }
     let mut decls: Vec<_> = match (&file, name) {
-        (Some(path), name) => file_declarations(index, path.as_str(), name.is_some())
+        (Some(path), name) => file_declarations(index, path.as_str(), true)
             .filter(|s| name.is_none_or(|n| is_exact_symbol_match(s, n)))
             .collect(),
         (None, Some(name)) => exact_symbol_matches(index, name).collect(),
@@ -578,7 +585,7 @@ fn resolve_target<'a>(
 pub(crate) fn batch_report(
     index: &SymbolIndex,
     repo_files: &ael_ast::RepoFiles,
-    specs: &[String],
+    opts: &AnchorScanOptions,
     bound: Option<&BoundWorkspace<'_>>,
     pin: Option<&Pinfile>,
     fidelity: IndexFidelity,
@@ -586,12 +593,21 @@ pub(crate) fn batch_report(
     let bindings = Bindings::build(bound, pin);
     let mut total = 0;
     let mut files = BTreeSet::new();
-    let mut targets = Vec::with_capacity(specs.len());
-    for spec in specs {
-        let (status, non_ast, decls) = resolve_target(index, repo_files, spec);
+    let mut targets = Vec::with_capacity(opts.targets.len());
+    let mut hidden_internal_declarations = 0;
+    for spec in &opts.targets {
+        let (status, non_ast, mut decls) = resolve_target(index, repo_files, spec);
+        let matches = decls.len();
+        decls.retain(|span| opts.visible(index, span));
+        hidden_internal_declarations += matches - decls.len();
         files.extend(non_ast.iter().cloned());
         files.extend(decls.iter().map(|s| s.file.to_string()));
         total += decls.len().max(1);
+        let status = if matches > 0 && decls.is_empty() {
+            AnchorTargetStatus::Hidden
+        } else {
+            status
+        };
         targets.push(AnchorTargetResult {
             target: spec.clone(),
             status,
@@ -612,6 +628,7 @@ pub(crate) fn batch_report(
     AnchorScanReport {
         total,
         targets,
+        hidden_internal_declarations,
         files_scanned: files.len(),
         scope: "batch".to_owned(),
         fidelity: Some(fidelity),
@@ -681,8 +698,7 @@ pub(crate) fn scoped_report(
             non_ast.push(file);
             continue;
         }
-        let prod = index.contains_file(file);
-        let spans = file_declarations(index, file, name.is_some());
+        let spans = file_declarations(index, file, true);
         if name.is_none()
             && index.role(file) == Some(ael_ast::Role::Test)
             && !spans.clone().any(SymbolSpan::is_test_entry)
@@ -690,7 +706,7 @@ pub(crate) fn scoped_report(
             suites.insert(file.as_str());
         }
         for span in spans.filter(|s| opts.matches(s)) {
-            if prod && !opts.internal && !opts.exact && span.is_restricted() {
+            if !opts.visible(index, span) {
                 hidden_internal_declarations += 1;
             } else {
                 decls.push(span);
@@ -773,6 +789,13 @@ impl AnchorScanReport {
         {
             let _ = writeln!(out, "{banner}");
         }
+        if self.hidden_internal_declarations > 0 {
+            let _ = writeln!(
+                out,
+                "# {} hidden, use `--internal` to include them.",
+                self.hidden_internal_declarations
+            );
+        }
     }
 
     fn render_targets(&self, out: &mut String, compact: bool) {
@@ -795,13 +818,7 @@ impl AnchorScanReport {
     pub fn render_compact(&self) -> String {
         let mut out = String::new();
         self.render_banner(&mut out);
-        if self.hidden_internal_declarations > 0 {
-            let _ = writeln!(
-                out,
-                "# {} hidden, use `--internal` to include them.",
-                self.hidden_internal_declarations
-            );
-        } else if self.total == 0 {
+        if self.hidden_internal_declarations == 0 && self.total == 0 {
             out.push_str("# no matching indexed declaration\n");
         }
         for recipe in &self.non_ast_recipes {
@@ -870,18 +887,6 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         decls.total
     );
     let _ = writeln!(out, "owner: {owner}");
-    if report.hidden_internal_declarations > 0 {
-        let _ = writeln!(
-            out,
-            "note: {} internal declaration{} hidden; pass `--internal` to include them.",
-            report.hidden_internal_declarations,
-            if report.hidden_internal_declarations == 1 {
-                ""
-            } else {
-                "s"
-            }
-        );
-    }
     if !report.unbound_symbols.is_empty() {
         let _ = writeln!(
             out,

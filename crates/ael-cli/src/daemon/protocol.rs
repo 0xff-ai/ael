@@ -325,13 +325,13 @@ pub(crate) struct ScanPath {
     /// Scope to files under this path, relative to the current directory or explicit --root.
     #[arg(long, value_name = "PREFIX")]
     pub(crate) path: Option<String>,
-    /// Print paste-ready bindings for matching declarations, labels and files.
+    /// Print bindings for public production declarations, test entries, labels and files.
     #[arg(long, conflicts_with_all = ["symbols", "tests", "jsonl", "section", "git_window"])]
     pub(crate) anchors: bool,
     /// Rank declarations containing NAME.
     #[arg(long = "match", requires = "anchors", value_name = "NAME")]
     anchor_match: Option<String>,
-    /// Find a qualified or leaf name exactly, including internal declarations.
+    /// Find a qualified or leaf name exactly. Add --internal to include private declarations.
     #[arg(
         long = "exact",
         requires = "anchors",

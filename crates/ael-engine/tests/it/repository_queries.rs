@@ -139,7 +139,7 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
     .write("src/hono.ts", "export class Hono { #dispatch() {} }\n")
     .write("jobs/store.go", "package storage\nfunc Open() {}\n")
     .write("notes.txt", "doc\n")
-    .write("tests/suite.rs", "use anchors::run;\n#[test]\nfn external() { run(); }\n");
+    .write("tests/suite.rs", "use anchors::run;\npub fn setup() {}\n#[test]\nfn external() { run(); }\n");
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
     let scoped = engine
@@ -156,6 +156,31 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
             .all(|row| row.file == "src/lib.rs")
     );
     assert!(scoped.non_ast_recipes.is_empty());
+    assert_eq!(scoped.hidden_internal_declarations, 2);
+    assert!(
+        scoped
+            .declarations
+            .items
+            .iter()
+            .any(|r| r.name == "inline_ok" && r.is_test_entry)
+    );
+    assert!(
+        scoped
+            .declarations
+            .items
+            .iter()
+            .all(|r| r.is_test_entry || r.visibility == "pub")
+    );
+
+    let suite = engine
+        .scan_anchors_report(&AnchorScanOptions {
+            path: Some("tests/suite.rs".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(suite.hidden_internal_declarations, 1);
+    assert_eq!(suite.declarations.total, 1);
+    assert_eq!(suite.declarations.items[0].name, "external");
 
     let browse = engine
         .scan_anchors_report(&AnchorScanOptions {
@@ -182,9 +207,19 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
     assert_eq!(hidden.hidden_internal_declarations, 1);
 
     for (name, visibility) in [("hidden", "internal"), ("private", "private")] {
+        let filtered = engine
+            .scan_anchors_report(&AnchorScanOptions {
+                match_name: Some(name.into()),
+                exact: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(filtered.hidden_internal_declarations, 1);
+        assert!(filtered.declarations.items.is_empty());
         let exact = engine
             .scan_anchors_report(&AnchorScanOptions {
                 match_name: Some(name.into()),
+                internal: true,
                 exact: true,
                 ..Default::default()
             })
@@ -213,8 +248,33 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
         .unwrap();
     assert_eq!(scoped_miss.declarations.total, 0);
 
+    let filtered = engine
+        .scan_anchors_report(&AnchorScanOptions {
+            targets: vec![
+                "src/lib.rs#hidden".into(),
+                "private".into(),
+                "src/lib.rs".into(),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(filtered.hidden_internal_declarations, 4);
+    assert!(
+        filtered.targets[..2]
+            .iter()
+            .all(|r| r.declarations.is_empty())
+    );
+    assert!(
+        filtered.targets[2]
+            .declarations
+            .iter()
+            .any(|r| r.is_test_entry)
+    );
+    assert!(filtered.render_compact().contains("--internal"));
+
     let batch = engine
         .scan_anchors_report(&AnchorScanOptions {
+            internal: true,
             targets: vec![
                 "src/lib.rs#hidden".into(),
                 "run".into(),
@@ -230,6 +290,7 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
             ..Default::default()
         })
         .unwrap();
+    assert!(batch.targets[0].declarations[0].recipe.is_some());
     let statuses: Vec<_> = batch.targets.iter().map(|row| row.status).collect();
     assert_eq!(
         statuses,

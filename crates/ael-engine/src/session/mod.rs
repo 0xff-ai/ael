@@ -1596,7 +1596,7 @@ impl Engine {
             return Ok(crate::anchor_recipe::batch_report(
                 &index,
                 &snapshot.files,
-                &opts.targets,
+                opts,
                 bound.as_ref(),
                 pin.as_ref(),
                 fidelity,

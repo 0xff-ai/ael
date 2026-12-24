@@ -363,7 +363,7 @@
         "type": "object"
       },
       "AnchorTargetStatus": {
-        "enum": ["resolved", "ambiguous", "not_found", "invalid_target"],
+        "enum": ["hidden", "resolved", "ambiguous", "not_found", "invalid_target"],
         "type": "string"
       },
       "BoundByEntry": {

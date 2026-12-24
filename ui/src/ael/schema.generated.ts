@@ -376,7 +376,13 @@ export const MacroTestSuiteRow = z.strictObject({
 });
 export type MacroTestSuiteRow = z.infer<typeof MacroTestSuiteRow>;
 
-export const AnchorTargetStatus = z.enum(['resolved', 'ambiguous', 'not_found', 'invalid_target']);
+export const AnchorTargetStatus = z.enum([
+  'hidden',
+  'resolved',
+  'ambiguous',
+  'not_found',
+  'invalid_target',
+]);
 export type AnchorTargetStatus = z.infer<typeof AnchorTargetStatus>;
 
 export const AnchorTargetResult = z.strictObject({
