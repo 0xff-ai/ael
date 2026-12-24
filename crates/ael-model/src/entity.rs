@@ -1815,9 +1815,18 @@ pub struct MergedImplBinding {
     pub verifiers: Vec<VerifierRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<Gap>,
+    /// Declaration source locations (`file:line`) of `impl.Bind` blocks merged into this binding.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locs: Vec<SourceLoc>,
 }
 
 impl MergedImplBinding {
+    /// Zero-allocation semantic equality ignoring source locations.
+    #[must_use]
+    pub fn semantic_eq(&self, other: &Self) -> bool {
+        self.code == other.code && self.verifiers == other.verifiers && self.gaps == other.gaps
+    }
+
     /// True if at least one verifier (local or external) is attached via `impl.Bind.verifiers`.
     #[must_use]
     pub fn has_verifiers(&self) -> bool {
@@ -1978,6 +1987,21 @@ pub struct Entity {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required, default))]
     pub loc: Option<SourceLoc>,
+}
+
+impl Entity {
+    /// Zero-allocation semantic equality ignoring source coordinates (`loc`).
+    #[must_use]
+    pub fn semantic_eq(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.subtype == other.subtype
+            && self.title == other.title
+            && self.statement == other.statement
+            && self.description == other.description
+            && self.rationale == other.rationale
+            && self.body == other.body
+            && self.extra == other.extra
+    }
 }
 
 impl<'de> Deserialize<'de> for Entity {

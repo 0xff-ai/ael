@@ -36,7 +36,7 @@ where
     }
 }
 
-mod anchor_recipe;
+pub(crate) mod anchor_recipe;
 pub(crate) mod bound;
 pub(crate) mod change;
 pub(crate) mod context;
@@ -46,26 +46,40 @@ pub(crate) mod drift;
 pub(crate) mod error;
 mod features;
 pub use features::{list_features, validate_experimental_languages, workspace_features};
+pub(crate) mod fidelity;
+pub use fidelity::{
+    ActiveLanguageLimit, DisabledLanguageRow, FidelitySample, IndexFidelity, ResolutionIssueCounts,
+    SyntaxRecoverySample,
+};
 pub(crate) mod git;
 pub(crate) mod history;
 pub(crate) mod ignore;
+pub(crate) mod impact;
 pub(crate) mod manifests;
 pub(crate) mod map;
 pub(crate) mod reference;
+pub(crate) mod refs;
 pub mod render;
+pub mod review;
 pub(crate) mod scan;
 pub mod schema;
 pub(crate) mod session;
 pub(crate) mod shell;
 pub mod spec_fs;
+mod target;
 pub(crate) mod vet;
 
+pub use crate::anchor_recipe::{
+    AnchorBindingKind, AnchorDeclRow, AnchorLabelRow, AnchorPinStatus, AnchorResolutionStatus,
+    AnchorScanOptions, AnchorScanReport, AnchorTargetResult, AnchorTargetStatus, BoundByEntry,
+    MacroTestSuiteRow, render_anchor_scan_markdown,
+};
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::context::{
     AnchorPinKind, ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions,
     UnresolvedAnchor,
 };
-pub use crate::contract::{EditContract, EditContractBatch, EditContractItem, lexical_path_key};
+pub use crate::contract::{EditContract, EditContractBatch, EditContractItem};
 pub use crate::diff::{
     BreakingChange, ContractTextChange, DiffReport, EntityChange, FieldChange, GraphDiff,
 };
@@ -82,6 +96,13 @@ pub use crate::history::{
     HistoryReport, ProvenanceEvent,
 };
 pub use crate::ignore::{collect_auto_ignores, init_workspace_with_auto_ignores};
+pub use crate::impact::{
+    DiffImpactReport, EvidencePrecision, ImpactChangeStatus, ImpactEdgeOrigin, ImpactEvidenceChain,
+    ImpactEvidenceEdge, ImpactFileClass, ImpactFileRow, ImpactHonesty, ImpactObligation,
+    ImpactObligationsSummary, ImpactSpecState, ImpactSymbolChange, ImpactSymbolChangeKind,
+    ImportEdgeChangeKind, ImportEdgeDeclaredStatus, ImportEdgeDelta, ObligationStatus,
+    UnmodeledChangeKind, UnmodeledChangeRow, render_diff_impact_markdown,
+};
 pub use crate::manifests::{BuildUnit, CodeOwnerRule, ManifestFacts};
 pub use crate::map::MapReport;
 pub use crate::reference::{
@@ -89,9 +110,16 @@ pub use crate::reference::{
     FunctionDoc, InheritedFieldDoc, ModuleDoc, OntologyReference, RulesReference, SchemaDoc,
     TypeAliasDoc, manifest, ontology, render_languages, rules_reference,
 };
+pub use crate::refs::{
+    RefFirstHop, RefPrecision, RefRouteKind, RefSiteRow, RefTargetInfo, RefTargetKind,
+    RefsDirection, RefsHonesty, RefsScanOptions, RefsScanReport, render_refs_markdown,
+};
+pub use crate::review::{
+    CheckReview, ReviewedGap, ReviewedOperation, VerifierFanout, build_check_review,
+    readonly_check_review, render_check_review_markdown,
+};
 pub use crate::scan::{
-    DEFAULT_SCAN_LIMIT, RepoScan, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl,
-    scan_summary,
+    RepoScan, ScanFileRow, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl, scan_summary,
 };
 pub use crate::session::{
     CheckOptions, CheckOutcome, CheckReport, Engine, EngineConfig, EvaluatedCheck, FindingId,
@@ -100,11 +128,40 @@ pub use crate::session::{
 };
 pub use crate::spec_fs::{PINS_REL_PATH, SpecDir, SpecPath};
 pub use crate::vet::{
-    DEFAULT_VET_LIMIT, DepthAdvisory, EdgePrecision, PagedSection, Question, VetEdgeRow,
-    VetOptions, VetReport,
+    BindingAdvisory, DEFAULT_VET_LIMIT, DepthAdvisory, EdgePrecision, PagedSection, Question,
+    VetEdgeRow, VetOptions, VetReport,
 };
 pub use ael_ast::{IgnoreFilter, RepoPath};
 pub use ael_kcl::{InitReport, KclError, has_authored_files, init_workspace_with_ignores};
+pub use target::{ResolvedTarget, TargetSpec, lexical_path_key};
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "Findings_{T}")]
+pub struct Findings<T> {
+    pub total: usize,
+    pub items: Vec<T>,
+}
+
+impl<T> From<Vec<T>> for Findings<T> {
+    fn from(items: Vec<T>) -> Self {
+        Self {
+            total: items.len(),
+            items,
+        }
+    }
+}
+
+impl<T> Default for Findings<T> {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl<T> FromIterator<T> for Findings<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Vec::from_iter(iter).into()
+    }
+}
 
 /// Directory names always excluded from repository walking, file watching, and indexing.
 pub const EXCLUDED_DIRS: [&str; 6] = ael_ast::EXCLUDED_DIRS;

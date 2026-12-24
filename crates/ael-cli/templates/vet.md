@@ -11,24 +11,36 @@ _Continue: `{{ cmd }}`_
 {%- endfor %}
 {{- pages::continuation(page) }}
 {%- endmacro -%}
+{% if !findings_only -%}
 # AEL vet
 
 **Components:** {{ report.component_count }} | **Files:** {{ report.owned_files }} owned, {{ report.unowned_files }} unowned, {{ report.multi_owned_files }} multi-owned, {{ report.ignored_files }} ignored | **Git:** {{ super::git_status(report.git) }}{% if !report.focus_components.is_empty() %} | **Focus:** {{ report.focus_components.join(", ") }}{% endif %}
-{%- if report.selected_section.is_none() %}
-{%- for advisory in report.advisories %}
-{%- if let DepthAdvisory::CatchallComponent { .. } = advisory %}
-  [advisory] {{ advisory }}{% endif %}
-{%- endfor %}
-{%- endif %}
 {%- let clean = self.clean_sections() %}
 {%- if !clean.is_empty() %}
 
 Clean: {{ clean.join(", ") }}
 {%- endif %}
-{%- if self.show("questions") && report.questions.total > 0 %}
+{%- endif %}
+{%- if report.selected_section.is_none() %}
+{%- if !report.advisories.is_empty() || !report.binding_advisories.is_empty() %}
+{% for advisory in report.advisories %}
+  [advisory] {{ advisory }}
+{%- endfor %}
+{%- for advisory in report.binding_advisories %}
+{%- match advisory %}
+{%- when BindingAdvisory::NonPublicCode { entity, file, symbol } %}
+- [vet/non-public-code] `{{ entity }}` binds non-public `{{ file }}#{{ symbol }}`. A rename will fail `ael check`. Keep this binding only if it marks the component boundary.
+{%- when BindingAdvisory::WholeFileTests { entity, file } %}
+- [vet/whole-file-tests] `{{ entity }}` verifies with all of `{{ file }}`. Bind the indexed tests by name.
+{%- endmatch %}
+{%- endfor %}
+{%- endif %}
+{%- endif %}
+{%- let questions = self.questions() %}
+{%- if self.show("questions") && (!questions.is_empty() || report.questions.next_command.is_some()) %}
 
 ## Engineering questions (informational)
-{% for row in report.questions.items %}
+{% for row in questions %}
 {{ self::question(row) }}
 {%- endfor %}
 {{- brief_continuation(report.questions) }}
@@ -79,7 +91,7 @@ Clean: {{ clean.join(", ") }}
 {%- endfor %}
 {{- brief_continuation(report.evidence) }}
 {%- endif %}
-{%- if report.empty_spec %}
+{%- if !findings_only && report.empty_spec %}
 _Workspace has no declared components yet. Add components and `code` globs in `.ael/system.k`, then re-run `ael vet`._
 {% endif %}
 
@@ -185,12 +197,12 @@ List metrics with `{{ self.section_command("cohesion") }}`.
 {%- endfor %}
 {{- pages::continuation(report.cohesion, spaced = true) }}
 {%- endif %}
-{%- if !report.cycles.is_empty() %}
+{%- endif %}
+{%- if (findings_only || self.show("cohesion")) && !report.cycles.is_empty() %}
 
 ### Declared-component import cycles
 {% for cycle in report.cycles %}
 - {{ cycle.components.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edges)
 {%- endfor %}
-{%- endif %}
 {%- endif %}
 {%- endif %}

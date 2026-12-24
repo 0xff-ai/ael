@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     AnchoredSymbolDto, BoundVerifierDto, ContractNoteDto, DecisionRefDto, EditContract,
     EffectForbidDto, FileBindings, FileKind, ForbidRuleDto, OperationContractDto, OwnerRef,
-    OwnerScope, OwnershipOutcome, ScopedRules, SymbolOwnerDto, UnverifiedGap,
+    OwnerScope, OwnershipOutcome, ScopedRuleDto, ScopedRules, SymbolOwnerDto, UnverifiedGap,
 };
 use crate::entity::{ComponentForbid, EntityKey};
 use crate::graph::Graph;
@@ -56,6 +56,9 @@ pub struct ContractObligations<'a> {
 
 /// Caller-supplied file-level metadata combined with [`ContractObligations`] to build an [`EditContract`].
 pub struct EditContractFrame {
+    pub canonical: String,
+    pub resolution_note: Option<String>,
+    pub requirements: Vec<ScopedRuleDto>,
     pub kind: FileKind,
     pub ownership: OwnershipOutcome,
     pub exists: bool,
@@ -178,6 +181,9 @@ impl<'a> ContractObligations<'a> {
     #[must_use]
     pub fn into_edit_contract(self, frame: EditContractFrame) -> EditContract {
         let mut contract = EditContract {
+            canonical: frame.canonical,
+            resolution_note: frame.resolution_note,
+            requirements: frame.requirements,
             kind: frame.kind,
             ownership: frame.ownership,
             exists: frame.exists,
@@ -202,6 +208,8 @@ impl<'a> ContractObligations<'a> {
             constraints: self.rules.constraints.into_values().collect(),
             assumptions: self.rules.assumptions,
             also_in_scope: super::AlsoInScopeDto::default(),
+            target_symbol: None,
+            test_protection: None,
         };
         contract.also_in_scope = contract.related_entities(
             self.graph,

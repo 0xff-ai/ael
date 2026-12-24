@@ -1,5 +1,6 @@
-use ael_ast::{RepoPath, resolve::Role};
-use rstest::rstest;
+use std::collections::BTreeSet;
+
+use ael_ast::resolve::Role;
 
 #[test]
 fn rust_classification_respects_cargo_crate_root_and_preserves_src_docs() {
@@ -253,22 +254,63 @@ fn test_and_irrelevant_files_are_indexed_by_role() {
     assert!(index.file("vite.config.ts").is_empty());
 }
 
-#[rstest]
-#[case("src/foo.rs", &["src/foo_test.rs"])]
-#[case("pkg/foo.go", &["pkg/foo_test.go"])]
-#[case("src/foo.ts", &["src/foo.test.ts", "src/foo.spec.ts"])]
-#[case("src/foo.tsx", &["src/foo.test.tsx", "src/foo.spec.tsx"])]
-#[case("pkg/foo.py", &["pkg/test_foo.py", "pkg/foo_test.py"])]
-#[case("src/Foo.java", &["src/FooTest.java", "src/FooTests.java"])]
-#[case("src/Foo.sol", &["src/Foo.t.sol"])]
-#[case("src/Foo.cs", &["src/FooTest.cs", "src/FooTests.cs"])]
-#[case("src/foo.luau", &["src/foo.spec.luau"])]
-#[case("src/foo.lua", &["src/foo.spec.lua"])]
-#[case("src/foo.c", &["src/foo_test.c", "src/test_foo.c"])]
-#[case("src/foo.cu", &["src/foo_test.cu", "src/test_foo.cu"])]
-#[case("src/foo.gd", &["src/test_foo.gd", "src/foo_test.gd"])]
-fn pack_sibling_test_paths(#[case] file: &str, #[case] expected: &[&str]) {
-    let got = ael_langs::builtins().sibling_test_paths(&RepoPath::new(file));
-    let expected: Vec<String> = expected.iter().map(|s| (*s).to_owned()).collect();
-    assert_eq!(got, expected, "sibling_test_paths({file})");
+#[test]
+fn byte_spans_disambiguate_same_line_declarations() {
+    let index =
+        index_with!["src/lib.rs" => "pub fn alpha() -> i32 { 1 } pub fn beta() -> i32 { 2 }\n"];
+    let spans: Vec<_> = index
+        .file("src/lib.rs")
+        .iter()
+        .filter(|span| span.as_decl().is_some())
+        .collect();
+    assert_eq!(spans.len(), 2);
+    assert_eq!(spans[0].span, spans[1].span);
+    assert_ne!(spans[0].bytes, spans[1].bytes);
+    assert!(spans[0].bytes.end <= spans[1].bytes.start);
+}
+
+#[test]
+fn rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites() {
+    let index = index_with![
+        "Cargo.toml" => "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        "src/lib.rs" => r#"
+#[contest]
+pub fn not_a_test() {}
+
+#[cfg(test)]
+mod tests {
+    fn helper_setup() {}
+    #[test] fn unit_ok() { helper_setup(); }
+    #[bench] fn bench_ok() {}
+    #[test_case(1)] fn case_ok() {}
+    #[rstest] fn rstest_ok() {}
+}
+"#,
+        "tests/macro_only.rs" => r#"
+macro_rules! rgtest {
+    ($name:ident, $body:block) => { #[test] fn $name() $body };
+}
+rgtest!(generated_case, { assert_eq!(1, 1); });
+"#,
+    ];
+
+    assert!(
+        index
+            .file("src/lib.rs")
+            .iter()
+            .any(|s| s.as_decl().is_some() && s.is_production() && s.name == "not_a_test"),
+        "#[contest] must remain production, not a test entry"
+    );
+    let entries: BTreeSet<&str> = index
+        .file_test_entries("src/lib.rs")
+        .into_iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(
+        entries,
+        BTreeSet::from(["unit_ok", "bench_ok", "case_ok", "rstest_ok"]),
+        "helpers in #[cfg(test)] must not be flagged as runnable test entries"
+    );
+    assert!(index.test_role_files().any(|f| f == "tests/macro_only.rs"));
+    assert!(index.file_test_entries("tests/macro_only.rs").is_empty());
 }

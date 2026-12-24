@@ -7,13 +7,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport};
+use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport, TypeOnlyOrigin};
 use ael_ast::{
     CompiledGlobSet, IgnoreFilter, ImportFlags, RepoFiles, ResolvedImportTarget, SymbolIndex,
     SymbolSpan, glob_specificity, normalize_repo_path,
 };
 use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
-use ael_model::{CodeRef, EdgeRel, Entity, EntityKey, EntityKind, Graph, SymbolRef, VerifierRef};
+use ael_model::{
+    CodeRef, EdgeRel, Entity, EntityKey, EntityKind, Graph, LabelRef, SymbolRef, VerifierRef,
+};
 
 use crate::drift::CoverageSummary;
 use crate::git::{GitRepo, SourceSnapshot};
@@ -533,6 +535,16 @@ impl<'a> BoundWorkspace<'a> {
         self.index
     }
 
+    /// BLAKE3 hex digest of the captured bytes for `rel_path`, when present.
+    #[must_use]
+    pub(crate) fn file_content_hash(&self, rel_path: &str) -> Option<String> {
+        let path = normalize_repo_path(rel_path);
+        self.snapshot
+            .bytes
+            .get(path.as_ref())
+            .map(|bytes| crate::drift::pin::blake3_hex(bytes))
+    }
+
     /// Every repository file this workspace reasons about, classified once.
     ///
     /// Precedence: the tree of a historical snapshot if one is bound; otherwise the live repository
@@ -639,6 +651,94 @@ impl<'a> BoundWorkspace<'a> {
         sym: &SymbolRef,
     ) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
         AnchorResolution::resolve_verification(self.index, sym)
+    }
+
+    /// Whether a verification symbol reference resolves to a declaration in `file`.
+    pub(crate) fn verifier_symbol_hits_file(&self, sym: &SymbolRef, file: &str) -> bool {
+        let (resolution, matches) = self.resolve_verification_symbol(sym);
+        match resolution {
+            AnchorResolution::Unique(span) => span.file.as_str() == file,
+            AnchorResolution::Ambiguous => matches.iter().any(|span| span.file.as_str() == file),
+            AnchorResolution::Missing => sym
+                .file
+                .as_deref()
+                .is_some_and(|path| normalize_repo_path(path).as_ref() == file),
+        }
+    }
+
+    /// Whether a verification symbol reference resolves to exactly `span`.
+    pub(crate) fn verifier_symbol_hits_span(&self, sym: &SymbolRef, span: &SymbolSpan) -> bool {
+        matches!(
+            self.resolve_verification_symbol(sym).0,
+            AnchorResolution::Unique(found)
+                if found.file == span.file && found.bytes == span.bytes
+        )
+    }
+
+    /// Whether a verification label resolves to a declaration in `file`.
+    pub(crate) fn verifier_label_hits_file(
+        &self,
+        entity_key: &EntityKey,
+        label: &LabelRef,
+        file: &str,
+    ) -> bool {
+        let scoped = self.verifier_scoped_files(entity_key);
+        self.index
+            .resolve_label(&scoped, label.as_str())
+            .iter()
+            .any(|span| span.file.as_str() == file)
+    }
+
+    /// Entities whose verifier bindings resolve to `span` (plus whole-file verifier claims when
+    /// `include_whole_file` is true).
+    pub(crate) fn verifier_entities_for_span(
+        &self,
+        file: &str,
+        span: &SymbolSpan,
+        include_whole_file: bool,
+    ) -> BTreeSet<EntityKey> {
+        self.graph
+            .impl_bindings
+            .iter()
+            .filter(|(_, binding)| {
+                binding.verifiers.iter().any(|verifier| match verifier {
+                    VerifierRef::Symbol(sym) => self.verifier_symbol_hits_span(sym, span),
+                    VerifierRef::File(file_ref) => {
+                        include_whole_file && normalize_repo_path(&file_ref.path).as_ref() == file
+                    }
+                    VerifierRef::Label(_) => false,
+                })
+            })
+            .map(|(entity_key, _)| entity_key.clone())
+            .collect()
+    }
+
+    /// Whole-file verifier claims and pinned verifier symbols/labels targeting `file`.
+    pub(crate) fn file_verifier_claims(&self, file: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+        let mut whole_file_claims = BTreeSet::new();
+        let mut pinned_symbols = BTreeSet::new();
+        for (entity_key, binding) in &self.graph.impl_bindings {
+            for verifier in &binding.verifiers {
+                match verifier {
+                    VerifierRef::File(file_ref) => {
+                        if normalize_repo_path(&file_ref.path).as_ref() == file {
+                            whole_file_claims.insert(entity_key.to_string());
+                        }
+                    }
+                    VerifierRef::Symbol(symbol) => {
+                        if self.verifier_symbol_hits_file(symbol, file) {
+                            pinned_symbols.insert(symbol.name.clone());
+                        }
+                    }
+                    VerifierRef::Label(label) => {
+                        if self.verifier_label_hits_file(entity_key, label, file) {
+                            pinned_symbols.insert(format!("@ael:{}", label.tag));
+                        }
+                    }
+                }
+            }
+        }
+        (whole_file_claims, pinned_symbols)
     }
 
     /// Resolve a `Component`'s `impl.symbol(...)` ownership claim against production declarations.
@@ -804,6 +904,69 @@ impl<'a> BoundWorkspace<'a> {
             || Cow::Owned(self.ownership.glob_scopes(norm.as_ref())),
             Cow::Borrowed,
         )
+    }
+
+    /// Suggest only an uncontested exact-file owner. A directory glob would
+    /// also claim assets and ignored sources, so offer it only for pure source directories.
+    pub(crate) fn sibling_owner_hint(&self, file: &str) -> Option<String> {
+        let (dir, _) = file.rsplit_once('/')?;
+        if self.ownership.file_claims.is_empty() || !self.index.contains_file(file) {
+            return None;
+        }
+        let mut owner = None;
+        let mut source_only = true;
+        let prefix = format!("{dir}/");
+        for sibling in self.repo_files().with_prefix(&prefix) {
+            if sibling == file || ael_ast::dir_of(sibling) != dir {
+                continue;
+            }
+            if !self.index.contains_file(sibling) {
+                source_only = false;
+                continue;
+            }
+            let claims = self.ownership.file_claims.get(sibling)?;
+            let candidate = claims.first()?;
+            if self.file_components(sibling).len() != 1
+                || owner.is_some_and(|prev| prev != candidate)
+            {
+                return None;
+            }
+            owner = Some(candidate);
+        }
+        let owner = self.graph_key(owner?);
+        if !self.file_components(file).is_empty()
+            || !self
+                .forbidden_imports_for(file, BTreeSet::from([owner]), None, None)
+                .is_empty()
+        {
+            return None;
+        }
+        // Future siblings have no name yet. Only offer a suggestion if every
+        // foreign glob's literal prefix rules out this directory.
+        for key in &self.ownership.declares_ownership {
+            if key == owner {
+                continue;
+            }
+            for pattern in self.graph.owned_globs(key) {
+                let literal = pattern.split(['*', '?', '[', '{', '\\']).next().unwrap();
+                if literal.starts_with(&prefix)
+                    || (literal != pattern && prefix.starts_with(literal))
+                {
+                    return None;
+                }
+            }
+        }
+        let exact = crate::anchor_recipe::file_recipe(file);
+        let mut hint = format!(
+            "All production siblings are listed by `{owner}`. Consider adding `{exact}` to its code bindings."
+        );
+        if source_only {
+            let glob = serde_json::Value::String(format!("{}/*", ael_ast::escape_glob_path(dir)));
+            hint.push_str(&format!(
+                " If future files belong there too, consider `impl.glob({glob})`."
+            ));
+        }
+        Some(hint)
     }
 
     /// All components claiming a repository-relative path through `Glob`, `File`, or a
@@ -981,6 +1144,11 @@ impl<'a> BoundWorkspace<'a> {
         mut resolution: ImportResolution,
         unavailable: Option<&mut BTreeSet<String>>,
     ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
+        // A proven typing guard never executes at runtime, so it does not form a
+        // runtime component dependency edge (while `refs`/`scan` keep the file edge).
+        if self.index.import_type_only_origin(span) == TypeOnlyOrigin::ProvenTypingGuard {
+            return BTreeMap::new();
+        }
         if resolution.files.is_empty()
             && resolution.external.is_empty()
             && let Some(target) = self.unindexed_relative_import_target(span, unavailable)
@@ -1186,7 +1354,7 @@ impl<'a> BoundWorkspace<'a> {
         None
     }
 
-    fn path_root_keys(&self, path: &str) -> BTreeSet<&'a EntityKey> {
+    pub(crate) fn path_root_keys(&self, path: &str) -> BTreeSet<&'a EntityKey> {
         let norm = normalize_repo_path(path);
         let explicit_directory = norm.ends_with('/') || norm.is_empty();
         let norm = norm.trim_end_matches('/');

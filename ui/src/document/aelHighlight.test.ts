@@ -53,6 +53,20 @@ describe('analyzeAelLines', () => {
     // Concrete file links are clickable; wildcard globs are not.
     expect([...(meta[5]?.links.values() ?? [])]).toEqual([{ kind: 'file', path: 'src/vdbe.c' }]);
   });
+
+  it('detects anonymous Context blocks (ael.System and ael.Term)', () => {
+    const meta = analyzeAelLines([
+      'import ael',
+      'ael.System {',
+      '    title = "Gorilla Mux"',
+      '}',
+      'ael.Term {',
+      '    title = "Route"',
+      '}',
+    ]);
+    expect(meta[1]?.blockStart).toBe(false);
+    expect(meta[4]?.blockStart).toBe(true);
+  });
 });
 
 describe('structuralBreaks', () => {

@@ -292,7 +292,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const workspaces = useMemo(() => workspaceChoices(listed ?? [], ws), [listed, ws]);
   const git = useQuery(gitQuery(ws)).data;
   const overview = subject.kind === 'system' && subject.view === 'overview';
-  const map = useQuery({ ...mapQuery(ws), enabled: overview });
+  const map = useQuery(mapQuery(ws));
   const ready = !overview || !map.isPending;
   const [paintedWorkspace, setPaintedWorkspace] = useState<string>();
   useEffect(() => {

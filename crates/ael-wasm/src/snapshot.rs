@@ -100,10 +100,8 @@ pub struct CheckReport {
 }
 
 #[derive(Debug, Default, Serialize)]
-struct EmptyPagedSection {
+struct EmptyFindings {
     total: usize,
-    offset: usize,
-    limit: usize,
     items: Vec<serde_json::Value>,
 }
 
@@ -121,12 +119,12 @@ pub struct RepoScan {
     has_c_files: bool,
     git: GitHistoryStatus,
     manifests: EmptyManifestFacts,
-    build_units: EmptyPagedSection,
-    groups: EmptyPagedSection,
-    one_way_edges: EmptyPagedSection,
-    external_imports: EmptyPagedSection,
-    hotspots: EmptyPagedSection,
-    cochanges: EmptyPagedSection,
+    build_units: EmptyFindings,
+    groups: EmptyFindings,
+    one_way_edges: EmptyFindings,
+    external_imports: EmptyFindings,
+    hotspots: EmptyFindings,
+    cochanges: EmptyFindings,
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +132,7 @@ pub struct RepoScan {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> WorkbenchBundle {
-    let map = MapReport::from_workspace(ws, MapPinStatus::Missing);
+    let mut map = MapReport::from_workspace(ws, MapPinStatus::Missing);
     let projection = SnapshotProjection {
         root,
         ws,
@@ -147,6 +145,12 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         globs: OwnerGlobSet::compile(&ws.graph),
         corpus_status: map.corpus_status,
     };
+    if let Some(sys) = map.context.system.as_mut() {
+        sys.loc = projection.relative_loc(sys.loc.as_ref());
+    }
+    for term in &mut map.context.terms {
+        term.loc = projection.relative_loc(term.loc.as_ref());
+    }
 
     let mut entity_index = BTreeMap::new();
     let mut entities = Vec::with_capacity(ws.graph.entities.len());
@@ -241,12 +245,12 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
             has_c_files: false,
             git: GitHistoryStatus::default(),
             manifests: EmptyManifestFacts::default(),
-            build_units: EmptyPagedSection::default(),
-            groups: EmptyPagedSection::default(),
-            one_way_edges: EmptyPagedSection::default(),
-            external_imports: EmptyPagedSection::default(),
-            hotspots: EmptyPagedSection::default(),
-            cochanges: EmptyPagedSection::default(),
+            build_units: EmptyFindings::default(),
+            groups: EmptyFindings::default(),
+            one_way_edges: EmptyFindings::default(),
+            external_imports: EmptyFindings::default(),
+            hotspots: EmptyFindings::default(),
+            cochanges: EmptyFindings::default(),
         },
         revisions: GitRevisions::default(),
         git: GitState {
@@ -486,6 +490,9 @@ impl SnapshotProjection<'_> {
         }
 
         let contract = obligations.into_edit_contract(EditContractFrame {
+            canonical: file.to_owned(),
+            resolution_note: None,
+            requirements: Vec::new(),
             ownership: if exists {
                 OwnershipOutcome::NonSource
             } else {
@@ -1117,5 +1124,47 @@ impl.Bind(ref.component("core")) {
                 .iter()
                 .any(|d| d.rule == ael_model::Rule::SpecInvalidBind && d.message.contains("src/["))
         );
+    }
+
+    #[test]
+    fn wasm_bundle_includes_workspace_context_matching_map_schema() {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("ctx_wasm", &[]).spec(
+            "context.k",
+            r#"import ael
+
+ael.System {
+    title = "Gorilla Mux"
+    statement = "HTTP request router and URL matcher."
+    description = "Matches incoming requests and builds URLs in reverse."
+}
+
+ael.Term {
+    title = "Reverse routing"
+    statement = "Building a concrete URL path from a named route."
+    avoid = ["URL formatting"]
+}
+"#,
+        );
+        let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        assert_eq!(bundle.map.system, "Gorilla Mux");
+        assert_eq!(
+            bundle
+                .map
+                .context
+                .system
+                .as_ref()
+                .unwrap()
+                .loc
+                .as_ref()
+                .unwrap()
+                .file,
+            Path::new(".ael/context.k")
+        );
+        assert_eq!(bundle.map.context.terms.len(), 1);
+        assert_eq!(bundle.map.context.terms[0].title, "Reverse routing");
+        assert_eq!(bundle.map.context.terms[0].avoid, ["URL formatting"]);
+
+        assert_matches_registered_schema("MapReport", &bundle.map);
     }
 }

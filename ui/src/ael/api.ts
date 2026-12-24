@@ -118,6 +118,9 @@ export const mapQuery = (ws: string) =>
     queryFn: () => readQuery(ws, { kind: 'map' }),
   });
 
+/** Subscribe to the workspace map report (eagerly fetched by the shell). */
+export const useMapReport = (ws: string) => useQuery(mapQuery(ws)).data;
+
 /** How a check runs: `ael check [--strict] [--base <rev>]`. */
 interface CheckRun {
   strict?: boolean;
