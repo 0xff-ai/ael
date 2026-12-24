@@ -12,7 +12,7 @@ const detail = (id: string, over: Partial<ShowEntityDetail> = {}): ShowEntityDet
   ...over,
 });
 
-const page = <T>(items: T[]) => ({ items, limit: 15, offset: 0, total: items.length });
+const page = <T>(items: T[]) => ({ items, total: items.length });
 const noPage = page([]);
 
 /** An otherwise empty repository scan: no hotspots, symbols or tests read. */
