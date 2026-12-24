@@ -1172,12 +1172,9 @@ impl<'a> BoundWorkspace<'a> {
                     .any(|target| forbidden(import.span, target))
             })
             .collect();
-        let needs_value = violating.iter().any(|import| {
-            !import
-                .span
-                .import_ref()
-                .is_some_and(|import| import.mode == LookupMode::Type)
-        });
+        let needs_value = violating
+            .iter()
+            .any(|import| !is_type_reference(import.span));
         let matching_names: BTreeSet<_> = violating
             .iter()
             .map(|import| import.symbol.to_lowercase())
@@ -1236,12 +1233,7 @@ impl<'a> BoundWorkspace<'a> {
                 continue;
             }
             let import = &named[candidate][position];
-            if needs_value
-                && import
-                    .span
-                    .import_ref()
-                    .is_some_and(|import| import.mode == LookupMode::Type)
-            {
+            if needs_value && is_type_reference(import.span) {
                 continue;
             }
             let targets = components
@@ -1349,6 +1341,12 @@ impl<'a> BoundWorkspace<'a> {
         comparer.check_base_drift(changed_files, pin, diagnostics, groups);
         Ok(())
     }
+}
+
+/// Whether the import reads its names as types only, so it cannot stand in for a value import.
+fn is_type_reference(span: &SymbolSpan) -> bool {
+    span.import_ref()
+        .is_some_and(|import| import.mode == LookupMode::Type)
 }
 
 fn exempt_type_only_import(span: &SymbolSpan, entry: &ael_model::ComponentForbid) -> bool {
