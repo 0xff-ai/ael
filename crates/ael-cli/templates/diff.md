@@ -21,7 +21,7 @@ Status: {{ status }}{% if let Some(verdict) = gate %} | **Gate:** {{ verdict }}{
 
 ## Pinned changes — review required
 {% for d in pinned_changes %}
-- **[{{ d.badge }}]** {{ d.kind }} `{{ d.target_short }}` on `{{ d.entity }}`{% if let Some(file) = d.file %} (`{{ file }}`){% endif %} — {{ d.detail }}
+- **[{{ d.badge }}]** {{ d.kind }} `{{ d.target_short }}` on `{{ d.entity }}`{% if let Some(file) = d.file %} (`{{ file }}`){% endif %} — {{ d.detail }}{% if let Some(reasons) = d.compat_reasons %} ({{ reasons }}){% endif %}
 {%- endfor %}
 {%- endif %}
 {%- if !gaps_and_waivers.is_empty() %}
