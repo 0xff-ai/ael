@@ -643,7 +643,7 @@ impl<'a> BoundWorkspace<'a> {
     }
 }
 
-impl BoundWorkspace<'_> {
+impl<'a> BoundWorkspace<'a> {
     /// Check ownership of non-AST tracked assets, returning true if any tracked assets matched.
     pub(crate) fn check_unowned_tracked_assets(
         &self,
@@ -967,10 +967,24 @@ impl BoundWorkspace<'_> {
     pub(super) fn file_forbidden_imports(
         &self,
         file: &str,
+        unavailable: Option<&mut BTreeSet<String>>,
+        advice: Option<&mut Vec<Diagnostic>>,
+    ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
+        self.forbidden_imports_for(
+            file,
+            self.primary_file_components(file),
+            unavailable,
+            advice,
+        )
+    }
+
+    pub(crate) fn forbidden_imports_for(
+        &self,
+        file: &str,
+        all_owners: BTreeSet<&'a EntityKey>,
         mut unavailable: Option<&mut BTreeSet<String>>,
         mut advice: Option<&mut Vec<Diagnostic>>,
     ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
-        let all_owners = self.primary_file_components(file);
         let all_sources: Vec<_> = all_owners
             .iter()
             .copied()

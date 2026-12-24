@@ -933,10 +933,32 @@ impl<'a> BoundWorkspace<'a> {
             }
             owner = Some(candidate);
         }
+        let owner = self.graph_key(owner?);
+        if !self.file_components(file).is_empty()
+            || !self
+                .forbidden_imports_for(file, BTreeSet::from([owner]), None, None)
+                .is_empty()
+        {
+            return None;
+        }
+        // Future siblings have no name yet. Only offer a suggestion if every
+        // foreign glob's literal prefix rules out this directory.
+        for key in &self.ownership.declares_ownership {
+            if key == owner {
+                continue;
+            }
+            for pattern in self.graph.owned_globs(key) {
+                let literal = pattern.split(['*', '?', '[', '{', '\\']).next().unwrap();
+                if literal.starts_with(&prefix)
+                    || (literal != pattern && prefix.starts_with(literal))
+                {
+                    return None;
+                }
+            }
+        }
         let exact = crate::anchor_recipe::file_recipe(file);
         let mut hint = format!(
-            "All production siblings are listed by `{}`. Consider adding `{exact}` to its code bindings.",
-            owner?
+            "All production siblings are listed by `{owner}`. Consider adding `{exact}` to its code bindings."
         );
         if source_only {
             let glob = serde_json::Value::String(format!("{}/*", ael_ast::escape_glob_path(dir)));

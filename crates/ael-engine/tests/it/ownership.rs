@@ -555,3 +555,63 @@ fn unowned_sibling_suggests_only_unambiguous_file_owners() {
         2
     );
 }
+
+#[test]
+fn private_orphans_remain_in_anchor_ownership_findings() {
+    let repo = fixture_repo("ownership/contract_partial_symbols");
+    repo.write(
+        "src/shared.ts",
+        "export function claimed() {} function orphan() {}",
+    );
+    let report = open_engine(&repo)
+        .scan_anchors_report(&AnchorScanOptions {
+            path: Some("src/shared.ts".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(report.unbound_symbols, ["orphan"]);
+    assert_eq!(report.declarations.total, 1);
+}
+
+#[test]
+fn sibling_hint_respects_boundaries_and_literal_directories() {
+    let repo = ael_testkit::TestRepo::non_git();
+    repo.with_kcl_mod("demo", &[])
+        .write("src/[core]/owned.ts", "export const owned = 1;")
+        .write("src/cli.ts", "export const cli = 1;")
+        .write("src/[core]/new.ts", "export const x = 1;");
+    let spec = r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("core") { title = "Core", statement = "Core.", forbids = [ref.component("cli")] }
+ael.Component("cli") { title = "Cli", statement = "Cli." }
+impl.Bind(ref.component("core")) { code = [impl.file("src/[core]/owned.ts")] }
+impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
+"#;
+    let message = || {
+        let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
+        check
+            .diagnostics()
+            .iter()
+            .find(|d| d.rule == Rule::BindUnboundFile)
+            .unwrap_or_else(|| panic!("{check:?}"))
+            .message
+            .clone()
+    };
+    repo.spec("system.k", spec);
+    assert!(message().contains(r#"impl.glob("src/[[]core[]]/*")"#));
+    repo.write(
+        "src/[core]/new.ts",
+        "import { cli } from '../cli'; export const x = cli;",
+    );
+    assert!(!message().contains("component.core"));
+    repo.write("src/[core]/new.ts", "export const x = 1;");
+    repo.spec(
+        "system.k",
+        &format!(
+            "{spec}\nimpl.Bind(ref.component(\"cli\")) {{ code = [impl.glob(\"**/special.ts\")] }}"
+        ),
+    );
+    repo.write("src/special.ts", "export const special = 1;");
+    assert!(!message().contains("component.core"));
+}
