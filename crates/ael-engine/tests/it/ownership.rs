@@ -514,3 +514,44 @@ fn contract_and_scan_recognize_exact_file_ownership() {
         .unwrap();
     assert_eq!(anchors.owners, ["component.exact"]);
 }
+
+#[test]
+fn unowned_sibling_suggests_only_unambiguous_file_owners() {
+    let mut repo = fixture_repo("ownership/contract_exact_file");
+    repo.commit("Own one source file");
+    repo.write("src/new.rs", "fn helper() {}\n");
+    let mut engine = open_engine(&repo);
+    let check = engine.check(&CheckOptions::default()).unwrap();
+    let diff = engine.diff(&GitRev::head(), &DiffTarget::Worktree).unwrap();
+    fn assert_hint(diagnostics: &[impl crate::DiagLike]) {
+        let finding = diagnostics
+            .iter()
+            .find(|d| d.rule() == Rule::BindUnboundFile)
+            .unwrap();
+        assert_eq!(finding.severity(), ael_model::Severity::Error);
+        assert!(finding.message().contains("component.exact"), "{finding:?}");
+        assert!(finding.message().contains(r#"impl.file("src/new.rs")"#));
+        assert!(finding.message().contains(r#"impl.glob("src/*")"#));
+    }
+    assert_hint(check.diagnostics());
+    assert_hint(&diff.drift_findings);
+    repo.write("src/notes.txt", "unrelated");
+    let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
+    let finding = check
+        .diagnostics()
+        .iter()
+        .find(|d| d.rule == Rule::BindUnboundFile)
+        .unwrap();
+    assert!(finding.message.contains("component.exact"));
+    assert!(!finding.message.contains("impl.glob"));
+    repo.write("src/another.rs", "fn other() {}\n");
+    let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
+    assert_eq!(
+        check
+            .diagnostics()
+            .iter()
+            .filter(|d| d.rule == Rule::BindUnboundFile && !d.message.contains("component.exact"))
+            .count(),
+        2
+    );
+}

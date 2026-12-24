@@ -804,6 +804,26 @@ impl BoundWorkspace<'_> {
         })
     }
 
+    pub(super) fn unowned_source(&self, file: &str, prefix: &str) -> Diagnostic {
+        let mut message = format!(
+            "{prefix}source file `{file}` has no component ownership glob, file, or symbol binding"
+        );
+        if self.index().contains_file(file)
+            && !self
+                .index()
+                .file(file)
+                .iter()
+                .any(|span| span.as_decl().is_some())
+        {
+            message.push_str(" (pure re-export/barrel file with no concrete declarations; exclude via `[ael] ignore` in `.ael/kcl.mod` if intentional)");
+        }
+        if let Some(hint) = self.sibling_owner_hint(file) {
+            message.push_str(". ");
+            message.push_str(&hint);
+        }
+        unbound_file_diag(file, message)
+    }
+
     pub(crate) fn check_unbound_code(&self, diagnostics: &mut Vec<Diagnostic>) {
         for file in self.index().parsed_files() {
             if !self.file_default_owners(file).is_empty() {
@@ -814,32 +834,13 @@ impl BoundWorkspace<'_> {
                 .iter()
                 .filter(|span| span.as_decl().is_some() && span.is_production())
                 .collect();
-            if declarations.is_empty() {
-                let has_any_decl = spans.iter().any(|span| span.as_decl().is_some());
-                let message = if has_any_decl {
-                    format!(
-                        "source file `{file}` has no component ownership glob, file, or symbol binding"
-                    )
-                } else {
-                    format!(
-                        "source file `{file}` has no component ownership glob (pure re-export/barrel file with no concrete declarations; exclude via `[ael] ignore` in `.ael/kcl.mod` if intentional)"
-                    )
-                };
-                diagnostics.push(unbound_file_diag(file, message));
-                continue;
-            }
             let unbound: Vec<&SymbolSpan> = declarations
                 .iter()
                 .copied()
                 .filter(|span| self.symbol_owners(span).is_empty())
                 .collect();
             if unbound.len() == declarations.len() {
-                diagnostics.push(unbound_file_diag(
-                    file,
-                    format!(
-                        "source file `{file}` has no component ownership glob, file, or symbol binding"
-                    ),
-                ));
+                diagnostics.push(self.unowned_source(file, ""));
                 continue;
             }
             for span in &unbound {
