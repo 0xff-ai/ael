@@ -361,7 +361,9 @@ fn extract(
                         &importlib_modules,
                         &importlib_aliases,
                         &mut out,
-                    ) && is_type_checking_only(node, source, &mut guards) =>
+                    )
+                    .is_some()
+                        && is_type_checking_only(node, source, &mut guards) =>
                 {
                     module.type_only.insert(node.start_line());
                 }
@@ -685,10 +687,6 @@ impl ExpectedBinding {
             Self::BuiltinImport => false,
         }
     }
-
-    fn default_unbound(self) -> bool {
-        matches!(self, Self::BuiltinImport)
-    }
 }
 
 fn proven_guard(condition: Node<'_>, src: &str) -> bool {
@@ -743,7 +741,8 @@ fn proven_binding(
         // A closure can observe later rebindings in its enclosing scopes.
         deferred |= function;
     }
-    expected.default_unbound()
+    // A builtin needs no import.
+    expected == ExpectedBinding::BuiltinImport
 }
 
 fn guard_binding(
@@ -1112,82 +1111,49 @@ struct PythonBinding {
     source: Option<(PythonImport, Selection)>,
 }
 
+/// Record a proven `importlib.import_module("…")` or `__import__("…")` call with a literal target.
 fn extract_dynamic_import(
     node: Node<'_>,
     src: &str,
     importlib_modules: &BTreeSet<String>,
     importlib_aliases: &BTreeSet<String>,
     out: &mut SpanBuilder<'_>,
-) -> bool {
-    let Some(func) = node.child_by_field_name("function") else {
-        return false;
-    };
-    let (receiver, expected, is_builtin_import) = match func.kind() {
-        "identifier" => {
-            let name = func.text(src);
-            if name == "__import__" {
-                (func, ExpectedBinding::BuiltinImport, true)
-            } else if importlib_aliases.contains(name) {
-                (
-                    func,
-                    ExpectedBinding::ImportModule { qualified: false },
-                    false,
-                )
-            } else {
-                return false;
-            }
+) -> Option<()> {
+    let func = node.child_by_field_name("function")?;
+    let (receiver, expected) = match func.kind() {
+        "identifier" if func.text(src) == "__import__" => (func, ExpectedBinding::BuiltinImport),
+        "identifier" if importlib_aliases.contains(func.text(src)) => {
+            (func, ExpectedBinding::ImportModule { qualified: false })
         }
         "attribute" if func.field_str("attribute", src) == Some("import_module") => {
-            let Some(obj) = func
+            let object = func
                 .child_by_field_name("object")
-                .filter(|n| n.kind() == "identifier")
-            else {
-                return false;
-            };
-            if !importlib_modules.contains(obj.text(src)) {
-                return false;
-            }
-            (
-                obj,
-                ExpectedBinding::ImportModule { qualified: true },
-                false,
-            )
+                .filter(|n| n.kind() == "identifier" && importlib_modules.contains(n.text(src)))?;
+            (object, ExpectedBinding::ImportModule { qualified: true })
         }
-        _ => return false,
+        _ => return None,
     };
-    let Some(args) = node.child_by_field_name("arguments") else {
-        return false;
-    };
+    let is_builtin_import = expected == ExpectedBinding::BuiltinImport;
     let mut name_arg = None;
     let mut package_arg = None;
     let mut level_arg = None;
     let mut positional = 0usize;
     let mut splat_seen = false;
-    for arg in args.named_child_iter() {
+    for arg in node.child_by_field_name("arguments")?.named_child_iter() {
         match arg.kind() {
-            "comment" => continue,
-            "list_splat" | "dictionary_splat" => {
-                splat_seen = true;
-                continue;
-            }
+            "comment" => {}
+            "list_splat" | "dictionary_splat" => splat_seen = true,
             "keyword_argument" => {
-                let Some(kw) = arg.field_str("name", src) else {
-                    continue;
-                };
-                let Some(val) = arg.child_by_field_name("value") else {
-                    continue;
-                };
-                match kw {
-                    "name" => name_arg = Some(val),
-                    "package" if !is_builtin_import => package_arg = Some(val),
-                    "level" if is_builtin_import => level_arg = Some(val),
+                let value = arg.child_by_field_name("value");
+                match arg.field_str("name", src) {
+                    Some("name") => name_arg = value,
+                    Some("package") if !is_builtin_import => package_arg = value,
+                    Some("level") if is_builtin_import => level_arg = value,
                     _ => {}
                 }
             }
+            _ if splat_seen => {}
             _ => {
-                if splat_seen {
-                    continue;
-                }
                 match (is_builtin_import, positional) {
                     (_, 0) => name_arg = Some(arg),
                     (false, 1) => package_arg = Some(arg),
@@ -1198,35 +1164,20 @@ fn extract_dynamic_import(
             }
         }
     }
-    let Some(module_str) = name_arg.and_then(|n| string_literal(n, src)) else {
-        return false;
-    };
+    let module = string_literal(name_arg?, src)?;
     let target = if is_builtin_import {
-        let level = match level_arg {
-            None => 0,
-            Some(n) => {
-                let Some(level) = n.text(src).parse::<usize>().ok() else {
-                    return false;
-                };
-                level
-            }
-        };
-        let Some(path) = valid_dotted_segments(module_str) else {
-            return false;
-        };
-        Some(PythonImport { level, path })
+        PythonImport {
+            level: level_arg.map_or(Some(0), |n| n.text(src).parse().ok())?,
+            path: module_path(module)?,
+        }
     } else {
-        resolve_import_module_target(module_str, package_arg, src)
-    };
-    let Some(target) = target else {
-        return false;
+        resolve_import_module_target(module, package_arg, src)?
     };
     if !proven_binding(node, receiver, expected, src) {
-        return false;
+        return None;
     }
-    let display_name = target.path.clone();
-    out.push_import(node, display_name, target.lower());
-    true
+    out.push_import(node, target.path.clone(), target.lower());
+    Some(())
 }
 
 fn string_literal<'a>(node: Node<'_>, src: &'a str) -> Option<&'a str> {
@@ -1258,57 +1209,44 @@ fn string_literal<'a>(node: Node<'_>, src: &'a str) -> Option<&'a str> {
     content
 }
 
-fn valid_dotted_segments(name: &str) -> Option<String> {
-    if name.is_empty() || name.contains('/') || name.contains(char::is_whitespace) {
-        return None;
-    }
-    let parts: Vec<&str> = name.split('.').collect();
-    if parts.iter().any(|p| p.is_empty()) {
-        return None;
-    }
-    Some(parts.join("/"))
+/// `a.b.c` as `a/b/c`, or `None` when it is not a plain dotted name.
+fn module_path(name: &str) -> Option<String> {
+    let plain = !name.contains('/')
+        && !name.contains(char::is_whitespace)
+        && name.split('.').all(|part| !part.is_empty());
+    plain.then(|| name.replace('.', "/"))
 }
 
 fn resolve_import_module_target(
-    module_str: &str,
+    module: &str,
     package_arg: Option<Node<'_>>,
     src: &str,
 ) -> Option<PythonImport> {
-    if module_str.is_empty() {
-        return None;
-    }
-    let level = module_str.bytes().take_while(|&b| b == b'.').count();
+    let rest = module.trim_start_matches('.');
+    let level = module.len() - rest.len();
     if level == 0 {
-        let path = valid_dotted_segments(module_str)?;
-        return Some(PythonImport { level: 0, path });
+        let path = module_path(rest)?;
+        return Some(PythonImport { level, path });
     }
-    let rest = &module_str[level..];
-    let rest_path = if rest.is_empty() {
+    let path = if rest.is_empty() {
         String::new()
     } else {
-        valid_dotted_segments(rest)?
+        module_path(rest)?
     };
-    let pkg_node = package_arg?;
-    if pkg_node.kind() == "identifier" && pkg_node.text(src) == "__package__" {
-        return Some(PythonImport {
-            level,
-            path: rest_path,
-        });
+    let package = package_arg?;
+    if package.kind() == "identifier" && package.text(src) == "__package__" {
+        return Some(PythonImport { level, path });
     }
-    let pkg_str = string_literal(pkg_node, src)?;
-    let pkg_path = valid_dotted_segments(pkg_str)?;
-    let mut pkg_parts: Vec<&str> = pkg_path.split('/').collect();
-    let drop = level - 1;
-    if drop >= pkg_parts.len() {
-        return None;
-    }
-    pkg_parts.truncate(pkg_parts.len() - drop);
-    if !rest_path.is_empty() {
-        pkg_parts.extend(rest_path.split('/'));
+    let package = module_path(string_literal(package, src)?)?;
+    let mut parts: Vec<&str> = package.split('/').collect();
+    let kept = parts.len().checked_sub(level - 1).filter(|&n| n > 0)?;
+    parts.truncate(kept);
+    if !path.is_empty() {
+        parts.push(&path);
     }
     Some(PythonImport {
         level: 0,
-        path: pkg_parts.join("/"),
+        path: parts.join("/"),
     })
 }
 
