@@ -4,13 +4,15 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use ael_ast::CoreFileView;
 use ael_ast::paths::dir_of;
-use ael_ast::{ImportMention, SymbolIndex, SymbolSpan, normalize_repo_path};
+use ael_ast::{
+    IgnoreFilter, ImportMention, RepoFiles, SymbolIndex, SymbolSpan, normalize_repo_path,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
+use crate::fidelity::{ImportFidelityAccumulator, IndexFidelity};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
@@ -28,6 +30,7 @@ pub const DEFAULT_SCAN_LIMIT: usize = 15;
 /// Valid `--section` values for `ael scan`.
 pub const SCAN_SECTIONS: &[&str] = &[
     "units", "groups", "one-way", "external", "hotspots", "cochange", "symbols", "tests",
+    "fidelity",
 ];
 
 /// Grouping granularity for `ael scan`.
@@ -214,6 +217,7 @@ pub fn normalize_scan_section(raw: &str) -> EngineResult<&'static str> {
         "cochange" | "co-change" => Ok("cochange"),
         "symbols" => Ok("symbols"),
         "tests" => Ok("tests"),
+        "fidelity" => Ok("fidelity"),
         other => Err(EngineError::InvalidInput(format!(
             "unknown --section `{other}`; expected one of: {}",
             SCAN_SECTIONS.join(", ")
@@ -338,6 +342,8 @@ pub struct RepoScan {
     pub symbols: Option<PagedSection<ScanSymbolRow>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<PagedSection<ScanTestLinkRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fidelity: Option<IndexFidelity>,
 }
 
 fn matches_prefix(file: &str, prefix: Option<&str>) -> bool {
@@ -506,15 +512,6 @@ pub(crate) fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String,
     by_test
 }
 
-/// Non-self sibling test filenames matching `file` (never returning `file` itself).
-pub(crate) fn sibling_test_files(index: &SymbolIndex, file: &str) -> Vec<String> {
-    index
-        .sibling_test_paths(file)
-        .into_iter()
-        .filter(|c| c != file && index.has_indexed(c))
-        .collect()
-}
-
 impl RepoScan {
     /// Simple convenience builder for unit tests without manifests/Git.
     #[must_use]
@@ -538,6 +535,40 @@ impl RepoScan {
         git: &GitBehaviorReport,
         bound: Option<&BoundWorkspace<'_>>,
         configured_ignores: &[String],
+        opts: &ScanOptions,
+    ) -> EngineResult<Self> {
+        Self::build_inner(index, manifests, git, bound, configured_ignores, None, opts)
+    }
+
+    /// Build a repository scan together with repo-wide [`IndexFidelity`], sharing a single
+    /// import-resolution pass over indexed production files.
+    pub(crate) fn build_with_fidelity(
+        index: &SymbolIndex,
+        manifests: &ManifestFacts,
+        git: &GitBehaviorReport,
+        bound: Option<&BoundWorkspace<'_>>,
+        repo_files: Option<&RepoFiles>,
+        ignore: &IgnoreFilter,
+        opts: &ScanOptions,
+    ) -> EngineResult<Self> {
+        Self::build_inner(
+            index,
+            manifests,
+            git,
+            bound,
+            ignore.patterns(),
+            Some((repo_files, ignore)),
+            opts,
+        )
+    }
+
+    fn build_inner(
+        index: &SymbolIndex,
+        manifests: &ManifestFacts,
+        git: &GitBehaviorReport,
+        bound: Option<&BoundWorkspace<'_>>,
+        configured_ignores: &[String],
+        fidelity_ctx: Option<(Option<&RepoFiles>, &IgnoreFilter)>,
         opts: &ScanOptions,
     ) -> EngineResult<Self> {
         let pages = SectionPages {
@@ -575,7 +606,7 @@ impl RepoScan {
         let mut has_c_files = false;
         for &file in &scope.files {
             if let Some(meta) = ael_langs::builtins().language_for_path(Path::new(file)) {
-                has_c_files |= meta.capabilities.has_transitive_includes;
+                has_c_files |= meta.capabilities.has_transitive_includes();
                 languages_set.insert(meta.display_name.to_owned());
             }
             total_lines += line_counts.get(file).copied().unwrap_or(0);
@@ -613,33 +644,52 @@ impl RepoScan {
         let mut group_externals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
         let resolve_file = |file: &str| {
-            let src_grp = &file_to_group[file];
+            let src_grp = file_to_group.get(file).map(String::as_str);
             let mut externals = Vec::new();
             let mut links = Vec::new();
             let mut dst_groups = Vec::new();
+            let mut file_fidelity = ImportFidelityAccumulator::default();
             for span in index.file_imports(file) {
-                let res = index.resolve_import_for_scan(span);
-                for ext in res.direct_external(span) {
-                    externals.push(ext.import.specifier().to_owned());
+                let outcome = index.resolve_import_for_scan_outcome(span);
+                if let Some((repo_files, ignore)) = fidelity_ctx {
+                    file_fidelity.record(file, span, &outcome, ignore, repo_files);
                 }
-                for target in res.direct_files(span) {
-                    let target_file = normalize_repo_path(&target.file);
-                    if target_file == file {
-                        continue;
+                if let Some(src_grp) = src_grp {
+                    for ext in outcome.resolution.direct_external(span) {
+                        externals.push(ext.import.specifier().to_owned());
                     }
-                    links.push(file_pair(file, &target_file));
-                    if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
-                        && dst_grp != src_grp
-                    {
-                        dst_groups.push(dst_grp.as_str());
+                    for target in outcome.resolution.direct_files(span) {
+                        let target_file = normalize_repo_path(&target.file);
+                        if target_file == file {
+                            continue;
+                        }
+                        links.push(file_pair(file, &target_file));
+                        if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
+                            && dst_grp != src_grp
+                        {
+                            dst_groups.push(dst_grp.as_str());
+                        }
                     }
                 }
             }
-            (src_grp.as_str(), externals, links, dst_groups)
+            (src_grp, externals, links, dst_groups, file_fidelity)
         };
-        let per_file = crate::maybe_par_map(&scope.files, |&file| (file, resolve_file(file)));
+        let mut files_to_resolve: Vec<&str> = if fidelity_ctx.is_some() {
+            index.parsed_files().collect()
+        } else {
+            scope.files.clone()
+        };
+        files_to_resolve.sort_unstable();
+        let per_file = crate::maybe_par_map(&files_to_resolve, |&file| (file, resolve_file(file)));
 
-        for (file, (src_grp, externals, links, dst_groups)) in per_file {
+        let mut import_fidelity = ImportFidelityAccumulator::default();
+        for (file, (src_grp, externals, links, dst_groups, file_fidelity)) in per_file {
+            if fidelity_ctx.is_some() {
+                import_fidelity.merge(file_fidelity);
+            }
+            let Some(src_grp) = src_grp else {
+                continue;
+            };
             if !externals.is_empty() {
                 group_externals
                     .entry(src_grp.to_owned())
@@ -657,6 +707,9 @@ impl RepoScan {
                 }
             }
         }
+        let fidelity = fidelity_ctx.map(|(repo_files, ignore)| {
+            IndexFidelity::from_import_fidelity(index, repo_files, ignore, import_fidelity)
+        });
 
         // Adjacency, fan-in, fan-out, and Tarjan SCCs.
         let all_groups: BTreeSet<String> = group_files.keys().cloned().collect();
@@ -852,7 +905,7 @@ impl RepoScan {
             for (file, spans) in decls {
                 let supports_symbol_level = ael_langs::builtins()
                     .language_for_path(Path::new(file))
-                    .is_some_and(|meta| meta.capabilities.symbol_level_imports);
+                    .is_some_and(|meta| meta.capabilities.symbol_level_imports());
                 for span in spans {
                     let (count, all_precise) = importers
                         .get(&(file, span.qualified.as_str()))
@@ -970,6 +1023,7 @@ impl RepoScan {
             cochanges: pages.page("cochange", cochanges),
             symbols,
             tests,
+            fidelity,
         })
     }
 }
@@ -1164,18 +1218,6 @@ pub fn render_scan_jsonl(
 mod tests {
     use super::*;
     use ael_testkit::TestRepo;
-
-    #[test]
-    fn sibling_discovery_uses_index_membership_even_for_empty_test_files() {
-        let mut index = ael_langs::builtins().new_index();
-        index.insert("pkg/example.ts", "");
-        index.insert_test("pkg/example.test.ts", "");
-        index.insert_test("other/example.spec.ts", "");
-        assert_eq!(
-            sibling_test_files(&index, "pkg/example.ts"),
-            ["pkg/example.test.ts"]
-        );
-    }
 
     #[test]
     fn rust_imports_count_packages_without_local_or_std_aliases() {
