@@ -1053,16 +1053,14 @@ impl Drop for HookDaemon {
 }
 
 fn assert_boundary_hook_output(event: &str, out: &Output) {
-    let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let response: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("{event}: {error}: {out:?}"));
     if event == "session-start" {
         let context = &response["hookSpecificOutput"];
         assert_eq!(context["hookEventName"], "SessionStart");
-        assert!(
-            context["additionalContext"]
-                .as_str()
-                .unwrap()
-                .contains("# System map: ")
-        );
+        let hint = context["additionalContext"].as_str().unwrap();
+        assert!(hint.contains("AEL protects this repository"), "{hint}");
+        assert!(!hint.contains("# System map: "), "{hint}");
     } else {
         assert_eq!(response["decision"], "block", "{event}: {response}");
         assert!(
@@ -1517,7 +1515,6 @@ fn hooks_ignore_project_and_global_skills() {
 #[test]
 fn claude_hook_from_second_binary_preserves_foreground_workbench() {
     let mut repo = boundary_repo();
-    with_forbidden_import(&mut repo);
     let daemon = HookDaemon::new(&repo);
     let (mut workbench, addr) =
         spawn_http_server_with(|| daemon.command(), &[std::ffi::OsStr::new("--api-only")]);
@@ -1527,6 +1524,9 @@ fn claude_hook_from_second_binary_preserves_foreground_workbench() {
 
     let (_binary_dir, binary) = alternate_ael_binary();
     for event in ["session-start", "post-tool-use", "stop"] {
+        if event == "post-tool-use" {
+            with_forbidden_import(&mut repo);
+        }
         let out = daemon.invoke(daemon.command_from(&binary), event);
         assert_boundary_hook_output(event, &out);
         assert_eq!(workbench.child.try_wait().unwrap(), None, "{event}");
@@ -1559,10 +1559,17 @@ fn claude_hook_falls_back_promptly_on_held_startup_lock_and_paused_daemon() {
     use rustix::fs::{FlockOperation, flock};
     use rustix::process::{Pid, Signal, kill_process};
 
-    let mut repo = boundary_repo();
-    with_forbidden_import(&mut repo);
+    let repo = boundary_repo();
     let assert_prompt_hooks = |daemon: &HookDaemon, scenario| {
         for event in ["session-start", "post-tool-use"] {
+            if event == "session-start" {
+                repo.write("src/caller/index.ts", "export const caller = true;\n");
+            } else {
+                repo.write(
+                    "src/caller/index.ts",
+                    "import { legacy } from '../legacy/index';\nexport const caller = legacy;\n",
+                );
+            }
             let start = Instant::now();
             let out = daemon.hook(event);
             let elapsed = start.elapsed();
@@ -1590,6 +1597,7 @@ fn claude_hook_falls_back_promptly_on_held_startup_lock_and_paused_daemon() {
     assert!(!run_dir.join("daemon.json").exists());
     drop(lock);
 
+    repo.write("src/caller/index.ts", "export const caller = true;\n");
     let daemon = HookDaemon::new(&repo);
     assert_boundary_hook_output("session-start", &daemon.hook("session-start"));
     let info = daemon.status(true);
@@ -1632,10 +1640,10 @@ fn claude_hook_session_start_autostarts_idle_daemon_and_reuses_it() {
     let start: Value = serde_json::from_slice(&daemon.hook("session-start").stdout).unwrap();
     let context = &start["hookSpecificOutput"];
     assert_eq!(context["hookEventName"], "SessionStart");
-    let map = context["additionalContext"].as_str().unwrap();
+    let hint = context["additionalContext"].as_str().unwrap();
     assert!(
-        map.contains("# System map: ") && map.contains("`ael contract <file>`"),
-        "{map}"
+        hint.contains("AEL protects this repository") && !hint.contains("# System map: "),
+        "{hint}"
     );
     let status = daemon.status(true);
     let pid = status["pid"].as_u64().unwrap();
@@ -2045,12 +2053,12 @@ fn claude_code_hook_reports_blocks_resolution_and_stop_loop_guard() {
     };
     let start = invoke(&repo, "session-start", false);
     assert_eq!(start["hookSpecificOutput"]["hookEventName"], "SessionStart");
-    let map = start["hookSpecificOutput"]["additionalContext"]
+    let hint = start["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
     assert!(
-        map.contains("# System map: ") && map.contains("`ael contract <file>`"),
-        "{map}"
+        hint.contains("AEL protects this repository") && !hint.contains("# System map: "),
+        "{hint}"
     );
 
     with_forbidden_import(&mut repo);
@@ -6262,9 +6270,10 @@ ael.Term {
     assert!(mixed_map.contains("- **Reverse routing**:"), "{mixed_map}");
     assert!(mixed_map.find("## Context").unwrap() < mixed_map.find("## Components").unwrap());
 
-    // 4. Hooks deliver Context on compaction (Claude) and session-start (Pi).
+    // 4. Hooks deliver Context on compaction (Claude) and session-start (Pi) when opted in.
     let mut child = ael(mixed.root())
         .args(["hook", "claude-code", "session-start"])
+        .env("AEL_HOOK_MAP", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -6293,7 +6302,14 @@ ael.Term {
 
     let pi_json: Value = serde_json::from_str(&ael_stdout(
         mixed.root(),
-        &["hook", "pi", "session-start", "--session-id", "pi-ctx-1"],
+        &[
+            "hook",
+            "pi",
+            "session-start",
+            "--session-id",
+            "pi-ctx-1",
+            "--include-map",
+        ],
     ))
     .unwrap();
     assert_eq!(pi_json["decision"], "context");
