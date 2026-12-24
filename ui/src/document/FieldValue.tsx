@@ -68,6 +68,9 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
           return (
             <span key={target.id} className="flex flex-col gap-0.5">
               <Ref entityKey={target} tone="forbid" />
+              {f.allow_explicit_type_only_imports && (
+                <span className="t-note">Allows explicit type-only imports/exports.</span>
+              )}
               {f.reason !== undefined && <Prose text={f.reason} className="t-note" />}
               {f.per !== undefined && f.per.length > 0 && (
                 <span className="flex flex-wrap items-baseline gap-x-2">
