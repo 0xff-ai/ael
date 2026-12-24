@@ -399,7 +399,7 @@ enum Commands {
     ///
     /// Signatures, verifiers, and labels repinned in `.ael/ael.pins`, and removed or repointed
     /// base verifiers, are also `review required`; they come from the pin comparison, not the rules
-    /// below. Protect `/.ael/` with `CODEOWNERS`.
+    /// below. `--fail-on-review` fails on them. Protect `/.ael/` with `CODEOWNERS`.
     #[command(after_long_help = render_change_rules_help())]
     Diff {
         /// Base revision.
@@ -410,6 +410,9 @@ enum Commands {
         /// Exit 1 on structural breaks or unwaived blocking drift; `review required` items pass. Use it as the PR review and CI gate.
         #[arg(long)]
         fail_on_breaking: bool,
+        /// Exit 1 on anything that needs review: breaking changes, `review required` items, added verification gaps, and added or widened waivers. Drop it once a reviewer approves.
+        #[arg(long)]
+        fail_on_review: bool,
         /// Print JSON instead of Markdown.
         #[arg(long)]
         json: bool,
@@ -420,7 +423,7 @@ enum Commands {
         #[arg(long, value_name = "FILE", conflicts_with = "pr_comment")]
         pr_comment_out: Option<PathBuf>,
         /// Report source/import/test impact across both snapshots (works without `.ael/`).
-        #[arg(long, conflicts_with_all = ["pr_comment", "pr_comment_out"])]
+        #[arg(long, conflicts_with_all = ["pr_comment", "pr_comment_out", "fail_on_review"])]
         impact: bool,
         /// With `--impact`, restrict to a file or directory prefix (repeatable).
         #[arg(long = "path", requires = "impact", value_name = "FILE")]
@@ -1052,6 +1055,7 @@ fn dispatch(
             base,
             head,
             fail_on_breaking,
+            fail_on_review,
             json,
             pr_comment,
             pr_comment_out,
@@ -1076,12 +1080,12 @@ fn dispatch(
                 if pr_comment {
                     render::pr_comment(&report)
                 } else {
-                    render::diff(&report, fail_on_breaking)
+                    render::diff(&report, fail_on_breaking, fail_on_review)
                 }
             })?;
-            Ok(exit_from_bool(
-                !(fail_on_breaking && report.has_breaking_changes()),
-            ))
+            let gate_failed = (fail_on_breaking && report.has_breaking_changes())
+                || (fail_on_review && report.needs_pr_review());
+            Ok(exit_from_bool(!gate_failed))
         }
         Commands::Features { lang, output } => {
             let mut features = ael_engine::workspace_features(root)?;

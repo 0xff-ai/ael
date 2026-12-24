@@ -130,7 +130,7 @@ fn contract_text_requires_review_but_passes_the_breaking_gate() {
     repo.spec("system.k", &requirement("Stores records."));
     repo.commit("base");
     repo.spec("system.k", &requirement("Stores records on disk."));
-    let md = render::diff(&worktree_diff(&repo), false);
+    let md = render::diff(&worktree_diff(&repo), false, false);
     assert!(
         md.contains("Status: human review required") && md.contains("passes `--fail-on-breaking`")
     );
@@ -148,7 +148,9 @@ fn structural_addition_prompts_granularity_review() {
 ael.Component("extra_comp") { title = "Fixture", statement = "Pure structural addition." }
 "#,
     );
-    assert!(render::diff(&worktree_diff(&repo), false).contains("Review note (granularity)"));
+    assert!(
+        render::diff(&worktree_diff(&repo), false, false).contains("Review note (granularity)")
+    );
 }
 
 #[test]
@@ -190,9 +192,9 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
     );
     assert!(
         !warning_diff.has_breaking_changes()
-            && !render::diff(&warning_diff, false).contains("**Gate:**")
+            && !render::diff(&warning_diff, false, false).contains("**Gate:**")
     );
-    let pass_md = render::diff(&warning_diff, true);
+    let pass_md = render::diff(&warning_diff, true, false);
     assert!(pass_md.contains("**Gate:** PASS (warnings do not fail --fail-on-breaking)"));
 
     repo.write("src/ledger/mod.rs", &ledger_source(2, 42));
@@ -202,7 +204,7 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
         Rule::DriftLabelModified,
         "wal_barrier"
     ));
-    let fail_md = render::diff(&unpinned_diff, true);
+    let fail_md = render::diff(&unpinned_diff, true, false);
     assert!(unpinned_diff.has_breaking_changes() && fail_md.contains("**Gate:** FAIL"));
 
     let pin_report = engine.pin().expect("refresh pins");
@@ -213,7 +215,7 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
     );
 
     let repinned_diff = diff_since(&mut engine, &v1);
-    let review_md = render::diff(&repinned_diff, true);
+    let review_md = render::diff(&repinned_diff, true, false);
     assert!(!repinned_diff.has_breaking_changes());
     assert_eq!(repinned_diff.pinned_changes.len(), 1);
     assert_eq!(
@@ -269,7 +271,7 @@ fn non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_appl
     assert!(!waived_diff.has_breaking_changes());
     assert_eq!(waived_diff.waived_drift.len(), 1);
     assert_eq!(waived_diff.unmatched_waivers.len(), 1);
-    let diff_md = render::diff(&waived_diff, false);
+    let diff_md = render::diff(&waived_diff, false, false);
     assert!(diff_md.contains("Waived in this diff") && diff_md.contains("unmatched in this diff"));
 }
 
@@ -304,7 +306,7 @@ impl.Bind(ref.component("engine")) { code = [impl.glob("packages/engine/src/**")
                     if field == "kcl.mod [ael].ignore" && detail.contains("packages/unowned/**")
             ))
     );
-    let md = render::diff(&report, false);
+    let md = render::diff(&report, false, false);
     assert!(
         md.contains("Status: FAIL")
             && md.contains("--fail-on-breaking")

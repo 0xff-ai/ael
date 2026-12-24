@@ -55,6 +55,13 @@ impl From<&Waiver> for WaiverTerms {
     }
 }
 
+impl GapChange {
+    #[must_use]
+    pub fn needs_review(&self) -> bool {
+        !self.after.is_subset(&self.before)
+    }
+}
+
 impl WaiverChange {
     #[must_use]
     pub fn needs_review(&self) -> bool {
@@ -384,10 +391,7 @@ impl DiffReport {
     pub fn needs_pr_review(&self) -> bool {
         self.has_breaking_changes()
             || self.has_review_required()
-            || self
-                .gap_changes
-                .iter()
-                .any(|g| !g.after.is_subset(&g.before))
+            || self.gap_changes.iter().any(GapChange::needs_review)
             || self.waiver_changes.iter().any(WaiverChange::needs_review)
     }
 

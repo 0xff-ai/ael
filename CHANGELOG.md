@@ -31,6 +31,18 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `ael diff --fail-on-review` exits 1 on unreviewed verifier re-pins and every
+  other change that needs review, so CI can block them
+  ([#109](https://github.com/0xff-ai/ael/issues/109)).
+
+### Changed
+
+- `ael diff` lists added verification gaps and waivers that need review, and no
+  longer reports a diff with only those as having no breaking changes
+  ([#109](https://github.com/0xff-ai/ael/issues/109)).
+
 ### Fixed
 
 - `ael history` exits 2 instead of 4 when every requested target is unknown;

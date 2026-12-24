@@ -617,7 +617,7 @@ async fn api_diff(
     let (root, (report, rendered)) = state
         .run_engine(&ws, move |engine| {
             let report = engine.diff(&base, &head)?;
-            let rendered = markdown.then(|| crate::render::diff(&report, true));
+            let rendered = markdown.then(|| crate::render::diff(&report, true, false));
             Ok((report, rendered))
         })
         .await?;
