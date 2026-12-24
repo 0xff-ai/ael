@@ -339,9 +339,11 @@ impl SymbolIndex {
         if before.language()? != language {
             return None;
         }
-        self.slots
-            .get(&language)?
-            .classify_signature(before.signature()?, after.signature()?)
+        self.slots.get(&language)?.classify_signature(
+            after.kind(),
+            before.signature()?,
+            after.signature()?,
+        )
     }
 
     /// Optional `[ael] ignore` suggestion from `file`'s owning pack or another enabled ecosystem pack.

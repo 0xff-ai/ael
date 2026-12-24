@@ -32,7 +32,7 @@ fn signature_shape_of(source: &str, symbol: &str) -> Option<SignatureShape> {
     let mut index = SymbolIndex::new(&REGISTRY);
     index.insert("pkg/mod.py", source);
     let span = index.resolve(symbol).next().expect("symbol is indexed");
-    SignatureShape::parse(span.signature()?)
+    SignatureShape::parse(span.kind(), span.signature()?)
 }
 
 fn param(name: &str, kind: ParamKind) -> Param {
@@ -162,5 +162,8 @@ fn a_keyword_only_parameter_moved_ahead_of_a_positional_one_breaks_callers(
     #[case] before: &str,
     #[case] after: &str,
 ) {
-    assert_eq!(classify(before, after).unwrap().class, Breaking);
+    assert_eq!(
+        classify(SymbolKind::Function, before, after).unwrap().class,
+        Breaking
+    );
 }

@@ -11,7 +11,9 @@ use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::project_model::{ModelLoad, ModelStore, ProjectModel};
 use crate::core::registry::LanguageMeta;
-use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin};
+use crate::model::{
+    DeclKind, SignatureMode, SourceRootHint, SymbolKind, SymbolSpan, TypeOnlyOrigin,
+};
 use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
 
@@ -195,7 +197,12 @@ pub trait Language: Send + Sync + 'static {
     }
 
     /// Explain a change between stored signatures when both headers are understood.
-    fn classify_signature(&self, _before: &str, _after: &str) -> Option<SignatureCompat> {
+    fn classify_signature(
+        &self,
+        _kind: SymbolKind,
+        _before: &str,
+        _after: &str,
+    ) -> Option<SignatureCompat> {
         None
     }
 

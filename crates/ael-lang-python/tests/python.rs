@@ -737,6 +737,14 @@ fn callable_compatibility(
     assert!(result.reasons[0].contains(reason));
 }
 
+#[rstest]
+#[case("cls, data", "data")]
+#[case("self, data", "data")]
+fn a_plain_function_keeps_cls_and_self(#[case] before: &str, #[case] after: &str) {
+    let result = compatibility(&format!("def f({before})"), &format!("def f({after})"));
+    assert_eq!(result.class, Breaking);
+}
+
 #[test]
 fn identical_signatures_are_compatible_without_reasons() {
     let header = "def f(a=1, *, b, **kwargs)";

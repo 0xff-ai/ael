@@ -1,3 +1,4 @@
+use ael_ast::SymbolKind;
 use ael_ast::signature_compat::{
     CompatClass::{self, Breaking, Compatible, Review},
     SignatureCompat,
@@ -30,7 +31,7 @@ struct Param {
     annotation: Option<String>,
 }
 
-/// Receiver parameters such as `self` are omitted by the language pack.
+/// A method's receiver is omitted, since callers do not pass it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct SignatureShape {
     is_async: bool,
@@ -39,8 +40,9 @@ struct SignatureShape {
 }
 
 impl SignatureShape {
-    /// Returns `None` for non-`def` headers or invalid syntax; omits leading `self`/`cls`.
-    fn parse(signature: &str) -> Option<Self> {
+    /// Returns `None` for non-`def` headers or invalid syntax; omits a method's leading
+    /// `self`/`cls`.
+    fn parse(kind: SymbolKind, signature: &str) -> Option<Self> {
         let source = format!("{signature}:\n    pass\n");
         let tree = ael_ast::parse_tree(&tree_sitter_python::LANGUAGE.into(), &source)?;
         let root = tree.root_node();
@@ -71,7 +73,7 @@ impl SignatureShape {
                 }
             }
         }
-        if params.first().is_some_and(Param::is_receiver) {
+        if kind == SymbolKind::Method && params.first().is_some_and(Param::is_receiver) {
             params.remove(0);
         }
 
@@ -149,9 +151,9 @@ fn node_text(node: Node<'_>, source: &str) -> String {
     source[node.byte_range()].to_owned()
 }
 
-pub(super) fn classify(before: &str, after: &str) -> Option<SignatureCompat> {
-    let old = SignatureShape::parse(before)?;
-    let new = SignatureShape::parse(after)?;
+pub(super) fn classify(kind: SymbolKind, before: &str, after: &str) -> Option<SignatureCompat> {
+    let old = SignatureShape::parse(kind, before)?;
+    let new = SignatureShape::parse(kind, after)?;
     Some(Comparison::new(&old, &new).run())
 }
 
