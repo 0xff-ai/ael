@@ -36,6 +36,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ael export <DIR>` writes the Workbench as a static site for any file host:
   the page plus one `workbench.jsonl` with the whole workspace. The text of
   project files stays out unless you pass `--source`. `--data-only` writes just the data file.
+- `ael diff` and `ael check --base` say whether a changed Python function
+  signature is `compatible`, `needs review` or `breaking` for existing callers,
+  and why; `ael diff --json` reports it as `compat` on repinned signatures
+  ([#184](https://github.com/0xff-ai/ael/issues/184)).
 
 ### Fixed
 

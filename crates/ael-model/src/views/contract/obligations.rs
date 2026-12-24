@@ -152,6 +152,7 @@ impl<'a> ContractObligations<'a> {
         declarations
             .into_iter()
             .map(|((target, declared_by), entry)| ForbidRuleDto {
+                allow_explicit_type_only_imports: entry.allow_explicit_type_only_imports,
                 target: target.to_string(),
                 declared_by: declared_by.to_string(),
                 reason: entry.reason.clone(),

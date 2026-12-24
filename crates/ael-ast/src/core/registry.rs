@@ -13,11 +13,13 @@ use crate::core::language::{
     CoreFileView, Impact, Language, LanguageDelta, ModelViews, ResolveCx, SyntaxRules,
 };
 use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
+use crate::model::SymbolKind;
 use crate::model::{
     LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan, TypeOnlyOrigin,
 };
 use crate::query::{NodeExt, extract_comment_labels_from_tree, parse_tree};
 use crate::resolve::{FileFlags, LowerIssue, ParseRecoverySummary, ResolutionOutcome, Role};
+use crate::signature_compat::SignatureCompat;
 
 /// Static descriptor for a language pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +131,12 @@ pub(crate) trait LangSlot: Send + Sync {
     fn as_any(&self) -> &dyn Any;
     fn same(&self, other: &dyn LangSlot) -> bool;
     fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role;
+    fn classify_signature(
+        &self,
+        kind: SymbolKind,
+        before: &str,
+        after: &str,
+    ) -> Option<SignatureCompat>;
     fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String>;
     fn impact_since(
         &self,
@@ -240,6 +248,15 @@ impl<L: Language> LangSlot for TypedSlot<L> {
 
     fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role {
         self.lang.classify_path(path, &models)
+    }
+
+    fn classify_signature(
+        &self,
+        kind: SymbolKind,
+        before: &str,
+        after: &str,
+    ) -> Option<SignatureCompat> {
+        self.lang.classify_signature(kind, before, after)
     }
 
     fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String> {

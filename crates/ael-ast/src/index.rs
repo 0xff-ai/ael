@@ -16,6 +16,7 @@ use crate::model::{
     SourceRootHint, SymbolSpan, TypeOnlyOrigin,
 };
 use crate::paths::{IgnoreFilter, in_repo_scope, normalize_repo_path};
+use crate::signature_compat::SignatureCompat;
 use crate::{CoreFileView, DirSource, LoweringCache, Registry, SourceEntry, SourceSet};
 use crate::{EnabledLanguages, IndexConfig, RepoPath};
 use crate::{
@@ -325,6 +326,24 @@ impl SymbolIndex {
         } else {
             self.has_indexed(path).then_some(Role::Test)
         }
+    }
+
+    /// Compare callable headers only when both belong to the same language pack.
+    #[must_use]
+    pub fn classify_signature(
+        &self,
+        before: &SymbolSpan,
+        after: &SymbolSpan,
+    ) -> Option<SignatureCompat> {
+        let language = after.language()?;
+        if before.language()? != language {
+            return None;
+        }
+        self.slots.get(&language)?.classify_signature(
+            after.kind(),
+            before.signature()?,
+            after.signature()?,
+        )
     }
 
     /// Optional `[ael] ignore` suggestion from `file`'s owning pack or another enabled ecosystem pack.
