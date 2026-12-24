@@ -61,7 +61,11 @@ impl IndexedItem for SymbolSpan {
         let names = if self.is_import() {
             Vec::new()
         } else {
-            self.anchor_suffixes()
+            let mut keys = self.anchor_suffixes();
+            if !keys.contains(&self.name) {
+                keys.push(self.name.clone());
+            }
+            keys
         };
         names
             .into_iter()
@@ -322,18 +326,6 @@ impl SymbolIndex {
         } else {
             self.has_indexed(path).then_some(Role::Test)
         }
-    }
-
-    /// Candidate sibling test paths returned by `file`'s enabled language pack.
-    pub fn sibling_test_paths(&self, file: &str) -> Vec<String> {
-        let norm = normalize_repo_path(file);
-        let Some(lang_id) = self.resolver_for(&norm) else {
-            return Vec::new();
-        };
-        let Some(slot) = self.slots.get(&lang_id) else {
-            return Vec::new();
-        };
-        slot.sibling_test_paths(&RepoPath::new(&norm))
     }
 
     /// Compare callable headers only when both belong to the same language pack.
@@ -845,6 +837,7 @@ impl SymbolIndex {
                             && item.role == other.role
                             && item.lowered.flags == other.lowered.flags
                             && item.lowered.issues == other.lowered.issues
+                            && item.lowered.parse_recovery == other.lowered.parse_recovery
                     })
                 })
                 && self.probes == before.probes
@@ -1300,6 +1293,27 @@ impl SymbolIndex {
             .chain(&self.source_issues)
     }
 
+    /// Recovery evidence for every indexed file whose parse reported `has_error()`.
+    pub fn parse_recovery_summaries(&self) -> impl Iterator<Item = (&str, ParseRecoverySummary)> {
+        self.sources.iter().filter_map(|(file, source)| {
+            source
+                .lowered
+                .parse_recovery
+                .map(|summary| (file.as_str(), summary))
+        })
+    }
+
+    /// Indexed files where tree-sitter returned no syntax tree at all.
+    pub fn parse_failed_files(&self) -> impl Iterator<Item = &str> {
+        self.sources.iter().filter_map(|(file, source)| {
+            source
+                .lowered
+                .flags
+                .contains(FileFlags::PARSE_FAILED)
+                .then_some(file.as_str())
+        })
+    }
+
     pub fn has_source(&self) -> bool {
         !self.indexed_languages.is_empty()
     }
@@ -1334,6 +1348,15 @@ impl SymbolIndex {
         self.spans.file(path)
     }
 
+    /// All indexed spans (production and inline tests) for an enabled non-irrelevant file.
+    pub fn file_all_spans(&self, path: &str) -> &[SymbolSpan] {
+        let norm = normalize_repo_path(path);
+        self.sources
+            .get(norm.as_ref())
+            .filter(|source| source.role != Role::Irrelevant)
+            .map_or(&[], |source| source.lowered.spans.as_ref())
+    }
+
     /// Production imports declared in a production file. Per-symbol `Role::Test` imports
     /// (for example Rust `#[cfg(test)]` imports) remain visible in [`Self::file`] but are
     /// excluded from production dependency checks.
@@ -1341,6 +1364,12 @@ impl SymbolIndex {
         self.file(path)
             .iter()
             .filter(|span| span.is_import() && span.is_production())
+    }
+
+    pub fn file_inline_test_imports(&self, path: &str) -> impl Iterator<Item = &SymbolSpan> {
+        self.file(path)
+            .iter()
+            .filter(|span| span.is_import() && span.is_test())
     }
 
     pub fn spans(&self) -> &[SymbolSpan] {
@@ -1367,6 +1396,39 @@ impl SymbolIndex {
         self.verification.by_file.keys().map(String::as_str)
     }
 
+    pub fn enabled_languages(&self) -> &EnabledLanguages {
+        &self.enabled_languages
+    }
+
+    /// Enabled language registered for `path`, if any.
+    pub fn language_for_file(&self, path: &str) -> Option<LanguageId> {
+        self.resolver_for(normalize_repo_path(path).as_ref())
+    }
+
+    /// All indexed non-irrelevant files with their effective role.
+    pub fn all_indexed_files(&self) -> impl Iterator<Item = (&str, Role)> {
+        self.sources
+            .iter()
+            .filter(|(_, source)| source.role != Role::Irrelevant)
+            .map(|(file, source)| (file.as_str(), source.role))
+    }
+
+    /// All indexed files stored with `Role::Test`, including files with zero recognized test entries.
+    pub fn test_role_files(&self) -> impl Iterator<Item = &str> {
+        self.sources
+            .iter()
+            .filter(|(_, source)| source.role == Role::Test)
+            .map(|(file, _)| file.as_str())
+    }
+
+    /// Pack-recognized runnable test entry points inside `path` (distinct from `Role::Test` helpers).
+    pub fn file_test_entries(&self, path: &str) -> Vec<&SymbolSpan> {
+        self.file_verification_spans(path)
+            .iter()
+            .filter(|span| span.is_test_entry())
+            .collect()
+    }
+
     pub fn labels(&self) -> &[LabelSpan] {
         self.labels.all()
     }
@@ -1386,6 +1448,17 @@ impl SymbolIndex {
             .flat_map(|file| self.file_labels(file))
             .filter(|label| label.tag == tag)
             .collect()
+    }
+
+    /// Candidates for exact discovery, including method leaves that do not
+    /// bind on their own. Callers must check spelling and deduplicate spans
+    /// present in both the production and verification indexes.
+    pub fn exact_name_candidates<'a>(
+        &'a self,
+        name: &str,
+    ) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
+        let key = canonicalize_dot_lookup_key(Cow::Borrowed(name));
+        self.spans.named(&key).chain(self.verification.named(&key))
     }
 
     pub fn resolve<'a>(&'a self, anchor: &str) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
@@ -1502,17 +1575,21 @@ impl SymbolIndex {
             })
     }
 
-    /// Resolve a scan edge without counting uses of local bindings as external dependencies.
-    pub fn resolve_import_for_scan(&self, span: &SymbolSpan) -> ImportResolution {
+    /// Resolve a scan edge with full resolution issues preserved.
+    pub fn resolve_import_for_scan_outcome(&self, span: &SymbolSpan) -> ResolutionOutcome {
         let Some(import) = span.import_ref() else {
-            return ImportResolution::default();
+            return ResolutionOutcome::default();
         };
         self.slots
             .get(&import.language)
-            .map_or_else(ImportResolution::default, |slot| {
+            .map_or_else(ResolutionOutcome::default, |slot| {
                 slot.resolve_for_scan(self.view(import.language), span, import)
-                    .resolution
             })
+    }
+
+    /// Resolve a scan edge without counting uses of local bindings as external dependencies.
+    pub fn resolve_import_for_scan(&self, span: &SymbolSpan) -> ImportResolution {
+        self.resolve_import_for_scan_outcome(span).resolution
     }
 
     pub fn resolve_import_targets(&self, span: &SymbolSpan) -> Vec<String> {

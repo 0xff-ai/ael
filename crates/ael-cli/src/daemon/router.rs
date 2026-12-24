@@ -27,9 +27,9 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, Notify};
 
 use super::protocol::{
-    ApiErrorEnvelope, CliAnchorScanRequest, CliContextRequest, CliContractsRequest, CliDiffRequest,
-    CliHistoryRequest, CliMapRequest, CliPinRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
-    CliShowRequest, DaemonInfo,
+    ApiErrorEnvelope, CliAnchorScanRequest, CliContextRequest, CliContractsRequest,
+    CliDiffImpactRequest, CliDiffRequest, CliHistoryRequest, CliMapRequest, CliPinRequest,
+    CliRefsScanRequest, CliRpc, CliScanJsonlRequest, CliScanRequest, CliShowRequest, DaemonInfo,
 };
 
 type EngineSlot = Arc<Mutex<Option<Engine>>>;
@@ -223,10 +223,14 @@ pub(crate) fn build_uds_router(state: Arc<DaemonState>) -> Router {
         .route("/_daemon/health", get(daemon_health))
         .route("/_daemon/shutdown", post(daemon_shutdown))
         .route(CheckOptions::PATH, post(cli_rpc::<CheckOptions>))
-        .route(CliPinRequest::PATH, post(cli_rpc_unit::<CliPinRequest>))
+        .route(CliPinRequest::PATH, post(cli_rpc::<CliPinRequest>))
         .route(CliDiffRequest::PATH, post(cli_rpc::<CliDiffRequest>))
+        .route(
+            CliDiffImpactRequest::PATH,
+            post(cli_rpc::<CliDiffImpactRequest>),
+        )
         .route(CliShowRequest::PATH, post(cli_rpc::<CliShowRequest>))
-        .route(CliMapRequest::PATH, post(cli_rpc_unit::<CliMapRequest>))
+        .route(CliMapRequest::PATH, post(cli_rpc::<CliMapRequest>))
         .route(
             CliContractsRequest::PATH,
             post(cli_rpc::<CliContractsRequest>),
@@ -242,6 +246,10 @@ pub(crate) fn build_uds_router(state: Arc<DaemonState>) -> Router {
         .route(
             CliAnchorScanRequest::PATH,
             post(cli_rpc::<CliAnchorScanRequest>),
+        )
+        .route(
+            CliRefsScanRequest::PATH,
+            post(cli_rpc::<CliRefsScanRequest>),
         )
         .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
         .merge(api_router())
@@ -368,7 +376,10 @@ async fn daemon_health(State(state): State<Arc<DaemonState>>) -> impl IntoRespon
     })
 }
 
-async fn daemon_shutdown(State(state): State<Arc<DaemonState>>) -> impl IntoResponse {
+async fn daemon_shutdown(
+    State(state): State<Arc<DaemonState>>,
+    _body: axum::body::Bytes,
+) -> impl IntoResponse {
     state.request_shutdown();
     Json(json!({ "ok": true }))
 }
@@ -386,13 +397,6 @@ async fn cli_rpc<R: CliRpc>(
         .run_engine("self", move |engine| req.evaluate(engine))
         .await?;
     Ok(json_response(StatusCode::OK, response))
-}
-
-/// Answer `R`, a request without fields, whatever body the caller sent.
-async fn cli_rpc_unit<R: CliRpc + Default>(
-    state: State<Arc<DaemonState>>,
-) -> Result<Response, ApiRejection> {
-    cli_rpc(state, Json(R::default())).await
 }
 
 // ---------------------------------------------------------------------------
@@ -1577,6 +1581,21 @@ mod tests {
         assert_eq!(resp["branches"].as_array().map(Vec::len), Some(1));
         assert_eq!(resp["commits"][0]["subject"], "init");
         assert_eq!(resp["tags"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn cli_rpc_unit_drains_json_body_over_uds() {
+        let repo = fixture_repo();
+        let mut server = serve_uds(&repo);
+        let map: Value = server
+            .client
+            .post_json_rpc("/_cli/map", &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(map["system"], "fixture");
+        assert_eq!(map["total_entities"], 2);
+        server.client.shutdown().await.unwrap();
+        (&mut server.task).await.unwrap();
     }
 
     #[tokio::test]

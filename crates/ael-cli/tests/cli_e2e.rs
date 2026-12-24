@@ -76,6 +76,7 @@ fn run_ael(root: &Path, args: &[&str]) -> Output {
     ael(root)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(Stdio::null())
         .args(args)
         .output()
         .expect("spawn ael")
@@ -96,15 +97,23 @@ fn success_stdout(output: Output, args: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("utf8 stdout")
 }
 
-fn portable_repo() -> TestRepo {
-    let mut repo = TestRepo::new();
+fn rust_package_repo(name: &str, edition: &str) -> TestRepo {
+    let repo = TestRepo::new();
     repo.write(
         "Cargo.toml",
-        "[package]\nname = \"portable_fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-    )
-    .write("src/lib.rs", "pub fn tick() {}\n")
-    .with_kcl_mod("portable_fixture", &[])
-    .spec("system.k", PORTABLE_SYSTEM_K);
+        &format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"{}\"\n",
+            edition
+        ),
+    );
+    repo
+}
+
+fn portable_repo() -> TestRepo {
+    let mut repo = rust_package_repo("portable_fixture", "2024");
+    repo.write("src/lib.rs", "pub fn tick() {}\n")
+        .with_kcl_mod("portable_fixture", &[])
+        .spec("system.k", PORTABLE_SYSTEM_K);
     let pinned = run_ael(repo.root(), &["pin"]);
     assert!(pinned.status.success(), "{pinned:?}");
     repo.commit("feat: portable fixture");
@@ -1044,16 +1053,14 @@ impl Drop for HookDaemon {
 }
 
 fn assert_boundary_hook_output(event: &str, out: &Output) {
-    let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let response: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("{event}: {error}: {out:?}"));
     if event == "session-start" {
         let context = &response["hookSpecificOutput"];
         assert_eq!(context["hookEventName"], "SessionStart");
-        assert!(
-            context["additionalContext"]
-                .as_str()
-                .unwrap()
-                .contains("# System map: ")
-        );
+        let hint = context["additionalContext"].as_str().unwrap();
+        assert!(hint.contains("AEL protects this repository"), "{hint}");
+        assert!(!hint.contains("# System map: "), "{hint}");
     } else {
         assert_eq!(response["decision"], "block", "{event}: {response}");
         assert!(
@@ -1508,7 +1515,6 @@ fn hooks_ignore_project_and_global_skills() {
 #[test]
 fn claude_hook_from_second_binary_preserves_foreground_workbench() {
     let mut repo = boundary_repo();
-    with_forbidden_import(&mut repo);
     let daemon = HookDaemon::new(&repo);
     let (mut workbench, addr) =
         spawn_http_server_with(|| daemon.command(), &[std::ffi::OsStr::new("--api-only")]);
@@ -1518,6 +1524,9 @@ fn claude_hook_from_second_binary_preserves_foreground_workbench() {
 
     let (_binary_dir, binary) = alternate_ael_binary();
     for event in ["session-start", "post-tool-use", "stop"] {
+        if event == "post-tool-use" {
+            with_forbidden_import(&mut repo);
+        }
         let out = daemon.invoke(daemon.command_from(&binary), event);
         assert_boundary_hook_output(event, &out);
         assert_eq!(workbench.child.try_wait().unwrap(), None, "{event}");
@@ -1550,10 +1559,17 @@ fn claude_hook_falls_back_promptly_on_held_startup_lock_and_paused_daemon() {
     use rustix::fs::{FlockOperation, flock};
     use rustix::process::{Pid, Signal, kill_process};
 
-    let mut repo = boundary_repo();
-    with_forbidden_import(&mut repo);
+    let repo = boundary_repo();
     let assert_prompt_hooks = |daemon: &HookDaemon, scenario| {
         for event in ["session-start", "post-tool-use"] {
+            if event == "session-start" {
+                repo.write("src/caller/index.ts", "export const caller = true;\n");
+            } else {
+                repo.write(
+                    "src/caller/index.ts",
+                    "import { legacy } from '../legacy/index';\nexport const caller = legacy;\n",
+                );
+            }
             let start = Instant::now();
             let out = daemon.hook(event);
             let elapsed = start.elapsed();
@@ -1581,6 +1597,7 @@ fn claude_hook_falls_back_promptly_on_held_startup_lock_and_paused_daemon() {
     assert!(!run_dir.join("daemon.json").exists());
     drop(lock);
 
+    repo.write("src/caller/index.ts", "export const caller = true;\n");
     let daemon = HookDaemon::new(&repo);
     assert_boundary_hook_output("session-start", &daemon.hook("session-start"));
     let info = daemon.status(true);
@@ -1623,10 +1640,10 @@ fn claude_hook_session_start_autostarts_idle_daemon_and_reuses_it() {
     let start: Value = serde_json::from_slice(&daemon.hook("session-start").stdout).unwrap();
     let context = &start["hookSpecificOutput"];
     assert_eq!(context["hookEventName"], "SessionStart");
-    let map = context["additionalContext"].as_str().unwrap();
+    let hint = context["additionalContext"].as_str().unwrap();
     assert!(
-        map.contains("# System map: ") && map.contains("`ael contract <file>`"),
-        "{map}"
+        hint.contains("AEL protects this repository") && !hint.contains("# System map: "),
+        "{hint}"
     );
     let status = daemon.status(true);
     let pid = status["pid"].as_u64().unwrap();
@@ -2036,12 +2053,12 @@ fn claude_code_hook_reports_blocks_resolution_and_stop_loop_guard() {
     };
     let start = invoke(&repo, "session-start", false);
     assert_eq!(start["hookSpecificOutput"]["hookEventName"], "SessionStart");
-    let map = start["hookSpecificOutput"]["additionalContext"]
+    let hint = start["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
     assert!(
-        map.contains("# System map: ") && map.contains("`ael contract <file>`"),
-        "{map}"
+        hint.contains("AEL protects this repository") && !hint.contains("# System map: "),
+        "{hint}"
     );
 
     with_forbidden_import(&mut repo);
@@ -2167,7 +2184,7 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
         &["inspect", "component.fixture", "--commits", "5"],
         &["contract"],
         &["history"],
-        &["map", "component.fixture"],
+        &["map", "--unknown-flag"],
     ] {
         let out = run_ael(live.root(), invalid);
         assert_eq!(
@@ -2176,6 +2193,12 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
             "{invalid:?} should fail with exit code 2: {out:?}"
         );
     }
+
+    let filtered_map = ael_stdout(live.root(), &["map", "tick"]);
+    assert!(
+        filtered_map.contains("(filter: tick)") && filtered_map.contains("operation.fixture::tick"),
+        "expected filtered map to surface matching operation: {filtered_map}"
+    );
 }
 
 #[test]
@@ -2258,7 +2281,7 @@ fn scan_cli_flags_smoke_test() {
     let jsonl = ael_stdout(root, &["scan", "--jsonl"]);
     assert!(jsonl.contains("\"record_type\":\"file\""), "{jsonl}");
     let vet_md = ael_stdout(root, &["vet"]);
-    assert!(vet_md.contains("# AEL vet"), "{vet_md}");
+    assert!(vet_md.contains("No findings"), "{vet_md}");
     let onboarding = ael_stdout(root, &["doc", "onboarding"]);
     assert!(
         onboarding.contains("# Brownfield onboarding"),
@@ -2543,7 +2566,7 @@ ael.State(ref.component("fixture"), "cycle") {
     repo.spec("system.k", &spec);
     let default = ael_stdout(repo.root(), &["check", "--allow-spec-edit"]);
     assert!(!default.contains("depth/"), "{default}");
-    let depth = ael_stdout(repo.root(), &["vet"]);
+    let depth = ael_stdout(repo.root(), &["vet", "--full"]);
     let lines: Vec<_> = depth
         .lines()
         .filter(|line| line.contains("depth/"))
@@ -2609,7 +2632,7 @@ impl.Bind(ref.component("auth_plugin")) {
         );
     ael_stdout(repo.root(), &["pin"]);
 
-    let depth = ael_stdout(repo.root(), &["vet"]);
+    let depth = ael_stdout(repo.root(), &["vet", "--full"]);
     let lines: Vec<_> = depth
         .lines()
         .filter(|line| line.contains("depth/"))
@@ -4060,6 +4083,75 @@ fn cli_pin_writes_signatures_not_bodies_and_check_reports_needs_pin() {
 }
 
 #[test]
+fn pin_dry_run_previews_exact_deltas_without_writing_and_matches_uds_daemon() {
+    let repo = portable_repo();
+    let root = repo.root().to_path_buf();
+    let pins_path = repo.path(".ael/ael.pins");
+    let _guard = DaemonStopGuard { root: root.clone() };
+
+    // 1. Initial dry-run before `.ael/ael.pins` exists must not create it.
+    fs::remove_file(&pins_path).unwrap();
+    let dry_text = ael_stdout(&root, &["pin", "--dry-run"]);
+    assert!(dry_text.contains("would write .ael/ael.pins"), "{dry_text}");
+    assert!(!pins_path.exists());
+
+    // 2. Write initial pins, mutate signature, verify local + UDS daemon parity without writing.
+    ael_stdout(&root, &["pin"]);
+    let before_bytes = fs::read(&pins_path).unwrap();
+    repo.write("src/lib.rs", "pub fn tick(step: u64) -> u64 { step }\n");
+
+    let local_preview: Value =
+        serde_json::from_str(&ael_stdout(&root, &["pin", "--dry-run", "--json"])).unwrap();
+    assert_eq!(fs::read(&pins_path).unwrap(), before_bytes);
+
+    let daemon_preview: Value =
+        serde_json::from_str(&ael_daemon_stdout(&root, &["pin", "--dry-run", "--json"])).unwrap();
+    assert_eq!(local_preview, daemon_preview);
+    assert_eq!(fs::read(&pins_path).unwrap(), before_bytes);
+
+    // Confirm the live UDS daemon handled `/_cli/pin` directly (no silent local fallback).
+    let status: Value =
+        serde_json::from_str(&ael_daemon_stdout(&root, &["serve", "--status", "--json"])).unwrap();
+    assert_eq!(status["running"], true, "{status}");
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+        let mut sock = UnixStream::connect(status["socket"].as_str().unwrap()).unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let body = r#"{"dry_run":true}"#;
+        write!(
+            sock,
+            "POST /_cli/pin HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut resp = String::new();
+        sock.read_to_string(&mut resp).unwrap();
+        let (_, resp_body) = resp.split_once("\r\n\r\n").expect("HTTP body");
+        assert_eq!(
+            serde_json::from_str::<Value>(resp_body).unwrap(),
+            local_preview
+        );
+        assert_eq!(fs::read(&pins_path).unwrap(), before_bytes);
+    }
+
+    let actual: Value = serde_json::from_str(&ael_stdout(&root, &["pin", "--json"])).unwrap();
+    assert_eq!(local_preview, actual);
+
+    // 3. Preview error wording says "preview", not "update", on broken anchors.
+    repo.write("src/lib.rs", "pub fn renamed_away() {}\n");
+    let err = run_ael(&root, &["pin", "--dry-run"]);
+    assert!(!err.status.success());
+    let stderr = String::from_utf8_lossy(&err.stderr);
+    assert!(
+        stderr.contains("refusing to preview `.ael/ael.pins`"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn doctor_fails_without_a_corpus_and_leaves_the_repo_untouched() {
     let repo = TestRepo::new();
     let out = run_doctor(&repo, &["--json"], 1);
@@ -5249,6 +5341,8 @@ ael.Flow("write_path") {
             "--json",
         ][..],
         &["map", "--json", "--pretty"],
+        &["map", "append", "--json"],
+        &["map", "append"],
         &["contract", "src/journal/writer.rs"],
         &["contract", "src/journal/writer.rs", "--json"],
         &["history", "component.journal", "--json"],
@@ -6077,4 +6171,1393 @@ fn broken_or_non_git_diff_and_skill_uninstall_cleanup() {
     );
     ael_stdout(skill_repo.root(), &["skill", "uninstall"]);
     assert!(!skill_repo.path(".agents").exists());
+}
+
+#[test]
+fn context_greenfield_mixed_hooks_and_doctor_e2e() {
+    fn check_status(report: &Value, id: &str) -> Option<String> {
+        report["checks"]
+            .as_array()?
+            .iter()
+            .find(|c| c["id"] == id)
+            .and_then(|c| c["status"].as_str())
+            .map(str::to_owned)
+    }
+
+    // 1. Greenfield System-only workspace: check --strict, map, vet, doctor all succeed.
+    let sys_repo = TestRepo::new();
+    sys_repo.with_kcl_mod("gorilla_mux", &[]).spec(
+        "system.k",
+        r#"import ael
+ael.System {
+    title = "Gorilla Mux"
+    statement = "HTTP request router and URL matcher for Go net/http services."
+}
+"#,
+    );
+    let check_json: Value = serde_json::from_str(&ael_stdout(
+        sys_repo.root(),
+        &["check", "--strict", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(check_json["entities"], 0);
+    assert_eq!(check_json["diagnostics"], json!([]));
+    let map_md = ael_stdout(sys_repo.root(), &["map"]);
+    assert!(
+        map_md.starts_with("# System map: Gorilla Mux\n\n## Context\n"),
+        "{map_md}"
+    );
+    assert!(map_md.find("## Context").unwrap() < map_md.find("0 entities").unwrap());
+    ael_stdout(sys_repo.root(), &["vet"]);
+    let doc_json: Value =
+        serde_json::from_str(&ael_stdout(sys_repo.root(), &["doctor", "--json"])).unwrap();
+    assert_eq!(doc_json["ok"], true);
+    assert_eq!(check_status(&doc_json, "corpus").as_deref(), Some("ok"));
+    assert_eq!(
+        check_status(&doc_json, "spec_changes").as_deref(),
+        Some("warn")
+    );
+
+    // 2. Genuinely empty `.ael/` file still fails doctor corpus check.
+    let empty_repo = TestRepo::new();
+    empty_repo
+        .with_kcl_mod("empty_doc", &[])
+        .spec("empty.k", "# comment only\n");
+    let empty_doc = run_ael(empty_repo.root(), &["doctor", "--json"]);
+    assert_eq!(empty_doc.status.code(), Some(1));
+    let empty_json: Value = serde_json::from_slice(&empty_doc.stdout).unwrap();
+    assert_eq!(check_status(&empty_json, "corpus").as_deref(), Some("fail"));
+    assert!(check_status(&empty_json, "spec_changes").is_none());
+
+    // 3. Mixed workspace: System.title replaces root inference; legacy omits context; readonly exits 3.
+    let mut mixed = TestRepo::new();
+    mixed
+        .with_kcl_mod("gorilla_mux", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("mux") { title = "Mux", statement = "Routes HTTP requests." }
+impl.Bind(ref.component("mux")) { code = [impl.glob("src/**")] }
+"#,
+        )
+        .write("src/mux.ts", "export function matchRoute() {}\n");
+    let legacy_map: Value =
+        serde_json::from_str(&ael_stdout(mixed.root(), &["map", "--json"])).unwrap();
+    assert_eq!(legacy_map["system"], "mux");
+    assert!(legacy_map.get("context").is_none());
+
+    mixed.spec(
+        "context.k",
+        r#"import ael
+ael.System { title = "Gorilla Mux", statement = "HTTP request router and URL matcher." }
+ael.Term {
+    title = "Reverse routing"
+    statement = "Building a concrete URL path from a named route."
+    avoid = ["URL formatting"]
+}
+"#,
+    );
+    ael_stdout(mixed.root(), &["pin"]);
+    mixed.commit("commit mixed spec with context");
+    ael_stdout(mixed.root(), &["check", "--strict"]);
+    let mixed_map = ael_stdout(mixed.root(), &["map"]);
+    assert!(
+        mixed_map.starts_with("# System map: Gorilla Mux\n\n## Context\n"),
+        "{mixed_map}"
+    );
+    assert!(mixed_map.contains("- **Reverse routing**:"), "{mixed_map}");
+    assert!(mixed_map.find("## Context").unwrap() < mixed_map.find("## Components").unwrap());
+
+    // 4. Hooks deliver Context on compaction (Claude) and session-start (Pi) when opted in.
+    let mut child = ael(mixed.root())
+        .args(["hook", "claude-code", "session-start"])
+        .env("AEL_HOOK_MAP", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let payload = json!({
+        "session_id": "sess-compact",
+        "cwd": mixed.root().to_string_lossy(),
+        "source": "compact",
+    })
+    .to_string();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    let claude_out = child.wait_with_output().unwrap();
+    assert!(claude_out.status.success());
+    let claude_json: Value = serde_json::from_slice(&claude_out.stdout).unwrap();
+    let claude_ctx = claude_json["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(claude_ctx.starts_with("# System map: Gorilla Mux\n\n## Context\n"));
+    assert!(claude_ctx.contains("(avoid: URL formatting)"));
+
+    let pi_json: Value = serde_json::from_str(&ael_stdout(
+        mixed.root(),
+        &[
+            "hook",
+            "pi",
+            "session-start",
+            "--session-id",
+            "pi-ctx-1",
+            "--include-map",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(pi_json["decision"], "context");
+    assert!(
+        pi_json["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("# System map: Gorilla Mux\n\n## Context\n")
+    );
+
+    // 5. Editing committed `.ael/context.k` trips `spec/readonly` (exit 3).
+    mixed.spec(
+        "context.k",
+        "import ael\nael.System { title = \"Unaccepted\", statement = \"Should fail.\" }\n",
+    );
+    assert_eq!(run_ael(mixed.root(), &["check"]).status.code(), Some(3));
+
+    // 6. Duplicate System fails `ael check` (exit 1) and yields partial `ael map`.
+    let dup = TestRepo::new();
+    dup.with_kcl_mod("dup_cli", &[])
+        .spec(
+            "a.k",
+            "import ael\nael.System { title = \"Alpha\", statement = \"First.\" }\n",
+        )
+        .spec(
+            "b.k",
+            "import ael\nael.System { title = \"Beta\", statement = \"Duplicate.\" }\n",
+        );
+    assert_eq!(
+        run_ael(dup.root(), &["check", "--json"]).status.code(),
+        Some(1)
+    );
+    let dup_map: Value = serde_json::from_str(&ael_stdout(dup.root(), &["map", "--json"])).unwrap();
+    assert_eq!(dup_map["corpus_status"], "partial");
+    assert_eq!(dup_map["system"], "Alpha");
+}
+
+#[test]
+fn features_with_and_without_workspace() {
+    let repo = TestRepo::new();
+    let root = repo.root();
+    let check_catalog = |security: bool| {
+        let md = ael_stdout(root, &["features"]);
+        assert!(md.contains(&format!(
+            "pack:security | pack | stable | false | {security}"
+        )));
+        let json = ael_stdout(root, &["features", "--json"]);
+        let rows: Vec<Value> = serde_json::from_str(&json).unwrap();
+        for id in [
+            "lang:c",
+            "lang:go",
+            "lang:python",
+            "lang:rust",
+            "lang:typescript",
+        ] {
+            let language = rows.iter().find(|r| r["id"] == id).unwrap();
+            assert_eq!(language["default_enabled"], true);
+            assert_eq!(language["enabled"], true);
+        }
+        for id in [
+            "lang:java",
+            "lang:solidity",
+            "lang:csharp",
+            "lang:gdscript",
+            "lang:luau",
+            "lang:cuda",
+        ] {
+            let language = rows.iter().find(|r| r["id"] == id).unwrap();
+            assert_eq!(language["maturity"], "experimental");
+            assert_eq!(language["default_enabled"], false);
+        }
+        assert_eq!(rows.last().unwrap()["id"], "pack:security");
+        assert_eq!(rows.last().unwrap()["enabled"], security);
+    };
+    check_catalog(false);
+
+    // Structured capabilities via `--lang` filter (bare, `lang:`-prefixed, and unknown).
+    let rust_rows: Vec<Value> =
+        serde_json::from_str(&ael_stdout(root, &["features", "--lang", "rust", "--json"])).unwrap();
+    assert_eq!(rust_rows.len(), 1);
+    assert_eq!(rust_rows[0]["id"], "lang:rust");
+    assert_eq!(
+        rust_rows[0]["capabilities"]["import_precision"],
+        "symbol_reexport"
+    );
+    assert_eq!(rust_rows[0]["capabilities"]["reexport_forwarding"], true);
+    assert_eq!(
+        rust_rows[0]["capabilities"]["test_entry_detection"],
+        "attribute"
+    );
+    assert!(
+        rust_rows[0]["capabilities"]["known_limits"]
+            .as_array()
+            .is_some_and(|limits| !limits.is_empty())
+    );
+    let ts_rows: Vec<Value> = serde_json::from_str(&ael_stdout(
+        root,
+        &["features", "--lang", "lang:typescript", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(ts_rows.len(), 1);
+    assert_eq!(ts_rows[0]["id"], "lang:typescript");
+    let unknown = run_ael(root, &["features", "--lang", "bogus"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&unknown.stderr).contains("unknown language `bogus`"),
+        "{unknown:?}"
+    );
+
+    repo.with_kcl_mod("demo", &["security"]);
+    let manifest = root.join(".ael/kcl.mod");
+    let config = std::fs::read_to_string(&manifest).unwrap();
+    let set_gates = |gates: &[&str]| {
+        std::fs::write(&manifest, format!("{config}experimental = {gates:?}\n")).unwrap()
+    };
+    set_gates(&["lang:rust"]);
+    check_catalog(true);
+    repo.write(".ael/main.k", "x = 1\n");
+    check_catalog(true);
+    for gate in ["lang:unknown", "pack:unknown"] {
+        set_gates(&[gate]);
+        for command in ["features", "map", "check"] {
+            let result = run_ael(root, &[command]);
+            assert!(!result.status.success());
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains(gate),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fidelity_reports_three_way_parse_recovery_and_warns_only_when_partial() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("web", &[]).write(
+        ".ael/kcl.mod",
+        "[package]\nname = \"web\"\nversion = \"0.1.0\"\n\n[ael]\nignore = [\"**/*.js\", \"src/gen.ts\"]\n",
+    );
+    repo.write("package.json", "{\"name\":\"web\"}\n")
+        .write("src/gen.ts", "export const g = 1;\n")
+        .write(
+            "src/app.ts",
+            "import './styles.css';\nimport { g } from './gen';\nimport { nope } from './missing';\nexport const v = [g, nope];\n",
+        )
+        .write(
+            "src/recovered.ts",
+            "export function kept(): number { return 1; }\nexport function broken( { const x = ; }\n",
+        )
+        .write_bytes("src/lossy.ts", b"// caf\xe9\nexport const lossy = 1;\n");
+
+    let args = ["scan", "--section", "fidelity", "--json"];
+    let report: Value = serde_json::from_str(&ael_stdout(repo.root(), &args)).unwrap();
+    assert_eq!(report["fidelity"]["parse_failed_files"], 0);
+    assert_eq!(report["fidelity"]["syntax_recovered_files"], 1);
+    assert_eq!(report["fidelity"]["lowering_issue_files"], 1);
+    assert_eq!(
+        report["fidelity"]["import_resolution"]["unresolved_internal"],
+        1
+    );
+    assert_eq!(report["fidelity"]["partial"], true);
+
+    let scan_md = ael_stdout(repo.root(), &["scan"]);
+    assert!(scan_md.contains("! Partial index:"), "{scan_md}");
+    let fidelity_md = ael_stdout(repo.root(), &["scan", "--section", "fidelity"]);
+    assert!(fidelity_md.contains("## Index fidelity"), "{fidelity_md}");
+    assert!(
+        fidelity_md.contains("### Syntax-recovered files"),
+        "{fidelity_md}"
+    );
+
+    let clean = TestRepo::non_git();
+    clean
+        .write("package.json", "{\"name\":\"clean\"}\n")
+        .write("src/ok.ts", "export function ok() { return 1; }\n");
+    let clean_args = ["scan", "--section", "fidelity", "--json"];
+    let clean_report: Value = serde_json::from_str(&ael_stdout(clean.root(), &clean_args)).unwrap();
+    assert_eq!(
+        clean_report["fidelity"]["partial"], false,
+        "{clean_report:#}"
+    );
+    let clean_md = ael_stdout(clean.root(), &["scan"]);
+    assert!(!clean_md.contains("! Partial index:"), "{clean_md}");
+}
+
+#[test]
+fn scan_cli_flags_stdin_and_daemon_parity() {
+    let mut repo = rust_package_repo("svc", "2021");
+    repo.write("src/lib.rs", "pub mod config;\npub mod admin;\n")
+        .write(
+            "src/config/inner.rs",
+            "pub fn reload() -> bool { true }\npub fn dup() {}\n",
+        )
+        .write("src/config/mod.rs", "mod inner;\npub use inner::reload;\n")
+        .write(
+            "src/admin.rs",
+            "use crate::config::reload;\npub fn handle() -> bool { reload() }\npub fn dup() {}\n",
+        )
+        .write("src/skip.rs", "pub fn skip() {}\n")
+        .write(
+            "tests/check.rs",
+            "use svc::config::reload;\n#[test] fn it_reload() { assert!(reload()); }\n",
+        )
+        .with_kcl_mod("svc", &[])
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("config") { title = "Config", statement = "Config." }
+ael.Component("admin") { title = "Admin", statement = "Admin.", uses = [ref.component("config")] }
+ael.Operation(ref.component("config"), "reload") { title = "Reload", statement = "Reload." }
+impl.Bind(ref.component("config")) { code = [impl.glob("src/config/**")] }
+impl.Bind(ref.component("admin")) { code = [impl.file("src/admin.rs"), impl.file("src/lib.rs")] }
+impl.Bind(ref.component("config").operation("reload")) { code = [impl.symbol("reload")] }
+"#,
+            ),
+        );
+    let manifest = std::fs::read_to_string(repo.path(".ael/kcl.mod")).unwrap();
+    repo.spec(
+        "kcl.mod",
+        &format!("{manifest}\n[ael]\nignore = [\"src/skip.rs\"]\n"),
+    );
+    repo.commit("init");
+
+    let json =
+        |args: &[&str]| -> Value { serde_json::from_str(&ael_stdout(repo.root(), args)).unwrap() };
+    let piped = |args: &[&str], input: &str| -> String {
+        success_stdout(
+            ael_with_stdin(repo.root(), args, input.as_bytes(), None),
+            args,
+        )
+    };
+
+    // --refs --direction + exit 2 on ambiguous/missing target.
+    let out = json(&[
+        "scan",
+        "--refs",
+        "src/admin.rs#handle",
+        "--direction",
+        "out",
+        "--json",
+    ]);
+    assert!(
+        out["outgoing"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["file"] == "src/config/inner.rs")
+    );
+    for bad in ["dup", "missing"] {
+        assert_eq!(
+            run_ael(repo.root(), &["scan", "--refs", bad]).status.code(),
+            Some(2),
+            "{bad}"
+        );
+    }
+
+    // --anchors --stdin opt-in, --compact recipes, and --compact --json exit 2.
+    let target_args = [
+        "scan",
+        "--anchors",
+        "--json",
+        "--target",
+        "src/config/inner.rs#reload",
+    ];
+    let no_stdin: Value =
+        serde_json::from_str(&piped(&target_args, "src/admin.rs#handle\n")).unwrap();
+    assert_eq!(no_stdin["targets"].as_array().unwrap().len(), 1);
+    let with_stdin: Value = serde_json::from_str(&piped(
+        &[&target_args[..], &["--stdin"]].concat(),
+        "\nsrc/admin.rs#handle\nmissing\n",
+    ))
+    .unwrap();
+    assert_eq!(with_stdin["targets"].as_array().unwrap().len(), 3);
+    let compact = piped(
+        &[
+            "scan",
+            "--anchors",
+            "--compact",
+            "--target",
+            "src/config/inner.rs#reload",
+            "--target",
+            "tests/check.rs#it_reload",
+        ],
+        "",
+    );
+    let recipes: Vec<_> = compact.lines().filter(|l| l.starts_with("impl.")).collect();
+    assert_eq!(
+        recipes,
+        [r#"impl.symbol("reload")"#, r#"impl.symbol("it_reload")"#]
+    );
+    assert_eq!(
+        run_ael(repo.root(), &["scan", "--anchors", "--compact", "--json"])
+            .status
+            .code(),
+        Some(2)
+    );
+
+    // --section files, --symbols/--tests shortcuts, and removed --limit/--offset exit 2.
+    let files = json(&["scan", "--section", "files", "--json"]);
+    assert_eq!(files["files"]["total"], 4);
+    assert!(
+        files["files"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["file"] != "src/skip.rs")
+    );
+    for section in ["symbols", "tests"] {
+        assert_eq!(
+            json(&["scan", &format!("--{section}"), "--json"]),
+            json(&["scan", "--section", section, "--json"]),
+            "{section}"
+        );
+    }
+    for removed in [
+        vec!["scan", "--limit", "1"],
+        vec!["scan", "--section", "files", "--offset", "1"],
+    ] {
+        assert_eq!(
+            run_ael(repo.root(), &removed).status.code(),
+            Some(2),
+            "{removed:?}"
+        );
+    }
+
+    // Single UDS daemon lifecycle parity across refs, batched anchors, and files section.
+    let _guard = DaemonStopGuard {
+        root: repo.root().to_path_buf(),
+    };
+    for args in [
+        &["scan", "--refs", "src/config/inner.rs#reload", "--json"][..],
+        &[
+            "scan",
+            "--anchors",
+            "--json",
+            "--target",
+            "src/config/inner.rs#reload",
+        ][..],
+        &["scan", "--section", "files", "--json"][..],
+    ] {
+        assert_eq!(
+            ael_daemon_stdout(repo.root(), args),
+            ael_stdout(repo.root(), args),
+            "{args:?}"
+        );
+    }
+    let status: Value = serde_json::from_str(&ael_daemon_stdout(
+        repo.root(),
+        &["serve", "--status", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(status["running"], true, "expected live daemon: {status}");
+}
+
+#[test]
+fn contract_and_inspect_symbol_targets_batching_and_daemon_parity() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("contract_symbols", &[])
+        .write(
+            "src/lib.rs",
+            "pin_project! {\n    pub struct Pin {}\n}\npub fn alpha() {}\npub fn beta() {}\n#[test] fn check_both() {}\n",
+        )
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("core") { title = "Core", statement = "Runs core work." }
+ael.Requirement("valid") { title = "Valid", statement = "Inputs stay valid." }
+ael.Invariant("safe") { title = "Safe", statement = "State stays safe.", scope = [ref.component("core")] }
+ael.Decision("guard") { title = "Guard", statement = "Guard every entry.", rationale = "Safety.", affects = [ref.component("core")] }
+ael.Operation(ref.component("core"), "alpha") {
+    title = "Alpha", statement = "First operation."
+    satisfies = [ref.requirement("valid")], preserves = [ref.invariant("safe")]
+}
+ael.Operation(ref.component("core"), "beta") {
+    title = "Beta", statement = "Second operation."
+    satisfies = [ref.requirement("valid")], preserves = [ref.invariant("safe")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("valid")) {
+    verifiers = [impl.symbol("check_both", file = "src/lib.rs")]
+    gaps = [impl.Gap { reason = "Empty inputs are untested." }]
+}
+impl.Bind(ref.component("core").operation("alpha")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
+impl.Bind(ref.component("core").operation("beta")) { code = [impl.symbol("beta", file = "src/lib.rs")] }
+"#,
+            ),
+        );
+    let root = repo.root();
+
+    // FILE#SYMBOL + --symbol JSON focus.
+    let batch: Value = serde_json::from_str(&ael_stdout(
+        root,
+        &["contract", "--json", "src/lib.rs#alpha", "--symbol", "beta"],
+    ))
+    .unwrap();
+    let items = batch["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{batch}");
+    for (item, name) in items.iter().zip(["alpha", "beta"]) {
+        let c = &item["contract"];
+        assert_eq!(c["canonical"], format!("src/lib.rs#crate::{name}"));
+        assert_eq!(c["target_symbol"]["symbol"], format!("crate::{name}"));
+        assert_eq!(c["operations"].as_object().unwrap().len(), 1);
+        assert_eq!(c["requirements"][0]["entity"], "requirement.valid");
+        assert_eq!(c["verifiers"][0]["target"], "src/lib.rs#check_both");
+    }
+
+    // Unindexed symbol fallback (exit 0) vs missing symbol/file (exit 2).
+    let fallback = ael_stdout(root, &["contract", "src/lib.rs#pin_project!"]);
+    assert!(fallback.contains("pin_project!") && !fallback.contains("## Target symbol"));
+    for bad in [
+        vec!["contract", "--symbol", "MacroGenerated"],
+        vec!["contract", "src/missing.rs#MacroGenerated"],
+    ] {
+        assert_eq!(run_ael(root, &bad).status.code(), Some(2), "{bad:?}");
+    }
+
+    // Batched contracts lift shared governing evidence once above the items.
+    let batched = ael_stdout(root, &["contract", "src/lib.rs#alpha", "src/lib.rs#beta"]);
+    for fact in [
+        "Inputs stay valid.",
+        "State stays safe.",
+        "Guard every entry.",
+        "Empty inputs are untested.",
+    ] {
+        assert_eq!(batched.matches(fact).count(), 1, "{batched}");
+    }
+    assert!(batched.find("Inputs stay valid.").unwrap() < batched.find("# Edit contract").unwrap());
+
+    // `inspect FILE#SYMBOL` uses Essential scope by default and expands under `--full`;
+    // multi-target inspect promotes shared claims above the per-root sections.
+    let compact = ael_stdout(root, &["inspect", "src/lib.rs#alpha"]);
+    assert!(compact.contains("First operation.") && compact.contains("operation.core::alpha"));
+    assert!(
+        !compact.contains("Inputs stay valid."),
+        "single-root inspect should default to Essential scope:\n{compact}"
+    );
+    let full = ael_stdout(root, &["inspect", "--full", "src/lib.rs#alpha"]);
+    assert!(full.contains("Inputs stay valid."), "{full}");
+    let bare = ael_stdout(root, &["inspect", "beta"]);
+    assert!(bare.contains("Second operation.") && bare.contains("operation.core::beta"));
+    let multi = ael_stdout(
+        root,
+        &["inspect", "operation.core::alpha", "operation.core::beta"],
+    );
+    for fact in ["Inputs stay valid.", "State stays safe."] {
+        assert_eq!(multi.matches(fact).count(), 1, "{multi}");
+        assert!(multi.find(fact).unwrap() < multi.find("First operation.").unwrap());
+    }
+
+    // Single UDS daemon parity pass for both `contract` and `inspect`.
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+    for args in [
+        &["contract", "--json", "src/lib.rs#alpha", "--symbol", "beta"][..],
+        &["inspect", "src/lib.rs#alpha"][..],
+    ] {
+        assert_eq!(
+            ael_daemon_stdout(root, args),
+            ael_stdout(root, args),
+            "{args:?}"
+        );
+    }
+    let status: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["serve", "--status", "--json"])).unwrap();
+    assert_eq!(status["running"], true, "expected live daemon: {status}");
+}
+
+fn diff_impact_json(root: &Path, args: &[&str]) -> Value {
+    serde_json::from_str(&ael_stdout(root, args)).expect("valid diff --impact JSON")
+}
+
+fn diff_impact_touched_ids(report: &Value) -> Vec<String> {
+    report["changed_obligations"]["touched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["entity"]["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn diff_impact_symbol_row<'a>(report: &'a Value, suffix: &str) -> &'a Value {
+    report["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["symbol"].as_str().unwrap().ends_with(suffix))
+        .unwrap_or_else(|| panic!("missing symbol `{suffix}` in {report:#}"))
+}
+
+fn diff_impact_repo() -> TestRepo {
+    let mut repo = rust_package_repo("impact_demo", "2021");
+    repo.write(
+        "src/lib.rs",
+        "pub mod app;\npub mod other;\npub mod storage;\npub mod util;\n",
+    )
+    .write("src/storage.rs", "pub fn read_secret() -> i32 { 1 }\n")
+    .write("src/util.rs", "pub fn helper() -> i32 { 7 }\n")
+    .write("src/app.rs", "pub fn handle() -> i32 { 2 }\n")
+    .write("src/app/extra.rs", "pub fn extra() -> i32 { 5 }\n")
+    .write("src/other.rs", "pub fn work() -> i32 { 9 }\n")
+    .write(
+        "tests/handle.rs",
+        "use impact_demo::app::handle;\n#[test] fn test_handle() { assert_eq!(handle(), 2); }\n",
+    )
+    .with_kcl_mod("impact_demo", &[])
+    .spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("app") { title = "App", statement = "App.", uses = [ref.component("util")], forbids = [ref.component("storage")] }
+ael.Component("storage") { title = "Storage", statement = "Storage." }
+ael.Component("util") { title = "Util", statement = "Util." }
+ael.Component("other") { title = "Other", statement = "Other." }
+ael.Requirement("req_handle") { title = "Handle", statement = "Handles requests." }
+ael.Requirement("req_other") { title = "Other", statement = "Other work." }
+ael.Invariant("inv_app") { title = "App inv", statement = "Isolated.", scope = [ref.component("app")] }
+ael.Operation(ref.component("app"), "handle") {
+    title = "Handle", statement = "Handles one request."
+    satisfies = [ref.requirement("req_handle")]
+    preserves = [ref.invariant("inv_app")]
+}
+ael.Operation(ref.component("other"), "work") {
+    title = "Work", statement = "Other work."
+    satisfies = [ref.requirement("req_other")]
+}
+impl.Bind(ref.component("app")) { code = [impl.glob("src/app*.rs"), impl.glob("src/app/**")] }
+impl.Bind(ref.component("storage")) { code = [impl.file("src/storage.rs")] }
+impl.Bind(ref.component("util")) { code = [impl.file("src/util.rs")] }
+impl.Bind(ref.component("other")) { code = [impl.file("src/other.rs")] }
+impl.Bind(ref.requirement("req_handle")) { verifiers = [impl.symbol("test_handle")] }
+impl.Bind(ref.component("app").operation("handle")) {
+    code = [impl.symbol("handle", file = "src/app.rs")]
+    verifiers = [impl.symbol("test_handle")]
+}
+impl.Bind(ref.component("other").operation("work")) { code = [impl.symbol("work", file = "src/other.rs")] }
+"#,
+        ),
+    );
+    repo.commit("baseline");
+    repo
+}
+
+#[test]
+fn diff_impact_classifies_edits_edges_renames_and_daemon_parity() {
+    let repo = diff_impact_repo();
+    let impact = |root: &Path| diff_impact_json(root, &["diff", "--impact", "--json"]);
+
+    // Body-only vs signature-only vs deleted vs verifier-only edits + daemon parity.
+    repo.write("src/app.rs", "pub fn handle() -> i32 { 22 }\n");
+    let body = {
+        let _guard = DaemonStopGuard {
+            root: repo.root().to_path_buf(),
+        };
+        let args = &["diff", "--impact", "--json"];
+        let via_daemon = ael_daemon_stdout(repo.root(), args);
+        let direct = ael_stdout(repo.root(), args);
+        assert_eq!(via_daemon, direct);
+        serde_json::from_str::<Value>(&via_daemon).expect("valid diff --impact JSON")
+    };
+    assert_eq!(
+        diff_impact_symbol_row(&body, "::handle")["change"],
+        "body_changed"
+    );
+
+    let ids = diff_impact_touched_ids(&body);
+    assert!(
+        ids.iter().any(|id| id == "req_handle")
+            && ids.iter().any(|id| id == "app::handle")
+            && !ids.iter().any(|id| id == "req_other")
+    );
+
+    repo.write("src/app.rs", "pub fn handle(_x: i32) -> i32 { 2 }\n");
+    let sig = impact(repo.root());
+    assert_eq!(
+        diff_impact_symbol_row(&sig, "::handle")["change"],
+        "signature_changed"
+    );
+    assert_eq!(
+        diff_impact_symbol_row(&sig, "::handle")["body_changed"],
+        false
+    );
+
+    repo.write("src/app.rs", "");
+    let deleted = impact(repo.root());
+    assert_eq!(
+        diff_impact_symbol_row(&deleted, "::handle")["change"],
+        "deleted"
+    );
+    assert_eq!(deleted["has_broken_anchors"], true);
+
+    repo.git(&["checkout", "--", "src/app.rs"]);
+    repo.write(
+        "tests/handle.rs",
+        "use impact_demo::app::handle;\n#[test] fn test_handle() { assert_eq!(handle(), 2); assert!(true); }\n",
+    );
+    let verifier = impact(repo.root());
+    assert!(
+        diff_impact_symbol_row(&verifier, "::test_handle")["direct_obligations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["target"] == "requirement.req_handle")
+    );
+
+    // Added forbidden vs allowed import edges, `--fail-on-breaking`, and `--path` filter.
+    repo.git(&["checkout", "--", "tests/handle.rs"]);
+    repo.write(
+        "src/app.rs",
+        "use crate::storage::read_secret;\nuse crate::util::helper;\npub fn handle() -> i32 { read_secret() + helper() }\n",
+    );
+    repo.write("src/other.rs", "pub fn work() -> i32 { 99 }\n");
+    let edges = impact(repo.root());
+    assert_eq!(edges["has_forbidden_edge_additions"], true);
+    assert_eq!(edges["has_breaking_changes"], true);
+    assert_eq!(
+        run_ael(repo.root(), &["diff", "--impact", "--fail-on-breaking"])
+            .status
+            .code(),
+        Some(1)
+    );
+    let scoped = diff_impact_json(
+        repo.root(),
+        &["diff", "--impact", "--path", "src/app.rs", "--json"],
+    );
+    assert_eq!(scoped["files"].as_array().unwrap().len(), 1);
+
+    // Git rename detection & unmodeled changes remain advisory under `--fail-on-breaking`.
+    repo.git(&["reset", "--hard", "HEAD"]);
+    repo.git(&["mv", "src/app/extra.rs", "src/app/renamed.rs"]);
+    repo.write("src/unowned.rs", "pub fn loose() -> i32 { 1 }\n");
+    let renamed = impact(repo.root());
+    assert!(
+        renamed["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["status"] == "renamed")
+    );
+    assert_eq!(
+        run_ael(repo.root(), &["diff", "--impact", "--fail-on-breaking"])
+            .status
+            .code(),
+        Some(0)
+    );
+}
+
+#[test]
+fn diff_impact_handles_all_four_spec_states_and_waived_barrel_edges() {
+    let spec_state = |root: &Path| {
+        diff_impact_json(root, &["diff", "--impact", "--json"])["honesty"]["spec_state"]["state"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    // 1. Cold start (none) -> 2. Added -> 3. Removed.
+    let mut cold = rust_package_repo("states", "2021");
+    cold.write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");
+    cold.commit("base");
+    cold.write("src/lib.rs", "pub fn alpha() -> i32 { 2 }\n");
+    assert_eq!(spec_state(cold.root()), "none");
+    cold.with_kcl_mod("states", &[]).spec(
+        "system.k",
+        &ael_testkit::kcl(
+            "ael.Component(\"core\") { title = \"Core\", statement = \"Core.\" }\nimpl.Bind(ref.component(\"core\")) { code = [impl.glob(\"src/**\")] }\n",
+        ),
+    );
+    assert_eq!(spec_state(cold.root()), "added");
+    cold.commit("with spec");
+    fs::remove_dir_all(cold.root().join(".ael")).unwrap();
+    assert_eq!(spec_state(cold.root()), "removed");
+
+    // 4. Partial compile error degrades gracefully.
+    let partial = diff_impact_repo();
+    partial
+        .write("src/app.rs", "pub fn handle() -> i32 { 22 }\n")
+        .spec(
+            "bad.k",
+            "import ael\nael.Component(\"x\") { bad_field = true }\n",
+        );
+    let p = diff_impact_json(partial.root(), &["diff", "--impact", "--json"]);
+    assert_eq!(p["honesty"]["spec_state"]["state"], "partial_compile");
+    assert!(
+        !p["honesty"]["spec_state"]["head_errors"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Waived forbidden edge via TS barrel redirection stays non-breaking.
+    let mut ts = TestRepo::new();
+    ts.with_kcl_mod("barrel", &[])
+        .write(
+            "src/helper.ts",
+            "export function value(): number { return 1; }\n",
+        )
+        .write(
+            "src/storage/one.ts",
+            "export function value(): number { return 2; }\n",
+        )
+        .write(
+            "src/barrel.ts",
+            "export { value } from './helper';\n",
+        )
+        .write(
+            "src/app.ts",
+            "import { value } from './barrel';\nexport const v = value();\n",
+        )
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("app") { title = "App", statement = "App.", uses = [ref.component("util")], forbids = [ref.component("storage")] }
+ael.Component("util") { title = "Util", statement = "Util." }
+ael.Component("storage") { title = "Storage", statement = "Storage." }
+impl.Bind(ref.component("app")) { code = [impl.file("src/app.ts")] }
+impl.Bind(ref.component("util")) { code = [impl.file("src/barrel.ts"), impl.file("src/helper.ts")] }
+impl.Bind(ref.component("storage")) { code = [impl.file("src/storage/one.ts")] }
+"#,
+            ),
+        );
+    ts.commit("base");
+    ts.write("src/barrel.ts", "export { value } from './storage/one';\n")
+        .spec(
+            "changes/waive.k",
+            "import ael.change\nimport ael.ref\nchange.Change(\"waive\") { title = \"Waive\", statement = \"Temp.\", rationale = \"Test.\", base = \"HEAD\", waivers = [change.Waiver { rule = \"arch/forbidden-dep\", scope = [ref.component(\"app\")], reason = \"Test\" }] }\n",
+        );
+    let waived = diff_impact_json(ts.root(), &["diff", "--impact", "--json"]);
+    assert!(
+        waived["added_import_edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["from"] == "component.app"
+                && e["to"] == "component.storage"
+                && e["declared_status"] == "waived")
+    );
+    assert_eq!(waived["has_breaking_changes"], false);
+}
+
+#[test]
+fn diff_impact_keeps_obligations_and_uncovered_paths_advisory() {
+    let mut repo = diff_impact_repo();
+    let impact = |root: &Path| diff_impact_json(root, &["diff", "--impact", "--json"]);
+
+    // Pure rename pairs paths before intersecting symbol lines (no false obligation touches).
+    repo.git(&["mv", "src/app.rs", "src/app_moved.rs"]);
+    let moved = impact(repo.root());
+    assert_eq!(moved["files"][0]["status"], "renamed");
+    assert!(
+        moved["changed_obligations"]["touched"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    repo.git(&["reset", "--hard", "HEAD"]);
+
+    // Spec line-only shifts are ignored while semantic statement edits seed only the edited entity.
+    let spec = fs::read_to_string(repo.root().join(".ael/system.k")).unwrap();
+    repo.spec("system.k", &format!("# Shift source lines\n{spec}"));
+    assert!(
+        impact(repo.root())["changed_obligations"]["touched"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    repo.spec(
+        "system.k",
+        &format!(
+            "# Shift source lines\n{}",
+            spec.replace("Handles one request.", "Handles updated request.")
+        ),
+    );
+    let spec_ids = diff_impact_touched_ids(&impact(repo.root()));
+    assert!(
+        spec_ids.iter().any(|id| id == "app::handle"),
+        "{spec_ids:?}"
+    );
+    assert!(
+        !spec_ids.iter().any(|id| id == "other::work"),
+        "{spec_ids:?}"
+    );
+    repo.git(&["checkout", "--", ".ael/system.k"]);
+
+    // Body edit + uncovered path, path filter, and committed revision parity.
+    repo.write("src/app.rs", "pub fn handle() -> i32 { 9 }\n")
+        .write("loose.rs", "pub fn loose() {}");
+    let report = impact(repo.root());
+    let summary = &report["changed_obligations"];
+    let rows = summary["touched"].as_array().unwrap();
+    assert!(rows.iter().any(|r| r["entity"]["id"] == "app::handle"));
+    assert!(!rows.iter().any(|r| r["entity"]["id"] == "other::work"));
+    for count in ["status_counts", "precision_counts"] {
+        assert_eq!(
+            summary[count]
+                .as_object()
+                .unwrap()
+                .values()
+                .map(|n| n.as_u64().unwrap())
+                .sum::<u64>(),
+            rows.len() as u64
+        );
+    }
+    assert_eq!(summary["uncovered_paths"], serde_json::json!(["loose.rs"]));
+    let scoped = diff_impact_json(
+        repo.root(),
+        &["diff", "--impact", "--path", "src/app.rs", "--json"],
+    );
+    assert_eq!(
+        scoped["changed_obligations"]["uncovered_paths"],
+        serde_json::json!([])
+    );
+    let rev = repo.commit("body and loose file");
+    repo.write("src/app.rs", "pub fn unrelated() {}");
+    let committed = diff_impact_json(
+        repo.root(),
+        &["diff", "--impact", "--base", "HEAD~1", &rev, "--json"],
+    );
+    assert_eq!(committed["changed_obligations"], *summary);
+}
+
+const REVIEW_ALPHA_SOURCE: &str = "pub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 2 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_alpha() { assert_eq!(super::alpha(), 1); }\n}\n";
+
+fn review_repo(spec_body: &str, files: &[(&str, &str)], with_cargo: bool) -> TestRepo {
+    let mut repo = TestRepo::new();
+    if with_cargo {
+        repo.write(
+            "Cargo.toml",
+            "[package]\nname = \"review_demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+    }
+    for (path, content) in files {
+        repo.write(path, content);
+    }
+    repo.with_kcl_mod("review_demo", &[]).spec(
+        "system.k",
+        &format!("import ael\nimport ael.impl\nimport ael.ref\n\n{spec_body}"),
+    );
+    let pin = run_ael(repo.root(), &["pin"]);
+    assert!(
+        pin.status.success(),
+        "ael pin failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&pin.stdout),
+        String::from_utf8_lossy(&pin.stderr)
+    );
+    repo.commit("baseline");
+    repo
+}
+
+fn review_alpha_repo() -> TestRepo {
+    review_repo(
+        r#"
+ael.Component("core") {
+    title = "Core"
+    statement = "Core module."
+}
+ael.Requirement("req_alpha") {
+    title = "Alpha works"
+    statement = "Alpha returns one."
+}
+ael.Invariant("inv_core") {
+    title = "Core invariant"
+    statement = "Core stays safe."
+    scope = [ref.component("core")]
+}
+ael.Operation(ref.component("core"), "alpha") {
+    title = "Alpha"
+    statement = "Returns one."
+    satisfies = [ref.requirement("req_alpha")]
+    preserves = [ref.invariant("inv_core")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("req_alpha")) { verifiers = [impl.symbol("test_alpha")] }
+impl.Bind(ref.invariant("inv_core")) { verifiers = [impl.symbol("test_alpha")] }
+impl.Bind(ref.component("core").operation("alpha")) {
+    code = [impl.symbol("alpha", file = "src/lib.rs")]
+    verifiers = [impl.symbol("test_alpha")]
+}
+"#,
+        &[("src/lib.rs", REVIEW_ALPHA_SOURCE)],
+        true,
+    )
+}
+
+fn review_run(repo: &TestRepo, args: &[&str], code: i32) -> String {
+    let out = run_ael(repo.root(), args);
+    assert_eq!(
+        out.status.code(),
+        Some(code),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn check_review_clean_lifecycle_and_json_schema() {
+    let mut repo = review_alpha_repo();
+
+    let zero = review_run(&repo, &["check", "--review"], 0);
+    assert!(zero.len() <= 400, "review exceeded 400 bytes: {zero:?}");
+    assert!(zero.starts_with("AEL clean · 0 changed files"), "{zero}");
+    assert!(
+        zero.contains("No new findings or protected changes."),
+        "{zero}"
+    );
+    assert!(zero.contains("tests were not executed by AEL"), "{zero}");
+
+    repo.write(
+        "src/lib.rs",
+        &REVIEW_ALPHA_SOURCE.replace("alpha() -> i32 { 1 }", "alpha() -> i32 { 2 }"),
+    );
+    let edited = review_run(&repo, &["check", "--review"], 0);
+    assert!(edited.len() <= 400, "review exceeded 400 bytes: {edited:?}");
+    assert!(edited.starts_with("AEL clean · 1 changed file"), "{edited}");
+    assert!(edited.contains("operation.core::alpha"), "{edited}");
+    assert!(
+        edited.contains("tests were not executed by AEL"),
+        "{edited}"
+    );
+
+    let report: Value =
+        serde_json::from_str(&review_run(&repo, &["check", "--review", "--json"], 0)).unwrap();
+    assert_eq!(report["review"]["changed_files"], 1, "{report:#}");
+    assert_eq!(
+        report["review"]["changed_paths"],
+        json!(["src/lib.rs"]),
+        "{report:#}"
+    );
+    assert_eq!(
+        report["review"]["affected_operations"][0]["entity"], "operation.core::alpha",
+        "{report:#}"
+    );
+    let schema = ael_engine::schema::schema_by_name("CheckReport").expect("CheckReport schema");
+    assert!(
+        ael_testkit::matches_schema(&schema, &schema, &report),
+        "CheckReport JSON does not match schema:\n{report:#}"
+    );
+
+    let plain: Value = serde_json::from_str(&review_run(&repo, &["check", "--json"], 0)).unwrap();
+    assert!(
+        plain.get("review").is_none(),
+        "plain JSON contains review: {plain:#}"
+    );
+    assert!(ael_testkit::matches_schema(&schema, &schema, &plain));
+
+    let spec_path = repo.path(".ael/system.k");
+    let with_gap = fs::read_to_string(&spec_path).unwrap().replace(
+        "verifiers = [impl.symbol(\"test_alpha\")]\n}",
+        "verifiers = [impl.symbol(\"test_alpha\")]\n    gaps = [impl.Gap { reason = \"Timeout path untested.\" }]\n}",
+    );
+    fs::write(&spec_path, with_gap).unwrap();
+    assert!(run_ael(repo.root(), &["pin"]).status.success());
+    repo.commit("add gap");
+    repo.write(
+        "src/lib.rs",
+        &REVIEW_ALPHA_SOURCE.replace("alpha() -> i32 { 1 }", "alpha() -> i32 { 3 }"),
+    );
+    let gapped = review_run(&repo, &["check", "--review"], 0);
+    assert!(
+        gapped.len() <= 600,
+        "gap review exceeded 600 bytes: {gapped:?}"
+    );
+    assert!(gapped.starts_with("AEL clean · 1 changed file"), "{gapped}");
+    assert!(
+        gapped.contains("Gap: `operation.core::alpha` — Timeout path untested."),
+        "{gapped}"
+    );
+    assert!(
+        gapped.contains("tests were not executed by AEL"),
+        "{gapped}"
+    );
+}
+
+#[test]
+fn shared_whole_file_verifier_drift_reports_fanout() {
+    let repo = review_repo(
+        r#"
+ael.Component("core") { title = "Core", statement = "Core module." }
+ael.Requirement("r1") { title = "R1", statement = "Requirement one." }
+ael.Requirement("r2") { title = "R2", statement = "Requirement two." }
+ael.Requirement("r3") { title = "R3", statement = "Requirement three." }
+ael.Operation(ref.component("core"), "alpha") { title = "Alpha", statement = "Returns one." }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("r1")) { verifiers = [impl.file("tests/suite.rs")] }
+impl.Bind(ref.requirement("r2")) { verifiers = [impl.file("tests/suite.rs")] }
+impl.Bind(ref.requirement("r3")) { verifiers = [impl.file("tests/suite.rs")] }
+impl.Bind(ref.component("core").operation("alpha")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
+"#,
+        &[
+            ("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n"),
+            ("tests/suite.rs", "// shared suite\n"),
+        ],
+        false,
+    );
+    repo.write("tests/suite.rs", "// changed suite\n");
+    let text = review_run(&repo, &["check", "--review"], 1);
+    assert!(text.contains("AEL check failed · 3 errors"), "{text}");
+    assert!(text.contains("drift/verifier-modified"), "{text}");
+    assert!(text.contains("Protected verifier fan-out:"), "{text}");
+    assert!(
+        text.contains("whole-file verifier shared by 3 claims"),
+        "{text}"
+    );
+    for claim in ["requirement.r1", "requirement.r2", "requirement.r3"] {
+        assert!(text.contains(claim), "missing {claim}: {text}");
+    }
+    assert!(
+        text.contains("separate test file") && text.contains("ael-edit"),
+        "{text}"
+    );
+
+    let report: Value =
+        serde_json::from_str(&review_run(&repo, &["check", "--review", "--json"], 1)).unwrap();
+    let fanout = report["review"]["verifier_fanout"].as_array().unwrap();
+    assert_eq!(fanout.len(), 1, "{report:#}");
+    assert_eq!(fanout[0]["file"], "tests/suite.rs");
+    assert_eq!(fanout[0]["whole_file"], true);
+    assert_eq!(fanout[0]["claim_count"], 3);
+    assert_eq!(
+        fanout[0]["claims"],
+        json!(["requirement.r1", "requirement.r2", "requirement.r3"])
+    );
+}
+
+#[test]
+fn readonly_spec_edit_review_exits_3_and_surfaces_additional_diagnostics() {
+    let repo = review_alpha_repo();
+    let spec_path = repo.path(".ael/system.k");
+    let orig = fs::read_to_string(&spec_path).unwrap();
+
+    fs::write(
+        &spec_path,
+        orig.replace("title = \"Core\"", "title = \"Core edited\""),
+    )
+    .unwrap();
+    let readonly = review_run(&repo, &["check", "--review"], 3);
+    assert!(
+        readonly.starts_with("Review required · protected .ael/ specification changed (exit 3)"),
+        "{readonly}"
+    );
+    assert!(
+        readonly.contains("spec/readonly") && readonly.contains(".ael/system.k:"),
+        "{readonly}"
+    );
+    assert!(
+        readonly.contains("Ask the user to review") && !readonly.contains("--allow-spec-edit"),
+        "{readonly}"
+    );
+
+    fs::write(
+        &spec_path,
+        orig.replace(
+            r#"code = [impl.symbol("alpha", file = "src/lib.rs")]"#,
+            r#"code = [impl.symbol("alpha", file = "src/lib.rs"), impl.symbol("beta", file = "src/lib.rs")]"#,
+        ),
+    )
+    .unwrap();
+    let with_extra = review_run(&repo, &["check", "--strict", "--review"], 3);
+    assert!(with_extra.contains("spec/readonly"), "{with_extra}");
+    assert!(
+        with_extra.contains("pin/needs-update") && with_extra.contains("Additional diagnostics"),
+        "exit-3 review must not hide pin/needs-update: {with_extra}"
+    );
+}
+
+#[test]
+fn vet_defaults_to_actionable_bindings_and_omits_clean_sections() {
+    let repo = portable_repo();
+    let clean = ael_stdout(repo.root(), &["vet"]);
+    assert_eq!(clean.lines().count(), 1, "{clean}");
+    assert!(clean.contains("No findings"));
+    repo.write("src/lib.rs", "fn tick() {}\n")
+        .write("tests/check.rs", "#[test] fn runs() {}\n")
+        .write("proof.txt", "ok")
+        .spec(
+            "system.k",
+            &format!(
+                r#"{PORTABLE_SYSTEM_K}
+impl.Bind(ref.component("fixture").operation("tick")) {{
+    verifiers = [impl.file("tests/check.rs"), impl.file("proof.txt")]
+}}"#
+            ),
+        );
+    use ael_engine::{BindingAdvisory, VetReport};
+    let report: VetReport =
+        serde_json::from_str(&ael_stdout(repo.root(), &["vet", "--json"])).unwrap();
+    assert!(matches!(report.binding_advisories.as_slice(), [
+        BindingAdvisory::NonPublicCode { file, symbol, .. },
+        BindingAdvisory::WholeFileTests { file: test, .. }
+    ] if file == "src/lib.rs" && symbol == "tick" && test == "tests/check.rs"));
+    let findings = ael_stdout(repo.root(), &["vet"]);
+    assert!(
+        findings.contains("tick") && findings.contains("rename"),
+        "{findings}"
+    );
+    assert!(
+        findings.contains("tests/check.rs") && findings.contains("by name"),
+        "{findings}"
+    );
+    assert!(findings.contains("vet/missing-file-purpose") && !findings.contains("cohesion"));
+    let full = ael_stdout(repo.root(), &["vet", "--full"]);
+    assert!(
+        full.contains("proof.txt") && full.contains("cohesion"),
+        "{full}"
+    );
+}
+
+/// Match each reported problem once using its rule, subject or directed edge.
+fn assert_vet_parity(repo: &TestRepo) -> ael_engine::VetReport {
+    use ael_engine::{BindingAdvisory, Question, VetReport};
+    let report: VetReport =
+        serde_json::from_str(&ael_stdout(repo.root(), &["vet", "--json"])).unwrap();
+    let md = ael_stdout(repo.root(), &["vet"]);
+    let mut rows: Vec<_> = md
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("- ") || line.starts_with("[advisory]"))
+        .collect();
+    let clean = rows.is_empty();
+    let mut take = |ids: &[&str]| {
+        let i = rows
+            .iter()
+            .position(|row| ids.iter().all(|id| row.contains(id)))
+            .unwrap_or_else(|| panic!("missing {ids:?} in {md}"));
+        rows.swap_remove(i);
+    };
+    for row in &report.advisories {
+        take(&[&row.to_string()]);
+    }
+    for q in &report.questions.items {
+        let (rule, entity) = match q {
+            Question::NoTransitions { .. } | Question::IsolatedPhase { .. } => continue,
+            Question::UnconnectedState { entity } => ("vet/unconnected-state", entity),
+            Question::InvariantWithoutEvidence { entity } => {
+                ("vet/invariant-without-evidence", entity)
+            }
+            Question::UnresolvedVerifier { entity } => ("vet/unresolved-verifier", entity),
+            Question::UnconditionedConfigRef { entity } => ("vet/unconditioned-config-ref", entity),
+            Question::MissingFilePurpose { entity, file } => {
+                take(&["vet/missing-file-purpose", &entity.to_string(), file]);
+                continue;
+            }
+            Question::SoleFileEvidence { file, .. } => {
+                take(&["vet/sole-file-evidence", file]);
+                continue;
+            }
+        };
+        take(&[rule, &entity.to_string()]);
+    }
+    for row in &report.binding_advisories {
+        match row {
+            BindingAdvisory::NonPublicCode {
+                entity,
+                file,
+                symbol,
+            } => take(&[
+                "vet/non-public-code",
+                &entity.to_string(),
+                &format!("{file}#{symbol}"),
+            ]),
+            BindingAdvisory::WholeFileTests { entity, file } => {
+                take(&["vet/whole-file-tests", &entity.to_string(), file])
+            }
+        }
+    }
+    for row in &report.gaps.items {
+        take(&[&row.entity, &row.reason]);
+    }
+    for row in &report.cycles {
+        take(&[&row.components.join(" ↔ ")]);
+    }
+    for row in &report.unowned_prefixes.items {
+        take(&[&row.prefix, &row.samples.join(", ")]);
+    }
+    for row in &report.multi_owned.items {
+        take(&[&row.file, &row.components.join(", ")]);
+    }
+    for row in &report.absences.items {
+        take(&[&format!("{} → {}", row.from, row.to)]);
+    }
+    for row in &report.divergences.items {
+        take(&[&format!("{} → {}", row.from, row.to)]);
+    }
+    for row in &report.failing_forbids.items {
+        take(&[&format!("{} → {}", row.from, row.to), "violations"]);
+    }
+    assert!(rows.is_empty(), "unexpected findings {rows:?}");
+    assert_eq!(md.trim() == "No findings.", clean);
+    report
+}
+
+#[test]
+fn vet_reports_every_problem_in_a_cyclic_draft() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("cyclic", &[])
+        .write(
+            "src/a/a.ts",
+            "import { b } from '../b/b'; export function a() { b(); }",
+        )
+        .write(
+            "src/b/b.ts",
+            "import { a } from '../a/a'; export function b() { a(); }",
+        )
+        .spec(
+            "system.k",
+            r#"
+import ael
+import ael.impl
+import ael.ref
+
+ael.Component("a") { title = "A", statement = "A.", uses = [ref.component("b")] }
+ael.Component("b") { title = "B", statement = "B.", uses = [ref.component("a")] }
+impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
+impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
+ael.Operation(ref.component("a"), "tick") { title = "Tick", statement = "Tick." }
+ael.State(ref.component("a"), "dead_state") {
+    title = "Dead", statement = "Dead.", form = "model", phases = ["ready", "done"]
+}
+ael.Invariant("no_evidence") { title = "I", statement = "I.", scope = [ref.component("a")] }
+ael.Invariant("broken_verifier") { title = "B", statement = "B.", scope = [ref.component("b")] }
+impl.Bind(ref.invariant("broken_verifier")) { verifiers = [impl.symbol("missing")] }
+"#,
+        );
+    let report = assert_vet_parity(&repo);
+    assert_eq!(report.questions.total, 4);
+    assert_eq!(report.cycles.len(), 1);
+}
+
+#[test]
+fn vet_reports_every_problem_in_the_repository_model() {
+    let repo = TestRepo::non_git();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tracked = ael_testkit::git_cmd(&root, &["ls-files", "-z"]);
+    assert!(tracked.status.success());
+    for path in std::str::from_utf8(&tracked.stdout)
+        .unwrap()
+        .split_terminator('\0')
+    {
+        let file = root.join(path);
+        if file.is_file() {
+            repo.write_bytes(path, &fs::read(file).unwrap());
+        }
+    }
+    let report = assert_vet_parity(&repo);
+    assert!(report.gaps.total > 0);
 }

@@ -250,7 +250,10 @@ fn is_indexed_input(file: &str, cfg: &IndexConfig) -> bool {
 enum CandidateMode<'a> {
     StatOnly,
     Preload(&'a IndexConfig),
-    SkipVerified(&'a BTreeMap<String, Vec<u8>>),
+    SkipVerified {
+        verified: &'a BTreeMap<String, Vec<u8>>,
+        fast_path: Option<&'a BTreeSet<String>>,
+    },
 }
 
 /// Every in-scope regular file under `repo_root` via pure-Rust `gix` (tracked index entries plus
@@ -326,7 +329,12 @@ fn gix_repo_scope_files(
                     }
                 }
             }
-            CandidateMode::SkipVerified(verified) if verified.contains_key(file.as_str()) => {
+            CandidateMode::SkipVerified {
+                verified,
+                fast_path,
+            } if verified.contains_key(file.as_str())
+                || fast_path.is_some_and(|fp| fp.contains(file.as_str())) =>
+            {
                 Ok(Some((file.to_string(), is_untracked, None)))
             }
             _ if dir.is_regular_file(&file)? => Ok(Some((file.to_string(), is_untracked, None))),
@@ -361,11 +369,11 @@ fn gix_repo_scope_files(
     ))
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct SourceSnapshot {
     pub files: RepoFiles,
     pub untracked: BTreeSet<String>,
-    pub bytes: BTreeMap<String, Vec<u8>>,
+    pub bytes: BTreeMap<String, Arc<[u8]>>,
     pub missing_verifiers: BTreeSet<String>,
 }
 
@@ -381,6 +389,10 @@ impl From<RepoFiles> for SourceSnapshot {
 #[derive(Debug, thiserror::Error)]
 #[error("worktree changed during indexing: {0}")]
 pub(crate) struct WorktreeChanged(String);
+
+pub(crate) fn worktree_changed(path: String) -> anyhow::Error {
+    WorktreeChanged(path).into()
+}
 
 /// Discard raced reads and retry from a new inventory. Persistent I/O
 /// failures and invalid input are returned immediately.
@@ -448,6 +460,7 @@ impl WorktreeSource {
         mut self,
         graph: Option<&Graph>,
         config: Option<&IndexConfig>,
+        fast_path: Option<&BTreeSet<String>>,
     ) -> Result<Arc<SourceSnapshot>> {
         if let Some(graph) = graph {
             self.capture_verifiers(graph)?;
@@ -465,7 +478,10 @@ impl WorktreeSource {
                     &root,
                     &repo,
                     &verify_dir,
-                    CandidateMode::SkipVerified(&bytes),
+                    CandidateMode::SkipVerified {
+                        verified: &bytes,
+                        fast_path,
+                    },
                 )?
                 .0
             }
@@ -526,7 +542,10 @@ impl WorktreeSource {
             );
         }
         Ok(Arc::new(SourceSnapshot {
-            bytes,
+            bytes: bytes
+                .into_iter()
+                .map(|(path, data)| (path, Arc::<[u8]>::from(data)))
+                .collect(),
             ..self.inventory
         }))
     }
@@ -717,40 +736,15 @@ impl GitRepo<'_> {
     }
 
     pub(crate) fn revision_source(&self, revision: &GitRev) -> Result<RevisionTreeSource> {
-        let rev = revision.as_str();
         let repo = self.open_repo()?;
         let prefix = checked_prefix(self.root, &repo)?;
         let (tree, blobs, links) = {
-            let root = repo.rev_parse_single(rev)?.object()?.peel_to_tree()?;
+            let root = resolve_commit_tree(&repo, revision.as_str())?;
             let tree = match prefix.as_deref() {
                 Some(sub) if !sub.is_empty() => lookup_subtree(&root, sub)?,
                 _ => Some(root),
             };
-            let mut blobs = BTreeMap::new();
-            let mut links = BTreeSet::new();
-            if let Some(tree) = &tree {
-                for entry in tree.traverse().breadthfirst.files()? {
-                    let raw = entry.filepath.as_slice();
-                    // Excluded paths can answer explicit resolver probes, but
-                    // unrepresentable names outside discovery are irrelevant.
-                    let path = if in_repo_scope(&String::from_utf8_lossy(raw)) {
-                        ael_langs::builtins().inventory_entry(raw)?
-                    } else {
-                        std::str::from_utf8(raw)
-                            .ok()
-                            .and_then(|path| RepoPath::parse(path).ok())
-                    };
-                    let Some(path) = path else { continue };
-                    if entry.mode.is_link() {
-                        links.insert(path);
-                    } else if entry.mode.is_blob() {
-                        anyhow::ensure!(
-                            blobs.insert(path.clone(), entry.oid).is_none(),
-                            "duplicate Git source path {path:?}"
-                        );
-                    }
-                }
-            }
+            let (blobs, links) = collect_tree_blobs(tree.as_ref())?;
             (tree.map(|tree| tree.id), blobs, links)
         };
         Ok(RevisionTreeSource {
@@ -763,6 +757,25 @@ impl GitRepo<'_> {
         })
     }
 
+    pub(crate) fn tree_repo_files(
+        &self,
+        repo: &gix::Repository,
+        root_tree: &gix::Tree<'_>,
+    ) -> Result<RepoFiles> {
+        let prefix = checked_prefix(self.root, repo)?;
+        let tree = match prefix.as_deref() {
+            Some(sub) if !sub.is_empty() => lookup_subtree(root_tree, sub)?,
+            _ => Some(root_tree.clone()),
+        };
+        let (blobs, _) = collect_tree_blobs(tree.as_ref())?;
+        Ok(RepoFiles::from_paths(
+            blobs
+                .into_keys()
+                .filter(|path| in_repo_scope(path))
+                .map(|path| path.to_string()),
+        ))
+    }
+
     pub fn repo_files(&self) -> Result<RepoFiles> {
         Ok(self.worktree_source()?.inventory.files)
     }
@@ -773,7 +786,7 @@ impl GitRepo<'_> {
             let source = self.worktree_source_for_config(Some(config))?;
             let index =
                 SymbolIndex::build_from_source(&source, config, ael_langs::builtins(), None)?;
-            source.finish(None, Some(config))?;
+            source.finish(None, Some(config), None)?;
             Ok(index)
         })
     }
@@ -794,7 +807,7 @@ impl GitRepo<'_> {
                 "file changed since indexing: {file}"
             );
         }
-        source.finish(Some(graph), None)
+        source.finish(Some(graph), None, None)
     }
 
     pub(crate) fn index_snapshot(
@@ -806,7 +819,7 @@ impl GitRepo<'_> {
         let source = self.worktree_source_for_config(Some(config))?;
         let index =
             SymbolIndex::build_from_source(&source, config, ael_langs::builtins(), Some(cache))?;
-        Ok((index, source.finish(graph, Some(config))?))
+        Ok((index, source.finish(graph, Some(config), None)?))
     }
 
     /// Resolve the revision once and read all evidence from its pinned tree.
@@ -1052,19 +1065,51 @@ impl<'a> GitRepo<'a> {
         let Some(tree) = self.ael_tree(&repo, rev.as_str())? else {
             return Ok(None);
         };
+        Self::read_pins_in_tree(&tree, rev.as_str())
+    }
+
+    pub(crate) fn read_pins_in_tree(
+        ael_tree: &gix::Tree<'_>,
+        rev_label: &str,
+    ) -> Result<Option<Pinfile>> {
         for name in [PINS_FILENAME, crate::spec_fs::LEGACY_PINS_FILENAME] {
-            let Some(entry) = tree.lookup_entry_by_path(name)? else {
+            let Some(entry) = ael_tree.lookup_entry_by_path(name)? else {
                 continue;
             };
             if !entry.mode().is_blob() {
-                bail!("expected a regular file at `{rev}:.ael/{name}`");
+                bail!("expected a regular file at `{rev_label}:.ael/{name}`");
             }
             let blob = entry.object()?;
             return crate::spec_fs::parse_pinfile(std::str::from_utf8(&blob.data)?)
-                .with_context(|| format!("parsing `{rev}:.ael/{name}`"))
+                .with_context(|| format!("parsing `{rev_label}:.ael/{name}`"))
                 .map(Some);
         }
         Ok(None)
+    }
+
+    pub(crate) fn diff_trees(
+        &self,
+        repo: &gix::Repository,
+        base_root_tree: &gix::Tree<'_>,
+        target_root_tree: &gix::Tree<'_>,
+        rewrites: Option<gix::diff::Rewrites>,
+    ) -> Result<Vec<ChangeDetached>> {
+        let prefix = self.repo_prefix(repo);
+        let empty = repo.empty_tree();
+        let base_sub = match prefix.as_deref() {
+            Some(p) => lookup_subtree(base_root_tree, p)?,
+            None => Some(base_root_tree.clone()),
+        };
+        let target_sub = match prefix.as_deref() {
+            Some(p) => lookup_subtree(target_root_tree, p)?,
+            None => Some(target_root_tree.clone()),
+        };
+        repo.diff_tree_to_tree(
+            Some(base_sub.as_ref().unwrap_or(&empty)),
+            Some(target_sub.as_ref().unwrap_or(&empty)),
+            Some(gix::diff::Options::default().with_rewrites(rewrites)),
+        )
+        .context("diffing Git commit trees")
     }
 
     /// List sorted `root`-relative paths of files changed between `base` and `target`.
@@ -1092,22 +1137,7 @@ impl<'a> GitRepo<'a> {
         match target {
             DiffTarget::Revision(rev) => {
                 let target_root_tree = resolve_commit_tree(&repo, rev.as_str())?;
-                let empty = repo.empty_tree();
-                let base_sub = match prefix.as_deref() {
-                    Some(p) => lookup_subtree(&base_root_tree, p)?,
-                    None => Some(base_root_tree),
-                };
-                let target_sub = match prefix.as_deref() {
-                    Some(p) => lookup_subtree(&target_root_tree, p)?,
-                    None => Some(target_root_tree),
-                };
-                let changes = repo
-                    .diff_tree_to_tree(
-                        Some(base_sub.as_ref().unwrap_or(&empty)),
-                        Some(target_sub.as_ref().unwrap_or(&empty)),
-                        Some(gix::diff::Options::default().with_rewrites(None)),
-                    )
-                    .context("diffing Git commit trees")?;
+                let changes = self.diff_trees(&repo, &base_root_tree, &target_root_tree, None)?;
 
                 let mut out = BTreeSet::new();
                 for change in changes {
@@ -1273,8 +1303,7 @@ impl<'a> GitRepo<'a> {
                 let new_norm = snapshot
                     .bytes
                     .get(norm.as_ref())
-                    .cloned()
-                    .map(normalize_text_crlf);
+                    .map(|bytes| normalize_text_crlf(bytes.to_vec()));
                 diff_optional_bytes(old_norm.as_deref(), new_norm.as_deref())
             };
             out.insert(rel_path.clone(), pair);
@@ -1343,9 +1372,55 @@ impl<'a> GitRepo<'a> {
         repo: &'r gix::Repository,
         rev: &str,
     ) -> Result<Option<gix::Tree<'r>>> {
-        let prefix = self.repo_prefix(repo);
         let tree = resolve_commit_tree(repo, rev)?;
-        lookup_subtree(&tree, &join_repo_prefix(prefix.as_deref(), ".ael"))
+        self.ael_tree_in(repo, &tree)
+    }
+
+    pub(crate) fn ael_tree_in<'r>(
+        &self,
+        repo: &'r gix::Repository,
+        root_tree: &gix::Tree<'r>,
+    ) -> Result<Option<gix::Tree<'r>>> {
+        let prefix = self.repo_prefix(repo);
+        lookup_subtree(root_tree, &join_repo_prefix(prefix.as_deref(), ".ael"))
+    }
+
+    pub(crate) fn ael_tree_has_authored_spec(ael_tree: &gix::Tree<'_>) -> Result<bool> {
+        for entry in ael_tree.traverse().breadthfirst.files()? {
+            if !entry.mode.is_blob() {
+                continue;
+            }
+            let Ok(path) = std::str::from_utf8(entry.filepath.as_ref()) else {
+                continue;
+            };
+            if !path.ends_with(".k")
+                || path.starts_with(".gen/")
+                || path.starts_with(".git/")
+                || path
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.starts_with('.'))
+            {
+                continue;
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn ael_tree_manifest_workspace(ael_tree: &gix::Tree<'_>) -> Option<Workspace> {
+        let entry = ael_tree.lookup_entry_by_path("kcl.mod").ok()??;
+        if !entry.mode().is_blob() {
+            return None;
+        }
+        let blob = entry.object().ok()?;
+        let text = std::str::from_utf8(&blob.data).ok()?;
+        let mut manifest = ael_kcl::KclManifest::from_toml(text).ok()?;
+        let settings = manifest.take_index_settings().ok()?;
+        Some(Workspace {
+            settings,
+            ..Workspace::default()
+        })
     }
 
     /// Export `.ael/` at `rev` directly from the Git object database into `temp` and compile it.
@@ -1563,7 +1638,38 @@ pub(crate) fn is_safe_relative_path(path: &Path) -> bool {
     }) && path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-fn change_is_pure_tree(change: &ChangeDetached) -> bool {
+fn collect_tree_blobs(
+    tree: Option<&gix::Tree<'_>>,
+) -> Result<(BTreeMap<RepoPath, gix::ObjectId>, BTreeSet<RepoPath>)> {
+    let mut blobs = BTreeMap::new();
+    let mut links = BTreeSet::new();
+    if let Some(tree) = tree {
+        for entry in tree.traverse().breadthfirst.files()? {
+            let raw = entry.filepath.as_slice();
+            // Excluded paths can answer explicit resolver probes, but
+            // unrepresentable names outside discovery are irrelevant.
+            let path = if in_repo_scope(&String::from_utf8_lossy(raw)) {
+                ael_langs::builtins().inventory_entry(raw)?
+            } else {
+                std::str::from_utf8(raw)
+                    .ok()
+                    .and_then(|path| RepoPath::parse(path).ok())
+            };
+            let Some(path) = path else { continue };
+            if entry.mode.is_link() {
+                links.insert(path);
+            } else if entry.mode.is_blob() {
+                anyhow::ensure!(
+                    blobs.insert(path.clone(), entry.oid).is_none(),
+                    "duplicate Git source path {path:?}"
+                );
+            }
+        }
+    }
+    Ok((blobs, links))
+}
+
+pub(crate) fn change_is_pure_tree(change: &ChangeDetached) -> bool {
     match change {
         ChangeDetached::Addition { entry_mode, .. }
         | ChangeDetached::Deletion { entry_mode, .. } => entry_mode.is_tree(),

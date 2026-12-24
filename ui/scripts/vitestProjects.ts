@@ -22,7 +22,6 @@ export const LEGACY_LIVE_TESTS = [
   'src/reading/passage.test.ts',
   'src/reading/relations.test.ts',
   'src/reading/window.test.ts',
-  'src/review/EditContractView.test.ts',
   'src/review/MapView.test.ts',
   'src/review/diagnostics.test.ts',
   'src/review/history.test.ts',

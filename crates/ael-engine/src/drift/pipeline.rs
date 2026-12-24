@@ -135,7 +135,7 @@ impl<'a> ChangeEvidence<'a> {
 pub(crate) enum SemanticChange<'a> {
     Signature(SignatureChange<'a>),
     Label(LabelChange),
-    UnownedFile(UnownedFileChange),
+    UnownedFile(Box<Diagnostic>),
     Dependency(Box<DependencyChange>),
     UnavailableProbe(String),
     UndeclaredCall {
@@ -168,11 +168,6 @@ enum LabelChangeKind {
     Removed,
     Modified,
     FewerOccurrences,
-}
-
-pub(crate) struct UnownedFileChange {
-    file: String,
-    is_barrel: bool,
 }
 
 pub(crate) struct DependencyChange {
@@ -211,16 +206,9 @@ impl<'a> ChangeEvidence<'a> {
                 let owners = after.file_components(file);
                 let ChangedLines { old, new } = &self.changed_lines[file];
                 if owners.is_empty() && before.file_components(file).is_empty() {
-                    let is_barrel = after.index().contains_file(file)
-                        && !after
-                            .index()
-                            .file(file)
-                            .iter()
-                            .any(|span| span.as_decl().is_some());
-                    changes.push(SemanticChange::UnownedFile(UnownedFileChange {
-                        file: file.clone(),
-                        is_barrel,
-                    }));
+                    changes.push(SemanticChange::UnownedFile(Box::new(
+                        after.unowned_source(file, "changed "),
+                    )));
                 }
 
                 before.touched_invariants_for_lines(file, old, &mut touched);
@@ -614,21 +602,7 @@ impl<'a> SemanticChanges<'a> {
                     }));
                     findings.push(diagnostic);
                 }
-                SemanticChange::UnownedFile(UnownedFileChange { file, is_barrel }) => {
-                    let msg = if *is_barrel {
-                        format!(
-                            "changed source file `{file}` has no component ownership glob (pure re-export/barrel file with no concrete declarations; exclude via `[ael] ignore` in `.ael/kcl.mod` if intentional)"
-                        )
-                    } else {
-                        format!("changed source file `{file}` has no component ownership glob")
-                    };
-                    findings.push(Diagnostic::new(Rule::BindUnboundFile, msg).with_loc(Some(
-                        SourceLoc {
-                            file: PathBuf::from(file),
-                            line: 1,
-                        },
-                    )));
-                }
+                SemanticChange::UnownedFile(diag) => findings.push((**diag).clone()),
                 SemanticChange::InvariantTouched(change) => {
                     findings.extend(change.diagnostic(graph))
                 }

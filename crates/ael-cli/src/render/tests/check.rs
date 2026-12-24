@@ -88,10 +88,17 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("test_present"), imp
     };
     let header =
         "ael pin: wrote .ael/ael.pins — 1 entities (2 signatures, 3 verifiers, 4 labels)\n";
-    assert_eq!(render::pin(&pin), header);
+    assert_eq!(render::pin(&pin, false), header);
     pin.delta = Some(Default::default());
     assert_eq!(
-        render::pin(&pin),
+        render::pin(&pin, false),
         format!("{header}delta:     no changes\n")
+    );
+    pin.delta.as_mut().unwrap().items = (0..30).map(|i| format!("op_{i}: added")).collect();
+    let preview = render::pin(&pin, true);
+    assert!(preview.contains("would write .ael/ael.pins") && !preview.contains("... and"));
+    assert_eq!(
+        preview.lines().filter(|l| l.starts_with("  - ")).count(),
+        30
     );
 }

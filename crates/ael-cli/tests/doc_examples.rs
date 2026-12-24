@@ -378,7 +378,9 @@ fn handbook_ledger_walkthrough() {
     run("ael pin && ael check --strict");
     let output = scripts.iter().map(|script| run(script)).collect::<String>();
     for fact in [
-        "# AEL vet",
+        "## Declared unverified gaps (1)",
+        "## Absences (1)",
+        "ledger → accounts",
         "# System map",
         "# Edit contract",
         "# Operation `operation.ledger::post_entry` — Post entry",

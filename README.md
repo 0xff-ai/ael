@@ -210,9 +210,12 @@ No file-local bindings.
 ## Its component
 - Must not import `component.networking` (per decision.threaded_io_not_execution)
 
-**Decisions** `decision.threaded_io_not_execution`. See `ael history <id>`.
+**Decisions**
+- `decision.threaded_io_not_execution` — Threaded I/O without parallel execution — Use optional I/O threads only for socket reads, parsing, and reply writes behind main-loop barriers.
 
-Expand an ID with `ael inspect <id>`. Run bound tests separately, then `ael check`.
+Expand with `ael inspect --full decision.threaded_io_not_execution`.
+
+Run bound tests separately, then `ael check`.
 ```
 
 </details>
@@ -244,7 +247,7 @@ Layers import strictly downward, keeping the core small while letting any reposi
 └───────────────────────┘ └───────────────────────┘ └────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Core   ael                                                                │
-│  13 core kinds across Intent, Architecture, Behavior, and Reasoning        │
+│  Context (`System`, `Term`) + 13 core kinds across the four facets         │
 └────────────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Base   ael.base                                                           │
@@ -252,8 +255,9 @@ Layers import strictly downward, keeping the core small while letting any reposi
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-| Facet | Primitives | Role |
+| Layer | Primitives | Role |
 | --- | --- | --- |
+| **Context** | `System`, `Term` | Optional, anonymous system identity, scope, and canonical domain terms preceding the four facets. |
 | **Intent** | `Requirement`, `Constraint`, `Invariant`, `Measure` | What the system delivers, external limits, invariants, measured bounds. |
 | **Architecture** | `Component`, `Interface`, `State` | Subsystems, dependency boundaries (`uses`, `forbids`), APIs, owned state. |
 | **Behavior** | `Operation`, `Flow`, `Config` | Entry points, `pre`/`post`/`errors`, runtime effects, flows, feature gates. |

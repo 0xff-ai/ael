@@ -127,7 +127,19 @@ impl<'a> ContextBuilder<'a> {
     /// snippets, transitive operation footprints and active config gates.
     #[must_use]
     pub fn build(self, queries: &[String]) -> ContextEnvelope {
-        let (root_keys, mut envelope) = self.expand_neighborhood(queries);
+        let scope = self.options.scope;
+        self.build_with_scope(queries, Some(scope))
+    }
+
+    /// Build a context envelope choosing [`ContextScope::Essential`] for a single resolved root
+    /// and [`ContextScope::Full`] otherwise when `explicit_scope` is `None`.
+    #[must_use]
+    pub(crate) fn build_with_scope(
+        self,
+        queries: &[String],
+        explicit_scope: Option<ContextScope>,
+    ) -> ContextEnvelope {
+        let (root_keys, mut envelope) = self.expand_neighborhood(queries, explicit_scope);
         let (resolved_anchors, unresolved_anchors) = self.resolve_anchors(&envelope.entities);
         let snippets = match self.options.snippets {
             Some(ref snippet_opts) => {

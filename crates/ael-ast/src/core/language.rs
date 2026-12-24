@@ -194,11 +194,6 @@ pub trait Language: Send + Sync + 'static {
         Role::Production
     }
 
-    /// Optional advisory hook for `ael scan`: candidate sibling test paths for a production file.
-    fn sibling_test_paths(&self, _path: &RepoPath) -> Vec<String> {
-        Vec::new()
-    }
-
     /// Explain a change between stored signatures when both headers are understood.
     fn classify_signature(&self, _before: &str, _after: &str) -> Option<SignatureCompat> {
         None
