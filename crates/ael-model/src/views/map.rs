@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::reference_ids;
+use crate::context::WorkspaceContext;
 use crate::entity::{
     ComponentSpec, ConfigGate, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind,
     EntityLayer,
@@ -141,13 +142,16 @@ impl MapFacets {
     }
 }
 
-/// The system map: components with what they own and forbid, then the rules across them.
+/// The system map: workspace Context, components with what they own and forbid, then rules across them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MapReport {
-    /// The single root component's ID, or `Repository` when there are several.
+    /// `ael.System.title` when declared; otherwise the single root component's ID or `Repository`.
     pub system: String,
+    /// Optional workspace Context (`ael.System` and `ael.Term`), omitted when empty.
+    #[serde(default, skip_serializing_if = "WorkspaceContext::is_empty")]
+    pub context: WorkspaceContext,
     pub corpus_status: CorpusStatus,
     pub total_entities: usize,
     pub facets: MapFacets,
@@ -176,11 +180,17 @@ impl MapReport {
     pub fn from_workspace(ws: &Workspace, pin_status: MapPinStatus) -> Self {
         let graph = &ws.graph;
         let roots = graph.root_components();
+        let context = ws.context.clone();
         let mut map = Self {
-            system: match roots.as_slice() {
-                [root] => root.key.id.to_string(),
-                _ => "Repository".to_owned(),
-            },
+            system: context
+                .system
+                .as_ref()
+                .map(|sys| sys.title.clone())
+                .unwrap_or_else(|| match roots.as_slice() {
+                    [root] => root.key.id.to_string(),
+                    _ => "Repository".to_owned(),
+                }),
+            context,
             corpus_status: if ws.compile_errors().is_empty() {
                 CorpusStatus::Complete
             } else {

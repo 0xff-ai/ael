@@ -1,6 +1,7 @@
 //! KCL-agnostic domain model, typed entities, semantic graph, and static rules for AEL.
 
 pub mod change;
+pub mod context;
 pub mod diagnostics;
 pub mod diff;
 pub mod entity;
@@ -18,6 +19,7 @@ pub mod workspace;
 mod tests;
 
 pub use change::{ChangeReport, UnusedWaiver, WaivedDiagnostic};
+pub use context::{SystemContext, Term, WorkspaceContext, normalize_context_key};
 pub use diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
 pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff};
 pub use entity::{

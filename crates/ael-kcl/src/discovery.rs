@@ -34,25 +34,74 @@ impl SchemaHierarchy {
         Self { parents }
     }
 
-    /// Resolve a schema name (built-in core schema or repo-local extension subclass) to its core [`EntityKind`].
-    #[must_use]
-    pub fn resolve(&self, schema_name: &str) -> Option<EntityKind> {
-        if let Some(kind) = EntityKind::from_schema_name(schema_name) {
+    fn resolve_via<T>(&self, schema_name: &str, parse: impl Fn(&str) -> Option<T>) -> Option<T> {
+        if let Some(kind) = parse(schema_name) {
             return Some(kind);
         }
-        let leaf = schema_name.rsplit('.').next().unwrap_or(schema_name);
-        let mut cur = leaf;
+        let mut cur = schema_name.rsplit('.').next().unwrap_or(schema_name);
         let mut visited = BTreeSet::new();
         while visited.insert(cur) {
             let Some(parent) = self.parents.get(cur) else {
                 break;
             };
-            if let Some(kind) = EntityKind::from_schema_name(parent) {
+            if let Some(kind) = parse(parent) {
                 return Some(kind);
             }
             cur = parent.rsplit('.').next().unwrap_or(parent);
         }
         None
+    }
+
+    /// Resolve a schema name (built-in core schema or repo-local extension subclass) to its core [`EntityKind`].
+    #[must_use]
+    pub fn resolve(&self, schema_name: &str) -> Option<EntityKind> {
+        self.resolve_via(schema_name, EntityKind::from_schema_name)
+    }
+
+    /// Resolve a schema name (built-in core schema or repo-local extension subclass) to its Context
+    /// kind (`System` or `Term`), if any.
+    #[must_use]
+    pub(crate) fn resolve_context(&self, schema_name: &str) -> Option<ContextKind> {
+        self.resolve_via(schema_name, ContextKind::from_schema_name)
+    }
+
+    /// Scan parsed KCL modules for anonymous Context declarations (`ael.System`, `ael.Term`, or
+    /// repo-local subclasses) to capture deterministic source locations prior to KCL evaluation.
+    #[must_use]
+    pub(crate) fn discover_context<'a>(
+        &self,
+        modules: impl IntoIterator<Item = &'a ParsedModule>,
+    ) -> Vec<DiscoveredContext> {
+        let mut out = Vec::new();
+        for parsed in modules {
+            for stmt in &parsed.module.body {
+                for (schema_expr, line) in stmt_schema_exprs(&stmt.node, true) {
+                    let name = schema_expr.name.node.get_name();
+                    let Some(kind) = self.resolve_context(&name) else {
+                        continue;
+                    };
+                    let title = match find_config_value(&schema_expr.config.node, "title") {
+                        Some(Expr::StringLit(lit)) => Some(lit.value.clone()),
+                        _ => None,
+                    };
+                    out.push(DiscoveredContext {
+                        kind,
+                        title,
+                        loc: SourceLoc {
+                            file: parsed.path.clone(),
+                            line,
+                        },
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| {
+            a.loc
+                .file
+                .cmp(&b.loc.file)
+                .then(a.loc.line.cmp(&b.loc.line))
+        });
+        out
     }
 
     /// Scan parsed KCL modules for entity declarations, resolving repo-local extension subclasses
@@ -69,20 +118,9 @@ impl SchemaHierarchy {
 
         for parsed in modules {
             for stmt in &parsed.module.body {
-                let schema_expr = match &stmt.node {
-                    Stmt::Expr(expr_stmt) => expr_stmt.exprs.first().and_then(|e| match &e.node {
-                        Expr::Schema(s) => Some((s, e.line)),
-                        _ => None,
-                    }),
-                    Stmt::Assign(assign) => match &assign.value.node {
-                        Expr::Schema(s) => Some((s, assign.value.line)),
-                        _ => None,
-                    },
-                    Stmt::Unification(unif) => Some((&unif.value.node, unif.value.line)),
-                    _ => None,
-                };
-
-                let Some((schema_expr, line)) = schema_expr else {
+                let Some((schema_expr, line)) =
+                    stmt_schema_exprs(&stmt.node, false).into_iter().next()
+                else {
                     continue;
                 };
 
@@ -128,6 +166,71 @@ impl SchemaHierarchy {
 pub struct DiscoveredEntity {
     pub key: EntityKey,
     pub loc: SourceLoc,
+}
+
+/// Core Context declaration kind (`ael.System` or `ael.Term`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ContextKind {
+    System,
+    Term,
+}
+
+impl ContextKind {
+    /// Parse a KCL schema reference (e.g. `"System"`, `"ael.System"`, `"Term"`, `"ael.Term"`).
+    #[must_use]
+    fn from_schema_name(schema_name: &str) -> Option<Self> {
+        match schema_name.rsplit('.').next().unwrap_or(schema_name) {
+            "System" => Some(Self::System),
+            "Term" => Some(Self::Term),
+            _ => None,
+        }
+    }
+}
+
+/// Statically discovered Context declaration metadata prior to KCL evaluation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiscoveredContext {
+    pub(crate) kind: ContextKind,
+    pub(crate) title: Option<String>,
+    pub(crate) loc: SourceLoc,
+}
+
+fn stmt_schema_exprs(stmt: &Stmt, into_lists: bool) -> Vec<(&SchemaExpr, u64)> {
+    let mut out = Vec::new();
+    match stmt {
+        Stmt::Expr(expr_stmt) => {
+            if into_lists {
+                for expr in &expr_stmt.exprs {
+                    collect_schema_exprs(&expr.node, expr.line, true, &mut out);
+                }
+            } else if let Some(first) = expr_stmt.exprs.first() {
+                collect_schema_exprs(&first.node, first.line, false, &mut out);
+            }
+        }
+        Stmt::Assign(assign) => {
+            collect_schema_exprs(&assign.value.node, assign.value.line, into_lists, &mut out);
+        }
+        Stmt::Unification(unif) => out.push((&unif.value.node, unif.value.line)),
+        _ => {}
+    }
+    out
+}
+
+fn collect_schema_exprs<'a>(
+    expr: &'a Expr,
+    line: u64,
+    into_lists: bool,
+    out: &mut Vec<(&'a SchemaExpr, u64)>,
+) {
+    match expr {
+        Expr::Schema(schema) => out.push((schema, line)),
+        Expr::List(list) if into_lists => {
+            for item in &list.elts {
+                collect_schema_exprs(&item.node, item.line, true, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn extract_entity_id(kind: EntityKind, schema_expr: &SchemaExpr) -> Option<String> {

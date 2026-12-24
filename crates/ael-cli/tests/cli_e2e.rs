@@ -6078,3 +6078,169 @@ fn broken_or_non_git_diff_and_skill_uninstall_cleanup() {
     ael_stdout(skill_repo.root(), &["skill", "uninstall"]);
     assert!(!skill_repo.path(".agents").exists());
 }
+
+#[test]
+fn context_greenfield_mixed_hooks_and_doctor_e2e() {
+    fn check_status(report: &Value, id: &str) -> Option<String> {
+        report["checks"]
+            .as_array()?
+            .iter()
+            .find(|c| c["id"] == id)
+            .and_then(|c| c["status"].as_str())
+            .map(str::to_owned)
+    }
+
+    // 1. Greenfield System-only workspace: check --strict, map, vet, doctor all succeed.
+    let sys_repo = TestRepo::new();
+    sys_repo.with_kcl_mod("gorilla_mux", &[]).spec(
+        "system.k",
+        r#"import ael
+ael.System {
+    title = "Gorilla Mux"
+    statement = "HTTP request router and URL matcher for Go net/http services."
+}
+"#,
+    );
+    let check_json: Value = serde_json::from_str(&ael_stdout(
+        sys_repo.root(),
+        &["check", "--strict", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(check_json["entities"], 0);
+    assert_eq!(check_json["diagnostics"], json!([]));
+    let map_md = ael_stdout(sys_repo.root(), &["map"]);
+    assert!(
+        map_md.starts_with("# System map: Gorilla Mux\n\n## Context\n"),
+        "{map_md}"
+    );
+    assert!(map_md.find("## Context").unwrap() < map_md.find("0 entities").unwrap());
+    ael_stdout(sys_repo.root(), &["vet"]);
+    let doc_json: Value =
+        serde_json::from_str(&ael_stdout(sys_repo.root(), &["doctor", "--json"])).unwrap();
+    assert_eq!(doc_json["ok"], true);
+    assert_eq!(check_status(&doc_json, "corpus").as_deref(), Some("ok"));
+    assert_eq!(
+        check_status(&doc_json, "spec_changes").as_deref(),
+        Some("warn")
+    );
+
+    // 2. Genuinely empty `.ael/` file still fails doctor corpus check.
+    let empty_repo = TestRepo::new();
+    empty_repo
+        .with_kcl_mod("empty_doc", &[])
+        .spec("empty.k", "# comment only\n");
+    let empty_doc = run_ael(empty_repo.root(), &["doctor", "--json"]);
+    assert_eq!(empty_doc.status.code(), Some(1));
+    let empty_json: Value = serde_json::from_slice(&empty_doc.stdout).unwrap();
+    assert_eq!(check_status(&empty_json, "corpus").as_deref(), Some("fail"));
+    assert!(check_status(&empty_json, "spec_changes").is_none());
+
+    // 3. Mixed workspace: System.title replaces root inference; legacy omits context; readonly exits 3.
+    let mut mixed = TestRepo::new();
+    mixed
+        .with_kcl_mod("gorilla_mux", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("mux") { title = "Mux", statement = "Routes HTTP requests." }
+impl.Bind(ref.component("mux")) { code = [impl.glob("src/**")] }
+"#,
+        )
+        .write("src/mux.ts", "export function matchRoute() {}\n");
+    let legacy_map: Value =
+        serde_json::from_str(&ael_stdout(mixed.root(), &["map", "--json"])).unwrap();
+    assert_eq!(legacy_map["system"], "mux");
+    assert!(legacy_map.get("context").is_none());
+
+    mixed.spec(
+        "context.k",
+        r#"import ael
+ael.System { title = "Gorilla Mux", statement = "HTTP request router and URL matcher." }
+ael.Term {
+    title = "Reverse routing"
+    statement = "Building a concrete URL path from a named route."
+    avoid = ["URL formatting"]
+}
+"#,
+    );
+    ael_stdout(mixed.root(), &["pin"]);
+    mixed.commit("commit mixed spec with context");
+    ael_stdout(mixed.root(), &["check", "--strict"]);
+    let mixed_map = ael_stdout(mixed.root(), &["map"]);
+    assert!(
+        mixed_map.starts_with("# System map: Gorilla Mux\n\n## Context\n"),
+        "{mixed_map}"
+    );
+    assert!(mixed_map.contains("- **Reverse routing**:"), "{mixed_map}");
+    assert!(mixed_map.find("## Context").unwrap() < mixed_map.find("## Components").unwrap());
+
+    // 4. Hooks deliver Context on compaction (Claude) and session-start (Pi).
+    let mut child = ael(mixed.root())
+        .args(["hook", "claude-code", "session-start"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let payload = json!({
+        "session_id": "sess-compact",
+        "cwd": mixed.root().to_string_lossy(),
+        "source": "compact",
+    })
+    .to_string();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    let claude_out = child.wait_with_output().unwrap();
+    assert!(claude_out.status.success());
+    let claude_json: Value = serde_json::from_slice(&claude_out.stdout).unwrap();
+    let claude_ctx = claude_json["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(claude_ctx.starts_with("# System map: Gorilla Mux\n\n## Context\n"));
+    assert!(claude_ctx.contains("(avoid: URL formatting)"));
+
+    let pi_json: Value = serde_json::from_str(&ael_stdout(
+        mixed.root(),
+        &["hook", "pi", "session-start", "--session-id", "pi-ctx-1"],
+    ))
+    .unwrap();
+    assert_eq!(pi_json["decision"], "context");
+    assert!(
+        pi_json["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("# System map: Gorilla Mux\n\n## Context\n")
+    );
+
+    // 5. Editing committed `.ael/context.k` trips `spec/readonly` (exit 3).
+    mixed.spec(
+        "context.k",
+        "import ael\nael.System { title = \"Unaccepted\", statement = \"Should fail.\" }\n",
+    );
+    assert_eq!(run_ael(mixed.root(), &["check"]).status.code(), Some(3));
+
+    // 6. Duplicate System fails `ael check` (exit 1) and yields partial `ael map`.
+    let dup = TestRepo::new();
+    dup.with_kcl_mod("dup_cli", &[])
+        .spec(
+            "a.k",
+            "import ael\nael.System { title = \"Alpha\", statement = \"First.\" }\n",
+        )
+        .spec(
+            "b.k",
+            "import ael\nael.System { title = \"Beta\", statement = \"Duplicate.\" }\n",
+        );
+    assert_eq!(
+        run_ael(dup.root(), &["check", "--json"]).status.code(),
+        Some(1)
+    );
+    let dup_map: Value = serde_json::from_str(&ael_stdout(dup.root(), &["map", "--json"])).unwrap();
+    assert_eq!(dup_map["corpus_status"], "partial");
+    assert_eq!(dup_map["system"], "Alpha");
+}

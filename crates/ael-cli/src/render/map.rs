@@ -1,4 +1,5 @@
 use crate::render::{code_list, md_cell};
+use ael_model::Term;
 use ael_model::views::{CorpusStatus, MapComponent, MapReport, MapRule};
 use askama::Template;
 
@@ -16,6 +17,14 @@ pub fn map(report: &MapReport) -> String {
 
 fn ownership(component: &MapComponent) -> String {
     code_list(component.owns.iter().map(|glob| md_cell(glob)))
+}
+
+fn avoid_list(term: &Term) -> String {
+    term.avoid
+        .iter()
+        .map(|entry| md_cell(entry))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[derive(Template)]
