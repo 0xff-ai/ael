@@ -24,21 +24,11 @@ Status: {{ status }}{% if let Some(verdict) = gate %} | **Gate:** {{ verdict }}{
 - **[{{ d.badge }}]** {{ d.kind }} `{{ d.target_short }}` on `{{ d.entity }}`{% if let Some(file) = d.file %} (`{{ file }}`){% endif %} — {{ d.detail }}
 {%- endfor %}
 {%- endif %}
-{%- if !added_gaps.is_empty() %}
+{%- if !gaps_and_waivers.is_empty() %}
 
-## Verification gaps added — review required
-{% for gap in added_gaps %}
-- `{{ gap.key }}` — {{ gap.reasons }}
-{%- endfor %}
-{%- endif %}
-{%- if !review_waivers.is_empty() %}
-
-## Waivers — review required
-{% for w in review_waivers %}
-- `[{{ w.change_id }}]` `{{ w.rule }}`{% if w.applied %} — suppressed a finding{% endif %}
-{%- for line in w.terms %}
-  - {{ line }}
-{%- endfor %}
+## Gaps and waivers — review required
+{% for item in gaps_and_waivers %}
+- {{ item }}
 {%- endfor %}
 {%- endif %}
 {%- if !active_changes.is_empty() %}

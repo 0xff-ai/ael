@@ -307,7 +307,7 @@ impl.Bind(ref.component("engine")) { code = [impl.glob("packages/engine/src/**")
     let md = render::diff(&report, None);
     assert!(
         md.contains("Status: FAIL")
-            && md.contains("--fail-on=breaking")
+            && md.contains("--fail-on")
             && md.contains("## Breaking changes")
             && md.contains("packages/unowned/**")
     );

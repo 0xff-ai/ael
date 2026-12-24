@@ -258,22 +258,13 @@ impl HookEvent {
 }
 
 /// What makes `ael diff` exit 1. Each level includes the ones before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
-enum FailOn {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FailOn {
     /// Structural breaks or unwaived blocking drift; `review required` items pass.
     Breaking,
     /// Also `review required` items, added verification gaps, and added or widened waivers. AEL
     /// records no approval, so go back to `breaking` once a reviewer approves.
     ReviewRequired,
-}
-
-impl FailOn {
-    const fn flag(self) -> &'static str {
-        match self {
-            Self::Breaking => "--fail-on=breaking",
-            Self::ReviewRequired => "--fail-on=review-required",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -430,7 +421,7 @@ enum Commands {
         #[arg(long, value_enum, value_name = "LEVEL")]
         fail_on: Option<FailOn>,
         /// The original spelling of `--fail-on=breaking`.
-        #[arg(long, hide = true)]
+        #[arg(long, hide = true, conflicts_with = "fail_on")]
         fail_on_breaking: bool,
         /// Print JSON instead of Markdown.
         #[arg(long)]
@@ -1081,14 +1072,10 @@ fn dispatch(
             impact,
             paths,
         } => {
-            // The stricter level wins when both spellings are given.
-            let fail_on = fail_on.max(fail_on_breaking.then_some(FailOn::Breaking));
+            let fail_on = fail_on.or(fail_on_breaking.then_some(FailOn::Breaking));
             if impact {
                 if fail_on == Some(FailOn::ReviewRequired) {
-                    eprintln!(
-                        "error: `--impact` cannot be used with `{}`; it only reports breaking changes",
-                        FailOn::ReviewRequired.flag()
-                    );
+                    eprintln!("error: `--impact` only supports `--fail-on=breaking`");
                     return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
                 }
                 let request = CliDiffImpactRequest { base, head, paths };

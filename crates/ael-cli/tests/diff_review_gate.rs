@@ -40,50 +40,28 @@ fn pinned_repo() -> TestRepo {
 }
 
 #[test]
-fn diff_fail_on_review_required_fails_a_repinned_verifier() {
+fn each_level_fails_its_own_changes() {
     let repo = pinned_repo();
     let root = repo.root();
-    assert_eq!(
-        exit_code(root, &["diff", "--fail-on=review-required"]),
-        Some(0)
-    );
+    let codes = || {
+        [
+            "--fail-on-breaking",
+            "--fail-on=breaking",
+            "--fail-on=review-required",
+        ]
+        .map(|level| exit_code(root, &["diff", level]).unwrap())
+    };
+    assert_eq!(codes(), [0, 0, 0]);
 
     repo.write("proof.txt", "changed");
+    assert_eq!(codes(), [1, 1, 1], "a changed verifier without a new pin");
+
     assert_eq!(exit_code(root, &["pin"]), Some(0));
-
-    for (args, code) in [
-        (&["--fail-on=breaking"][..], 0),
-        (&["--fail-on-breaking"], 0),
-        (&["--fail-on=review-required"], 1),
-        (&["--fail-on-breaking", "--fail-on=review-required"], 1),
-    ] {
-        let args = [&["diff"], args].concat();
-        assert_eq!(exit_code(root, &args), Some(code), "{args:?}");
-    }
+    assert_eq!(codes(), [0, 0, 1], "a re-pinned verifier");
 }
 
 #[test]
-fn every_diff_level_fails_a_breaking_change_and_names_itself() {
-    let repo = pinned_repo();
-    repo.write("proof.txt", "changed without a new pin");
-
-    for (arg, named) in [
-        ("--fail-on-breaking", "--fail-on=breaking"),
-        ("--fail-on=breaking", "--fail-on=breaking"),
-        ("--fail-on=review-required", "--fail-on=review-required"),
-    ] {
-        let output = run_ael(repo.root(), &["diff", arg]);
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let markdown = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            markdown.contains(&format!("FAIL under `{named}`")),
-            "{markdown}"
-        );
-    }
-}
-
-#[test]
-fn diff_fail_on_review_required_lists_an_added_gap() {
+fn review_required_lists_an_added_gap() {
     let repo = pinned_repo();
     let gap =
         r#"impl.Bind(ref.invariant("safe")) { gaps = [impl.Gap { reason = "Crash recovery" }] }"#;
@@ -97,7 +75,7 @@ fn diff_fail_on_review_required_lists_an_added_gap() {
 }
 
 #[test]
-fn diff_fail_on_review_required_rejects_impact() {
+fn review_required_rejects_impact() {
     let repo = pinned_repo();
 
     let code = exit_code(
