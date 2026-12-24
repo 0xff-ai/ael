@@ -11,6 +11,8 @@ const root = join(ui, '..');
 const bin = aelBin(root);
 const PORT = 5373;
 const OUT = 'e2e/artifacts/dist';
+const EXPORT_SPEC = '**/export.spec.ts';
+const BROWSER = { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } };
 const fixtures = fixtureWorkspaceArgs(root)
   .map((arg) => `"${arg}"`)
   .join(' ');
@@ -21,7 +23,6 @@ process.once('exit', removeRuntimeDir);
 
 export default defineConfig({
   testDir: 'e2e',
-  testIgnore: '**/pages.spec.ts',
   globalTeardown: './scripts/playwright-runtime.ts',
   outputDir: 'e2e/artifacts/results',
   reporter: [['list'], ['html', { outputFolder: 'e2e/artifacts/report', open: 'never' }]],
@@ -36,8 +37,11 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
+      testIgnore: ['**/pages.spec.ts', EXPORT_SPEC],
+      use: BROWSER,
     },
+    // Exporting keeps every core busy, which would starve the pages the other tests wait for.
+    { name: 'export', testMatch: EXPORT_SPEC, dependencies: ['chromium'], use: BROWSER },
   ],
   webServer: {
     command: `vite build --outDir ${OUT} --emptyOutDir && "${bin}" --root "${root}" serve --host 127.0.0.1 --port ${PORT} --ui-dir "${join(ui, OUT)}" ${fixtures}`,
