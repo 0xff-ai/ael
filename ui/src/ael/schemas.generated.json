@@ -4589,6 +4589,26 @@
         ],
         "type": "object"
       },
+      "CompatClass": {
+        "description": "Effect of a signature change on existing callers, ordered from least to most severe.",
+        "oneOf": [
+          {
+            "const": "compatible",
+            "description": "Every call accepted before is still accepted.",
+            "type": "string"
+          },
+          {
+            "const": "review",
+            "description": "Callers may be affected in a way a person has to judge.",
+            "type": "string"
+          },
+          {
+            "const": "breaking",
+            "description": "Some call accepted before now fails.",
+            "type": "string"
+          }
+        ]
+      },
       "ContractTextChange": {
         "additionalProperties": false,
         "description": "Statement wording edit on an intent/contract entity (`review required`, non-blocking).",
@@ -4866,6 +4886,17 @@
         "additionalProperties": false,
         "description": "Advisory change to a pinned signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
+          "compat": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PinnedChangeCompat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How a repinned signature change affects callers, when its language can tell."
+          },
           "detail": {
             "type": "string"
           },
@@ -4886,6 +4917,23 @@
           }
         },
         "required": ["kind", "status", "entity", "target", "detail"],
+        "type": "object"
+      },
+      "PinnedChangeCompat": {
+        "additionalProperties": false,
+        "description": "Classification of a signature change with the reasons behind it.",
+        "properties": {
+          "class": {
+            "$ref": "#/$defs/CompatClass"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["class", "reasons"],
         "type": "object"
       },
       "PinnedChangeKind": {
@@ -10749,6 +10797,26 @@
         ],
         "type": "object"
       },
+      "CompatClass": {
+        "description": "Effect of a signature change on existing callers, ordered from least to most severe.",
+        "oneOf": [
+          {
+            "const": "compatible",
+            "description": "Every call accepted before is still accepted.",
+            "type": "string"
+          },
+          {
+            "const": "review",
+            "description": "Callers may be affected in a way a person has to judge.",
+            "type": "string"
+          },
+          {
+            "const": "breaking",
+            "description": "Some call accepted before now fails.",
+            "type": "string"
+          }
+        ]
+      },
       "ContractTextChange": {
         "additionalProperties": false,
         "description": "Statement wording edit on an intent/contract entity (`review required`, non-blocking).",
@@ -11131,6 +11199,17 @@
         "additionalProperties": false,
         "description": "Advisory change to a pinned signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
+          "compat": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PinnedChangeCompat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How a repinned signature change affects callers, when its language can tell."
+          },
           "detail": {
             "type": "string"
           },
@@ -11151,6 +11230,23 @@
           }
         },
         "required": ["kind", "status", "entity", "target", "detail"],
+        "type": "object"
+      },
+      "PinnedChangeCompat": {
+        "additionalProperties": false,
+        "description": "Classification of a signature change with the reasons behind it.",
+        "properties": {
+          "class": {
+            "$ref": "#/$defs/CompatClass"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["class", "reasons"],
         "type": "object"
       },
       "PinnedChangeKind": {

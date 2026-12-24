@@ -752,6 +752,9 @@ export const CodeSnippet = z.strictObject({
 });
 export type CodeSnippet = z.infer<typeof CodeSnippet>;
 
+export const CompatClass = z.enum(['compatible', 'review', 'breaking']);
+export type CompatClass = z.infer<typeof CompatClass>;
+
 export const ComponentCohesionRow = z.strictObject({
   cohesion: z.number().nullable().optional(),
   component: z.string(),
@@ -1683,6 +1686,12 @@ export const GapChange = z.strictObject({
 });
 export type GapChange = z.infer<typeof GapChange>;
 
+export const PinnedChangeCompat = z.strictObject({
+  class: CompatClass,
+  reasons: z.array(z.string()),
+});
+export type PinnedChangeCompat = z.infer<typeof PinnedChangeCompat>;
+
 export const PinnedChangeKind = z.enum(['signature', 'verifier_symbol', 'verifier_file', 'label']);
 export type PinnedChangeKind = z.infer<typeof PinnedChangeKind>;
 
@@ -1690,6 +1699,7 @@ export const PinnedChangeStatus = z.enum(['repinned', 'removed_or_repointed']);
 export type PinnedChangeStatus = z.infer<typeof PinnedChangeStatus>;
 
 export const PinnedChange = z.strictObject({
+  compat: z.union([PinnedChangeCompat, z.null()]).optional(),
   detail: z.string(),
   entity: EntityKey,
   file: z.string().optional(),
