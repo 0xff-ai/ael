@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 use ael_ast::{DirSource, RepoPath, Role, SymbolIndex, SymbolSpan, normalize_repo_path};
 use ael_model::{
@@ -49,7 +50,7 @@ fn pair_renames(
         if let Some(bytes) = snapshot.bytes.get(&file.path)
             && !bytes.contains(&0)
         {
-            destinations.entry(bytes).or_default().push(file);
+            destinations.entry(bytes.as_ref()).or_default().push(file);
         }
     }
     deleted.retain(|path, bytes| {
@@ -240,7 +241,7 @@ fn compare_declaration_bodies(
 }
 
 impl ImpactSide<'_, '_, '_> {
-    fn preload_bytes(&self, paths: &BTreeSet<String>) -> Cow<'_, BTreeMap<String, Vec<u8>>> {
+    fn preload_bytes(&self, paths: &BTreeSet<String>) -> Cow<'_, BTreeMap<String, Arc<[u8]>>> {
         let Some(tree) = self.revision_tree else {
             return Cow::Borrowed(&self.bound.snapshot.bytes);
         };
@@ -248,7 +249,7 @@ impl ImpactSide<'_, '_, '_> {
         for path in paths {
             let repo_path = join_repo_prefix(self.repo_prefix, path);
             if let Ok(Some(bytes)) = read_tree_blob_bytes(tree, &repo_path) {
-                out.insert(path.clone(), bytes);
+                out.insert(path.clone(), Arc::<[u8]>::from(bytes));
             }
         }
         Cow::Owned(out)
@@ -421,7 +422,7 @@ impl ImpactEvidenceChain {
 /// Source bytes, unified bindings, and reverse importer lookups for one side of a diff.
 struct ImpactSnapshot<'a> {
     side: &'a ImpactSide<'a, 'a, 'a>,
-    bytes: Cow<'a, BTreeMap<String, Vec<u8>>>,
+    bytes: Cow<'a, BTreeMap<String, Arc<[u8]>>>,
     bindings: SnapshotBindings,
     importers: ImporterIndex<'a>,
 }
@@ -574,7 +575,7 @@ impl<'a> ImpactSnapshot<'a> {
         let Some(file) = file.filter(|path| self.side.index.contains_file(path)) else {
             return edges;
         };
-        let source_bytes = self.bytes.get(file).map(Vec::as_slice);
+        let source_bytes = self.bytes.get(file).map(AsRef::as_ref);
         let all_owners = if self.side.has_spec {
             self.side.bound.primary_file_components(file)
         } else {
@@ -659,10 +660,10 @@ impl RawFileChange {
         let new_path = new_file.unwrap_or(&self.path);
         let old_bytes = old_file
             .and_then(|file| before.bytes.get(file))
-            .map(Vec::as_slice);
+            .map(AsRef::as_ref);
         let new_bytes = new_file
             .and_then(|file| after.bytes.get(file))
-            .map(Vec::as_slice);
+            .map(AsRef::as_ref);
         let signature = |span: &SymbolSpan| {
             crate::drift::signature_hash(span, CURRENT_PIN_SCHEME)
                 .unwrap_or_else(|| span.signature().unwrap_or_default().to_owned())

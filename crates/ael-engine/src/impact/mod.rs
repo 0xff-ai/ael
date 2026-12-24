@@ -9,6 +9,7 @@ mod obligations;
 mod render;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ael_ast::{IndexConfig, SymbolIndex, normalize_repo_path};
 use ael_model::views::ObservedImportersSummaryDto;
@@ -465,15 +466,15 @@ impl RawFileChange {
 
     pub(super) fn changed_lines(
         &self,
-        before: &BTreeMap<String, Vec<u8>>,
-        after: &BTreeMap<String, Vec<u8>>,
+        before: &BTreeMap<String, Arc<[u8]>>,
+        after: &BTreeMap<String, Arc<[u8]>>,
     ) -> ChangedLines {
         let (old, new) = self.paths();
         diff_text_lines(
             old.and_then(|path| before.get(path))
-                .map_or(&[], Vec::as_slice),
+                .map_or(&[], AsRef::as_ref),
             new.and_then(|path| after.get(path))
-                .map_or(&[], Vec::as_slice),
+                .map_or(&[], AsRef::as_ref),
         )
     }
 }
