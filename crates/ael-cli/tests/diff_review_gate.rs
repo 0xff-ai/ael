@@ -1,4 +1,4 @@
-//! `ael diff --fail-on-review`, kept apart from `cli_e2e` so it also builds off Unix.
+//! `ael diff --fail-on`, kept apart from `cli_e2e` so it also builds off Unix.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -40,26 +40,56 @@ fn pinned_repo() -> TestRepo {
 }
 
 #[test]
-fn diff_fail_on_review_fails_a_repinned_verifier() {
+fn diff_fail_on_review_required_fails_a_repinned_verifier() {
     let repo = pinned_repo();
     let root = repo.root();
-    assert_eq!(exit_code(root, &["diff", "--fail-on-review"]), Some(0));
+    assert_eq!(
+        exit_code(root, &["diff", "--fail-on=review-required"]),
+        Some(0)
+    );
 
     repo.write("proof.txt", "changed");
     assert_eq!(exit_code(root, &["pin"]), Some(0));
 
-    assert_eq!(exit_code(root, &["diff", "--fail-on-breaking"]), Some(0));
-    assert_eq!(exit_code(root, &["diff", "--fail-on-review"]), Some(1));
+    for (args, code) in [
+        (&["--fail-on=breaking"][..], 0),
+        (&["--fail-on-breaking"], 0),
+        (&["--fail-on=review-required"], 1),
+        (&["--fail-on-breaking", "--fail-on=review-required"], 1),
+    ] {
+        let args = [&["diff"], args].concat();
+        assert_eq!(exit_code(root, &args), Some(code), "{args:?}");
+    }
 }
 
 #[test]
-fn diff_fail_on_review_lists_an_added_gap() {
+fn every_diff_level_fails_a_breaking_change_and_names_itself() {
+    let repo = pinned_repo();
+    repo.write("proof.txt", "changed without a new pin");
+
+    for (arg, named) in [
+        ("--fail-on-breaking", "--fail-on=breaking"),
+        ("--fail-on=breaking", "--fail-on=breaking"),
+        ("--fail-on=review-required", "--fail-on=review-required"),
+    ] {
+        let output = run_ael(repo.root(), &["diff", arg]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let markdown = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            markdown.contains(&format!("FAIL under `{named}`")),
+            "{markdown}"
+        );
+    }
+}
+
+#[test]
+fn diff_fail_on_review_required_lists_an_added_gap() {
     let repo = pinned_repo();
     let gap =
         r#"impl.Bind(ref.invariant("safe")) { gaps = [impl.Gap { reason = "Crash recovery" }] }"#;
     repo.spec("system.k", &format!("{SYSTEM_K}{gap}\n"));
 
-    let output = run_ael(repo.root(), &["diff", "--fail-on-review"]);
+    let output = run_ael(repo.root(), &["diff", "--fail-on=review-required"]);
 
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let markdown = String::from_utf8_lossy(&output.stdout);
@@ -67,10 +97,13 @@ fn diff_fail_on_review_lists_an_added_gap() {
 }
 
 #[test]
-fn diff_fail_on_review_rejects_impact() {
+fn diff_fail_on_review_required_rejects_impact() {
     let repo = pinned_repo();
 
-    let code = exit_code(repo.root(), &["diff", "--impact", "--fail-on-review"]);
+    let code = exit_code(
+        repo.root(),
+        &["diff", "--impact", "--fail-on=review-required"],
+    );
 
     assert_eq!(code, Some(2));
 }

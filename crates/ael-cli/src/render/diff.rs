@@ -7,6 +7,7 @@ use askama::Template;
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 
+use crate::FailOn;
 use crate::render::code_list;
 use ael_engine::{DiffReport, DiffTarget, GitRev, PinnedChangeKind, PinnedChangeStatus};
 
@@ -326,23 +327,32 @@ fn comment_body(breaking: bool, items: Vec<String>) -> String {
 }
 
 /// Render this diff report as a Markdown change review, printing an explicit gate verdict line
-/// when `--fail-on-breaking` or `--fail-on-review` is set.
+/// when `--fail-on` is set.
 #[must_use]
-pub fn diff(report: &DiffReport, fail_on_breaking: bool, fail_on_review: bool) -> String {
+pub(crate) fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
     let (status, gate) = if report.has_breaking_changes() {
         (
-            "FAIL under `--fail-on-breaking` for breaking changes or blocking drift.",
+            format!(
+                "FAIL under `{}` for breaking changes or blocking drift.",
+                fail_on.unwrap_or(FailOn::Breaking).flag()
+            ),
             "FAIL",
         )
     } else if report.needs_pr_review() {
-        if fail_on_review {
+        if fail_on == Some(FailOn::ReviewRequired) {
             (
-                "FAIL under `--fail-on-review`: human review required.",
+                format!(
+                    "FAIL under `{}`: human review required.",
+                    FailOn::ReviewRequired.flag()
+                ),
                 "FAIL",
             )
         } else {
             (
-                "human review required for contract text, pinned changes, verification gaps, or waivers. This diff passes `--fail-on-breaking`.",
+                format!(
+                    "human review required for contract text, pinned changes, verification gaps, or waivers. This diff passes `{}`.",
+                    FailOn::Breaking.flag()
+                ),
                 "PASS (review required)",
             )
         }
@@ -352,11 +362,11 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool, fail_on_review: bool) -
         .any(|d| d.severity == Severity::Warning)
     {
         (
-            "warnings only. Run `ael check --strict` for full validation.",
-            "PASS (warnings do not fail --fail-on-breaking)",
+            "warnings only. Run `ael check --strict` for full validation.".to_owned(),
+            "PASS (warnings do not fail the gate)",
         )
     } else {
-        ("no breaking changes.", "PASS")
+        ("no breaking changes.".to_owned(), "PASS")
     };
 
     let added_structural = report
@@ -465,7 +475,7 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool, fail_on_review: bool) -
         base: &report.base,
         head: &report.head,
         status,
-        gate: (fail_on_breaking || fail_on_review).then_some(gate),
+        gate: fail_on.map(|_| gate),
         breaking_changes: &report.diff.breaking_changes,
         contract_text_changes: &report.diff.contract_text_changes,
         pinned_changes,
@@ -502,7 +512,7 @@ struct ReviewWaiverView<'a> {
 struct DiffTemplate<'a> {
     base: &'a GitRev,
     head: &'a DiffTarget,
-    status: &'static str,
+    status: String,
     gate: Option<&'static str>,
     breaking_changes: &'a [BreakingChange],
     contract_text_changes: &'a [ContractTextChange],

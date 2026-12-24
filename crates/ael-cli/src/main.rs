@@ -257,6 +257,25 @@ impl HookEvent {
     }
 }
 
+/// What makes `ael diff` exit 1. Each level includes the ones before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+enum FailOn {
+    /// Structural breaks or unwaived blocking drift; `review required` items pass.
+    Breaking,
+    /// Also `review required` items, added verification gaps, and added or widened waivers. AEL
+    /// records no approval, so go back to `breaking` once a reviewer approves.
+    ReviewRequired,
+}
+
+impl FailOn {
+    const fn flag(self) -> &'static str {
+        match self {
+            Self::Breaking => "--fail-on=breaking",
+            Self::ReviewRequired => "--fail-on=review-required",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum CliRefsDirection {
     In,
@@ -399,7 +418,7 @@ enum Commands {
     ///
     /// Signatures, verifiers, and labels repinned in `.ael/ael.pins`, and removed or repointed
     /// base verifiers, are also `review required`; they come from the pin comparison, not the rules
-    /// below. `--fail-on-review` fails on them. Protect `/.ael/` with `CODEOWNERS`.
+    /// below. `--fail-on=review-required` fails on them. Protect `/.ael/` with `CODEOWNERS`.
     #[command(after_long_help = render_change_rules_help())]
     Diff {
         /// Base revision.
@@ -407,12 +426,12 @@ enum Commands {
         base: GitRev,
         /// Target revision [default: working tree].
         head: Option<GitRev>,
-        /// Exit 1 on structural breaks or unwaived blocking drift; `review required` items pass. Use it as the PR review and CI gate.
-        #[arg(long)]
+        /// Exit 1 on changes at this level. Use it as the PR review and CI gate.
+        #[arg(long, value_enum, value_name = "LEVEL")]
+        fail_on: Option<FailOn>,
+        /// The original spelling of `--fail-on=breaking`.
+        #[arg(long, hide = true)]
         fail_on_breaking: bool,
-        /// Exit 1 on anything that needs review: breaking changes, `review required` items, added verification gaps, and added or widened waivers. Drop it once a reviewer approves.
-        #[arg(long)]
-        fail_on_review: bool,
         /// Print JSON instead of Markdown.
         #[arg(long)]
         json: bool,
@@ -423,7 +442,7 @@ enum Commands {
         #[arg(long, value_name = "FILE", conflicts_with = "pr_comment")]
         pr_comment_out: Option<PathBuf>,
         /// Report source/import/test impact across both snapshots (works without `.ael/`).
-        #[arg(long, conflicts_with_all = ["pr_comment", "pr_comment_out", "fail_on_review"])]
+        #[arg(long, conflicts_with_all = ["pr_comment", "pr_comment_out"])]
         impact: bool,
         /// With `--impact`, restrict to a file or directory prefix (repeatable).
         #[arg(long = "path", requires = "impact", value_name = "FILE")]
@@ -1054,22 +1073,31 @@ fn dispatch(
         Commands::Diff {
             base,
             head,
+            fail_on,
             fail_on_breaking,
-            fail_on_review,
             json,
             pr_comment,
             pr_comment_out,
             impact,
             paths,
         } => {
+            // The stricter level wins when both spellings are given.
+            let fail_on = fail_on.max(fail_on_breaking.then_some(FailOn::Breaking));
             if impact {
+                if fail_on == Some(FailOn::ReviewRequired) {
+                    eprintln!(
+                        "error: `--impact` cannot be used with `{}`; it only reports breaking changes",
+                        FailOn::ReviewRequired.flag()
+                    );
+                    return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
+                }
                 let request = CliDiffImpactRequest { base, head, paths };
                 let report = call_or_local(root, use_daemon, &request)?;
                 write_report(out, json, false, &report, || {
                     ael_engine::render_diff_impact_markdown(&report)
                 })?;
                 return Ok(exit_from_bool(
-                    !(fail_on_breaking && report.has_breaking_changes),
+                    !(fail_on.is_some() && report.has_breaking_changes),
                 ));
             }
             let report = call_or_local(root, use_daemon, &CliDiffRequest { base, head })?;
@@ -1080,11 +1108,14 @@ fn dispatch(
                 if pr_comment {
                     render::pr_comment(&report)
                 } else {
-                    render::diff(&report, fail_on_breaking, fail_on_review)
+                    render::diff(&report, fail_on)
                 }
             })?;
-            let gate_failed = (fail_on_breaking && report.has_breaking_changes())
-                || (fail_on_review && report.needs_pr_review());
+            let gate_failed = match fail_on {
+                None => false,
+                Some(FailOn::Breaking) => report.has_breaking_changes(),
+                Some(FailOn::ReviewRequired) => report.needs_pr_review(),
+            };
             Ok(exit_from_bool(!gate_failed))
         }
         Commands::Features { lang, output } => {

@@ -33,8 +33,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `ael diff --fail-on-review` exits 1 on unreviewed verifier re-pins and every
-  other change that needs review, so CI can block them
+- `ael diff --fail-on=review-required` exits 1 on verifier re-pins and every
+  other change that needs review, so CI can block them. `--fail-on=breaking` is
+  the new spelling of `--fail-on-breaking`, which still works
   ([#109](https://github.com/0xff-ai/ael/issues/109)).
 
 ### Changed
