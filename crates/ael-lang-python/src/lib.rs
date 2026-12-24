@@ -8,8 +8,9 @@ use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelViews, ResolveCx};
 use ael_ast::model::{
-    DeclKind, ExternalImport, ImportDestination, ImportResolution, LanguageCapabilities,
-    LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolDetails, SymbolSpan,
+    DeclKind, ExternalImport, ImportDestination, ImportResolution, ImportSupport,
+    LanguageCapabilities, LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolDetails,
+    SymbolSpan, TestDetection,
 };
 use ael_ast::paths::{dir_of, enclosing_dirs, nearest_ancestor};
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts};
@@ -47,14 +48,18 @@ pub static META: LanguageMeta = LanguageMeta {
     label_comment_forms: &["# @ael-label <tag>"],
     notes: &[
         "Imports follow re-exports through `__init__.py`. `import pkg` reaches only the names the file reads as attributes of `pkg`, unless `pkg` is ignored or a test module, which forwards every name it binds.",
-        "An import under `if TYPE_CHECKING:` counts for `arch/forbidden-dep` when it names the repository's own modules, but not when it names an outside package.",
+        "Imports under a proven `if TYPE_CHECKING:` guard are type-only and do not count as runtime dependencies for `arch/forbidden-dep`.",
         "Absolute imports search configured `source_roots`, the importer's project, and the repository root in order. A different project can supply a package only if it is the sole provider.",
         "Nested classes qualify through their enclosing classes: `Outer::Inner::method`. `@overload` stubs and their implementation, a property and its setter and deleter, and a name defined in each branch of an `if` or `try` are one symbol.",
         "Functions named `test_*` are test symbols. So are `test_*` methods of a class named `Test*`, `*Test`, `*Tests`, `*TestCase` or `*TestSuite`, of a class derived from a `TestCase`, or of any class in a test file.",
     ],
     capabilities: LanguageCapabilities {
-        symbol_level_imports: true,
-        has_transitive_includes: false,
+        imports: ImportSupport::SymbolReexport,
+        test_detection: TestDetection::BlockOrNaming,
+        known_limits: &[
+            "dynamic attribute access and monkey-patching",
+            "wildcard or runtime imports",
+        ],
         flat_namespace: false,
         precedent_requires_all_names: false,
         recheck_direct_callers_on_provider_edit: false,
@@ -96,23 +101,6 @@ impl core::Language for PythonLang {
         } else {
             Role::Production
         }
-    }
-
-    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
-        let p = path.as_str();
-        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
-        let Some(stem) = name.strip_suffix(".py") else {
-            return Vec::new();
-        };
-        let prefix = if dir.is_empty() {
-            String::new()
-        } else {
-            format!("{dir}/")
-        };
-        vec![
-            format!("{prefix}test_{name}"),
-            format!("{prefix}{stem}_test.py"),
-        ]
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
@@ -311,6 +299,7 @@ fn extract(
                             .qualified(qualified.clone())
                             .public(scope_public && !path_is_test && !name.starts_with('_'))
                             .test(test)
+                            .test_entry(test)
                             .signature(sig),
                     );
                     variants.push(Variant::new(
@@ -624,6 +613,7 @@ fn merge_variants(spans: &mut Vec<SymbolSpan>, variants: Vec<Variant>) {
         );
         if let SymbolDetails::Decl(decl) = &mut merged.details {
             decl.replace_header(signature_from);
+            decl.body = None;
             decl.body_hash = Some(hasher.finalize().to_hex().to_string());
         }
         spans.push(merged);
@@ -986,10 +976,8 @@ impl PythonModule {
         };
         let is_importlib_from = level == 0 && path == "importlib";
         let display = ".".repeat(level) + &path;
-        let target = PythonImport {
-            level,
-            path: path.clone(),
-        };
+        let bare_relative = level > 0 && path.is_empty();
+        let target = PythonImport { level, path };
         let import = target.clone().lower();
         for child in node.named_child_iter().filter(|child| *child != source) {
             if !matches!(
@@ -1026,7 +1014,7 @@ impl PythonModule {
             if matches!(binding_scope(node), Some((Scope::Module, _))) {
                 self.bind(child, local, Some((target.clone(), selection)));
             }
-            let member_import = if level > 0 && path.is_empty() && member != "*" {
+            let member_import = if bare_relative && member != "*" {
                 import
                     .clone()
                     .with_display_module(format!("{display}{member}"))
@@ -1737,7 +1725,8 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
                 resolution.add(destination, hop);
             }
         }
-        // TYPE_CHECKING suppresses external dependencies only.
+        // TYPE_CHECKING suppresses external dependencies; local files stay resolved for
+        // `refs`/`scan` while architectural component projection filters `ProvenTypingGuard`.
         if importer.is_some_and(|m| m.type_only.contains(&span.start_line())) {
             resolution.external.clear();
         }

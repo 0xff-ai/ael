@@ -300,18 +300,6 @@ fn forwarding_repo(barrel: &str, package: &str) -> TestRepo {
     barrel_repo(barrel, &["app/**"], &[("external", External(&[package]))])
 }
 
-fn pair_repo(caller: &str, target: &str, caller_glob: &str, target_glob: &str) -> TestRepo {
-    let repo = TestRepo::new();
-    let body = format!(
-        r#"ael.Component("{caller}") {{ title="Fixture", statement="Caller.", forbids=[ref.component("{target}")] }}
-ael.Component("{target}") {{ title="Fixture", statement="Target." }}
-impl.Bind(ref.component("{caller}")) {{ code = [impl.glob("{caller_glob}")] }}
-impl.Bind(ref.component("{target}")) {{ code = [impl.glob("{target_glob}")] }}"#
-    );
-    spec(&repo, &body);
-    repo
-}
-
 fn assert_forwarded_forbids(engine: &mut Engine, file: &str, expected: &[(u64, &str, &str)]) {
     let [contract] = crate::index_config::contracts(engine, [file]);
     assert!(contract.boundaries_enforced);
@@ -562,12 +550,28 @@ fn typescript_reexports_keep_external_origins_for_runtime_requests() {
 }
 #[test]
 fn python_forbidden_dep_message_names_the_dotted_module_path() {
-    let repo = pair_repo("cli", "web", "app/cli/**", "app/web/**");
+    let repo = TestRepo::new();
+    spec(
+        &repo,
+        r#"ael.Component("root") { title="Root", statement="Package entry point." }
+ael.Component("web") { title="Web", statement="Target." }
+ael.Component("cli") { title="Cli", statement="Caller.", forbids=[ref.component("web"), ref.component("root")] }
+impl.Bind(ref.component("root")) { code = [impl.glob("app/__init__.py")] }
+impl.Bind(ref.component("web")) { code = [impl.glob("app/web/**")] }
+impl.Bind(ref.component("cli")) { code = [impl.glob("app/cli/**")] }"#,
+    );
     fixture!(repo,
+        "pyproject.toml" => "[project]\nname = \"app\"\n",
+        "app/__init__.py" => "def root_fn():\n    return 0\n",
+        "app/cli/__init__.py" => "",
+        "app/web/__init__.py" => "def run():\n    return 1\n",
         "app/web/server.py" => "def serve():\n    return 1\n",
         "app/web/routes.py" => "def route():\n    return 2\n",
         "app/cli/main.py" => "from app.web.server import serve\n",
         "app/cli/relative.py" => "from ..web import routes\n",
+        "app/cli/static_absolute.py" => "import app.web\n",
+        "app/cli/static_relative.py" => "from .. import web\n",
+        "app/cli/init_symbol.py" => "from .. import root_fn\n",
     );
     let mut engine = open_engine(&repo);
     let report = engine.check(&CheckOptions::default()).unwrap();
@@ -577,9 +581,13 @@ fn python_forbidden_dep_message_names_the_dotted_module_path() {
         .filter(|diag| diag.rule == Rule::ArchForbiddenDep)
         .map(|diag| diag.message.as_str())
         .collect();
+    assert_eq!(messages.len(), 5, "{messages:?}");
     for expected in [
         "`app/cli/main.py` (component.cli) imports `app.web.server` (component.web)",
         "`app/cli/relative.py` (component.cli) imports `..web` (component.web)",
+        "`app/cli/static_absolute.py` (component.cli) imports `app.web` (component.web)",
+        "`app/cli/static_relative.py` (component.cli) imports `..web` (component.web)",
+        "`app/cli/init_symbol.py` (component.cli) imports `..root_fn` (component.root)",
     ] {
         assert!(
             messages.iter().any(|m| m.starts_with(expected)),
@@ -587,7 +595,9 @@ fn python_forbidden_dep_message_names_the_dotted_module_path() {
         );
     }
     assert!(
-        messages.iter().all(|m| !m.contains(" import ")),
+        messages
+            .iter()
+            .all(|m| !m.contains(" import ") && !m.contains("imports `..`")),
         "{messages:?}"
     );
 }
@@ -761,7 +771,7 @@ fn python_module_imports_forbid_only_the_attributes_the_importer_reads() {
     );
 }
 #[test]
-fn python_type_checking_imports_forbid_local_modules_but_not_outside_packages() {
+fn python_type_checking_imports_are_not_runtime_forbidden_deps() {
     let repo = forbidden_repo(
         Some("ignored/**"),
         &["app/**"],
@@ -774,13 +784,29 @@ fn python_type_checking_imports_forbid_local_modules_but_not_outside_packages() 
         "internal/secret.py" => "def hidden(): pass\n",
         "app/main.py" => "import typing as t\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    \
          from subprocess import Popen\n    from internal.secret import hidden\n\
-         if t.TYPE_CHECKING:\n    import subprocess\nelse:\n    import subprocess as runtime\n",
+         if t.TYPE_CHECKING:\n    import subprocess\n    from internal.secret import Task\n\
+         else:\n    import subprocess as runtime\n",
     );
     let mut engine = open_engine(&repo);
-    assert_forbidden_imports(
-        &mut engine,
-        "app/main.py",
-        &[(5, "secret", ""), (9, "external", "")],
+    assert_forbidden_imports(&mut engine, "app/main.py", &[(10, "external", "")]);
+    let refs = engine
+        .scan_refs_report(&ael_engine::RefsScanOptions {
+            target: "internal/secret.py".into(),
+            direction: ael_engine::RefsDirection::Both,
+        })
+        .unwrap();
+    let incoming: Vec<_> = refs
+        .incoming_production
+        .items
+        .iter()
+        .map(|row| (row.file.as_str(), row.line, row.type_only))
+        .collect();
+    assert_eq!(
+        incoming,
+        vec![
+            ("app/main.py", 5, Some(true)),
+            ("app/main.py", 8, Some(true))
+        ]
     );
 }
 

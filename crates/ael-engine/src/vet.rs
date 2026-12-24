@@ -2,7 +2,7 @@
 
 mod evidence;
 use ael_model::views::contract::UnverifiedGap;
-pub use evidence::{FileEvidence, Question};
+pub use evidence::{BindingAdvisory, FileEvidence, Question};
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -405,6 +405,8 @@ pub struct VetReport {
     pub questions: PagedSection<Question>,
     pub evidence: PagedSection<FileEvidence>,
     pub advisories: Vec<DepthAdvisory>,
+    #[serde(default)]
+    pub binding_advisories: Vec<BindingAdvisory>,
     pub has_c_files: bool,
     pub component_count: usize,
     pub owned_files: usize,
@@ -612,7 +614,7 @@ fn has_transitive_includes(index: &SymbolIndex) -> bool {
         ael_langs::builtins()
             .meta_expect(lang)
             .capabilities
-            .has_transitive_includes
+            .has_transitive_includes()
     })
 }
 
@@ -644,6 +646,7 @@ impl VetReport {
             questions: PagedSection::default(),
             evidence: PagedSection::default(),
             advisories: Vec::new(),
+            binding_advisories: Vec::new(),
             has_c_files: has_transitive_includes(index),
             component_count: 0,
             owned_files: 0,
@@ -811,7 +814,7 @@ impl VetReport {
         let resolve_file = |file: &str| {
             let has_transitive_includes = ael_langs::builtins()
                 .language_for_path(Path::new(file))
-                .is_some_and(|meta| meta.capabilities.has_transitive_includes);
+                .is_some_and(|meta| meta.capabilities.has_transitive_includes());
             let src_owners: Vec<&str> = bound
                 .primary_file_components(file)
                 .into_iter()
@@ -1113,6 +1116,7 @@ impl VetReport {
             questions: pages.page("questions", review.questions),
             evidence: pages.page("evidence", review.evidence),
             advisories: review.advisories,
+            binding_advisories: review.binding_advisories,
             has_c_files: has_transitive_includes(index),
             component_count: component_keys.len(),
             owned_files,
@@ -1543,14 +1547,19 @@ impl.Bind(ref.component("comp_a")) { code = [impl.glob("src/a.c")] }
             report.prod_test_cochange
         );
 
-        let anchors = engine.scan_anchors("src/a.c", None, false, 300).unwrap();
+        let anchors = engine
+            .scan_anchors_report(&crate::AnchorScanOptions {
+                path: Some("src/a.c".into()),
+                ..Default::default()
+            })
+            .unwrap();
         assert!(
-            !anchors.contains("src/other.c"),
-            "ignored production file must not appear in --anchors: {anchors}"
-        );
-        assert!(
-            anchors.contains("tests/integration/a.tcl"),
-            "non-indexed .tcl test must appear in --anchors: {anchors}"
+            anchors
+                .declarations
+                .items
+                .iter()
+                .all(|row| row.file == "src/a.c"),
+            "scoped anchors must stay within the requested file: {anchors:?}"
         );
     }
 }

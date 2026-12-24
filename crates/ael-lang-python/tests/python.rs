@@ -806,12 +806,13 @@ def reassign_shadow():
     #[test]
     fn python_relative_from_submodule_skips_parent_init_and_keeps_symbol_lookup() {
         let index = REGISTRY.test_index(&[
-            ("app/__init__.py", "def root_fn(): pass\n"),
+            ("app/__init__.py", "def root_fn(): pass\nshadowed = object()\n"),
             ("app/plugins/__init__.py", "def run(): pass\n"),
+            ("app/shadowed/__init__.py", "def run(): pass\n"),
             ("app/helper.py", "def help_fn(): pass\n"),
             (
                 "app/core/mod.py",
-                "from .. import plugins\nfrom .. import helper\nfrom .. import root_fn\nfrom .. import plugins, root_fn\n",
+                "from .. import plugins\nfrom .. import helper\nfrom .. import root_fn\nfrom .. import plugins, root_fn\nfrom .. import shadowed\n",
             ),
         ]);
         let got: Vec<(String, Vec<String>)> = index
@@ -831,21 +832,8 @@ def reassign_shadow():
                 ("..root_fn".into(), vec!["app/__init__.py".into()]),
                 ("..plugins".into(), vec!["app/plugins/__init__.py".into()]),
                 ("..root_fn".into(), vec!["app/__init__.py".into()]),
+                ("..shadowed".into(), vec!["app/__init__.py".into()]),
             ]
         );
-    }
-
-    #[test]
-    fn python_symbol_in_init_shadows_same_named_submodule() {
-        let index = REGISTRY.test_index(&[
-            ("app/__init__.py", "plugins = object()\n"),
-            ("app/plugins/__init__.py", "def run(): pass\n"),
-            ("app/core/mod.py", "from .. import plugins\n"),
-        ]);
-        let targets: Vec<String> = index
-            .file_imports("app/core/mod.py")
-            .flat_map(|s| index.resolve_import_targets(s))
-            .collect();
-        assert_eq!(targets, vec!["app/__init__.py".to_string()]);
     }
 }

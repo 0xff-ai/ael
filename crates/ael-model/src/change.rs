@@ -253,16 +253,29 @@ impl Workspace {
         }
     }
 
+    /// Whether an active waiver suppresses `rule` on `entity`.
+    #[must_use]
+    pub fn is_waived(&self, rule: Rule, entity: &EntityKey, _loc: Option<&SourceLoc>) -> bool {
+        self.matching_waiver(rule, entity).is_some()
+    }
+
     fn find_matching_waiver(&self, diag: &Diagnostic) -> Option<(usize, usize, String, String)> {
-        if !diag.rule.is_waivable() {
+        let entity_key = diag.entity.as_ref()?;
+        self.matching_waiver(diag.rule, entity_key)
+    }
+
+    fn matching_waiver(
+        &self,
+        rule: Rule,
+        entity_key: &EntityKey,
+    ) -> Option<(usize, usize, String, String)> {
+        if !rule.is_waivable() {
             return None;
         }
-        let entity_key = diag.entity.as_ref()?;
-
         for (chg_idx, chg) in self.active_changes.iter().enumerate() {
             for (waiver_idx, waiver) in chg.waivers.iter().enumerate() {
                 if !waiver.scope.is_empty()
-                    && waiver.rule == WaiverRule::Rule(diag.rule)
+                    && waiver.rule == WaiverRule::Rule(rule)
                     && self.graph.entity_in_scope(entity_key, &waiver.scope)
                 {
                     return Some((chg_idx, waiver_idx, chg.id.clone(), waiver.reason.clone()));
