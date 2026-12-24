@@ -4068,6 +4068,75 @@ fn cli_pin_writes_signatures_not_bodies_and_check_reports_needs_pin() {
 }
 
 #[test]
+fn pin_dry_run_previews_exact_deltas_without_writing_and_matches_uds_daemon() {
+    let repo = portable_repo();
+    let root = repo.root().to_path_buf();
+    let pins_path = repo.path(".ael/ael.pins");
+    let _guard = DaemonStopGuard { root: root.clone() };
+
+    // 1. Initial dry-run before `.ael/ael.pins` exists must not create it.
+    fs::remove_file(&pins_path).unwrap();
+    let dry_text = ael_stdout(&root, &["pin", "--dry-run"]);
+    assert!(dry_text.contains("would write .ael/ael.pins"), "{dry_text}");
+    assert!(!pins_path.exists());
+
+    // 2. Write initial pins, mutate signature, verify local + UDS daemon parity without writing.
+    ael_stdout(&root, &["pin"]);
+    let before_bytes = fs::read(&pins_path).unwrap();
+    repo.write("src/lib.rs", "pub fn tick(step: u64) -> u64 { step }\n");
+
+    let local_preview: Value =
+        serde_json::from_str(&ael_stdout(&root, &["pin", "--dry-run", "--json"])).unwrap();
+    assert_eq!(fs::read(&pins_path).unwrap(), before_bytes);
+
+    let daemon_preview: Value =
+        serde_json::from_str(&ael_daemon_stdout(&root, &["pin", "--dry-run", "--json"])).unwrap();
+    assert_eq!(local_preview, daemon_preview);
+    assert_eq!(fs::read(&pins_path).unwrap(), before_bytes);
+
+    // Confirm the live UDS daemon handled `/_cli/pin` directly (no silent local fallback).
+    let status: Value =
+        serde_json::from_str(&ael_daemon_stdout(&root, &["serve", "--status", "--json"])).unwrap();
+    assert_eq!(status["running"], true, "{status}");
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+        let mut sock = UnixStream::connect(status["socket"].as_str().unwrap()).unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let body = r#"{"dry_run":true}"#;
+        write!(
+            sock,
+            "POST /_cli/pin HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut resp = String::new();
+        sock.read_to_string(&mut resp).unwrap();
+        let (_, resp_body) = resp.split_once("\r\n\r\n").expect("HTTP body");
+        assert_eq!(
+            serde_json::from_str::<Value>(resp_body).unwrap(),
+            local_preview
+        );
+        assert_eq!(fs::read(&pins_path).unwrap(), before_bytes);
+    }
+
+    let actual: Value = serde_json::from_str(&ael_stdout(&root, &["pin", "--json"])).unwrap();
+    assert_eq!(local_preview, actual);
+
+    // 3. Preview error wording says "preview", not "update", on broken anchors.
+    repo.write("src/lib.rs", "pub fn renamed_away() {}\n");
+    let err = run_ael(&root, &["pin", "--dry-run"]);
+    assert!(!err.status.success());
+    let stderr = String::from_utf8_lossy(&err.stderr);
+    assert!(
+        stderr.contains("refusing to preview `.ael/ael.pins`"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn doctor_fails_without_a_corpus_and_leaves_the_repo_untouched() {
     let repo = TestRepo::new();
     let out = run_doctor(&repo, &["--json"], 1);
