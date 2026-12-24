@@ -153,3 +153,14 @@ fn python_class_header_has_no_signature_shape() {
 
     assert_eq!(signature_shape_of(source, "C"), None);
 }
+
+#[rstest]
+#[case::swapped("def f(a, *, b)", "def f(b, a)")]
+#[case::with_defaults("def f(a=0, *, b=0)", "def f(b=0, a=0)")]
+#[case::between("def f(a, /, b, *, c)", "def f(a, c, b)")]
+fn a_keyword_only_parameter_moved_ahead_of_a_positional_one_breaks_callers(
+    #[case] before: &str,
+    #[case] after: &str,
+) {
+    assert_eq!(classify(before, after).unwrap().class, Breaking);
+}

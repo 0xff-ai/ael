@@ -260,13 +260,28 @@ impl<'a> Comparison<'a> {
             self.compare_parameter(prior, next);
         }
 
+        let precedes_existing = |p: &Param| {
+            new.position(p)
+                .is_some_and(|i| last_position.is_some_and(|last| i < last))
+        };
+        // A keyword-only parameter that turns positional takes the slot of whatever follows it.
+        for prior in &old.params {
+            let name = &prior.name;
+            if prior.kind == ParamKind::KeywordOnly
+                && new.named(name).is_some_and(precedes_existing)
+            {
+                self.report(
+                    Breaking,
+                    format!("`{name}` moved before an existing positional parameter"),
+                );
+            }
+        }
+
         for p in added {
             let name = &p.name;
             if p.default.is_none() {
                 self.report(Breaking, format!("required parameter `{name}` added"));
-            } else if let Some(i) = new.position(p)
-                && last_position.is_some_and(|last| i < last)
-            {
+            } else if precedes_existing(p) {
                 self.report(
                     Breaking,
                     format!("`{name}` inserted before an existing positional parameter"),
