@@ -25,6 +25,7 @@ it('shows the exemption on declared and effective Workbench boundaries', () => {
         status: 'ok',
         file: 'app.ts',
         contract: {
+          canonical: 'app.ts',
           kind: 'source',
           ownership: 'owned',
           exists: true,
