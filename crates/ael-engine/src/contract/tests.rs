@@ -1,6 +1,6 @@
 use super::*;
 
-use ael_model::views::ScopeLevel;
+use ael_model::views::{ImportAvailability, ScopeLevel};
 use ael_testkit::middleware::{AUTH, AUTH_TEST, HMAC, middleware_repo};
 use ael_testkit::{TestRepo, kcl};
 
@@ -803,4 +803,185 @@ impl.Bind(ref.component("api").operation("submit")) { code = [impl.symbol("submi
         );
         assert_eq!(dep["observed_import_lines"], serde_json::json!(expected));
     }
+}
+
+fn protection_and_symbol_repo() -> TestRepo {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("protection", &[])
+        .write("src/lib.rs", "pub fn run() {}\n")
+        .write("tests/whole.rs", "#[test] fn whole_case() {}\n")
+        .write("tests/pinned.rs", "#[test] fn pinned_one() {}\n#[test] fn pinned_two() {}\n")
+        .write("tests/unpinned.rs", "#[test] fn unpinned_case() {}\n")
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("core") { title = "Core", statement = "Runs core work." }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+ael.Requirement("req_run") { title = "Run", statement = "Run executes safely." }
+ael.Operation(ref.component("core"), "run") {
+    title = "Run", statement = "Execute core work."
+    satisfies = [ref.requirement("req_run")]
+}
+impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", file = "src/lib.rs")] }
+impl.Bind(ref.requirement("req_run")) { verifiers = [impl.symbol("pinned_one", file = "tests/pinned.rs")] }
+ael.Invariant("whole_a") { title = "Whole A", statement = "Check A.", scope = [ref.component("core")] }
+ael.Invariant("whole_b") { title = "Whole B", statement = "Check B.", scope = [ref.component("core")] }
+ael.Invariant("whole_c") { title = "Whole C", statement = "Check C.", scope = [ref.component("core")] }
+ael.Invariant("whole_d") { title = "Whole D", statement = "Check D.", scope = [ref.component("core")] }
+impl.Bind(ref.invariant("whole_a")) { verifiers = [impl.file("tests/whole.rs")] }
+impl.Bind(ref.invariant("whole_b")) { verifiers = [impl.file("tests/whole.rs")] }
+impl.Bind(ref.invariant("whole_c")) { verifiers = [impl.file("tests/whole.rs")] }
+impl.Bind(ref.invariant("whole_d")) { verifiers = [impl.file("tests/whole.rs")] }
+ael.Invariant("pinned") { title = "Pinned", statement = "Pinned check.", scope = [ref.component("core")] }
+impl.Bind(ref.invariant("pinned")) {
+    verifiers = [
+        impl.symbol("pinned_one", "tests/pinned.rs")
+        impl.symbol("pinned_two", "tests/pinned.rs")
+    ]
+}
+"#),
+        );
+    repo
+}
+
+#[test]
+fn contract_projects_test_file_protection_states() {
+    let repo = protection_and_symbol_repo();
+    let whole = scope_contract(&repo, "tests/whole.rs");
+    assert_eq!(
+        whole.test_protection,
+        Some(TestFileProtectionDto {
+            protection: TestFileProtectionKind::WholeFile,
+            whole_file_claims: vec![
+                "invariant.whole_a".to_owned(),
+                "invariant.whole_b".to_owned(),
+                "invariant.whole_c".to_owned(),
+                "invariant.whole_d".to_owned(),
+            ],
+            pinned_symbols: Vec::new(),
+        })
+    );
+
+    let pinned = scope_contract(&repo, "tests/pinned.rs");
+    assert_eq!(
+        pinned.test_protection,
+        Some(TestFileProtectionDto {
+            protection: TestFileProtectionKind::SymbolPinned,
+            whole_file_claims: Vec::new(),
+            pinned_symbols: vec!["pinned_one".to_owned(), "pinned_two".to_owned()],
+        })
+    );
+
+    let unpinned = scope_contract(&repo, "tests/unpinned.rs");
+    assert_eq!(
+        unpinned.test_protection,
+        Some(TestFileProtectionDto {
+            protection: TestFileProtectionKind::Unpinned,
+            whole_file_claims: Vec::new(),
+            pinned_symbols: Vec::new(),
+        })
+    );
+
+    let production = scope_contract(&repo, "src/lib.rs");
+    assert_eq!(production.test_protection, None);
+    assert!(
+        serde_json::to_value(&production)
+            .unwrap()
+            .get("test_protection")
+            .is_none()
+    );
+}
+
+#[test]
+fn contract_symbol_targets_focus_fallback_and_errors() {
+    let repo = protection_and_symbol_repo();
+    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
+    assert!(workspace.compile_error_messages().is_empty());
+    let index = ael_langs::builtins().build_index(repo.root(), &[]);
+    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
+
+    // Focused symbol target projects requirements, verifiers, and importer availability.
+    let focused = EditContractBatch::for_targets(
+        &bound,
+        None,
+        &["src/lib.rs#run".to_owned()],
+        &[],
+        CorpusStatus::Complete,
+    );
+    let [EditContractItem::Ok { file, contract }] = focused.items.as_slice() else {
+        panic!("expected focused symbol contract, got {:?}", focused.items);
+    };
+    assert_eq!(file, "src/lib.rs#crate::run");
+    let target = contract.target_symbol.as_ref().expect("target_symbol");
+    assert_eq!(target.symbol, "crate::run");
+    assert_eq!(
+        target.observed_importers.availability,
+        Some(ImportAvailability::Available)
+    );
+    assert_eq!(contract.requirements[0].entity, "requirement.req_run");
+    assert_eq!(contract.verifiers[0].target, "tests/pinned.rs#pinned_one");
+
+    // Existing file with unindexed (macro) symbol falls back to file contract with note.
+    let fallback = EditContractBatch::for_targets(
+        &bound,
+        None,
+        &["src/lib.rs#MacroGenerated".to_owned()],
+        &[],
+        CorpusStatus::Complete,
+    );
+    let [EditContractItem::Ok { file, contract }] = fallback.items.as_slice() else {
+        panic!("expected file fallback, got {:?}", fallback.items);
+    };
+    assert_eq!(file, "src/lib.rs");
+    assert!(contract.target_symbol.is_none());
+    assert!(
+        contract
+            .resolution_note
+            .as_deref()
+            .is_some_and(|n| n.contains("MacroGenerated"))
+    );
+
+    // Missing file, unknown bare --symbol, mixed batch, and path escape return typed errors.
+    for (targets, symbols, expected) in [
+        (
+            vec!["src/missing.rs#MacroGenerated".to_owned()],
+            vec![],
+            ItemErrorCode::UnknownTarget,
+        ),
+        (
+            vec![],
+            vec!["MacroGenerated".to_owned()],
+            ItemErrorCode::UnknownTarget,
+        ),
+        (
+            vec!["../outside.rs#MacroGenerated".to_owned()],
+            vec![],
+            ItemErrorCode::OutsideRepo,
+        ),
+    ] {
+        let batch = EditContractBatch::for_targets(
+            &bound,
+            None,
+            &targets,
+            &symbols,
+            CorpusStatus::Complete,
+        );
+        assert!(
+            matches!(batch.items.as_slice(), [EditContractItem::Error { error, .. }] if error.code == expected),
+            "{targets:?} {symbols:?}: {:?}",
+            batch.items
+        );
+    }
+    let mixed = EditContractBatch::for_targets(
+        &bound,
+        None,
+        &["src/lib.rs".to_owned()],
+        &["MacroGenerated".to_owned()],
+        CorpusStatus::Complete,
+    );
+    assert!(matches!(
+        mixed.items.as_slice(),
+        [EditContractItem::Ok { .. }, EditContractItem::Error { error, .. }]
+            if error.code == ItemErrorCode::UnknownTarget
+    ));
 }

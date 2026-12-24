@@ -4381,6 +4381,16 @@
             "minimum": 0,
             "type": ["integer", "null"]
           },
+          "pin_state": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PinState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "purpose": {
             "type": ["string", "null"]
           },
@@ -4503,6 +4513,12 @@
           "entity": {
             "type": "string"
           },
+          "statement": {
+            "type": ["string", "null"]
+          },
+          "title": {
+            "type": ["string", "null"]
+          },
           "via": {
             "type": "string"
           }
@@ -4574,6 +4590,9 @@
           },
           "boundaries_enforced": {
             "type": "boolean"
+          },
+          "canonical": {
+            "type": "string"
           },
           "code_bindings": {
             "description": "Code attached to the whole file or a labeled section, independent of symbol ownership.",
@@ -4653,12 +4672,43 @@
           "ownership": {
             "$ref": "#/$defs/OwnershipOutcome"
           },
+          "requirements": {
+            "items": {
+              "$ref": "#/$defs/ScopedRuleDto"
+            },
+            "type": "array"
+          },
+          "resolution_note": {
+            "type": ["string", "null"]
+          },
           "symbol_owners": {
             "description": "Per-symbol ownership for files with explicit `impl.symbol(...)` claims.",
             "items": {
               "$ref": "#/$defs/SymbolOwnerDto"
             },
             "type": "array"
+          },
+          "target_symbol": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SymbolContractFocusDto"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Focused symbol details when queried via `FILE#SYMBOL` or `--symbol NAME`."
+          },
+          "test_protection": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TestFileProtectionDto"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Test-file verifier protection summary when this file is a test/verifier or has claims."
           },
           "tests": {
             "items": {
@@ -4691,7 +4741,7 @@
             "type": "array"
           }
         },
-        "required": ["kind", "ownership", "exists", "owners", "boundaries_enforced"],
+        "required": ["canonical", "kind", "ownership", "exists", "owners", "boundaries_enforced"],
         "type": "object"
       },
       "EditContractItem": {
@@ -4850,6 +4900,11 @@
         "required": ["key", "title", "statement", "if_broken", "status"],
         "type": "object"
       },
+      "ImportAvailability": {
+        "description": "Import-resolution availability for a target language.",
+        "enum": ["available", "partial", "unsupported"],
+        "type": "string"
+      },
       "ItemError": {
         "additionalProperties": false,
         "description": "Per-item error payload shared by batch contract and history reports.",
@@ -4866,7 +4921,13 @@
       },
       "ItemErrorCode": {
         "description": "Machine-readable error code for a failed item in a batch report.",
-        "enum": ["outside_repo", "invalid_path", "unknown_target", "workspace_error"],
+        "enum": [
+          "outside_repo",
+          "invalid_path",
+          "unknown_target",
+          "ambiguous_target",
+          "workspace_error"
+        ],
         "type": "string"
       },
       "MeasureRef": {
@@ -4882,6 +4943,45 @@
           }
         },
         "required": ["kind", "id"],
+        "type": "object"
+      },
+      "ObservedImportersSummaryDto": {
+        "additionalProperties": false,
+        "description": "Observed import-level consumers of a queried symbol or file.",
+        "properties": {
+          "availability": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ImportAvailability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "production_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "samples": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "test_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["production_count", "test_count", "note"],
         "type": "object"
       },
       "OperationContractDto": {
@@ -5130,6 +5230,65 @@
         "required": ["entity", "title", "category", "statement", "scope", "via"],
         "type": "object"
       },
+      "SymbolContractFocusDto": {
+        "additionalProperties": false,
+        "description": "Focused details for a single symbol queried through `ael contract`.",
+        "properties": {
+          "direct_entities": {
+            "description": "Entities binding this symbol via `code` or `verifiers`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "direct_verifiers": {
+            "description": "Verifiers for entities anchored on this symbol, or for claims verified by a test symbol.",
+            "items": {
+              "$ref": "#/$defs/BoundVerifierDto"
+            },
+            "type": "array"
+          },
+          "file": {
+            "description": "Clean repo-relative path without `#symbol`.",
+            "type": "string"
+          },
+          "is_test_entry": {
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "AST symbol kind.",
+            "type": "string"
+          },
+          "lines": {
+            "description": "Inclusive source line range.",
+            "items": {
+              "format": "uint",
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "observed_importers": {
+            "$ref": "#/$defs/ObservedImportersSummaryDto"
+          },
+          "owners": {
+            "description": "Resolved symbol owners (`BoundWorkspace::symbol_owners`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "symbol": {
+            "description": "Canonical qualified symbol name.",
+            "type": "string"
+          }
+        },
+        "required": ["file", "symbol", "kind", "lines", "is_test_entry", "observed_importers"],
+        "type": "object"
+      },
       "SymbolOwnerDto": {
         "additionalProperties": false,
         "description": "Ownership of one declaration in a file with explicit `impl.symbol(...)` claims.",
@@ -5160,6 +5319,34 @@
         },
         "required": ["symbol", "lines", "owners"],
         "type": "object"
+      },
+      "TestFileProtectionDto": {
+        "additionalProperties": false,
+        "description": "Protection summary for a test or verifier file projected onto an edit contract.",
+        "properties": {
+          "pinned_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "protection": {
+            "$ref": "#/$defs/TestFileProtectionKind"
+          },
+          "whole_file_claims": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["protection"],
+        "type": "object"
+      },
+      "TestFileProtectionKind": {
+        "description": "Protection level of a test or verifier file.",
+        "enum": ["whole_file", "symbol_pinned", "unpinned"],
+        "type": "string"
       },
       "UnverifiedGap": {
         "additionalProperties": false,
@@ -5677,7 +5864,13 @@
       },
       "ItemErrorCode": {
         "description": "Machine-readable error code for a failed item in a batch report.",
-        "enum": ["outside_repo", "invalid_path", "unknown_target", "workspace_error"],
+        "enum": [
+          "outside_repo",
+          "invalid_path",
+          "unknown_target",
+          "ambiguous_target",
+          "workspace_error"
+        ],
         "type": "string"
       },
       "MeasureRef": {
