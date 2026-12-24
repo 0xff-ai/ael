@@ -2281,7 +2281,7 @@ fn scan_cli_flags_smoke_test() {
     let jsonl = ael_stdout(root, &["scan", "--jsonl"]);
     assert!(jsonl.contains("\"record_type\":\"file\""), "{jsonl}");
     let vet_md = ael_stdout(root, &["vet"]);
-    assert!(vet_md.contains("# AEL vet"), "{vet_md}");
+    assert!(vet_md.contains("No findings"), "{vet_md}");
     let onboarding = ael_stdout(root, &["doc", "onboarding"]);
     assert!(
         onboarding.contains("# Brownfield onboarding"),
@@ -2566,7 +2566,7 @@ ael.State(ref.component("fixture"), "cycle") {
     repo.spec("system.k", &spec);
     let default = ael_stdout(repo.root(), &["check", "--allow-spec-edit"]);
     assert!(!default.contains("depth/"), "{default}");
-    let depth = ael_stdout(repo.root(), &["vet"]);
+    let depth = ael_stdout(repo.root(), &["vet", "--full"]);
     let lines: Vec<_> = depth
         .lines()
         .filter(|line| line.contains("depth/"))
@@ -2632,7 +2632,7 @@ impl.Bind(ref.component("auth_plugin")) {
         );
     ael_stdout(repo.root(), &["pin"]);
 
-    let depth = ael_stdout(repo.root(), &["vet"]);
+    let depth = ael_stdout(repo.root(), &["vet", "--full"]);
     let lines: Vec<_> = depth
         .lines()
         .filter(|line| line.contains("depth/"))
@@ -7377,5 +7377,40 @@ fn readonly_spec_edit_review_exits_3_and_surfaces_additional_diagnostics() {
     assert!(
         with_extra.contains("pin/needs-update") && with_extra.contains("Additional diagnostics"),
         "exit-3 review must not hide pin/needs-update: {with_extra}"
+    );
+}
+
+#[test]
+fn vet_defaults_to_actionable_bindings_and_omits_clean_sections() {
+    let repo = portable_repo();
+    let clean = ael_stdout(repo.root(), &["vet"]);
+    assert_eq!(clean.lines().count(), 1, "{clean}");
+    assert!(clean.contains("No findings"));
+    repo.write("src/lib.rs", "fn tick() {}\n")
+        .write("tests/check.rs", "#[test] fn runs() {}\n")
+        .write("proof.txt", "ok")
+        .spec(
+            "system.k",
+            &format!(
+                r#"{PORTABLE_SYSTEM_K}
+impl.Bind(ref.component("fixture").operation("tick")) {{
+    verifiers = [impl.file("tests/check.rs"), impl.file("proof.txt")]
+}}"#
+            ),
+        );
+    let findings = ael_stdout(repo.root(), &["vet"]);
+    assert!(
+        findings.contains("tick") && findings.contains("rename"),
+        "{findings}"
+    );
+    assert!(
+        findings.contains("tests/check.rs") && findings.contains("by name"),
+        "{findings}"
+    );
+    assert!(!findings.contains("proof.txt") && !findings.contains("cohesion"));
+    let full = ael_stdout(repo.root(), &["vet", "--full"]);
+    assert!(
+        full.contains("proof.txt") && full.contains("cohesion"),
+        "{full}"
     );
 }

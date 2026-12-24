@@ -11,6 +11,7 @@ _Continue: `{{ cmd }}`_
 {%- endfor %}
 {{- pages::continuation(page) }}
 {%- endmacro -%}
+{% if !findings_only -%}
 # AEL vet
 
 **Components:** {{ report.component_count }} | **Files:** {{ report.owned_files }} owned, {{ report.unowned_files }} unowned, {{ report.multi_owned_files }} multi-owned, {{ report.ignored_files }} ignored | **Git:** {{ super::git_status(report.git) }}{% if !report.focus_components.is_empty() %} | **Focus:** {{ report.focus_components.join(", ") }}{% endif %}
@@ -24,6 +25,17 @@ _Continue: `{{ cmd }}`_
 {%- if !clean.is_empty() %}
 
 Clean: {{ clean.join(", ") }}
+{%- endif %}
+{%- endif %}
+{%- if report.selected_section.is_none() %}
+{%- for advisory in report.binding_advisories %}
+{%- match advisory %}
+{%- when BindingAdvisory::NonPublicCode { entity, file, symbol } %}
+- [vet/non-public-code] `{{ entity }}` binds non-public `{{ file }}#{{ symbol }}`. A rename will fail `ael check`. Keep this binding only if it marks the component boundary.
+{%- when BindingAdvisory::WholeFileTests { entity, file } %}
+- [vet/whole-file-tests] `{{ entity }}` verifies with all of `{{ file }}`. Bind the indexed tests by name.
+{%- endmatch %}
+{%- endfor %}
 {%- endif %}
 {%- if self.show("questions") && report.questions.total > 0 %}
 
@@ -79,7 +91,7 @@ Clean: {{ clean.join(", ") }}
 {%- endfor %}
 {{- brief_continuation(report.evidence) }}
 {%- endif %}
-{%- if report.empty_spec %}
+{%- if !findings_only && report.empty_spec %}
 _Workspace has no declared components yet. Add components and `code` globs in `.ael/system.k`, then re-run `ael vet`._
 {% endif %}
 

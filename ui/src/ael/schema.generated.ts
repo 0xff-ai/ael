@@ -449,6 +449,17 @@ export type AssumptionStatus = z.infer<typeof AssumptionStatus>;
 export const AssumptionSpec = z.strictObject({ if_broken: z.string(), status: AssumptionStatus });
 export type AssumptionSpec = z.infer<typeof AssumptionSpec>;
 
+export const BindingAdvisory = z.discriminatedUnion('kind', [
+  z.strictObject({
+    entity: EntityKey,
+    file: z.string(),
+    kind: z.literal('non_public_code'),
+    symbol: z.string(),
+  }),
+  z.strictObject({ entity: EntityKey, file: z.string(), kind: z.literal('whole_file_tests') }),
+]);
+export type BindingAdvisory = z.infer<typeof BindingAdvisory>;
+
 export const FiniteF64 = z.number();
 export type FiniteF64 = z.infer<typeof FiniteF64>;
 
@@ -3012,6 +3023,7 @@ export const VetReport = z.strictObject({
   absences: PagedSection_DeclaredEdgeRow,
   advisories: z.array(DepthAdvisory),
   agreements: PagedSection_VetEdgeRow,
+  binding_advisories: z.array(BindingAdvisory),
   cohesion: PagedSection_ComponentCohesionRow,
   component_count: z
     .number()
