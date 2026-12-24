@@ -22,6 +22,7 @@ memchr.workspace = true
 parking_lot.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 smol_str.workspace = true

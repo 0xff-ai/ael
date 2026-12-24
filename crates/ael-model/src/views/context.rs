@@ -498,6 +498,8 @@ pub struct ComponentDeps {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EffectiveForbid {
+    #[serde(default, skip_serializing_if = "crate::entity::is_false")]
+    pub allow_explicit_type_only_imports: bool,
     pub target: EntityKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
@@ -652,6 +654,9 @@ impl ContextEnvelope {
                                 let declared_by = (origin.declared_by != entity.key)
                                     .then(|| origin.declared_by.clone());
                                 eff_list.push(EffectiveForbid {
+                                    allow_explicit_type_only_imports: origin
+                                        .entry
+                                        .allow_explicit_type_only_imports,
                                     target: declared_target,
                                     declared_by,
                                     reason: origin.entry.reason.clone(),

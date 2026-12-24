@@ -302,7 +302,7 @@ define_rules! {
     DriftSignatureChanged => {
         slug: "drift/signature-changed",
         category: Drift,
-        statement: "Fires when the signature of a symbol anchored in `code` differs from `.ael/ael.pins`, or, for an unpinned symbol, from the base revision; it is an error until a maintainer runs `ael pin`.",
+        statement: "Fires when the signature of a symbol anchored in `code` differs from `.ael/ael.pins`, or, for an unpinned symbol, from the base revision; it is an error until a maintainer runs `ael pin`, and for Python functions the message adds whether the change is `compatible`, `needs review` or `breaking` for existing callers, and why.",
         fix: "Restore the expected signature in code.",
         escalate: "For an intentional signature change, ask the user to review the API and run `ael pin`.",
     },

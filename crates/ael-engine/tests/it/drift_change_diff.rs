@@ -4,8 +4,9 @@ use std::path::Path;
 
 use ael_engine::{
     AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, CodeDriftComparer,
-    DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo, GitRev,
-    ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus, SpecDir,
+    CompatClass, DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo,
+    GitRev, ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus,
+    SpecDir,
 };
 use ael_model::{
     AgentDiagnostic, Diagnostic, Entity, EntityKey, EntityKind, FileRef, Graph, ImplBinding,
@@ -2545,4 +2546,89 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proofs/safe.tla")] }
     fixture.repo.remove("proofs/safe.tla");
     fixture.spec(r#"ael.Component("core") { title = "Fixture", statement = "Core." }"#);
     assert!(fixture.engine.pin().is_err());
+}
+
+/// A pinned Python repo whose `symbol` is anchored in `pkg/loading.py`.
+fn python_signature_fixture(symbol: &str, source: &str) -> DriftFixture {
+    let spec = format!(
+        r#"
+ael.Component("core") {{ title = "Fixture", statement = "Core." }}
+ael.Operation(ref.component("core"), "load") {{ title = "Fixture", statement = "Load." }}
+impl.Bind(ref.component("core")) {{ code = [impl.glob("pkg/**")] }}
+impl.Bind(ref.component("core").operation("load")) {{ code = [impl.symbol("{symbol}", file = "pkg/loading.py")] }}
+"#
+    );
+    DriftFixture::pinned(&spec, &[("pkg/loading.py", source)])
+}
+
+#[rstest]
+#[case::required_rename_with_kwargs(
+    "(config, lock, **kw)",
+    "(config, snapshot, **kw)",
+    CompatClass::Breaking
+)]
+#[case::widened_with_kwargs("(config, /, **kw)", "(config, **kw)", CompatClass::Breaking)]
+#[case::renamed_keyword_parameter(
+    "(config, lock=None)",
+    "(config, snapshot=None)",
+    CompatClass::Breaking
+)]
+#[case::optional_keyword_only_parameter_added(
+    "(config)",
+    "(config, *, lock=None)",
+    CompatClass::Compatible
+)]
+#[case::annotation_changed("(config: int)", "(config: str)", CompatClass::Review)]
+fn diff_classifies_a_python_signature_change(
+    #[case] before: &str,
+    #[case] after: &str,
+    #[case] class: CompatClass,
+) {
+    let mut fixture =
+        python_signature_fixture("load", &format!("def load{before}:\n    return config\n"));
+    let base = GitRev::head();
+    fixture.write(
+        "pkg/loading.py",
+        &format!("def load{after}:\n    return config\n"),
+    );
+
+    // Unpinned: still a blocking finding, and its second line says why.
+    let unpinned = fixture.diff(&base);
+    let finding = only_owned(&unpinned.drift_findings, Rule::DriftSignatureChanged);
+    assert_eq!(finding.severity, Severity::Error);
+    let explanation = finding.message.lines().nth(1).expect("class line");
+    let label = match class {
+        CompatClass::Compatible => "compatible:",
+        CompatClass::Review => "needs review:",
+        CompatClass::Breaking => "breaking:",
+    };
+    assert!(explanation.trim_start().starts_with(label), "{finding:?}");
+
+    // Repinned: the review item carries the typed class and at least one reason.
+    fixture.pin();
+    let repinned = fixture.diff(&base);
+    let [change] = repinned.pinned_changes.as_slice() else {
+        panic!("{:?}", repinned.pinned_changes);
+    };
+    let compat = change.compat.as_ref().expect("python signatures classify");
+    assert_eq!(compat.class, class);
+    assert!(!compat.reasons.is_empty());
+}
+
+#[test]
+fn diff_leaves_a_python_class_header_change_unclassified() {
+    let mut fixture = python_signature_fixture("Loader", "class Loader(Base):\n    pass\n");
+    let base = GitRev::head();
+    fixture.write("pkg/loading.py", "class Loader(Other):\n    pass\n");
+
+    let unpinned = fixture.diff(&base);
+    let finding = only_owned(&unpinned.drift_findings, Rule::DriftSignatureChanged);
+    assert_eq!(finding.message.lines().count(), 1, "{finding:?}");
+
+    fixture.pin();
+    let repinned = fixture.diff(&base);
+    let [change] = repinned.pinned_changes.as_slice() else {
+        panic!("{:?}", repinned.pinned_changes);
+    };
+    assert_eq!(change.compat, None);
 }

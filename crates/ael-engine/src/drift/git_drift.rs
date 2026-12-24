@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+pub use ael_ast::signature_compat::{CompatClass, SignatureCompat as PinnedChangeCompat};
 use ael_ast::{
     IgnoreFilter, IndexConfig, LoweringCache, SourceSet, SymbolIndex, SymbolKind, SymbolSpan,
     symbols_touching_lines,
@@ -72,6 +73,9 @@ pub struct PinnedChange {
     #[schemars(required)]
     pub file: Option<String>,
     pub detail: String,
+    /// How a repinned signature change affects callers, when its language can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compat: Option<PinnedChangeCompat>,
 }
 
 /// Combined code-drift diagnostics and advisory pinned changes returned by revision comparison.
@@ -139,12 +143,22 @@ fn signature_key(span: &SymbolSpan) -> Option<(SymbolKey, &[u8; 32])> {
     Some((key, sig))
 }
 
+/// A span whose signature differs from the base, paired with the span it replaced when that is
+/// unambiguous.
+pub(crate) struct ChangedSignature<'a> {
+    pub(crate) span: &'a SymbolSpan,
+    /// The base span whose signature `span` replaced. `None` when the key gained or lost more
+    /// than one signature, as with overloads, so no single predecessor can be named.
+    pub(crate) before: Option<&'a SymbolSpan>,
+    pub(crate) key: SymbolKey,
+}
+
 /// Return spans in `new_spans` whose own signature count increased relative to `old_spans`
 /// for a `(SymbolKind, canonical_name)` key that also lost at least one prior signature.
 pub(crate) fn changed_signature_spans<'a>(
-    old_spans: &[SymbolSpan],
+    old_spans: &'a [SymbolSpan],
     new_spans: &'a [SymbolSpan],
-) -> Vec<(&'a SymbolSpan, SymbolKey)> {
+) -> Vec<ChangedSignature<'a>> {
     let old = signatures(old_spans);
     let new = signatures(new_spans);
     let has_unmatched = |a: &SignatureCounts<'_>, b: &SignatureCounts<'_>| {
@@ -162,10 +176,39 @@ pub(crate) fn changed_signature_spans<'a>(
             && has_unmatched(before, after)
             && after.get(sig).copied().unwrap_or(0) > before.get(sig).copied().unwrap_or(0)
         {
-            out.push((span, key));
+            out.push(ChangedSignature {
+                span,
+                before: replaced_span(old_spans, &key, before, after),
+                key,
+            });
         }
     }
     out
+}
+
+/// The single base span whose signature the new spans no longer carry, when exactly one
+/// signature was lost and exactly one gained.
+fn replaced_span<'a>(
+    old_spans: &'a [SymbolSpan],
+    key: &SymbolKey,
+    before: &SignatureCounts<'_>,
+    after: &SignatureCounts<'_>,
+) -> Option<&'a SymbolSpan> {
+    let surplus = |a: &SignatureCounts<'_>, b: &SignatureCounts<'_>| {
+        a.iter()
+            .map(|(signature, count)| count.saturating_sub(b.get(signature).copied().unwrap_or(0)))
+            .sum::<usize>()
+    };
+    if surplus(before, after) != 1 || surplus(after, before) != 1 {
+        return None;
+    }
+    let (&lost, _) = before
+        .iter()
+        .find(|(signature, count)| **count > after.get(**signature).copied().unwrap_or(0))?;
+    old_spans.iter().find(|span| {
+        signature_key(span)
+            .is_some_and(|(candidate, signature)| candidate == *key && signature == lost)
+    })
 }
 
 fn signatures(spans: &[SymbolSpan]) -> Signatures<'_> {
@@ -307,6 +350,7 @@ impl<'a> BaseEntityReview<'a> {
             target: target.to_owned(),
             file,
             detail,
+            compat: None,
         });
     }
 
@@ -322,6 +366,17 @@ impl<'a> BaseEntityReview<'a> {
                 .with_entity(self.display_key.clone())
                 .with_loc(loc),
         );
+    }
+
+    /// The base declaration a pinned signature was taken from, when exactly one matches.
+    fn base_span(&self, name: &str, file: &str, after: &SymbolSpan) -> Option<&'a SymbolSpan> {
+        self.comparer
+            .before_index()
+            .file(file)
+            .iter()
+            .filter(|span| span.kind() == after.kind() && span.canonical_name() == name)
+            .exactly_one()
+            .ok()
     }
 
     fn check_signatures(&self, out: &mut DiffDriftResult) {
@@ -372,8 +427,14 @@ impl<'a> BaseEntityReview<'a> {
                 continue;
             };
             if pin_signature(span, self.base_scheme).1 != *saved {
-                let change =
-                    SemanticChange::Signature(SignatureChange::new(span, &self.display_key));
+                let before = self.base_span(name, &saved.file, span);
+                let compat =
+                    before.and_then(|before| after_bound.index().classify_signature(before, span));
+                let change = SemanticChange::Signature(SignatureChange::new(
+                    span,
+                    &self.display_key,
+                    compat,
+                ));
                 SemanticChanges::single(change).apply_diff_policy(
                     self.comparer.base,
                     after_graph,
@@ -746,6 +807,7 @@ fn review_migration(base: &Pinfile, head: &Pinfile, changes: &mut Vec<PinnedChan
             target: target.to_owned(),
             file,
             detail: format!("{} `{target}` added during pin migration", kind.noun()),
+            compat: None,
         });
     }
 }

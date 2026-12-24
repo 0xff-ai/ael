@@ -1705,6 +1705,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "allow_explicit_type_only_imports": {
+                "type": "boolean"
+              },
               "per": {
                 "items": {
                   "$ref": "#/$defs/ForbidRule"
@@ -2070,6 +2073,9 @@
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
         "properties": {
+          "allow_explicit_type_only_imports": {
+            "type": "boolean"
+          },
           "declared_by": {
             "additionalProperties": false,
             "description": "Stable canonical identifier for an entity across renames and file moves.",
@@ -4460,6 +4466,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "An effective boundary now permits explicit types, possibly through inheritance\nor target reparenting rather than a directly amended local field.",
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "type_only_boundary_weakened",
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/$defs/EntityKey"
+              }
+            },
+            "required": ["kind", "key", "target"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "detail": {
                 "type": "string"
@@ -4588,6 +4612,26 @@
           "waivers"
         ],
         "type": "object"
+      },
+      "CompatClass": {
+        "description": "Effect of a signature change on existing callers, ordered from least to most severe.",
+        "oneOf": [
+          {
+            "const": "compatible",
+            "description": "Every call accepted before is still accepted.",
+            "type": "string"
+          },
+          {
+            "const": "review",
+            "description": "Callers may be affected in a way a person has to judge.",
+            "type": "string"
+          },
+          {
+            "const": "breaking",
+            "description": "Some call accepted before now fails.",
+            "type": "string"
+          }
+        ]
       },
       "ContractTextChange": {
         "additionalProperties": false,
@@ -4866,6 +4910,17 @@
         "additionalProperties": false,
         "description": "Advisory change to a pinned signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
+          "compat": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PinnedChangeCompat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How a repinned signature change affects callers, when its language can tell."
+          },
           "detail": {
             "type": "string"
           },
@@ -4886,6 +4941,23 @@
           }
         },
         "required": ["kind", "status", "entity", "target", "detail"],
+        "type": "object"
+      },
+      "PinnedChangeCompat": {
+        "additionalProperties": false,
+        "description": "Classification of a signature change with the reasons behind it.",
+        "properties": {
+          "class": {
+            "$ref": "#/$defs/CompatClass"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["class", "reasons"],
         "type": "object"
       },
       "PinnedChangeKind": {
@@ -6006,6 +6078,9 @@
         "additionalProperties": false,
         "description": "Forbidden dependency rule projected onto a file's edit contract.",
         "properties": {
+          "allow_explicit_type_only_imports": {
+            "type": "boolean"
+          },
           "declared_by": {
             "type": "string"
           },
@@ -7852,6 +7927,13 @@
             },
             "type": "array"
           },
+          "forbids_allowing_explicit_type_only_imports": {
+            "description": "Direct forbid targets that permit explicit TypeScript type-only declarations.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "id": {
             "description": "Component ID, without `component.`.",
             "type": "string"
@@ -8856,6 +8938,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "allow_explicit_type_only_imports": {
+                "type": "boolean"
+              },
               "per": {
                 "items": {
                   "$ref": "#/$defs/ForbidRule"
@@ -9331,6 +9416,9 @@
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
         "properties": {
+          "allow_explicit_type_only_imports": {
+            "type": "boolean"
+          },
           "declared_by": {
             "additionalProperties": false,
             "description": "Stable canonical identifier for an entity across renames and file moves.",
@@ -10620,6 +10708,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "An effective boundary now permits explicit types, possibly through inheritance\nor target reparenting rather than a directly amended local field.",
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "type_only_boundary_weakened",
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/$defs/EntityKey"
+              }
+            },
+            "required": ["kind", "key", "target"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "detail": {
                 "type": "string"
@@ -10748,6 +10854,26 @@
           "waivers"
         ],
         "type": "object"
+      },
+      "CompatClass": {
+        "description": "Effect of a signature change on existing callers, ordered from least to most severe.",
+        "oneOf": [
+          {
+            "const": "compatible",
+            "description": "Every call accepted before is still accepted.",
+            "type": "string"
+          },
+          {
+            "const": "review",
+            "description": "Callers may be affected in a way a person has to judge.",
+            "type": "string"
+          },
+          {
+            "const": "breaking",
+            "description": "Some call accepted before now fails.",
+            "type": "string"
+          }
+        ]
       },
       "ContractTextChange": {
         "additionalProperties": false,
@@ -11131,6 +11257,17 @@
         "additionalProperties": false,
         "description": "Advisory change to a pinned signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
+          "compat": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PinnedChangeCompat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How a repinned signature change affects callers, when its language can tell."
+          },
           "detail": {
             "type": "string"
           },
@@ -11151,6 +11288,23 @@
           }
         },
         "required": ["kind", "status", "entity", "target", "detail"],
+        "type": "object"
+      },
+      "PinnedChangeCompat": {
+        "additionalProperties": false,
+        "description": "Classification of a signature change with the reasons behind it.",
+        "properties": {
+          "class": {
+            "$ref": "#/$defs/CompatClass"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["class", "reasons"],
         "type": "object"
       },
       "PinnedChangeKind": {
@@ -12632,6 +12786,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "allow_explicit_type_only_imports": {
+                "type": "boolean"
+              },
               "per": {
                 "items": {
                   "$ref": "#/$defs/ForbidRule"

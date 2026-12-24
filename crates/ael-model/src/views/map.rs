@@ -49,6 +49,9 @@ impl MapPinStatus {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MapComponent {
+    /// Direct forbid targets that permit explicit TypeScript type-only declarations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forbids_allowing_explicit_type_only_imports: Vec<String>,
     /// Component ID, without `component.`.
     pub id: String,
     /// Parent component ID.
@@ -384,6 +387,12 @@ impl MapReport {
 impl MapComponent {
     fn from_spec(graph: &Graph, entity: &Entity, spec: &ComponentSpec) -> Self {
         Self {
+            forbids_allowing_explicit_type_only_imports: spec
+                .forbids
+                .iter()
+                .filter(|f| f.allow_explicit_type_only_imports)
+                .map(|f| f.key().id.to_string())
+                .collect(),
             id: entity.key.id.to_string(),
             parent: spec
                 .parent
