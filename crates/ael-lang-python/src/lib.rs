@@ -18,6 +18,7 @@ use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_
 use ael_ast::resolve::{ResolutionOutcome, Role};
 
 mod pyproject;
+mod stdlib;
 pub(crate) use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel};
 
 pub const ID: core::LanguageId = core::LanguageId::new("python");
@@ -174,6 +175,9 @@ impl core::Language for PythonLang {
     ) -> Option<ael_ast::model::SourceRootHint> {
         use ael_ast::model::SourceRootHint;
         let path = ext.specifier();
+        if path.split('/').next().is_some_and(stdlib::is_stdlib_module) {
+            return None;
+        }
         let candidates = cx.candidates();
         let find_hint = |target: &str| {
             let name = target.rsplit('/').next()?;
