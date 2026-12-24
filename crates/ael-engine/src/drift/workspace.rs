@@ -6,7 +6,9 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use ael_ast::core::ImportFlags;
 use ael_ast::model::{ImportResolution, TypeOnlyOrigin};
+use ael_ast::resolve::LookupMode;
 use ael_ast::{IgnoreFilter, NamedImport, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
     Diagnostic, EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, GoverningDecision, Graph, Pinfile,
@@ -1040,6 +1042,9 @@ impl<'a> BoundWorkspace<'a> {
                     let Some((declared_by, entry)) = forbids.origin(target) else {
                         continue;
                     };
+                    if exempt_type_only_import(span, entry) {
+                        continue;
+                    }
                     let pair = (*source, declared_by, entry);
                     if inline {
                         ForbiddenHit::record(
@@ -1150,14 +1155,26 @@ impl<'a> BoundWorkspace<'a> {
             components,
         } = cache;
         let forbids = graph.component_forbids(source);
-        let forbidden = |target: &&EntityKey| *target != source && forbids.origin(target).is_some();
+        let forbidden = |span: &SymbolSpan, target: &&EntityKey| {
+            *target != source
+                && forbids
+                    .origin(target)
+                    .is_some_and(|(_, entry)| !exempt_type_only_import(span, entry))
+        };
         let violating: Vec<_> = self
             .index()
             .file_named_imports(file)
             .into_iter()
             .filter(|import| import.span.start_line() as u64 == loc.line)
-            .filter(|import| self.import_components(import.span).keys().any(forbidden))
+            .filter(|import| {
+                self.import_components(import.span)
+                    .keys()
+                    .any(|target| forbidden(import.span, target))
+            })
             .collect();
+        let needs_value = violating
+            .iter()
+            .any(|import| !is_type_reference(import.span));
         let matching_names: BTreeSet<_> = violating
             .iter()
             .map(|import| import.symbol.to_lowercase())
@@ -1216,10 +1233,15 @@ impl<'a> BoundWorkspace<'a> {
                 continue;
             }
             let import = &named[candidate][position];
+            if needs_value && is_type_reference(import.span) {
+                continue;
+            }
             let targets = components
                 .entry(std::ptr::from_ref(import.span))
                 .or_insert_with(|| self.import_components(import.span));
-            if targets.keys().any(forbidden) || !self.declares_all(import.span, &facade_names) {
+            if targets.keys().any(|target| forbidden(import.span, target))
+                || !self.declares_all(import.span, &facade_names)
+            {
                 continue;
             }
             if let Some((target, _)) = targets.iter().find(|(target, precedence)| {
@@ -1319,4 +1341,17 @@ impl<'a> BoundWorkspace<'a> {
         comparer.check_base_drift(changed_files, pin, diagnostics, groups);
         Ok(())
     }
+}
+
+/// Whether the import reads its names as types only, so it cannot stand in for a value import.
+fn is_type_reference(span: &SymbolSpan) -> bool {
+    span.import_ref()
+        .is_some_and(|import| import.mode == LookupMode::Type)
+}
+
+fn exempt_type_only_import(span: &SymbolSpan, entry: &ael_model::ComponentForbid) -> bool {
+    entry.allow_explicit_type_only_imports
+        && span
+            .import_ref()
+            .is_some_and(|import| import.flags.contains(ImportFlags::EXPLICIT_TYPE_DECL))
 }

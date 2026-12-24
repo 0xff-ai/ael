@@ -230,7 +230,7 @@ impl<'a> TsExtractor<'a> {
             None
         };
         let mut flags = ImportFlags::EMPTY;
-        if !is_module_call && has_keyword(node, self.src, "type") {
+        if !is_module_call && ts_explicit_type_only(node, self.src) {
             flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
         }
         if is_relative_ts_spec(&spec) {
@@ -744,8 +744,33 @@ fn ts_imports(node: Node<'_>, src: &str) -> TsImports {
     TsImports { bindings, named }
 }
 
-fn ts_statement_is_type_only(node: Node<'_>, src: &str) -> bool {
+fn ts_explicit_type_only(node: Node<'_>, src: &str) -> bool {
     if has_keyword(node, src, "type") {
+        return true;
+    }
+    // The pinned grammar recovers TS 5.x `export type * [as X]` as an ERROR
+    // containing only `type`. Do not treat arbitrary parse errors as a modifier.
+    if node.kind() != "export_statement" || !node.has_error() {
+        return false;
+    }
+    let mut cursor = node.walk();
+    let children: Vec<_> = node
+        .children(&mut cursor)
+        .filter(|child| !child.is_extra() || child.is_error())
+        .collect();
+    children
+        .first()
+        .is_some_and(|child| child.kind() == "export")
+        && children.get(1).is_some_and(|child| {
+            child.kind() == "ERROR" && child.utf8_text(src.as_bytes()) == Ok("type")
+        })
+        && children
+            .get(2)
+            .is_some_and(|child| matches!(child.kind(), "*" | "namespace_export"))
+}
+
+fn ts_statement_is_type_only(node: Node<'_>, src: &str) -> bool {
+    if ts_explicit_type_only(node, src) {
         return true;
     }
     let specifiers = match node.first_named() {

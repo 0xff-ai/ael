@@ -1705,6 +1705,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "allow_explicit_type_only_imports": {
+                "type": "boolean"
+              },
               "per": {
                 "items": {
                   "$ref": "#/$defs/ForbidRule"
@@ -2070,6 +2073,9 @@
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
         "properties": {
+          "allow_explicit_type_only_imports": {
+            "type": "boolean"
+          },
           "declared_by": {
             "additionalProperties": false,
             "description": "Stable canonical identifier for an entity across renames and file moves.",
@@ -4460,6 +4466,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "An effective boundary now permits explicit types, possibly through inheritance\nor target reparenting rather than a directly amended local field.",
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "type_only_boundary_weakened",
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/$defs/EntityKey"
+              }
+            },
+            "required": ["kind", "key", "target"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "detail": {
                 "type": "string"
@@ -6054,6 +6078,9 @@
         "additionalProperties": false,
         "description": "Forbidden dependency rule projected onto a file's edit contract.",
         "properties": {
+          "allow_explicit_type_only_imports": {
+            "type": "boolean"
+          },
           "declared_by": {
             "type": "string"
           },
@@ -7900,6 +7927,13 @@
             },
             "type": "array"
           },
+          "forbids_allowing_explicit_type_only_imports": {
+            "description": "Direct forbid targets that permit explicit TypeScript type-only declarations.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "id": {
             "description": "Component ID, without `component.`.",
             "type": "string"
@@ -8904,6 +8938,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "allow_explicit_type_only_imports": {
+                "type": "boolean"
+              },
               "per": {
                 "items": {
                   "$ref": "#/$defs/ForbidRule"
@@ -9379,6 +9416,9 @@
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
         "properties": {
+          "allow_explicit_type_only_imports": {
+            "type": "boolean"
+          },
           "declared_by": {
             "additionalProperties": false,
             "description": "Stable canonical identifier for an entity across renames and file moves.",
@@ -10664,6 +10704,24 @@
               }
             },
             "required": ["kind", "key", "field"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An effective boundary now permits explicit types, possibly through inheritance\nor target reparenting rather than a directly amended local field.",
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "type_only_boundary_weakened",
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/$defs/EntityKey"
+              }
+            },
+            "required": ["kind", "key", "target"],
             "type": "object"
           },
           {
@@ -12728,6 +12786,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "allow_explicit_type_only_imports": {
+                "type": "boolean"
+              },
               "per": {
                 "items": {
                   "$ref": "#/$defs/ForbidRule"
