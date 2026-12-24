@@ -511,3 +511,42 @@ fn refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity() {
         .unwrap();
     assert!(cuda_rep.honesty.unsupported_language);
 }
+
+#[test]
+fn rust_trait_members_inherit_visibility() {
+    let repo = rust_repo("traits");
+    repo.write(
+        "src/lib.rs",
+        "
+pub trait Api { fn required(); fn provided() {} const LIMIT: usize; type Item; }
+trait Local { fn required(); }
+pub(crate) trait Shared { fn required(); }
+struct Impl;
+impl Impl { fn helper() {} }
+",
+    );
+    let report = Engine::new(EngineConfig::new(repo.root()))
+        .unwrap()
+        .scan_anchors_report(&AnchorScanOptions {
+            internal: true,
+            ..Default::default()
+        })
+        .unwrap();
+    for (name, visibility) in [
+        ("Api::required", "pub"),
+        ("Api::provided", "pub"),
+        ("Api::LIMIT", "pub"),
+        ("Api::Item", "pub"),
+        ("Local::required", "private"),
+        ("Shared::required", "internal"),
+        ("Impl::helper", "private"),
+    ] {
+        let row = report
+            .declarations
+            .items
+            .iter()
+            .find(|r| r.qualified == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(row.visibility, visibility, "{name}");
+    }
+}

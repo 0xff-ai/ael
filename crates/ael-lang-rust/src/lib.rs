@@ -86,6 +86,7 @@ ael_ast::define_kind_ids! {
         struct_item,
         enum_item,
         type_item,
+        associated_type,
         const_item,
         static_item,
         function_item,
@@ -111,7 +112,7 @@ impl RustKindIds {
             Some((DeclKind::Struct, self.type_identifier))
         } else if kind_id == self.enum_item {
             Some((DeclKind::Enum, self.type_identifier))
-        } else if kind_id == self.type_item {
+        } else if kind_id == self.type_item || kind_id == self.associated_type {
             Some((DeclKind::TypeAlias, self.type_identifier))
         } else if kind_id == self.const_item {
             Some((DeclKind::Const, self.identifier))
@@ -235,7 +236,7 @@ fn is_test_attr_node(path: Node<'_>, source: &str) -> bool {
     ) || (trimmed.starts_with("core::prelude::") && trimmed.ends_with("::test"))
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct RustVisibility {
     is_any_pub: bool,
     is_plain_pub: bool,
@@ -270,6 +271,7 @@ fn extract(
         module_path: Rc<str>,
         enclosing_type: Option<Rc<str>>,
         in_cfg_test: bool,
+        trait_visibility: Option<RustVisibility>,
         attrs: PendingAttrs,
     }
 
@@ -285,6 +287,7 @@ fn extract(
                 module_path,
                 enclosing_type,
                 in_cfg_test,
+                trait_visibility: None,
                 attrs: PendingAttrs::default(),
             }
         }
@@ -413,12 +416,10 @@ fn extract(
                         .clone()
                         .or_else(|| Some(Rc::<str>::from(name)));
                     let module_path = Rc::clone(&frame.module_path);
-                    stack.push(ContainerFrame::new(
-                        body,
-                        module_path,
-                        enclosing,
-                        item_cfg_test,
-                    ));
+                    let mut members =
+                        ContainerFrame::new(body, module_path, enclosing, item_cfg_test);
+                    members.trait_visibility = Some(vis);
+                    stack.push(members);
                 }
             }
             continue;
@@ -443,7 +444,9 @@ fn extract(
         };
         let is_test = kind == DeclKind::Function && kind_id == ids.function_item && attrs.is_test;
         let role = if is_test { Role::Test } else { item_role };
-        let vis = rust_visibility(node, source, ids.visibility_modifier);
+        let vis = frame
+            .trait_visibility
+            .unwrap_or_else(|| rust_visibility(node, source, ids.visibility_modifier));
 
         out.push_decl(
             DeclSpec::new(node, kind, name)
