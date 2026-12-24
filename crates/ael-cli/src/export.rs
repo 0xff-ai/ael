@@ -188,20 +188,19 @@ pub(crate) fn run(root: &Path, args: &ExportArgs, out: &mut impl Write) -> Resul
             "Publish the directory on any static host. To view it here, serve it over HTTP, for example:\n  python3 -m http.server --directory {}",
             target.display()
         )?;
-        note_unignored_site(root, target, out)?;
+        note_unignored_site(&roots[0].1, target, out)?;
     }
     Ok(())
 }
 
 /// Warn when the site lies in the workspace and `ael check` would read its scripts as source that
-/// no component owns.
+/// no component owns. `root` is canonical.
 fn note_unignored_site(root: &Path, target: &Path, out: &mut impl Write) -> Result<()> {
-    let root = root.canonicalize()?;
     let target = target.canonicalize()?;
-    let Ok(site) = target.strip_prefix(&root) else {
+    let Ok(site) = target.strip_prefix(root) else {
         return Ok(());
     };
-    let report = Engine::new(EngineConfig::new(root.clone()))?.check(&CheckOptions::default())?;
+    let report = Engine::new(EngineConfig::new(root.to_owned()))?.check(&CheckOptions::default())?;
     let unowned = report.diagnostics().iter().any(|diag| {
         diag.rule == Rule::BindUnboundFile
             && diag
@@ -228,10 +227,9 @@ fn ensure_replaceable(dir: &Path) -> Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         entries => entries?,
     };
-    let exported = || {
-        fs::read_to_string(dir.join("index.html")).is_ok_and(|html| html.contains(SNAPSHOT_META))
-    };
-    if entries.next().is_some() && !(dir.join(DATA_FILE).is_file() && exported()) {
+    let exported =
+        fs::read_to_string(dir.join("index.html")).is_ok_and(|html| html.contains(SNAPSHOT_META));
+    if entries.next().is_some() && !(exported && dir.join(DATA_FILE).is_file()) {
         return Err(EngineError::InvalidInput(format!(
             "{} is not empty and holds no earlier export",
             dir.display()
