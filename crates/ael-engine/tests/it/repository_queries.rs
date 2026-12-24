@@ -259,6 +259,15 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
         })
         .unwrap();
     assert_eq!(filtered.hidden_internal_declarations, 4);
+    for target in &filtered.targets[..2] {
+        assert_eq!(target.status, AnchorTargetStatus::Hidden);
+        assert!(
+            target
+                .error
+                .as_deref()
+                .is_some_and(|hint| hint.contains("--internal"))
+        );
+    }
     assert!(
         filtered.targets[..2]
             .iter()
@@ -617,5 +626,40 @@ impl Impl { fn helper() {} }
             .find(|r| r.qualified == name)
             .unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(row.visibility, visibility, "{name}");
+    }
+}
+
+#[test]
+fn anchor_scan_offers_binary_main_and_file_only_facades() {
+    let repo = rust_repo("entry");
+    repo.write("src/main.rs", "fn main() {} fn helper() {}")
+        .write("src/lib.rs", "pub use external::Service;")
+        .write("src/index.ts", "export { Api } from './api';")
+        .write("src/default.ts", "export default function() {}")
+        .write("src/bin/tool.rs", "pub fn api() {} fn main() {}");
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let files = ["src/lib.rs", "src/index.ts", "src/default.ts"];
+    let report = engine
+        .scan_anchors_report(&AnchorScanOptions {
+            targets: ["src/main.rs#main", "src/bin/tool.rs#main"]
+                .into_iter()
+                .chain(files)
+                .map(str::to_owned)
+                .collect(),
+            ..Default::default()
+        })
+        .unwrap();
+    let main = &report.targets[0].declarations[0];
+    assert_eq!(main.visibility, "entry point");
+    assert!(main.recipe.is_some());
+    assert_eq!(report.targets[1].status, AnchorTargetStatus::Hidden);
+    for (file, target) in files.into_iter().zip(&report.targets[2..]) {
+        let recipe = format!("impl.file({file:?})");
+        assert_eq!(target.file_recipe.as_ref(), Some(&recipe));
+        let text = engine.scan_anchors(file, None, false, 0).unwrap();
+        assert!(
+            text.contains(&recipe) && text.contains("no bindable declarations"),
+            "{text}"
+        );
     }
 }

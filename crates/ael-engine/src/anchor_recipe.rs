@@ -328,6 +328,9 @@ pub struct AnchorScanReport {
     pub unbound_symbols: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub non_ast_recipes: Vec<String>,
+    /// Production files with no declarations in the index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_only_recipes: Vec<String>,
     pub declarations: Findings<AnchorDeclRow>,
     #[serde(default)]
     pub hidden_internal_declarations: usize,
@@ -483,7 +486,12 @@ impl AnchorDeclRow {
             line_end: span.end_line(),
             byte_start: span.bytes.start,
             byte_end: span.bytes.end,
-            visibility: span_visibility(span).to_owned(),
+            visibility: if is_binary_entry(index, span) {
+                "entry point"
+            } else {
+                span_visibility(span)
+            }
+            .to_owned(),
             signature: span.signature().map(str::to_owned),
             is_test_entry: span.is_test_entry(),
             resolution_status,
@@ -494,6 +502,33 @@ impl AnchorDeclRow {
     }
 }
 
+// Offer a conventional Rust binary entry point only when the file has no
+// public production API. This is a navigation choice, independent of visibility.
+fn is_binary_entry(index: &SymbolIndex, span: &SymbolSpan) -> bool {
+    let file = span.file.as_str();
+    if span.qualified != "main"
+        || !span.kind().is_callable()
+        || !span.is_production()
+        || !index.contains_file(file)
+        || !file.ends_with(".rs")
+    {
+        return false;
+    }
+    let path = Path::new(file);
+    let binary = path.ends_with("main.rs") || path.parent().is_some_and(|p| p.ends_with("src/bin"));
+    binary
+        && !index.file(file).iter().any(|other| {
+            (other.is_public() && other.is_production() && other.as_decl().is_some())
+                || (other.is_module()
+                    && other.bytes.start < span.bytes.start
+                    && other.bytes.end >= span.bytes.end)
+        })
+}
+
+pub(crate) fn file_only(index: &SymbolIndex, file: &str) -> bool {
+    index.contains_file(file) && file_declarations(index, file, true).next().is_none()
+}
+
 impl AnchorScanOptions {
     fn name(&self) -> Option<&str> {
         self.match_name.as_deref().filter(|name| !name.is_empty())
@@ -502,6 +537,7 @@ impl AnchorScanOptions {
     fn visible(&self, index: &SymbolIndex, span: &SymbolSpan) -> bool {
         self.internal
             || span.is_test_entry()
+            || is_binary_entry(index, span)
             || (span.is_production() && span.is_public() && index.contains_file(span.file.as_str()))
     }
 
@@ -556,9 +592,10 @@ fn resolve_target<'a>(
     if let Some(path) = &file
         && name.is_none()
         && repo_files.contains(path.as_str())
-        && ael_langs::builtins()
-            .language_for_path(Path::new(path.as_str()))
-            .is_none()
+        && (file_only(index, path.as_str())
+            || ael_langs::builtins()
+                .language_for_path(Path::new(path.as_str()))
+                .is_none())
     {
         return (Resolved, Some(path.to_string()), Vec::new());
     }
@@ -596,11 +633,11 @@ pub(crate) fn batch_report(
     let mut targets = Vec::with_capacity(opts.targets.len());
     let mut hidden_internal_declarations = 0;
     for spec in &opts.targets {
-        let (status, non_ast, mut decls) = resolve_target(index, repo_files, spec);
+        let (status, recipe_file, mut decls) = resolve_target(index, repo_files, spec);
         let matches = decls.len();
         decls.retain(|span| opts.visible(index, span));
         hidden_internal_declarations += matches - decls.len();
-        files.extend(non_ast.iter().cloned());
+        files.extend(recipe_file.iter().cloned());
         files.extend(decls.iter().map(|s| s.file.to_string()));
         total += decls.len().max(1);
         let status = if matches > 0 && decls.is_empty() {
@@ -611,7 +648,7 @@ pub(crate) fn batch_report(
         targets.push(AnchorTargetResult {
             target: spec.clone(),
             status,
-            file_recipe: non_ast.as_deref().map(file_recipe),
+            file_recipe: recipe_file.as_deref().map(file_recipe),
             declarations: decls
                 .iter()
                 .map(|s| AnchorDeclRow::from_span(index, s, &bindings))
@@ -619,6 +656,9 @@ pub(crate) fn batch_report(
             error: match status {
                 AnchorTargetStatus::InvalidTarget => {
                     Some("expected a repository file, file#symbol or symbol".to_owned())
+                }
+                AnchorTargetStatus::Hidden => {
+                    Some("Use `--internal` to include hidden declarations.".to_owned())
                 }
                 AnchorTargetStatus::NotFound => Some("no indexed declaration found".to_owned()),
                 _ => None,
@@ -688,6 +728,7 @@ pub(crate) fn scoped_report(
     let mut hidden_internal_declarations = 0;
     let mut labels = Vec::new();
     let mut non_ast = Vec::new();
+    let mut file_only_recipes = Vec::new();
     let mut suites = BTreeSet::new();
     let name = opts.name();
     for file in target_files {
@@ -697,6 +738,9 @@ pub(crate) fn scoped_report(
         {
             non_ast.push(file);
             continue;
+        }
+        if name.is_none() && file_only(index, file) {
+            file_only_recipes.push(file_recipe(file));
         }
         let spans = file_declarations(index, file, true);
         if name.is_none()
@@ -763,7 +807,7 @@ pub(crate) fn scoped_report(
             bound_by: bindings.for_label(l.file.as_str(), &l.tag),
         })
         .collect();
-    let total = non_ast.len() + decls.len() + labels.len() + suites.len();
+    let total = non_ast.len() + file_only_recipes.len() + decls.len() + labels.len() + suites.len();
     AnchorScanReport {
         targets: Vec::new(),
         total,
@@ -772,12 +816,17 @@ pub(crate) fn scoped_report(
         owners: owners.into_iter().collect(),
         unbound_symbols: unbound_symbols.into_iter().collect(),
         non_ast_recipes,
+        file_only_recipes,
         declarations,
         hidden_internal_declarations,
         labels,
         macro_suites: suites.into_iter().map(MacroTestSuiteRow::new).collect(),
         fidelity: Some(fidelity),
     }
+}
+
+fn write_file_recipe(out: &mut String, recipe: &str) {
+    let _ = writeln!(out, "{recipe}  # no bindable declarations, bind by file");
 }
 
 impl AnchorScanReport {
@@ -801,11 +850,13 @@ impl AnchorScanReport {
     fn render_targets(&self, out: &mut String, compact: bool) {
         for result in &self.targets {
             let _ = writeln!(out, "# {} ({})", result.target, result.status);
-            if let Some(error) = &result.error {
+            if let Some(error) = &result.error
+                && result.status != AnchorTargetStatus::Hidden
+            {
                 let _ = writeln!(out, "# {error}");
             }
             if let Some(recipe) = &result.file_recipe {
-                let _ = writeln!(out, "{recipe}");
+                write_file_recipe(out, recipe);
             }
             for row in &result.declarations {
                 write_decl_line(out, row, compact);
@@ -823,6 +874,9 @@ impl AnchorScanReport {
         }
         for recipe in &self.non_ast_recipes {
             let _ = writeln!(out, "{recipe}");
+        }
+        for recipe in &self.file_only_recipes {
+            write_file_recipe(&mut out, recipe);
         }
         for row in &self.declarations.items {
             write_decl_line(&mut out, row, true);
@@ -898,10 +952,14 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         let _ = writeln!(out, "{recipe}  # non-AST file");
     }
 
+    for recipe in &report.file_only_recipes {
+        write_file_recipe(&mut out, recipe);
+    }
     if report.declarations.items.is_empty() {
         if report.declarations.total == 0
             && report.hidden_internal_declarations == 0
             && report.non_ast_recipes.is_empty()
+            && report.file_only_recipes.is_empty()
         {
             out.push_str("# no matching indexed declaration\n");
         }

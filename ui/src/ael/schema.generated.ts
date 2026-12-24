@@ -397,6 +397,7 @@ export type AnchorTargetResult = z.infer<typeof AnchorTargetResult>;
 export const AnchorScanReport = z.strictObject({
   declarations: Findings_AnchorDeclRow,
   fidelity: z.union([IndexFidelity, z.null()]).optional(),
+  file_only_recipes: z.array(z.string()).optional(),
   files_scanned: z
     .number()
     .min(0)

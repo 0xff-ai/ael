@@ -760,6 +760,13 @@
           }
         ]
       },
+      "file_only_recipes": {
+        "description": "Production files with no declarations in the index.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "files_scanned": {
         "format": "uint",
         "maximum": 18446744073709551615,

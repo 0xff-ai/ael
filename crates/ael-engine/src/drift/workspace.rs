@@ -805,18 +805,16 @@ impl BoundWorkspace<'_> {
     }
 
     pub(super) fn unowned_source(&self, file: &str, prefix: &str) -> Diagnostic {
-        let mut message = format!(
-            "{prefix}source file `{file}` has no component ownership glob, file, or symbol binding"
-        );
-        if self.index().contains_file(file)
-            && !self
-                .index()
-                .file(file)
-                .iter()
-                .any(|span| span.as_decl().is_some())
-        {
-            message.push_str(" (pure re-export/barrel file with no concrete declarations; exclude via `[ael] ignore` in `.ael/kcl.mod` if intentional)");
-        }
+        let mut message = if crate::anchor_recipe::file_only(self.index(), file) {
+            format!(
+                "{prefix}source file `{file}` has no owner and no bindable declarations. Bind by file with `{}`",
+                crate::anchor_recipe::file_recipe(file)
+            )
+        } else {
+            format!(
+                "{prefix}source file `{file}` has no component ownership glob, file, or symbol binding"
+            )
+        };
         if let Some(hint) = self.sibling_owner_hint(file) {
             message.push_str(". ");
             message.push_str(&hint);
