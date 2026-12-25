@@ -41,6 +41,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `.ael/ael.pins` as an optional `signature_text`, so plain `ael check` gives
   the same explanation. Pins written earlier still verify and stay unexplained
   until the next `ael pin` ([#184](https://github.com/0xff-ai/ael/issues/184)).
+- `[ael] signature_policy = "compatible"` lowers backwards-compatible signature
+  changes from errors to warnings; the default, `exact`, is unchanged. Loosening
+  the policy is reported as a breaking config change in `ael diff`
+  ([#184](https://github.com/0xff-ai/ael/issues/184)).
 
 ### Fixed
 

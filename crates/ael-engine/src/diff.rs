@@ -283,6 +283,14 @@ impl DiffReport {
         }
         diff.breaking_changes
             .extend(source_root_changes(before, after));
+        if before.signature_policy == ael_model::SignaturePolicy::Exact
+            && after.signature_policy == ael_model::SignaturePolicy::Compatible
+        {
+            diff.breaking_changes.push(BreakingChange::ConfigChanged {
+                field: "kcl.mod [ael].signature_policy".to_owned(),
+                detail: "loosened signature policy from `exact` to `compatible`".to_owned(),
+            });
+        }
         for removed in ws_a.packs.difference(&ws_b.packs) {
             diff.breaking_changes.push(BreakingChange::ConfigChanged {
                 field: "kcl.mod [ael].packs".to_owned(),

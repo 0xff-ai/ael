@@ -689,12 +689,18 @@ impl<'a> PinVerifier<'a> {
                 && span.signature_mode() == Some(SignatureMode::Contract)
                 && pinned.header_hash.is_some()
                 && pinned.header_hash == span.signature_hash_for_scheme(ael_ast::PinScheme::Legacy);
-            let classification = pinned
+            let compat = pinned
                 .signature_text
                 .as_deref()
-                .and_then(|text| self.bound.index().classify_signature_from(text, span))
+                .and_then(|text| self.bound.index().classify_signature_from(text, span));
+            let classification = compat
+                .as_ref()
                 .map_or_else(String::new, |compat| format!("\n    {compat}"));
-            let diagnostic = Diagnostic::new(
+            let diagnostic = Diagnostic::with_severity(
+                super::pipeline::signature_drift_severity(
+                    self.bound.signature_policy(),
+                    compat.as_ref(),
+                ),
                 Rule::DriftSignatureChanged,
                 format!(
                     "signature of anchored symbol `{sym}` for {entity_key} changed since `{PINS_REL_PATH}` in `{}`{classification}",

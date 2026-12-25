@@ -14,7 +14,8 @@ use ael_ast::{
 };
 use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
 use ael_model::{
-    CodeRef, EdgeRel, Entity, EntityKey, EntityKind, Graph, LabelRef, SymbolRef, VerifierRef,
+    CodeRef, EdgeRel, Entity, EntityKey, EntityKind, Graph, LabelRef, SignaturePolicy, SymbolRef,
+    VerifierRef,
 };
 
 use crate::drift::CoverageSummary;
@@ -305,6 +306,7 @@ pub struct BoundWorkspace<'a> {
     /// Resolved ownership files per component, including inherited and symbol-claimed files.
     owned_files: BTreeMap<EntityKey, BTreeSet<String>>,
     symbol_anchors_resolve: bool,
+    signature_policy: SignaturePolicy,
 }
 
 impl<'a> BoundWorkspace<'a> {
@@ -388,6 +390,15 @@ impl<'a> BoundWorkspace<'a> {
     pub(crate) const fn with_path_ignore(mut self, ignore: &'a IgnoreFilter) -> Self {
         self.path_ignore = Some(ignore);
         self
+    }
+
+    pub(crate) const fn with_signature_policy(mut self, policy: SignaturePolicy) -> Self {
+        self.signature_policy = policy;
+        self
+    }
+
+    pub(crate) const fn signature_policy(&self) -> SignaturePolicy {
+        self.signature_policy
     }
 
     fn build_internal(
@@ -514,6 +525,7 @@ impl<'a> BoundWorkspace<'a> {
             symbol_claims,
             owned_files,
             symbol_anchors_resolve,
+            signature_policy: SignaturePolicy::Exact,
         }
     }
 
