@@ -19,6 +19,7 @@
   <a href="#example">Example</a> |
   <a href="#how-it-works">How it works</a> |
   <a href="#trust-model">Trust model</a> |
+  <a href="DESIGN_PRINCIPLES.md">Design principles</a> |
   <a href="https://ael.sh/docs">Docs</a> |
   <a href="https://ael.sh/w/sqlite">Workbench</a> |
   <a href="https://github.com/0xff-ai/ael/discussions">Discussions</a>
