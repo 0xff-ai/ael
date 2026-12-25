@@ -120,7 +120,7 @@ Review changes with `ael skill install --dry-run` or `ael skill uninstall --dry-
 
 **Docker** (Linux amd64 and arm64): `ghcr.io/0xff-ai/ael` tracks the latest stable release; pre-releases use `ghcr.io/0xff-ai/ael:next`. Mount only trusted repositories. The image disables the daemon and accepts Git repositories owned by any user.
 
-**From source** (requires Rust 1.95+ and [Bun](https://bun.sh) for the embedded Workbench UI):
+**From source** (requires Rust 1.100+ and [Bun](https://bun.sh) for the embedded Workbench UI):
 
 ```sh
 git clone https://github.com/0xff-ai/ael.git && cd ael
