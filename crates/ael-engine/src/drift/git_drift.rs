@@ -427,9 +427,12 @@ impl<'a> BaseEntityReview<'a> {
                 continue;
             };
             if pin_signature(span, self.base_scheme).1 != *saved {
-                let before = self.base_span(name, &saved.file, span);
-                let compat =
-                    before.and_then(|before| after_bound.index().classify_signature(before, span));
+                let before = saved.signature_text.as_deref().or_else(|| {
+                    self.base_span(name, &saved.file, span)
+                        .and_then(SymbolSpan::signature)
+                });
+                let compat = before
+                    .and_then(|before| after_bound.index().classify_signature_from(before, span));
                 let change = SemanticChange::Signature(SignatureChange::new(
                     span,
                     &self.display_key,
@@ -439,6 +442,7 @@ impl<'a> BaseEntityReview<'a> {
                     self.comparer.base,
                     after_graph,
                     self.head_pin,
+                    self.comparer.after.signature_policy(),
                     out,
                 );
             }
@@ -949,7 +953,13 @@ impl CodeDriftComparer<'_> {
             ChangeEvidence::for_revisions(git, self.base, before_bound, self.after, ignore, head)?;
         evidence
             .semantic_changes(&covered_head_labels)
-            .apply_diff_policy(evidence.base, self.after.graph(), head_pin, &mut result);
+            .apply_diff_policy(
+                evidence.base,
+                self.after.graph(),
+                head_pin,
+                self.after.signature_policy(),
+                &mut result,
+            );
         // The base projection and changed lines can identify the same signature.
         let mut signatures = BTreeSet::new();
         result.pinned_changes.retain(|change| {

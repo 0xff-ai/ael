@@ -46,6 +46,12 @@ fn fixture() -> (TestRepo, Engine) {
 fn pins(r: &TestRepo) -> String {
     std::fs::read_to_string(r.path(PINS)).unwrap()
 }
+#[test]
+fn pin_keeps_no_signature_text_for_languages_that_cannot_explain_it() {
+    let (r, _) = fixture();
+    assert!(pins(&r).contains("signature_hash"));
+    assert!(!pins(&r).contains("signature_text"));
+}
 fn legacy(r: &mut TestRepo, digest: bool) -> GitRev {
     let mut data: Value = serde_json::from_str(&pins(r)).unwrap();
     data.as_object_mut().unwrap().remove("scheme");

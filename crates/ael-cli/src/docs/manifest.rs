@@ -31,6 +31,7 @@ pub(super) fn render() -> String {
 - `[ael] packs`: Optional packs. `"security"` enables `import packs.security as security` and `security.Label(...)`. An unknown pack name fails compilation, and the error lists the packs that exist.
 - `[ael] experimental` enables opt-in language adapters when built into the binary. Run `ael features` to see the available identifiers, maturity levels and active settings.
 - `[ael] track_assets` accepts repository-relative globs such as `["**/*.sql", "**/*.svelte", "Dockerfile"]`. Matching files participate in component ownership checks in `check`, `vet`, and `diff` without requiring a parser. `ignore` takes precedence.
+- `[ael] signature_policy`: `"exact"` (default) fails on any anchored signature change; `"compatible"` lowers backwards-compatible signature changes to warnings while breaking, needs-review, and unclassified changes still fail.
 - `[ael] ignore`: Repo-relative globs exclude matching paths from source indexing, manifest discovery, ownership checks (`bind/unbound-file`), and drift indexing (including matching test files and manifests). Excluded directories below are never indexed.
 
 ## Ordered source roots

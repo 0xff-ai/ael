@@ -60,6 +60,9 @@ pub struct AelManifestConfig {
     /// Repository-relative globs for additional tracked assets.
     #[serde(default)]
     pub track_assets: Vec<String>,
+    /// Signature drift policy (`"exact"` or `"compatible"`).
+    #[serde(default)]
+    pub signature_policy: ael_model::SignaturePolicy,
 }
 
 /// Typed representation of `<ael_dir>/kcl.mod` (`[dependencies]` and optional `[ael]`).
@@ -122,6 +125,7 @@ impl KclManifest {
             ignore: std::mem::take(&mut self.ael.ignore),
             source_roots: std::mem::take(&mut self.ael.source_roots),
             track_assets: std::mem::take(&mut self.ael.track_assets),
+            signature_policy: self.ael.signature_policy,
         })
     }
 

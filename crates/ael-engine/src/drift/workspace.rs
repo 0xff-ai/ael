@@ -160,7 +160,13 @@ impl<'a> CodeDriftComparer<'a> {
         let evidence = ChangeEvidence::for_workspace(self.base, before, self.after, changed_files);
         evidence
             .semantic_changes(&pinned_coverage.labels)
-            .apply_check_policy(evidence.base, pin, diagnostics, groups);
+            .apply_check_policy(
+                evidence.base,
+                pin,
+                self.after.signature_policy(),
+                diagnostics,
+                groups,
+            );
     }
 
     fn has_potential_base_drift(&self, ignore: &IgnoreFilter, pin: Option<&Pinfile>) -> bool {

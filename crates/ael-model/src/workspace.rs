@@ -129,6 +129,18 @@ pub struct Change {
     pub source_file: Option<PathBuf>,
 }
 
+/// Policy controlling how `drift/signature-changed` treats classified signature changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignaturePolicy {
+    /// Any signature change fails (default).
+    #[default]
+    Exact,
+    /// Compatible signature changes warn instead of failing; breaking, review and unclassified
+    /// changes still fail.
+    Compatible,
+}
+
 /// Portable, unvalidated indexing settings parsed from `.ael/kcl.mod`.
 ///
 /// `ael-engine` converts these per revision into a validated `ael_ast::IndexConfig`
@@ -147,6 +159,9 @@ pub struct IndexSettings {
     /// Additional tracked non-source asset globs from `[ael] track_assets`.
     #[serde(default)]
     pub track_assets: Vec<String>,
+    /// Signature drift policy from `[ael] signature_policy`.
+    #[serde(default)]
+    pub signature_policy: SignaturePolicy,
 }
 
 /// Compiled workspace context, semantic graph, active changes, enabled packs and indexing settings.

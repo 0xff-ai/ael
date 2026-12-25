@@ -61,4 +61,4 @@ pub use views::{
     SymbolContractFocusDto, SymbolOwnerDto, TestFileProtectionDto, TestFileProtectionKind,
     UnresolvedAnchor,
 };
-pub use workspace::{Change, IndexSettings, Waiver, WaiverRule, Workspace};
+pub use workspace::{Change, IndexSettings, SignaturePolicy, Waiver, WaiverRule, Workspace};

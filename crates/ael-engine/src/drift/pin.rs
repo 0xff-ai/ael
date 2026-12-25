@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ael_ast::{LabelSpan, SignatureMode, SymbolSpan};
+use ael_ast::{LabelSpan, SignatureMode, SymbolIndex, SymbolSpan};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, GoverningDecision,
     Pinfile, PinnedEntity, PinnedFile, PinnedLabel, PinnedSignature, PinnedSymbol, Rule, SourceLoc,
@@ -380,8 +380,17 @@ pub(crate) fn pin_signature(span: &SymbolSpan, scheme: u32) -> (String, PinnedSi
             header_hash,
             file: span.file.as_str().to_string(),
             signature_hash: signature_hash(span, scheme),
+            signature_text: None,
         },
     )
+}
+
+/// The header text to store beside a signature hash, only when the declaring language can read
+/// it into a call contract so pins do not grow for text nothing can explain.
+pub(crate) fn readable_signature_text(index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
+    let text = span.signature()?;
+    index.classify_signature_from(text, span)?;
+    Some(text.to_owned())
 }
 
 pub(super) fn pin_targets(
@@ -680,10 +689,21 @@ impl<'a> PinVerifier<'a> {
                 && span.signature_mode() == Some(SignatureMode::Contract)
                 && pinned.header_hash.is_some()
                 && pinned.header_hash == span.signature_hash_for_scheme(ael_ast::PinScheme::Legacy);
-            let diagnostic = Diagnostic::new(
+            let compat = pinned
+                .signature_text
+                .as_deref()
+                .and_then(|text| self.bound.index().classify_signature_from(text, span));
+            let classification = compat
+                .as_ref()
+                .map_or_else(String::new, |compat| format!("\n    {compat}"));
+            let diagnostic = Diagnostic::with_severity(
+                super::pipeline::signature_drift_severity(
+                    self.bound.signature_policy(),
+                    compat.as_ref(),
+                ),
                 Rule::DriftSignatureChanged,
                 format!(
-                    "signature of anchored symbol `{sym}` for {entity_key} changed since `{PINS_REL_PATH}` in `{}`",
+                    "signature of anchored symbol `{sym}` for {entity_key} changed since `{PINS_REL_PATH}` in `{}`{classification}",
                     span.file
                 ),
             )
@@ -953,11 +973,9 @@ impl BoundWorkspace<'_> {
                     if let (AnchorResolution::Unique(span), _) =
                         self.resolve_symbol_for(&entity.key, sym)
                     {
-                        projection.insert(
-                            &entity.key,
-                            &mut entry.signatures,
-                            pin_signature(span, scheme),
-                        );
+                        let (canonical, mut pinned) = pin_signature(span, scheme);
+                        pinned.signature_text = readable_signature_text(index, span);
+                        projection.insert(&entity.key, &mut entry.signatures, (canonical, pinned));
                     } else {
                         projection
                             .errors

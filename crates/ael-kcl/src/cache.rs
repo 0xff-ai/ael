@@ -442,6 +442,7 @@ mod native {
                 ignore: vec!["tests/**".into()],
                 source_roots: [("python".into(), vec!["src".into(), "lib".into()])].into(),
                 track_assets: vec!["assets/**".into()],
+                signature_policy: ael_model::SignaturePolicy::Compatible,
             },
             ..Workspace::default()
         };

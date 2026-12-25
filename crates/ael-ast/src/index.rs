@@ -346,6 +346,20 @@ impl SymbolIndex {
         )
     }
 
+    /// Compare a stored signature header against `after` using `after`'s language pack.
+    #[must_use]
+    pub fn classify_signature_from(
+        &self,
+        before: &str,
+        after: &SymbolSpan,
+    ) -> Option<SignatureCompat> {
+        self.slots.get(&after.language()?)?.classify_signature(
+            after.kind(),
+            before,
+            after.signature()?,
+        )
+    }
+
     /// Optional `[ael] ignore` suggestion from `file`'s owning pack or another enabled ecosystem pack.
     pub fn suggested_ignore(&self, file: &str) -> Option<String> {
         let norm = normalize_repo_path(file);
