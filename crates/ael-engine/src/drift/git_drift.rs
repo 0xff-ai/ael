@@ -427,9 +427,12 @@ impl<'a> BaseEntityReview<'a> {
                 continue;
             };
             if pin_signature(span, self.base_scheme).1 != *saved {
-                let before = self.base_span(name, &saved.file, span);
-                let compat =
-                    before.and_then(|before| after_bound.index().classify_signature(before, span));
+                let before = saved.signature_text.as_deref().or_else(|| {
+                    self.base_span(name, &saved.file, span)
+                        .and_then(SymbolSpan::signature)
+                });
+                let compat = before
+                    .and_then(|before| after_bound.index().classify_signature_from(before, span));
                 let change = SemanticChange::Signature(SignatureChange::new(
                     span,
                     &self.display_key,

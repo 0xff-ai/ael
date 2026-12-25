@@ -2597,12 +2597,10 @@ fn diff_classifies_a_python_signature_change(
     let finding = only_owned(&unpinned.drift_findings, Rule::DriftSignatureChanged);
     assert_eq!(finding.severity, Severity::Error);
     let explanation = finding.message.lines().nth(1).expect("class line");
-    let label = match class {
-        CompatClass::Compatible => "compatible:",
-        CompatClass::Review => "needs review:",
-        CompatClass::Breaking => "breaking:",
-    };
-    assert!(explanation.trim_start().starts_with(label), "{finding:?}");
+    assert!(
+        explanation.trim_start().starts_with(&format!("{class}:")),
+        "{finding:?}"
+    );
 
     // Repinned: the review item carries the typed class and at least one reason.
     fixture.pin();
@@ -2631,4 +2629,85 @@ fn diff_leaves_a_python_class_header_change_unclassified() {
         panic!("{:?}", repinned.pinned_changes);
     };
     assert_eq!(change.compat, None);
+}
+
+const LOAD_BEFORE: &str = "def load(config, lock=None):
+    return config
+";
+const LOAD_AFTER: &str = "def load(config, snapshot=None):
+    return config
+";
+
+fn signature_drift_message(fixture: &mut DriftFixture) -> String {
+    let report = fixture.check(&CheckOptions::default());
+    let findings: Vec<_> = report
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.rule == Rule::DriftSignatureChanged)
+        .collect();
+    let [finding] = findings.as_slice() else {
+        panic!("{:?}", report.diagnostics());
+    };
+    finding.message.clone()
+}
+
+fn pinned_signature_texts(fixture: &DriftFixture) -> Vec<Option<String>> {
+    let pins: ael_model::Pinfile =
+        serde_json::from_str(&fs::read_to_string(fixture.repo.path(PINS_REL_PATH)).unwrap())
+            .unwrap();
+    pins.entities
+        .values()
+        .flat_map(|entity| entity.signatures.values())
+        .map(|signature| signature.signature_text.clone())
+        .collect()
+}
+
+#[test]
+fn pin_stores_the_text_of_a_python_signature() {
+    let fixture = python_signature_fixture("load", LOAD_BEFORE);
+
+    let texts = pinned_signature_texts(&fixture);
+
+    assert_eq!(texts.len(), 1);
+    let text = texts[0]
+        .as_deref()
+        .expect("python signatures keep their text");
+    assert!(text.contains("load(config, lock=None)"), "{text}");
+}
+
+#[test]
+fn check_explains_a_python_signature_change_from_the_pin() {
+    let mut fixture = python_signature_fixture("load", LOAD_BEFORE);
+    fixture.write("pkg/loading.py", LOAD_AFTER);
+
+    let message = signature_drift_message(&mut fixture);
+
+    let explanation = message.lines().nth(1).expect("class line");
+    assert!(
+        explanation.trim_start().starts_with("breaking:"),
+        "{message}"
+    );
+}
+
+#[test]
+fn pins_without_signature_text_still_verify_and_stay_unexplained() {
+    let mut fixture = python_signature_fixture("load", LOAD_BEFORE);
+    let pins_path = fixture.repo.path(PINS_REL_PATH);
+    let mut pins: ael_model::Pinfile =
+        serde_json::from_str(&fs::read_to_string(&pins_path).unwrap()).unwrap();
+    for entity in pins.entities.values_mut() {
+        for signature in entity.signatures.values_mut() {
+            signature.signature_text = None;
+        }
+    }
+    fs::write(&pins_path, serde_json::to_string_pretty(&pins).unwrap()).unwrap();
+    fixture.commit("pins from before signature text was stored");
+    assert!(pinned_signature_texts(&fixture).iter().all(Option::is_none));
+
+    let unchanged = fixture.check(&CheckOptions::default());
+    assert!(unchanged.passed(), "{:?}", unchanged.diagnostics());
+
+    fixture.write("pkg/loading.py", LOAD_AFTER);
+    let message = signature_drift_message(&mut fixture);
+    assert_eq!(message.lines().count(), 1, "{message}");
 }
