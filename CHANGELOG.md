@@ -50,6 +50,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Python boundaries now cover `importlib.import_module("…")` and
+  `__import__("…")` calls with a literal module name
+  ([#152](https://github.com/0xff-ai/ael/issues/152)).
 - `ael history` exits 2 instead of 4 when every requested target is unknown;
   a batch with any match or another kind of item error still exits 4
   ([#110](https://github.com/0xff-ai/ael/issues/110)).

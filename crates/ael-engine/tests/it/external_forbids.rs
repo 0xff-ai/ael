@@ -684,6 +684,32 @@ impl.Bind(ref.component("cli")) { code = [impl.glob("app/cli/**")] }"#,
     );
 }
 
+#[test]
+fn python_literal_runtime_imports_are_forbidden_like_static_ones() {
+    let repo = TestRepo::new();
+    spec(
+        &repo,
+        r#"ael.Component("plugins") { title="Plugins", statement="Target." }
+ael.Component("core") { title="Core", statement="Caller.", forbids=[ref.component("plugins")] }
+impl.Bind(ref.component("plugins")) { code = [impl.glob("app/plugins/**")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("app/core/**")] }"#,
+    );
+    fixture!(repo,
+        "pyproject.toml" => "[project]\nname = \"app\"\n",
+        "app/plugins/__init__.py" => "def run():\n    return 1\n",
+        "app/core/loader.py" => "import importlib\nimportlib.import_module(\"app.plugins\")\n__import__(\"app.plugins\")\n",
+    );
+    let report = open_engine(&repo).check(&CheckOptions::default()).unwrap();
+    let mut lines: Vec<_> = report
+        .diagnostics()
+        .iter()
+        .filter(|diag| diag.rule == Rule::ArchForbiddenDep)
+        .map(|diag| diag.loc.as_ref().unwrap().line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [2, 3], "{report:?}");
+}
+
 fn tools_repo() -> TestRepo {
     let repo = repo_ignoring("ignored/**");
     repo.spec("system.k", &kcl(r#"ael.Component("caller") { title="Fixture", statement="Caller.", forbids=[ref.component("external")] }
