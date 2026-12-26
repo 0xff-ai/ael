@@ -2,6 +2,7 @@
 mod http;
 mod support;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
@@ -2324,6 +2325,35 @@ schema WorkerOp[comp: ael.ComponentRef, slug: str](ael.Operation):
         json["items"][0]["contract"]["operations"]["operation.fixture::tick"]["extra"],
         json!({"durability_stage": "media", "executor": "io_threads"})
     );
+}
+
+#[test]
+fn scan_jsonl_prints_only_the_selected_section() {
+    let repo = setup_repo_with_source();
+    repo.write("src/util.rs", "use serde::Serialize;\npub fn util() {}\n");
+    let record_types = |args: &[&str]| -> BTreeSet<String> {
+        ael_stdout(repo.root(), &[&["scan", "--jsonl"], args].concat())
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .map(|row| row["record_type"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let all = record_types(&[]);
+    assert!(all.len() > 3, "{all:?}");
+    for (args, expected) in [
+        (["--section", "files"].as_slice(), "file"),
+        (&["--section", "external"], "external_import"),
+        (&["--section", "symbols"], "symbol"),
+        (&["--symbols"], "symbol"),
+    ] {
+        assert_eq!(record_types(args), BTreeSet::from([expected.to_owned()]));
+    }
+
+    let summary = ael(repo.root())
+        .args(["scan", "--jsonl", "--section", "groups"])
+        .output()
+        .unwrap();
+    assert_eq!(summary.status.code(), Some(2), "{summary:?}");
 }
 
 #[test]

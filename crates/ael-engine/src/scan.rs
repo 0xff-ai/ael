@@ -28,6 +28,9 @@ pub const SCAN_SECTIONS: &[&str] = &[
     "fidelity",
 ];
 
+/// The [`SCAN_SECTIONS`] that `--jsonl` has rows for. The others summarize those rows.
+const JSONL_SECTIONS: &[&str] = &["units", "files", "external", "cochange", "symbols", "tests"];
+
 /// Grouping granularity for `ael scan`.
 #[derive(
     Debug,
@@ -1138,25 +1141,56 @@ enum ScanJsonlRecord<'a> {
     },
 }
 
+impl ScanJsonlRecord<'_> {
+    /// The `--section` that selects this row. Import rows only appear in the whole stream.
+    fn section(&self) -> Option<&'static str> {
+        match self {
+            Self::Unit { .. } => Some("units"),
+            Self::File { .. } | Self::Ownership { .. } => Some("files"),
+            Self::Import { .. } => None,
+            Self::ExternalImport { .. } => Some("external"),
+            Self::Symbol { .. } => Some("symbols"),
+            Self::TestLink { .. } => Some("tests"),
+            Self::Cochange { .. } => Some("cochange"),
+        }
+    }
+}
+
 /// Stream normalized relational rows as NDJSON (`--jsonl`) for ad-hoc `jq`/Python/SQLite slicing.
 ///
 /// Emits `record_type` ∈ `unit`, `file`, `import`, `external_import`, `symbol`, `test_link`,
-/// `cochange`, `ownership`.
-#[must_use]
+/// `cochange`, `ownership`. A selected section keeps only its own rows.
+///
+/// # Errors
+/// Returns [`EngineError::InvalidInput`] for an unknown section, or one that is a summary without
+/// rows of its own.
 pub fn render_scan_jsonl(
     index: &SymbolIndex,
     manifests: &ManifestFacts,
     git: &GitBehaviorReport,
     bound: Option<&BoundWorkspace<'_>>,
     opts: &ScanOptions,
-) -> String {
+) -> EngineResult<String> {
     use std::fmt::Write as _;
+
+    let selected = opts.selected_section()?;
+    if let Some(section) = selected
+        && !JSONL_SECTIONS.contains(&section)
+    {
+        return Err(EngineError::InvalidInput(format!(
+            "`--section {section}` has no `--jsonl` rows. Sections with rows: {}",
+            JSONL_SECTIONS.join(", ")
+        )));
+    }
 
     let scope = ScanScope::new(index, opts);
     let line_counts = index.file_line_counts();
 
     let mut out = String::new();
     let mut emit = |record: ScanJsonlRecord<'_>| {
+        if selected.is_some() && record.section() != selected {
+            return;
+        }
         let line = serde_json::to_string(&record).expect("scan JSONL record is serializable");
         let _ = writeln!(out, "{line}");
     };
@@ -1269,7 +1303,7 @@ pub fn render_scan_jsonl(
         }
     }
 
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1331,7 +1365,8 @@ mod nested {
             &GitBehaviorReport::default(),
             None,
             &ScanOptions::default(),
-        );
+        )
+        .unwrap();
         let rows: Vec<serde_json::Value> = stream
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
