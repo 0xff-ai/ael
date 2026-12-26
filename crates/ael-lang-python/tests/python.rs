@@ -610,6 +610,87 @@ mod suite {
         assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
     }
 
+    /// Each import of `app/core/loader.py`: its line, written module, and files or external module.
+    fn loader_imports(src: &str) -> Vec<(usize, String, Vec<String>)> {
+        let index = REGISTRY.test_index(&[
+            ("app/__init__.py", ""),
+            ("app/core/__init__.py", ""),
+            ("app/plugins/__init__.py", ""),
+            ("app/core/loader.py", src),
+        ]);
+        index
+            .file_imports("app/core/loader.py")
+            .map(|span| {
+                let resolved = index.resolve_import(span);
+                let files = resolved.files.into_iter().map(|target| target.file);
+                let external = resolved
+                    .external
+                    .into_iter()
+                    .map(|target| target.import.specifier().to_owned());
+                (
+                    span.start_line(),
+                    span.imported_module().into_owned(),
+                    files.chain(external).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[rstest]
+    #[case(r#"__import__("app.plugins")"#, "app.plugins")]
+    #[case(r#"__import__(name="app.plugins", fromlist=["run"])"#, "app.plugins")]
+    #[case(r#"__import__("plugins", level=2)"#, "..plugins")]
+    #[case(r#"importlib.import_module("app.plugins")"#, "app.plugins")]
+    #[case(r#"importlib.import_module("..plugins", "app.core")"#, "app.plugins")]
+    #[case(
+        r#"importlib.import_module(package="app.core", name="..plugins")"#,
+        "app.plugins"
+    )]
+    #[case(
+        r#"importlib.import_module("..plugins", package=__package__)"#,
+        "..plugins"
+    )]
+    #[case(r#"il.import_module("app.plugins")"#, "app.plugins")]
+    #[case(r#"import_module("app.plugins")"#, "app.plugins")]
+    #[case(r#"im("app.plugins")"#, "app.plugins")]
+    fn literal_runtime_imports_resolve(#[case] call: &str, #[case] module: &str) {
+        let imports = loader_imports(&format!(
+            "import importlib\nimport importlib as il\nfrom importlib import import_module\nfrom importlib import import_module as im\n{call}\n"
+        ));
+        let expected = (5, module.into(), vec!["app/plugins/__init__.py".into()]);
+        assert_eq!(imports.last(), Some(&expected));
+    }
+
+    #[rstest]
+    #[case::computed("importlib.import_module(name)")]
+    #[case::f_string("importlib.import_module(f\"app.{name}\")")]
+    #[case::bytes("__import__(b\"app.plugins\")")]
+    #[case::relative_without_package("importlib.import_module(\"..plugins\")")]
+    #[case::relative_beyond_top("importlib.import_module(\"...plugins\", package=\"app.core\")")]
+    #[case::empty_segment("importlib.import_module(\"app..plugins\")")]
+    #[case::parameter(
+        "def f(importlib, __import__):\n    importlib.import_module(\"app.plugins\")\n    __import__(\"app.plugins\")"
+    )]
+    #[case::local_function(
+        "def f():\n    def __import__(target): ...\n    __import__(\"app.plugins\")"
+    )]
+    #[case::replaced_function(
+        "importlib.import_module = fake\nimportlib.import_module(\"app.plugins\")"
+    )]
+    fn computed_or_shadowed_runtime_imports_are_skipped(#[case] code: &str) {
+        let imports = loader_imports(&format!("import importlib\n{code}\n"));
+        assert_eq!(imports, [(1, "importlib".into(), vec!["importlib".into()])]);
+    }
+
+    #[test]
+    fn type_checking_guards_apply_to_runtime_imports() {
+        let imports = loader_imports(
+            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    __import__(\"app.plugins\")\n    __import__(\"subprocess\")\n",
+        );
+        assert_eq!(imports[1].2, ["app/plugins/__init__.py"]);
+        assert!(imports[2].2.is_empty(), "{imports:?}");
+    }
+
     #[test]
     fn python_relative_from_submodule_skips_parent_init_and_keeps_symbol_lookup() {
         let index = REGISTRY.test_index(&[

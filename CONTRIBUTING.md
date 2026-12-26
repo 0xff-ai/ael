@@ -4,7 +4,7 @@ Thank you for contributing to AEL. Before opening a large pull request—especia
 
 ## Repository layout
 
-- `crates/` — Rust workspace with six production crates and the Unix-only test helper `ael-testkit`.
+- `crates/` — Rust workspace with core crates, language packs, the CLI and daemon, the WASI compiler, and the test helper `ael-testkit`.
 - `ui/` — Workbench web UI (TypeScript, Vite, Vitest, Playwright).
 - `schema/` — Built-in KCL schemas and packs.
 - `skills/` — Coding agent skills (installed by `ael setup`).

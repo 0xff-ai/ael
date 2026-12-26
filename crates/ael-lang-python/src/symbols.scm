@@ -15,3 +15,12 @@
 (import_statement) @import
 
 (import_from_statement) @import_from
+
+(call
+  function: (identifier)) @call
+
+(call
+  function: (attribute
+    object: (identifier)
+    attribute: (identifier) @attr)
+  (#eq? @attr "import_module")) @call
