@@ -2549,53 +2549,55 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proofs/safe.tla")] }
 }
 
 #[test]
-fn verifier_file_diff_ignores_crlf_vs_lf_across_revision_and_worktree() {
+fn verifier_file_hash_ignores_crlf_in_text_only() {
     let spec = r#"
 ael.Component("core") { title = "Fixture", statement = "Core.", preserves = [ref.invariant("safe")] }
 ael.Invariant("safe") {
     category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
 }
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proofs/safe.tla")] }
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proofs/safe.tla"), impl.file("proofs/safe.bin")] }
 "#;
-    let mut fixture = DriftFixture::pinned(spec, &[("proofs/safe.tla", "line 1\nline 2\n")]);
-    let base = GitRev::parse(fixture.repo.commit("base lf")).unwrap();
+    let mut fixture = DriftFixture::pinned(
+        spec,
+        &[
+            ("proofs/safe.tla", "line 1\nline 2\n"),
+            ("proofs/safe.bin", "\0a\nb\n"),
+        ],
+    );
+    fixture.repo.write(".gitattributes", "proofs/* -text\n");
+    let base = GitRev::parse(fixture.repo.commit("lf")).unwrap();
 
-    // Rewrite the committed LF verifier file as CRLF in the working tree.
-    std::fs::write(
-        fixture.repo.path("proofs/safe.tla"),
-        b"line 1\r\nline 2\r\n",
-    )
-    .unwrap();
+    fixture
+        .repo
+        .write("proofs/safe.tla", "line 1\r\nline 2\r\n");
     let check = fixture.check(&accepted_strict_opts());
     assert!(check.passed(), "{:?}", check.diagnostics());
-
-    let diff = fixture.engine.diff(&base, &DiffTarget::Worktree).unwrap();
-    assert!(diff.drift_findings.is_empty(), "{:?}", diff.drift_findings);
-    assert!(diff.pinned_changes.is_empty(), "{:?}", diff.pinned_changes);
     assert!(fixture.engine.pins_are_current().unwrap());
+    fixture.repo.commit("crlf");
+    for target in [DiffTarget::Worktree, DiffTarget::Revision(GitRev::head())] {
+        let diff = fixture.engine.diff(&base, &target).unwrap();
+        assert!(diff.drift_findings.is_empty(), "{:?}", diff.drift_findings);
+        assert!(diff.pinned_changes.is_empty(), "{:?}", diff.pinned_changes);
+    }
 
-    // A revision-to-revision diff with a CRLF blob committed under `-text` also matches LF.
-    std::fs::write(
-        fixture.repo.path(".gitattributes"),
-        "proofs/safe.tla -text\n",
-    )
-    .unwrap();
-    fixture.repo.commit("commit crlf verifier");
-    let head = GitRev::head();
-    let rev_diff = fixture
-        .engine
-        .diff(&base, &DiffTarget::Revision(head))
-        .unwrap();
-    assert!(
-        rev_diff.drift_findings.is_empty(),
-        "{:?}",
-        rev_diff.drift_findings
-    );
-    assert!(
-        rev_diff.pinned_changes.is_empty(),
-        "{:?}",
-        rev_diff.pinned_changes
-    );
+    for (file, changed) in [
+        ("proofs/safe.tla", "line 1\r\nline 2 edited\r\n"),
+        ("proofs/safe.tla", "line 1\rline 2\n"),
+        ("proofs/safe.bin", "\0a\r\nb\r\n"),
+    ] {
+        let original = std::fs::read_to_string(fixture.repo.path(file)).unwrap();
+        fixture.repo.write(file, changed);
+        let check = fixture.check(&accepted_strict_opts());
+        assert!(
+            check
+                .diagnostics()
+                .iter()
+                .any(|diag| diag.rule == Rule::DriftVerifierModified),
+            "{changed:?}: {:?}",
+            check.diagnostics()
+        );
+        fixture.repo.write(file, &original);
+    }
 }
 
 /// A pinned Python repo whose `symbol` is anchored in `pkg/loading.py`.
