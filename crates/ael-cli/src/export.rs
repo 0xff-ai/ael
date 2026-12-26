@@ -16,7 +16,7 @@ use ael_engine::{
     CheckOptions, ContextScope, DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, EngineError,
     EngineResult, ShowQuery, ShowReport,
 };
-use ael_model::{GitRevisions, Rule};
+use ael_model::{GitRevisions, GitState, Rule};
 use anyhow::{Context, Result};
 use fs_err as fs;
 use serde::Serialize;
@@ -324,9 +324,14 @@ fn export_workspace(
         relativized(&engine.check(&CheckOptions::default())?, root)?,
     )?;
     save("scan", relativized(&engine.scan()?, root)?)?;
-    // A snapshot has no revision pickers. Publishing local branch names would serve no reader.
+    // Local branch names stay out: they can be private, and a snapshot has no revision pickers.
+    // The Workbench names the commit instead of the branch.
     save("revisions", json!(GitRevisions::default()))?;
-    save("git", json!(engine.git_state()))?;
+    let git = GitState {
+        branch: None,
+        ..engine.git_state()
+    };
+    save("git", json!(git))?;
 
     let entities = map_with_engines(matches, &open, |engine, detail| {
         entity_chunk(engine, &detail.entity.key.to_string(), root, source)
