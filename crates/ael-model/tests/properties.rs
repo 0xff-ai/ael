@@ -321,6 +321,7 @@ fn pinfile_json_roundtrip_preserves_exact_equality(tc: TestCase) {
                     header_hash: None,
                     file,
                     signature_hash,
+                    signature_text: None,
                 },
             );
         }

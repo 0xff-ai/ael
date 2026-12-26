@@ -150,7 +150,7 @@ pub struct PinnedFile {
 
 /// Pinned BLAKE3 signature digest for an anchored `code` `impl.symbol(...)` entry, keyed by
 /// canonical AST symbol name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PinnedSignature {
     /// Scheme-1 header of a contract, for distinguishing member-only drift.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,7 +158,27 @@ pub struct PinnedSignature {
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature_hash: Option<String>,
+    /// Header text the hash was taken from, kept so a later check can say how the call contract
+    /// changed. It explains drift and never attests to it, so equality ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_text: Option<String>,
 }
+
+impl PartialEq for PinnedSignature {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            header_hash,
+            file,
+            signature_hash,
+            signature_text: _,
+        } = self;
+        *header_hash == other.header_hash
+            && *file == other.file
+            && *signature_hash == other.signature_hash
+    }
+}
+
+impl Eq for PinnedSignature {}
 
 /// Pinned BLAKE3 signature and AST body token digests for an `impl.symbol(...)` verifier,
 /// keyed by canonical AST symbol name.

@@ -335,13 +335,22 @@ impl SymbolIndex {
         before: &SymbolSpan,
         after: &SymbolSpan,
     ) -> Option<SignatureCompat> {
-        let language = after.language()?;
-        if before.language()? != language {
+        if before.language()? != after.language()? {
             return None;
         }
-        self.slots.get(&language)?.classify_signature(
+        self.classify_signature_from(before.signature()?, after)
+    }
+
+    /// Compare a stored signature header against `after` using `after`'s language pack.
+    #[must_use]
+    pub fn classify_signature_from(
+        &self,
+        before: &str,
+        after: &SymbolSpan,
+    ) -> Option<SignatureCompat> {
+        self.slots.get(&after.language()?)?.classify_signature(
             after.kind(),
-            before.signature()?,
+            before,
             after.signature()?,
         )
     }

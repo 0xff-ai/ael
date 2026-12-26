@@ -723,6 +723,7 @@ fn ael_pin_json_round_trip() {
             header_hash: None,
             file: "src/core.rs".to_string(),
             signature_hash: Some("0123456789abcdef".to_string()),
+            signature_text: None,
         },
     );
     grounding.verifier_files.insert(
@@ -3087,4 +3088,34 @@ fn pin_schemes_preserve_numeric_wire_and_reject_unknown_versions() {
         );
     }
     assert!(PinScheme::try_from(3).is_err());
+}
+
+#[test]
+fn pinned_signature_text_round_trips_without_affecting_equality() {
+    let with_text = PinnedSignature {
+        header_hash: None,
+        file: "pkg/load.py".to_string(),
+        signature_hash: Some("0123456789abcdef".to_string()),
+        signature_text: Some("def load(config)".to_string()),
+    };
+
+    let decoded: PinnedSignature =
+        serde_json::from_str(&serde_json::to_string(&with_text).unwrap()).unwrap();
+    assert_eq!(decoded.signature_text.as_deref(), Some("def load(config)"));
+
+    let without_text = PinnedSignature {
+        signature_text: None,
+        ..with_text.clone()
+    };
+    assert_eq!(with_text, without_text);
+    assert!(
+        !serde_json::to_string(&without_text)
+            .unwrap()
+            .contains("signature_text")
+    );
+
+    let legacy: PinnedSignature =
+        serde_json::from_str(r#"{"file":"pkg/load.py","signature_hash":"0123456789abcdef"}"#)
+            .unwrap();
+    assert_eq!(legacy.signature_text, None);
 }
