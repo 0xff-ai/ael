@@ -270,6 +270,8 @@ fn extract(
     let path_is_test = is_python_test_path(&path.to_string_lossy());
     let mut variants = Vec::new();
     let mut guards = BTreeMap::new();
+    let mut importlib_modules = BTreeSet::new();
+    let mut importlib_aliases = BTreeSet::new();
 
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {
@@ -359,10 +361,23 @@ fn extract(
                         module.type_only.insert(node.start_line());
                     }
                     if tag == "import" {
-                        module.extract_import(node, &mut out);
+                        module.extract_import(node, &mut out, &mut importlib_modules);
                     } else {
-                        module.extract_from(node, &mut out);
+                        module.extract_from(node, &mut out, &mut importlib_aliases);
                     }
+                }
+                "call"
+                    if extract_dynamic_import(
+                        node,
+                        source,
+                        &importlib_modules,
+                        &importlib_aliases,
+                        &mut out,
+                    )
+                    .is_some()
+                        && is_type_checking_only(node, source, &mut guards) =>
+                {
+                    module.type_only.insert(node.start_line());
                 }
                 _ => {}
             }
@@ -653,6 +668,39 @@ fn is_type_checking_only(node: Node<'_>, src: &str, guards: &mut BTreeMap<usize,
     false
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExpectedBinding {
+    TypeChecking { qualified: bool },
+    ImportModule { qualified: bool },
+    BuiltinImport,
+}
+
+impl ExpectedBinding {
+    fn attr_name(self) -> Option<&'static str> {
+        match self {
+            Self::TypeChecking { .. } => Some("TYPE_CHECKING"),
+            Self::ImportModule { .. } => Some("import_module"),
+            Self::BuiltinImport => None,
+        }
+    }
+
+    fn matches_import(self, module: Option<&str>, source: &str) -> bool {
+        match self {
+            Self::TypeChecking { qualified } => match module {
+                Some("typing" | "typing_extensions") => !qualified && source == "TYPE_CHECKING",
+                None => qualified && matches!(source, "typing" | "typing_extensions"),
+                _ => false,
+            },
+            Self::ImportModule { qualified } => match module {
+                Some("importlib") => !qualified && source == "import_module",
+                None => qualified && source == "importlib",
+                _ => false,
+            },
+            Self::BuiltinImport => false,
+        }
+    }
+}
+
 fn proven_guard(condition: Node<'_>, src: &str) -> bool {
     let receiver = match condition.kind() {
         "identifier" => condition,
@@ -667,10 +715,26 @@ fn proven_guard(condition: Node<'_>, src: &str) -> bool {
         }
         _ => return false,
     };
+    proven_binding(
+        condition,
+        receiver,
+        ExpectedBinding::TypeChecking {
+            qualified: receiver != condition,
+        },
+        src,
+    )
+}
+
+fn proven_binding(
+    site: Node<'_>,
+    receiver: Node<'_>,
+    expected: ExpectedBinding,
+    src: &str,
+) -> bool {
     let name = receiver.text(src);
     let mut nested = false;
     let mut deferred = false;
-    for scope in condition.ancestors() {
+    for scope in site.ancestors() {
         let function = scope.kind() == "function_definition";
         if scope.kind() == "class_definition" && nested {
             // Class namespaces do not enclose methods or nested classes.
@@ -683,22 +747,21 @@ fn proven_guard(condition: Node<'_>, src: &str) -> bool {
             continue;
         }
         nested = true;
-        if let Some(proven) =
-            guard_binding(scope, condition, name, receiver != condition, deferred, src)
-        {
+        if let Some(proven) = guard_binding(scope, site, name, expected, deferred, src) {
             return proven;
         }
         // A closure can observe later rebindings in its enclosing scopes.
         deferred |= function;
     }
-    false
+    // A builtin needs no import.
+    expected == ExpectedBinding::BuiltinImport
 }
 
 fn guard_binding(
     scope: Node<'_>,
     condition: Node<'_>,
     name: &str,
-    qualified: bool,
+    expected: ExpectedBinding,
     deferred: bool,
     src: &str,
 ) -> Option<bool> {
@@ -710,6 +773,7 @@ fn guard_binding(
         .map(|node| node.end_byte())
         .last()
         .unwrap_or(condition.start_byte());
+    let attr_name = expected.attr_name();
     let mut binding = None;
     let mut pending = vec![scope];
     while let Some(node) = pending.pop() {
@@ -725,15 +789,16 @@ fn guard_binding(
         match node.kind() {
             "function_definition" | "class_definition" if node != scope => {
                 // Nested locals cannot rebind the enclosing name. Global writes
-                // and mutations of the typing module can escape their scope.
+                // and mutations of the target module attribute can escape their scope.
                 let mut nested = vec![node];
                 while let Some(child) = nested.pop() {
                     if (matches!(child.kind(), "global_statement" | "nonlocal_statement")
-                        && binds_name(child, name, src))
-                        || (matches!(child.kind(), "assignment" | "augmented_assignment")
+                        && binds_name(child, name, src, attr_name))
+                        || (attr_name.is_some()
+                            && matches!(child.kind(), "assignment" | "augmented_assignment")
                             && child.child_by_field_name("left").is_some_and(|n| {
                                 n.kind() == "attribute"
-                                    && n.field_str("attribute", src) == Some("TYPE_CHECKING")
+                                    && n.field_str("attribute", src) == attr_name
                             }))
                     {
                         return Some(false);
@@ -757,20 +822,8 @@ fn guard_binding(
                         let dominates = node
                             .parent()
                             .is_some_and(|block| block.end_byte() >= condition.end_byte());
-                        binding = Some(
-                            before
-                                && dominates
-                                && match module {
-                                    Some("typing" | "typing_extensions") => {
-                                        !qualified && source == "TYPE_CHECKING"
-                                    }
-                                    None => {
-                                        qualified
-                                            && matches!(source, "typing" | "typing_extensions")
-                                    }
-                                    _ => false,
-                                },
-                        );
+                        binding =
+                            Some(before && dominates && expected.matches_import(module, source));
                     }
                 }
                 if node.text(src).ends_with('*') {
@@ -789,7 +842,7 @@ fn guard_binding(
             | "case_pattern" => Some(node),
             _ => None,
         };
-        if target.is_some_and(|target| binds_name(target, name, src)) {
+        if target.is_some_and(|target| binds_name(target, name, src, attr_name)) {
             binding = Some(false);
         }
         let start = pending.len();
@@ -799,7 +852,7 @@ fn guard_binding(
     binding
 }
 
-fn binds_name(node: Node<'_>, name: &str, src: &str) -> bool {
+fn binds_name(node: Node<'_>, name: &str, src: &str, attr_name: Option<&str>) -> bool {
     let mut stack = vec![node];
     while let Some(n) = stack.pop() {
         match n.kind() {
@@ -808,7 +861,7 @@ fn binds_name(node: Node<'_>, name: &str, src: &str) -> bool {
                 stack.extend(n.child_by_field_name("name"))
             }
             "attribute" => {
-                if n.field_str("attribute", src) == Some("TYPE_CHECKING") {
+                if attr_name.is_some() && n.field_str("attribute", src) == attr_name {
                     return true;
                 }
             }
@@ -856,7 +909,12 @@ impl PythonModule {
             .unwrap_or(&Selection::Module)
     }
 
-    fn extract_import(&mut self, node: Node<'_>, out: &mut SpanBuilder<'_>) {
+    fn extract_import(
+        &mut self,
+        node: Node<'_>,
+        out: &mut SpanBuilder<'_>,
+        importlib_modules: &mut BTreeSet<String>,
+    ) {
         let src = out.source();
         for child in node.field_children("name") {
             let path = dotted_path(import_name(child), src);
@@ -871,6 +929,9 @@ impl PythonModule {
             let mut parts = path.split('/');
             let root = parts.next().unwrap();
             let local = alias.unwrap_or(root);
+            if path == "importlib" {
+                importlib_modules.insert(local.to_owned());
+            }
             let through = if alias.is_some() {
                 vec![]
             } else {
@@ -896,7 +957,12 @@ impl PythonModule {
         }
     }
 
-    fn extract_from(&mut self, node: Node<'_>, out: &mut SpanBuilder<'_>) {
+    fn extract_from(
+        &mut self,
+        node: Node<'_>,
+        out: &mut SpanBuilder<'_>,
+        importlib_aliases: &mut BTreeSet<String>,
+    ) {
         let src = out.source();
         let Some(source) = node.child_by_field_name("module_name") else {
             return;
@@ -919,6 +985,7 @@ impl PythonModule {
         } else {
             (0, dotted_path(source, src))
         };
+        let is_importlib_from = level == 0 && path == "importlib";
         let display = ".".repeat(level) + &path;
         let bare_relative = level > 0 && path.is_empty();
         let target = PythonImport { level, path };
@@ -943,6 +1010,9 @@ impl PythonModule {
                 .or_default()
                 .insert(name.clone(), selection.clone());
             let local = child.field_str("alias", src).unwrap_or(member);
+            if is_importlib_from && member == "import_module" {
+                importlib_aliases.insert(local.to_owned());
+            }
             if member != "*" {
                 self.locals.entry(line).or_default().insert(
                     name.clone(),
@@ -1051,6 +1121,145 @@ struct PythonBinding {
     position: usize,
     line: usize,
     source: Option<(PythonImport, Selection)>,
+}
+
+/// Record a proven `importlib.import_module("…")` or `__import__("…")` call with a literal target.
+fn extract_dynamic_import(
+    node: Node<'_>,
+    src: &str,
+    importlib_modules: &BTreeSet<String>,
+    importlib_aliases: &BTreeSet<String>,
+    out: &mut SpanBuilder<'_>,
+) -> Option<()> {
+    let func = node.child_by_field_name("function")?;
+    let (receiver, expected) = match func.kind() {
+        "identifier" if func.text(src) == "__import__" => (func, ExpectedBinding::BuiltinImport),
+        "identifier" if importlib_aliases.contains(func.text(src)) => {
+            (func, ExpectedBinding::ImportModule { qualified: false })
+        }
+        "attribute" if func.field_str("attribute", src) == Some("import_module") => {
+            let object = func
+                .child_by_field_name("object")
+                .filter(|n| n.kind() == "identifier" && importlib_modules.contains(n.text(src)))?;
+            (object, ExpectedBinding::ImportModule { qualified: true })
+        }
+        _ => return None,
+    };
+    let is_builtin_import = expected == ExpectedBinding::BuiltinImport;
+    let mut name_arg = None;
+    let mut package_arg = None;
+    let mut level_arg = None;
+    let mut positional = 0usize;
+    let mut splat_seen = false;
+    for arg in node.child_by_field_name("arguments")?.named_child_iter() {
+        match arg.kind() {
+            "comment" => {}
+            "list_splat" | "dictionary_splat" => splat_seen = true,
+            "keyword_argument" => {
+                let value = arg.child_by_field_name("value");
+                match arg.field_str("name", src) {
+                    Some("name") => name_arg = value,
+                    Some("package") if !is_builtin_import => package_arg = value,
+                    Some("level") if is_builtin_import => level_arg = value,
+                    _ => {}
+                }
+            }
+            _ if splat_seen => {}
+            _ => {
+                match (is_builtin_import, positional) {
+                    (_, 0) => name_arg = Some(arg),
+                    (false, 1) => package_arg = Some(arg),
+                    (true, 4) => level_arg = Some(arg),
+                    _ => {}
+                }
+                positional += 1;
+            }
+        }
+    }
+    let module = string_literal(name_arg?, src)?;
+    let target = if is_builtin_import {
+        PythonImport {
+            level: level_arg.map_or(Some(0), |n| n.text(src).parse().ok())?,
+            path: module_path(module)?,
+        }
+    } else {
+        resolve_import_module_target(module, package_arg, src)?
+    };
+    if !proven_binding(node, receiver, expected, src) {
+        return None;
+    }
+    out.push_import(node, target.path.clone(), target.lower());
+    Some(())
+}
+
+fn string_literal<'a>(node: Node<'_>, src: &'a str) -> Option<&'a str> {
+    if node.kind() != "string" {
+        return None;
+    }
+    let mut content = None;
+    for child in node.named_child_iter() {
+        match child.kind() {
+            "string_start" => {
+                let prefix = child.text(src).trim_matches(['"', '\'']);
+                if !prefix.is_empty() && !matches!(prefix, "r" | "R" | "u" | "U") {
+                    return None;
+                }
+            }
+            "string_content" => {
+                if child
+                    .named_child_iter()
+                    .any(|inner| inner.kind() == "escape_sequence")
+                {
+                    return None;
+                }
+                content = Some(child.text(src));
+            }
+            "string_end" => {}
+            _ => return None,
+        }
+    }
+    content
+}
+
+/// `a.b.c` as `a/b/c`, or `None` when it is not a plain dotted name.
+fn module_path(name: &str) -> Option<String> {
+    let plain = !name.contains('/')
+        && !name.contains(char::is_whitespace)
+        && name.split('.').all(|part| !part.is_empty());
+    plain.then(|| name.replace('.', "/"))
+}
+
+fn resolve_import_module_target(
+    module: &str,
+    package_arg: Option<Node<'_>>,
+    src: &str,
+) -> Option<PythonImport> {
+    let rest = module.trim_start_matches('.');
+    let level = module.len() - rest.len();
+    if level == 0 {
+        let path = module_path(rest)?;
+        return Some(PythonImport { level, path });
+    }
+    let path = if rest.is_empty() {
+        String::new()
+    } else {
+        module_path(rest)?
+    };
+    let package = package_arg?;
+    if package.kind() == "identifier" && package.text(src) == "__package__" {
+        return Some(PythonImport { level, path });
+    }
+    let package = module_path(string_literal(package, src)?)?;
+    let mut parts: Vec<&str> = package.split('/').collect();
+    let kept = parts.len().checked_sub(level - 1).filter(|&n| n > 0)?;
+    parts.truncate(kept);
+    if !path.is_empty() {
+        parts.push(&path);
+    }
+    Some(PythonImport {
+        level: 0,
+        path: parts.join("/"),
+    })
 }
 
 fn python_export_list(node: Node<'_>, src: &str) -> Option<BTreeSet<String>> {

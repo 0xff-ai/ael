@@ -611,6 +611,200 @@ mod suite {
     }
 
     #[test]
+    fn python_dynamic_imports_resolve_literal_targets_and_skip_shadowed_or_computed() {
+        let files = |src: &str| {
+            REGISTRY.test_index(&[
+                ("app/__init__.py", "def root_fn(): pass\n"),
+                ("app/core/__init__.py", ""),
+                ("app/plugins/__init__.py", "def run(): pass\n"),
+                ("app/core/loader.py", src),
+            ])
+        };
+        let resolved_imports = |src: &str| {
+            let index = files(src);
+            index
+                .file_imports("app/core/loader.py")
+                .map(|s| {
+                    let res = index.resolve_import(s);
+                    (
+                        s.start_line(),
+                        s.imported_module().into_owned(),
+                        res.files.into_iter().map(|t| t.file).collect::<Vec<_>>(),
+                        res.external
+                            .into_iter()
+                            .map(|t| t.import.specifier().to_owned())
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            resolved_imports(
+                r#"__import__("app.plugins")
+__import__(name="app.plugins", fromlist=["run"])
+__import__("plugins", level=2)
+__import__("os.path")
+import importlib
+importlib.import_module("app.plugins")
+importlib.import_module("..plugins", package="app.core")
+importlib.import_module("..plugins", "app.core")
+importlib.import_module("..plugins", package=__package__)
+importlib.import_module(package="app.core", name="..plugins")
+importlib.import_module("subprocess")
+import importlib as il
+il.import_module("app.plugins")
+from importlib import import_module
+import_module("app.plugins")
+from importlib import import_module as im
+im("app.plugins")
+im("..plugins", __package__)
+"#,
+            ),
+            vec![
+                (
+                    1,
+                    "app.plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (
+                    2,
+                    "app.plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (
+                    3,
+                    "..plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (4, "os.path".into(), vec![], vec!["os/path".into()]),
+                (5, "importlib".into(), vec![], vec!["importlib".into()]),
+                (
+                    6,
+                    "app.plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (
+                    7,
+                    "app.plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (
+                    8,
+                    "app.plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (
+                    9,
+                    "..plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (
+                    10,
+                    "app.plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (11, "subprocess".into(), vec![], vec!["subprocess".into()]),
+                (12, "importlib".into(), vec![], vec!["importlib".into()]),
+                (
+                    13,
+                    "app.plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (14, "importlib".into(), vec![], vec!["importlib".into()]),
+                (
+                    15,
+                    "app.plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (16, "importlib".into(), vec![], vec!["importlib".into()]),
+                (
+                    17,
+                    "app.plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+                (
+                    18,
+                    "..plugins".into(),
+                    vec!["app/plugins/__init__.py".into()],
+                    vec![]
+                ),
+            ]
+        );
+
+        // Non-literal, invalid, and shadowed calls emit no dynamic import targets.
+        let skipped = resolved_imports(
+            r#"from importlib import import_module
+import importlib
+name = "app.plugins"
+__import__(name)
+__import__(f"app.{name}")
+__import__(b"app.plugins")
+importlib.import_module(name)
+importlib.import_module(f"app.{name}")
+importlib.import_module("..plugins")
+importlib.import_module("..plugins", package=None)
+importlib.import_module("..plugins", package=name)
+importlib.import_module("...plugins", package="app.core")
+importlib.import_module("")
+importlib.import_module("app..plugins")
+def local_shadow():
+    def import_module(target):
+        return target
+    def __import__(target):
+        return target
+    import_module("app.plugins")
+    __import__("app.plugins")
+def param_shadow(import_module, __import__):
+    import_module("app.plugins")
+    __import__("app.plugins")
+def reassign_shadow():
+    import other as importlib
+    importlib.import_module("app.plugins")
+"#,
+        );
+        // Only the top-level `from importlib import import_module`, `import importlib`,
+        // and `import other as importlib` remain.
+        assert_eq!(
+            skipped
+                .into_iter()
+                .map(|(line, module, _, _)| (line, module))
+                .collect::<Vec<_>>(),
+            vec![
+                (1, "importlib".into()),
+                (2, "importlib".into()),
+                (26, "other".into()),
+            ]
+        );
+
+        // Reassigning `importlib.import_module` shadows subsequent calls.
+        let attr_shadow = resolved_imports(
+            "import importlib\nimportlib.import_module = fake\nimportlib.import_module(\"app.plugins\")\n",
+        );
+        assert_eq!(attr_shadow.len(), 1);
+        assert_eq!(attr_shadow[0].0, 1);
+
+        // `TYPE_CHECKING` guard applies to dynamic imports as well: local stays, external clears.
+        let guarded = resolved_imports(
+            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    __import__(\"app.plugins\")\n    __import__(\"subprocess\")\n",
+        );
+        assert_eq!(guarded.len(), 3);
+        assert_eq!(guarded[1].2, vec!["app/plugins/__init__.py".to_string()]);
+        assert!(guarded[2].3.is_empty());
+    }
+
+    #[test]
     fn python_relative_from_submodule_skips_parent_init_and_keeps_symbol_lookup() {
         let index = REGISTRY.test_index(&[
             ("app/__init__.py", "def root_fn(): pass\nshadowed = object()\n"),
