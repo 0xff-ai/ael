@@ -262,8 +262,9 @@ impl HookEvent {
 pub enum FailOn {
     /// Structural breaks or unwaived blocking drift; `review required` items pass.
     Breaking,
-    /// Also `review required` items, added verification gaps, and added or widened waivers. AEL
-    /// records no approval, so go back to `breaking` once a reviewer approves.
+    /// Also `review required` items, added verification gaps, and waivers that are new, wider,
+    /// reworded, or hiding a finding. AEL records no approval, so go back to `breaking` once a
+    /// reviewer approves.
     ReviewRequired,
 }
 

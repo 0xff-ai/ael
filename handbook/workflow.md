@@ -54,7 +54,7 @@ ael check --allow-spec-edit --incremental --base origin/main --strict
 ```
 
 - `ael diff --fail-on=breaking` fails on structural breaks and unwaived blocking drift. Items marked for review can still pass.
-- Use `--fail-on=review-required` instead to also fail on review-required items: re-pinned or removed verifiers, signatures and labels, contract text edits, added verification gaps, and added or widened waivers. It is opt-in. AEL records no approval, so that is your CI's job: once a reviewer approves, go back to `breaking` or skip the step.
+- Use `--fail-on=review-required` instead to also fail on review-required items: re-pinned or removed verifiers, signatures and labels, contract text edits, added verification gaps, and waivers that are new, wider, reworded, or hiding a finding. It is opt-in. AEL records no approval, so that is your CI's job: once a reviewer approves, go back to `breaking`.
 - In CI, `--allow-spec-edit` lets the job check the proposed spec and code together. Without it, an edit to a committed spec exits 3 even when intentional. The flag grants no review approval.
 - `ael check --incremental --base origin/<target-branch>` reports findings absent from the target tip. With `--strict`, new warnings also fail. Existing spec errors can prevent code verification. Resolve those first. On a clean baseline, drop `--incremental` to enforce the full check.
 
