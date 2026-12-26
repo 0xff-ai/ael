@@ -7,6 +7,7 @@ use askama::Template;
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 
+use crate::FailOn;
 use crate::render::code_list;
 use ael_engine::{DiffReport, DiffTarget, GitRev, PinnedChangeKind, PinnedChangeStatus};
 
@@ -210,7 +211,7 @@ pub fn pr_comment(report: &DiffReport) -> String {
     let gaps: BTreeMap<_, _> = report
         .gap_changes
         .iter()
-        .filter(|g| !g.after.is_subset(&g.before))
+        .filter(|g| g.needs_review())
         .map(|g| {
             (
                 &g.key,
@@ -330,19 +331,23 @@ fn comment_body(breaking: bool, items: Vec<String>) -> String {
     out
 }
 
-/// Render this diff report as a Markdown change review, optionally printing an explicit
-/// `--fail-on-breaking` gate verdict line.
+/// Render this diff report as a Markdown change review, printing an explicit gate verdict line
+/// when `--fail-on` is set.
 #[must_use]
-pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
+pub fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
     let (status, gate) = if report.has_breaking_changes() {
         (
-            "FAIL under `--fail-on-breaking` for breaking changes or blocking drift.",
+            "FAIL at every `--fail-on` level for breaking changes or blocking drift.",
             "FAIL",
         )
-    } else if report.has_review_required() {
+    } else if report.needs_pr_review() {
         (
-            "human review required for contract text or pinned changes. This diff passes `--fail-on-breaking`.",
-            "PASS (review required)",
+            "human review required for contract text, pinned changes, verification gaps, or waivers. This diff passes `--fail-on=breaking`.",
+            if fail_on == Some(FailOn::ReviewRequired) {
+                "FAIL (review required)"
+            } else {
+                "PASS (review required)"
+            },
         )
     } else if report
         .drift_findings
@@ -351,7 +356,7 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
     {
         (
             "warnings only. Run `ael check --strict` for full validation.",
-            "PASS (warnings do not fail --fail-on-breaking)",
+            "PASS (warnings do not fail the gate)",
         )
     } else {
         ("no breaking changes.", "PASS")
@@ -410,6 +415,37 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
         })
         .collect();
 
+    let gaps = report
+        .gap_changes
+        .iter()
+        .filter(|g| g.needs_review())
+        .map(|g| {
+            let added: Vec<_> = g.after.difference(&g.before).cloned().collect();
+            format!("Gap on `{}` — {}", g.key, added.join(" · "))
+        });
+    let waivers = report
+        .waiver_changes
+        .iter()
+        .filter(|w| w.needs_review())
+        .map(|w| {
+            let mut line = format!("Waiver `[{}]` of `{}`", w.change_id, w.rule);
+            if w.applied {
+                line.push_str(" — suppressed a finding");
+            }
+            for (label, terms) in [("before", &w.before), ("after", &w.after)] {
+                if let Some(t) = terms {
+                    let scope: Vec<_> = t.scope.iter().map(ToString::to_string).collect();
+                    let _ = write!(
+                        line,
+                        "\n  - {label}: [{}] — {}",
+                        scope.join(", "),
+                        t.justification
+                    );
+                }
+            }
+            line
+        });
+
     let mut non_invariant_drift = Vec::new();
     let mut invariant_findings = Vec::new();
     for d in &report.drift_findings {
@@ -433,10 +469,11 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
         base: &report.base,
         head: &report.head,
         status,
-        gate: fail_on_breaking.then_some(gate),
+        gate: fail_on.map(|_| gate),
         breaking_changes: &report.diff.breaking_changes,
         contract_text_changes: &report.diff.contract_text_changes,
         pinned_changes,
+        gaps_and_waivers: gaps.chain(waivers).collect(),
         active_changes: &report.active_changes,
         granularity_note,
         semantic_entries,
@@ -461,6 +498,7 @@ struct DiffTemplate<'a> {
     breaking_changes: &'a [BreakingChange],
     contract_text_changes: &'a [ContractTextChange],
     pinned_changes: Vec<PinnedChangeView<'a>>,
+    gaps_and_waivers: Vec<String>,
     active_changes: &'a [Change],
     granularity_note: Option<String>,
     semantic_entries: Vec<SemanticEntryView>,
