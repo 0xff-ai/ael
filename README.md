@@ -285,13 +285,21 @@ AEL checks only what is declared, bound, and statically observable:
 
 Architecture modeling (`.ael/`), file-level bindings (`impl.file`, `impl.glob`), `@ael-label` sections, and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature pinning:
 
-| Language | Coverage | Notes |
-| --- | --- | --- |
-| **Rust** | Symbols, signatures, static imports | Macro-generated items may need file anchors |
-| **TypeScript / JavaScript** | Symbols, signatures, static imports | ESM and workspace resolution |
-| **C** | Symbols, signatures, static imports | Header and macro limitations |
-| **Python** | Symbols, signatures, static imports | Experimental, enabled by default |
-| **Go** | Symbols, signatures, static imports | Experimental, enabled by default |
+| Language | Status | Coverage | Notes |
+| --- | --- | --- | --- |
+| **Rust** | Stable | Symbols, signatures, static imports | Macro-generated items may need file anchors |
+| **TypeScript / JavaScript** | Stable | Symbols, signatures, static imports | ESM and workspace resolution |
+| **C** | Stable | Symbols, signatures, static imports | Header and macro limitations |
+| **Python** | Stable | Symbols, signatures, static imports | Enabled by default |
+| **Go** | Stable | Symbols, signatures, static imports | Enabled by default |
+| **Java** | Experimental | Symbols, signatures, static imports | Opt in with `lang:java` |
+| **Solidity** | Experimental | Symbols, signatures, static imports | Opt in with `lang:solidity` |
+| **C#** | Experimental | Symbols, signatures, static imports | Opt in with `lang:csharp` |
+| **GDScript** | Experimental | Symbols, signatures, static imports | Opt in with `lang:gdscript` |
+| **Luau** | Experimental | Symbols, signatures, static imports | Opt in with `lang:luau` |
+| **CUDA** | Experimental | Symbols, signatures | Opt in with `lang:cuda` (no `#include` resolution) |
+
+To enable experimental languages, list their keys under `[ael]` in `.ael/kcl.mod`, for example `experimental = ["lang:java", "lang:csharp"]`.
 
 Run `ael doc languages` for per-language import resolution and anchor rules.
 

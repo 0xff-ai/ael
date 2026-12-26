@@ -33,13 +33,26 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `ael diff --fail-on=review-required` exits 1 on verifier re-pins and every
+  other change that needs review, so CI can block them. `--fail-on=breaking` is
+  the new spelling of `--fail-on-breaking`, which still works
+  ([#109](https://github.com/0xff-ai/ael/issues/109)).
 - `ael diff` and `ael check --base` say whether a changed Python function
   signature is `compatible`, `needs review` or `breaking` for existing callers,
   and why; `ael diff --json` reports it as `compat` on repinned signatures
   ([#184](https://github.com/0xff-ai/ael/issues/184)).
 
+### Changed
+
+- `ael diff` lists added verification gaps and waivers that need review, and no
+  longer reports a diff with only those as having no breaking changes
+  ([#109](https://github.com/0xff-ai/ael/issues/109)).
+
 ### Fixed
 
+- Python boundaries now cover `importlib.import_module("…")` and
+  `__import__("…")` calls with a literal module name
+  ([#152](https://github.com/0xff-ai/ael/issues/152)).
 - `ael history` exits 2 instead of 4 when every requested target is unknown;
   a batch with any match or another kind of item error still exits 4
   ([#110](https://github.com/0xff-ai/ael/issues/110)).
@@ -49,6 +62,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ael vet` no longer lists a declared `uses` edge under "Neutral one-way
   edges" when imports confirm it; the edge stays an agreement
   ([#110](https://github.com/0xff-ai/ael/issues/110)).
+- A Python standard library import such as `import io` no longer gets a
+  `source_roots` warning when a first-party module shares its name
+  ([#210](https://github.com/0xff-ai/ael/issues/210)).
 
 ## [0.3.0] - 2026-12-16
 
