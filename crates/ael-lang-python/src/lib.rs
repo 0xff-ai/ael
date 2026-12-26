@@ -61,7 +61,7 @@ pub static META: LanguageMeta = LanguageMeta {
         test_detection: TestDetection::BlockOrNaming,
         known_limits: &[
             "dynamic attribute access and monkey-patching",
-            "wildcard or runtime imports",
+            "wildcard imports and runtime imports with a computed name",
         ],
         flat_namespace: false,
         precedent_requires_all_names: false,
@@ -270,8 +270,6 @@ fn extract(
     let path_is_test = is_python_test_path(&path.to_string_lossy());
     let mut variants = Vec::new();
     let mut guards = BTreeMap::new();
-    let mut importlib_modules = BTreeSet::new();
-    let mut importlib_aliases = BTreeSet::new();
 
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {
@@ -361,20 +359,13 @@ fn extract(
                         module.type_only.insert(node.start_line());
                     }
                     if tag == "import" {
-                        module.extract_import(node, &mut out, &mut importlib_modules);
+                        module.extract_import(node, &mut out);
                     } else {
-                        module.extract_from(node, &mut out, &mut importlib_aliases);
+                        module.extract_from(node, &mut out);
                     }
                 }
                 "call"
-                    if extract_dynamic_import(
-                        node,
-                        source,
-                        &importlib_modules,
-                        &importlib_aliases,
-                        &mut out,
-                    )
-                    .is_some()
+                    if module.extract_dynamic_import(node, &mut out).is_some()
                         && is_type_checking_only(node, source, &mut guards) =>
                 {
                     module.type_only.insert(node.start_line());
@@ -909,12 +900,7 @@ impl PythonModule {
             .unwrap_or(&Selection::Module)
     }
 
-    fn extract_import(
-        &mut self,
-        node: Node<'_>,
-        out: &mut SpanBuilder<'_>,
-        importlib_modules: &mut BTreeSet<String>,
-    ) {
+    fn extract_import(&mut self, node: Node<'_>, out: &mut SpanBuilder<'_>) {
         let src = out.source();
         for child in node.field_children("name") {
             let path = dotted_path(import_name(child), src);
@@ -929,9 +915,6 @@ impl PythonModule {
             let mut parts = path.split('/');
             let root = parts.next().unwrap();
             let local = alias.unwrap_or(root);
-            if path == "importlib" {
-                importlib_modules.insert(local.to_owned());
-            }
             let through = if alias.is_some() {
                 vec![]
             } else {
@@ -957,12 +940,84 @@ impl PythonModule {
         }
     }
 
-    fn extract_from(
-        &mut self,
-        node: Node<'_>,
-        out: &mut SpanBuilder<'_>,
-        importlib_aliases: &mut BTreeSet<String>,
-    ) {
+    /// Record an `importlib.import_module("…")` or `__import__("…")` call with a literal target.
+    fn extract_dynamic_import(&self, node: Node<'_>, out: &mut SpanBuilder<'_>) -> Option<()> {
+        let src = out.source();
+        let func = node.child_by_field_name("function")?;
+        let (receiver, expected, import) = match func.kind() {
+            "identifier" if func.text(src) == "__import__" => {
+                (func, ExpectedBinding::BuiltinImport, None)
+            }
+            "identifier" => (
+                func,
+                ExpectedBinding::ImportModule { qualified: false },
+                Some("importlib import import_module"),
+            ),
+            "attribute" if func.field_str("attribute", src) == Some("import_module") => (
+                func.child_by_field_name("object")?,
+                ExpectedBinding::ImportModule { qualified: true },
+                Some("importlib"),
+            ),
+            _ => return None,
+        };
+        // Most calls stop here, before the scope walk in `proven_binding`.
+        if let Some(import) = import
+            && !self
+                .locals
+                .values()
+                .filter_map(|names| names.get(import))
+                .any(|local| local.name == receiver.text(src))
+        {
+            return None;
+        }
+        let is_builtin_import = expected == ExpectedBinding::BuiltinImport;
+        let mut name_arg = None;
+        let mut package_arg = None;
+        let mut level_arg = None;
+        let mut positional = 0usize;
+        let mut splat_seen = false;
+        for arg in node.child_by_field_name("arguments")?.named_child_iter() {
+            match arg.kind() {
+                "comment" => {}
+                "list_splat" | "dictionary_splat" => splat_seen = true,
+                "keyword_argument" => {
+                    let value = arg.child_by_field_name("value");
+                    match arg.field_str("name", src) {
+                        Some("name") => name_arg = value,
+                        Some("package") if !is_builtin_import => package_arg = value,
+                        Some("level") if is_builtin_import => level_arg = value,
+                        _ => {}
+                    }
+                }
+                _ if splat_seen => {}
+                _ => {
+                    match (is_builtin_import, positional) {
+                        (_, 0) => name_arg = Some(arg),
+                        (false, 1) => package_arg = Some(arg),
+                        (true, 4) => level_arg = Some(arg),
+                        _ => {}
+                    }
+                    positional += 1;
+                }
+            }
+        }
+        let module = string_literal(name_arg?, src)?;
+        let target = if is_builtin_import {
+            PythonImport {
+                level: level_arg.map_or(Some(0), |n| n.text(src).parse().ok())?,
+                path: module_path(module)?,
+            }
+        } else {
+            resolve_import_module_target(module, package_arg, src)?
+        };
+        if !proven_binding(node, receiver, expected, src) {
+            return None;
+        }
+        out.push_import(node, target.path.clone(), target.lower());
+        Some(())
+    }
+
+    fn extract_from(&mut self, node: Node<'_>, out: &mut SpanBuilder<'_>) {
         let src = out.source();
         let Some(source) = node.child_by_field_name("module_name") else {
             return;
@@ -985,7 +1040,6 @@ impl PythonModule {
         } else {
             (0, dotted_path(source, src))
         };
-        let is_importlib_from = level == 0 && path == "importlib";
         let display = ".".repeat(level) + &path;
         let bare_relative = level > 0 && path.is_empty();
         let target = PythonImport { level, path };
@@ -1010,9 +1064,6 @@ impl PythonModule {
                 .or_default()
                 .insert(name.clone(), selection.clone());
             let local = child.field_str("alias", src).unwrap_or(member);
-            if is_importlib_from && member == "import_module" {
-                importlib_aliases.insert(local.to_owned());
-            }
             if member != "*" {
                 self.locals.entry(line).or_default().insert(
                     name.clone(),
@@ -1121,75 +1172,6 @@ struct PythonBinding {
     position: usize,
     line: usize,
     source: Option<(PythonImport, Selection)>,
-}
-
-/// Record a proven `importlib.import_module("…")` or `__import__("…")` call with a literal target.
-fn extract_dynamic_import(
-    node: Node<'_>,
-    src: &str,
-    importlib_modules: &BTreeSet<String>,
-    importlib_aliases: &BTreeSet<String>,
-    out: &mut SpanBuilder<'_>,
-) -> Option<()> {
-    let func = node.child_by_field_name("function")?;
-    let (receiver, expected) = match func.kind() {
-        "identifier" if func.text(src) == "__import__" => (func, ExpectedBinding::BuiltinImport),
-        "identifier" if importlib_aliases.contains(func.text(src)) => {
-            (func, ExpectedBinding::ImportModule { qualified: false })
-        }
-        "attribute" if func.field_str("attribute", src) == Some("import_module") => {
-            let object = func
-                .child_by_field_name("object")
-                .filter(|n| n.kind() == "identifier" && importlib_modules.contains(n.text(src)))?;
-            (object, ExpectedBinding::ImportModule { qualified: true })
-        }
-        _ => return None,
-    };
-    let is_builtin_import = expected == ExpectedBinding::BuiltinImport;
-    let mut name_arg = None;
-    let mut package_arg = None;
-    let mut level_arg = None;
-    let mut positional = 0usize;
-    let mut splat_seen = false;
-    for arg in node.child_by_field_name("arguments")?.named_child_iter() {
-        match arg.kind() {
-            "comment" => {}
-            "list_splat" | "dictionary_splat" => splat_seen = true,
-            "keyword_argument" => {
-                let value = arg.child_by_field_name("value");
-                match arg.field_str("name", src) {
-                    Some("name") => name_arg = value,
-                    Some("package") if !is_builtin_import => package_arg = value,
-                    Some("level") if is_builtin_import => level_arg = value,
-                    _ => {}
-                }
-            }
-            _ if splat_seen => {}
-            _ => {
-                match (is_builtin_import, positional) {
-                    (_, 0) => name_arg = Some(arg),
-                    (false, 1) => package_arg = Some(arg),
-                    (true, 4) => level_arg = Some(arg),
-                    _ => {}
-                }
-                positional += 1;
-            }
-        }
-    }
-    let module = string_literal(name_arg?, src)?;
-    let target = if is_builtin_import {
-        PythonImport {
-            level: level_arg.map_or(Some(0), |n| n.text(src).parse().ok())?,
-            path: module_path(module)?,
-        }
-    } else {
-        resolve_import_module_target(module, package_arg, src)?
-    };
-    if !proven_binding(node, receiver, expected, src) {
-        return None;
-    }
-    out.push_import(node, target.path.clone(), target.lower());
-    Some(())
 }
 
 fn string_literal<'a>(node: Node<'_>, src: &'a str) -> Option<&'a str> {
