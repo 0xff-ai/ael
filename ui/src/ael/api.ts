@@ -2,10 +2,12 @@
 // typed data. Query keys start with `['ael', ws]` so a workspace can be invalidated at once.
 import { queryOptions, useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { z } from 'zod';
+import { cached } from './cache';
 import { pagesSnapshot, type SnapshotChunks, wasmBundleChunks } from './chunks';
 import { ApiError, NetworkError } from './errors';
 import { isGithubWorkspace } from './github';
 import { buildGraph, type Graph } from './graph';
+import { jsonlChunks } from './jsonl';
 import { type ContextScope, WorkspacesReport } from './schema';
 import {
   type QueryKind,
@@ -24,7 +26,15 @@ const ErrorBody = z.strictObject({
 });
 
 const demoFlag = import.meta.env.VITE_STATIC_DEMO;
-export const staticDemo = demoFlag === '1' || demoFlag === 'true';
+
+/** The data file `ael export` names in the page it writes; absent under `ael serve` and on Pages. */
+export const snapshotFile =
+  typeof document === 'undefined'
+    ? undefined
+    : document.querySelector<HTMLMetaElement>('meta[name="ael-snapshot"]')?.content;
+
+/** Whether this page reads a snapshot, a Pages build's or an exported site's, not `ael serve`. */
+export const staticDemo = demoFlag === '1' || demoFlag === 'true' || snapshotFile !== undefined;
 
 /** A non-2xx answer as an `ApiError`: the server's own code when its body is one, else HTTP's. */
 async function httpError(res: Response): Promise<ApiError> {
@@ -39,21 +49,25 @@ async function httpError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, 'http_error', res.statusText || `HTTP ${res.status}`);
 }
 
+const request = (path: string, accept: string): Promise<Response> =>
+  fetch(path, { headers: { accept } }).catch((cause: unknown) => {
+    throw new NetworkError(path, cause);
+  });
+
+const bodyText = (res: Response, path: string): Promise<string> =>
+  res.text().catch((cause: unknown) => {
+    throw new NetworkError(path, cause);
+  });
+
 /**
  * GET `path` as JSON. A Pages 404 is a missing chunk (`undefined`), read before any body. A 2xx
  * that is not JSON, such as a static host's `index.html` fallback, is an `invalid_response`.
  */
 async function getJson(path: string, backend: 'live' | 'pages' = 'live'): Promise<unknown> {
-  const res = await fetch(path, { headers: { accept: 'application/json' } }).catch(
-    (cause: unknown) => {
-      throw new NetworkError(path, cause);
-    },
-  );
+  const res = await request(path, 'application/json');
   if (backend === 'pages' && res.status === 404) return undefined;
   if (!res.ok) throw await httpError(res);
-  const text = await res.text().catch((cause: unknown) => {
-    throw new NetworkError(path, cause);
-  });
+  const text = await bodyText(res, path);
   try {
     const json: unknown = JSON.parse(text);
     return json;
@@ -63,10 +77,22 @@ async function getJson(path: string, backend: 'live' | 'pages' = 'live'): Promis
 }
 
 export const snapshotRoot = `${import.meta.env.BASE_URL}demo-data/`;
-const pages = pagesSnapshot((path) => getJson(`${snapshotRoot}${path}.json`, 'pages'));
+
+/** The exported site's one data file, fetched whole on the first read. */
+const exportedChunks = cached(async (path: string) => {
+  const res = await request(path, 'application/jsonl');
+  if (!res.ok) throw await httpError(res);
+  return jsonlChunks(await bodyText(res, path));
+});
+
+const pages = pagesSnapshot(async (path) =>
+  snapshotFile === undefined
+    ? getJson(`${snapshotRoot}${path}.json`, 'pages')
+    : (await exportedChunks(snapshotFile))(path),
+);
 
 /**
- * The snapshot `ws` is read from: a GitHub workspace compiled in the browser, or a Pages export.
+ * The snapshot `ws` is read from: a GitHub workspace compiled in the browser, or an export.
  * Each backend caches its own workspaces.
  */
 async function workspaceChunks(ws: string): Promise<SnapshotChunks> {

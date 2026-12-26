@@ -3,6 +3,7 @@
 mod daemon;
 mod docs;
 mod doctor;
+mod export;
 mod hook;
 mod install;
 mod render;
@@ -586,6 +587,10 @@ enum Commands {
         #[arg(long, requires = "status")]
         json: bool,
     },
+    /// Export the Workbench as a static site with this workspace's data in one JSON Lines file.
+    ///
+    /// The site needs no `ael` and no server code. It holds the specification, the reports the Workbench shows, and Git history with commit subjects and authors. `--source` adds the project files the specification binds.
+    Export(export::ExportArgs),
     /// List compiled languages and packs with their effective workspace settings and capabilities.
     Features {
         /// Filter to a single language adapter (e.g. `rust` or `lang:rust`).
@@ -828,9 +833,10 @@ fn main() -> ExitCode {
         other => {
             let policy = match &other {
                 Commands::Hook { .. } => CommandFailurePolicy::Hook,
-                Commands::Pin { .. } | Commands::Vet { .. } | Commands::Diff { .. } => {
-                    CommandFailurePolicy::RejectInvalidSpec
-                }
+                Commands::Pin { .. }
+                | Commands::Vet { .. }
+                | Commands::Diff { .. }
+                | Commands::Export(_) => CommandFailurePolicy::RejectInvalidSpec,
                 Commands::Map { .. }
                 | Commands::Contract(_)
                 | Commands::Inspect(_)
@@ -949,6 +955,11 @@ fn dispatch(
         }
         Commands::Serve { .. } | Commands::Watch(_) | Commands::Setup(_) => {
             unreachable!("main runs serve, watch and setup directly")
+        }
+        Commands::Export(args) => {
+            configure_rayon(RayonMode::Cli);
+            export::run(root, &args, out)?;
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Skill(command) => {
             command.run(root, out)?;
@@ -1983,8 +1994,8 @@ fn command_error_code(err: &anyhow::Error) -> Option<ApiErrorCode> {
 }
 
 /// Map a structured command error to its CLI exit code according to the failing command's policy:
-/// a missing spec is a lookup error only for read commands, and a spec that `ael pin`
-/// or `ael vet` refuses is a failure the user fixes.
+/// a missing spec is a lookup error only for read commands, and a spec that `ael pin`,
+/// `ael vet` or `ael export` refuses is a failure the user fixes.
 fn command_error_exit(err: &anyhow::Error, policy: CommandFailurePolicy) -> ExitCode {
     if matches!(policy, CommandFailurePolicy::Hook) {
         return ExitCode::from(INTERNAL_ERROR_EXIT_CODE);

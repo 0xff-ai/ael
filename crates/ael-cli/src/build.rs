@@ -4,23 +4,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=src/build.rs");
     println!("cargo:rustc-check-cfg=cfg(ael_embedded_ui)");
     #[cfg(feature = "embed-ui")]
-    let arms = asset_match_arms()?;
+    let assets = embedded_assets()?;
     #[cfg(not(feature = "embed-ui"))]
-    let arms = String::new();
-    let lookup = if arms.is_empty() {
-        "fn embedded_asset(_: &str) -> Option<&'static [u8]> { None }".to_owned()
-    } else {
-        format!(
-            "fn embedded_asset(path: &str) -> Option<&'static [u8]> {{ match path {{ {arms}_ => None }} }}"
-        )
-    };
+    let assets = String::new();
+    let table = format!("static EMBEDDED_ASSETS: &[(&str, &[u8])] = &[{assets}];");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
-    fs::write(output.join("embedded_ui.rs"), lookup)?;
+    fs::write(output.join("embedded_ui.rs"), table)?;
     Ok(())
 }
 
 #[cfg(feature = "embed-ui")]
-fn asset_match_arms() -> Result<String, Box<dyn std::error::Error>> {
+/// Each file of `ui/dist` as a `(name, bytes)` table row, sorted by name for binary search.
+fn embedded_assets() -> Result<String, Box<dyn std::error::Error>> {
     use std::fmt::Write as _;
 
     let dist = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets manifest dir"))
@@ -45,8 +40,8 @@ fn asset_match_arms() -> Result<String, Box<dyn std::error::Error>> {
     }
     println!("cargo:rustc-cfg=ael_embedded_ui");
 
-    let mut arms = String::new();
-    for entry in walkdir::WalkDir::new(&dist).sort_by_file_name() {
+    let mut assets = std::collections::BTreeMap::new();
+    for entry in walkdir::WalkDir::new(&dist) {
         let entry = entry?;
         if entry.file_type().is_file() {
             let path = entry.path();
@@ -56,8 +51,12 @@ fn asset_match_arms() -> Result<String, Box<dyn std::error::Error>> {
                 .ok_or("non-UTF-8 asset path")?
                 .replace(std::path::MAIN_SEPARATOR, "/");
             let source = path.to_str().ok_or("non-UTF-8 UI source path")?;
-            writeln!(arms, "{name:?} => Some(include_bytes!({source:?})),")?;
+            assets.insert(name, source.to_owned());
         }
     }
-    Ok(arms)
+    let mut table = String::new();
+    for (name, source) in assets {
+        writeln!(table, "({name:?}, include_bytes!({source:?})),")?;
+    }
+    Ok(table)
 }

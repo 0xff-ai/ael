@@ -78,6 +78,11 @@ if (location.pathname.startsWith(site) && ${routes}.test(route)) {
 
 export default defineConfig({
   base,
+  // Scripts and styles name other assets relative to themselves, so that `ael export` can put the
+  // same build under any path. Only index.html, which every route serves, names them from `base`.
+  experimental: {
+    renderBuiltUrl: (_file, { hostType }) => (hostType === 'html' ? undefined : { relative: true }),
+  },
   publicDir: staticDemo ? 'public' : false,
   // React Compiler runs as a Babel preset ahead of plugin-react.
   plugins: [

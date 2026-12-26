@@ -683,6 +683,18 @@ async fn api_revisions(
 
 include!(concat!(env!("OUT_DIR"), "/embedded_ui.rs"));
 
+/// The embedded Workbench's files by name, sorted. Empty when this binary has none.
+pub(crate) fn embedded_assets() -> &'static [(&'static str, &'static [u8])] {
+    EMBEDDED_ASSETS
+}
+
+fn embedded_asset(path: &str) -> Option<&'static [u8]> {
+    let index = EMBEDDED_ASSETS
+        .binary_search_by_key(&path, |(name, _)| *name)
+        .ok()?;
+    Some(EMBEDDED_ASSETS[index].1)
+}
+
 pub(crate) fn has_embedded_ui() -> bool {
     embedded_asset("index.html").is_some()
 }
@@ -964,18 +976,22 @@ pub(crate) fn resolve_named_workspaces(
     Ok(resolved)
 }
 
+/// `value` as JSON with the paths below `root` made workspace-relative.
+pub(crate) fn relativized<T: Serialize>(value: &T, root: &Path) -> serde_json::Result<Value> {
+    let mut val = serde_json::to_value(value)?;
+    let root_str = root.to_string_lossy();
+    let prefix = format!("{root_str}/");
+    let tmp_dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let tmp_prefix = format!("{}/", tmp_dir.to_string_lossy().trim_end_matches('/'));
+    relativize_value(&mut val, &root_str, &prefix, &tmp_prefix);
+    Ok(val)
+}
+
 fn relativized_json_response<T: Serialize>(value: &T, root: &Path) -> Response {
-    match serde_json::to_value(value) {
-        Ok(mut val) => {
-            let root_str = root.to_string_lossy();
-            let prefix = format!("{root_str}/");
-            let tmp_dir = std::env::temp_dir()
-                .canonicalize()
-                .unwrap_or_else(|_| std::env::temp_dir());
-            let tmp_prefix = format!("{}/", tmp_dir.to_string_lossy().trim_end_matches('/'));
-            relativize_value(&mut val, &root_str, &prefix, &tmp_prefix);
-            json_response(StatusCode::OK, val)
-        }
+    match relativized(value, root) {
+        Ok(val) => json_response(StatusCode::OK, val),
         Err(err) => json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             ApiErrorEnvelope::new(

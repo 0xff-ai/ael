@@ -8,6 +8,7 @@
 //   /w/$ws/check           the check (`ael check`)
 import type { QueryClient } from '@tanstack/react-query';
 import {
+  createHashHistory,
   createRootRouteWithContext,
   createRoute,
   createRouter,
@@ -15,7 +16,7 @@ import {
   redirect,
   retainSearchParams,
 } from '@tanstack/react-router';
-import { ApiError, graphQuery } from '../ael/api';
+import { ApiError, graphQuery, snapshotFile } from '../ael/api';
 import { formatGithubWorkspace, GithubFetchError, resolveGithubRef } from '../ael/github';
 import { registerViews, shellSearch, themeSearch } from '../ael/search';
 import { warmAtlas } from '../atlas/geometry';
@@ -189,6 +190,8 @@ export function createWorkbenchRouter(options?: {
   return createRouter({
     routeTree,
     basepath: options?.basepath ?? import.meta.env.BASE_URL,
+    // An exported site is one page on a host that knows no routes: they live in the fragment.
+    history: snapshotFile === undefined ? undefined : createHashHistory(),
     context: { queryClient },
     defaultPreload: 'intent',
     defaultPendingMs: PENDING_MS,
