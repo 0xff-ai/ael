@@ -492,8 +492,7 @@ impl Engine {
             ownership,
             clean_sources,
         } = inputs;
-        let bound = BoundWorkspace::for_check(repo_root, &ws.graph, index, ownership, snapshot)
-            .with_signature_policy(ws.settings.signature_policy);
+        let bound = BoundWorkspace::for_check(repo_root, &ws.graph, index, ownership, snapshot);
         let coverage = bound.coverage();
         let (resolved_verifiers, total_verifiers) = bound.verifier_counts();
 
@@ -1019,8 +1018,7 @@ impl Engine {
                 after_index,
                 self.live.snapshot(),
             ),
-        }
-        .with_signature_policy(ws_b.settings.signature_policy);
+        };
         let trusted_index = trusted_config.as_ref().map_or(before_index, |config| {
             self.git_cache
                 .index(&base_oid, config)
