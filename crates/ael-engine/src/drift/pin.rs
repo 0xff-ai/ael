@@ -199,8 +199,12 @@ impl SignatureGroups {
     }
 }
 
-pub(crate) fn blake3_hex(bytes: &[u8]) -> String {
-    blake3::hash(bytes).to_hex().to_string()
+pub(crate) fn pin_file(bytes: &[u8]) -> PinnedFile {
+    PinnedFile {
+        content_hash: blake3::hash(&crate::git::normalized_text_bytes(bytes))
+            .to_hex()
+            .to_string(),
+    }
 }
 
 /// A pinned symbol entry that records the file it was found in.
