@@ -3625,6 +3625,34 @@ fn setup_distinguishes_an_api_only_server_from_the_workbench() {
     assert_eq!(http_raw_request(&addr, "GET", "/").0, 404);
 }
 
+/// Commit the staged changes with the test binary's `ael` on the hook's `PATH`.
+fn commit_with_hook(repo: &TestRepo) -> std::process::Output {
+    let path = std::env::join_paths(
+        std::iter::once(Path::new(ael_bin()).parent().unwrap().to_path_buf()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ),
+    )
+    .unwrap();
+    Command::new("git")
+        .current_dir(repo.root())
+        .env("PATH", &path)
+        .env("AEL_NO_DAEMON", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("AEL_BASE")
+        .args([
+            "-c",
+            "user.name=Hook Test",
+            "-c",
+            "user.email=hook@example.test",
+            "commit",
+            "-m",
+            "test",
+        ])
+        .output()
+        .unwrap()
+}
+
 #[test]
 fn setup_hook_checks_staged_architecture_and_allows_it_to_be_unstaged() {
     let repo = setup_repo_with_source();
@@ -3639,34 +3667,8 @@ impl.Bind(ref.component("app")) { code = [impl.glob("src/**")] }
 "#;
     repo.write(".ael/system.k", spec);
     ael_stdout(repo.root(), &["pin"]);
-    let path = std::env::join_paths(
-        std::iter::once(Path::new(ael_bin()).parent().unwrap().to_path_buf()).chain(
-            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
-        ),
-    )
-    .unwrap();
-    let commit = || {
-        Command::new("git")
-            .current_dir(repo.root())
-            .env("PATH", &path)
-            .env("AEL_NO_DAEMON", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env_remove("AEL_BASE")
-            .args([
-                "-c",
-                "user.name=Setup Test",
-                "-c",
-                "user.email=setup@example.test",
-                "-c",
-                "ael.allowSpecEdit=true",
-                "commit",
-                "-m",
-                "test staged architecture",
-            ])
-            .output()
-            .unwrap()
-    };
+    repo.git(&["config", "ael.allowSpecEdit", "true"]);
+    let commit = || commit_with_hook(&repo);
     repo.write("README.md", "An unrelated file\n")
         .git(&["add", "README.md"]);
     let out = commit();
@@ -3690,6 +3692,48 @@ impl.Bind(ref.component("app")) { code = [impl.glob("src/**")] }
     let deleted = commit();
     assert!(!deleted.status.success(), "{deleted:?}");
     assert_eq!(repo.git(&["rev-parse", "HEAD"]).stdout, head);
+}
+
+#[test]
+fn git_pre_commit_accepts_a_crlf_verifier_under_autocrlf() {
+    let repo = setup_repo_with_source();
+    repo.git(&["config", "core.autocrlf", "true"]);
+    repo.write("proof.txt", "line 1\r\nline 2\r\n");
+    ael_stdout(repo.root(), &["setup", "--non-interactive"]);
+    repo.write(
+        ".ael/system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("app") { title = "App", statement = "App.", preserves = [ref.invariant("safe")] }
+ael.Invariant("safe") {
+    category = "safety", title = "Safe", statement = "Safe.", scope = [ref.component("app")]
+}
+impl.Bind(ref.component("app")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proof.txt")] }
+"#,
+    );
+    ael_stdout(repo.root(), &["pin"]);
+    ael_stdout(repo.root(), &["hook", "install", "git-pre-commit"]);
+
+    // The hook reads the LF index blob, while the pin came from the CRLF working tree.
+    repo.git(&["add", "."]);
+    assert_eq!(
+        repo.git(&["show", ":proof.txt"]).stdout,
+        b"line 1\nline 2\n"
+    );
+    let out = commit_with_hook(&repo);
+    assert!(out.status.success(), "{out:?}");
+
+    repo.write("proof.txt", "line 1\r\nline 2 edited\r\n")
+        .git(&["add", "proof.txt"]);
+    let edited = commit_with_hook(&repo);
+    assert!(!edited.status.success(), "{edited:?}");
+    assert!(
+        String::from_utf8_lossy(&edited.stderr).contains("drift/verifier-modified"),
+        "{edited:?}"
+    );
 }
 
 #[test]

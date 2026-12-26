@@ -603,7 +603,7 @@ async fn context_response(
 
 /// `GET /api/w/{ws}/diff[?a=<rev>][&b=<rev>][&format=markdown]`: `a` defaults to `HEAD`, `b` to
 /// the worktree. `format=markdown` wraps the report as `{ report, markdown }` with the Markdown
-/// `ael diff --fail-on-breaking` prints, gate line included.
+/// `ael diff --fail-on=breaking` prints, gate line included.
 async fn api_diff(
     State(state): State<Arc<DaemonState>>,
     AxumPath(ws): AxumPath<String>,
@@ -617,7 +617,8 @@ async fn api_diff(
     let (root, (report, rendered)) = state
         .run_engine(&ws, move |engine| {
             let report = engine.diff(&base, &head)?;
-            let rendered = markdown.then(|| crate::render::diff(&report, true));
+            let rendered =
+                markdown.then(|| crate::render::diff(&report, Some(crate::FailOn::Breaking)));
             Ok((report, rendered))
         })
         .await?;

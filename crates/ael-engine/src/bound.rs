@@ -535,14 +535,14 @@ impl<'a> BoundWorkspace<'a> {
         self.index
     }
 
-    /// BLAKE3 hex digest of the captured bytes for `rel_path`, when present.
+    /// Hash of the captured bytes for `rel_path` as pins record it, when present.
     #[must_use]
     pub(crate) fn file_content_hash(&self, rel_path: &str) -> Option<String> {
         let path = normalize_repo_path(rel_path);
         self.snapshot
             .bytes
             .get(path.as_ref())
-            .map(|bytes| crate::drift::pin::blake3_hex(bytes))
+            .map(|bytes| crate::drift::pin::pin_file(bytes).content_hash)
     }
 
     /// Every repository file this workspace reasons about, classified once.

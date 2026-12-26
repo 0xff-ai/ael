@@ -337,6 +337,25 @@ fn root_hints() {
     assert_eq!(before, pin(&mut e));
 }
 #[test]
+fn standard_library_imports_get_no_root_hint() {
+    let r = boundary("app/**", "code = [impl.glob('other/**')]", "");
+    fixture!(r,
+        "app/main.py" => "import io\nimport json.decoder\nimport helpers",
+        "app/utils/io.py" => "def read(): ...",
+        "app/utils/json/decoder.py" => "def read(): ...",
+        "app/utils/helpers.py" => "def read(): ...",
+    );
+    let mut e = open_engine(&r);
+    let c = e.check(&Default::default()).unwrap();
+    let hints: Vec<_> = c
+        .diagnostics()
+        .iter()
+        .filter(|d| d.message.contains("source_roots"))
+        .collect();
+    assert_eq!(hints.len(), 1, "{hints:?}");
+    assert!(hints[0].message.contains("helpers"));
+}
+#[test]
 fn root_shadow() {
     let r = boundary(
         "app/**",
