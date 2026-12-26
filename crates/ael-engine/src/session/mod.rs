@@ -1446,11 +1446,12 @@ impl Engine {
     /// Stream normalized relational rows (`--jsonl`) for ad-hoc agent slicing.
     ///
     /// # Errors
-    /// Returns an error if `.ael/kcl.mod` exists and cannot be parsed.
+    /// Returns an error if `.ael/kcl.mod` exists and cannot be parsed, or the selected section has
+    /// no rows.
     pub fn scan_jsonl(&mut self, opts: &ScanOptions) -> EngineResult<String> {
         self.with_scan_inputs(opts.git_window, |root, index, _, git, bound, _| {
             let manifests = ManifestFacts::from_index(root, index);
-            Ok(render_scan_jsonl(index, &manifests, git, bound, opts))
+            render_scan_jsonl(index, &manifests, git, bound, opts)
         })
     }
 

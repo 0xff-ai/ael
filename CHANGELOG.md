@@ -66,6 +66,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ael vet` no longer lists a declared `uses` edge under "Neutral one-way
   edges" when imports confirm it; the edge stays an agreement
   ([#110](https://github.com/0xff-ai/ael/issues/110)).
+- `ael scan --jsonl` now keeps only the rows of the selected `--section`,
+  `--symbols` or `--tests`, instead of always printing everything
+  ([#107](https://github.com/0xff-ai/ael/issues/107)).
 - A Python standard library import such as `import io` no longer gets a
   `source_roots` warning when a first-party module shares its name
   ([#210](https://github.com/0xff-ai/ael/issues/210)).
