@@ -257,6 +257,16 @@ impl HookEvent {
     }
 }
 
+/// What makes `ael diff` exit 1. Each level includes the ones before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FailOn {
+    /// Structural breaks or unwaived blocking drift; `review required` items pass.
+    Breaking,
+    /// Also `review required` items, added verification gaps, and added or widened waivers. AEL
+    /// records no approval, so go back to `breaking` once a reviewer approves.
+    ReviewRequired,
+}
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum CliRefsDirection {
     In,
@@ -399,7 +409,7 @@ enum Commands {
     ///
     /// Signatures, verifiers, and labels repinned in `.ael/ael.pins`, and removed or repointed
     /// base verifiers, are also `review required`; they come from the pin comparison, not the rules
-    /// below. Protect `/.ael/` with `CODEOWNERS`.
+    /// below. `--fail-on=review-required` fails on them. Protect `/.ael/` with `CODEOWNERS`.
     #[command(after_long_help = render_change_rules_help())]
     Diff {
         /// Base revision.
@@ -407,8 +417,11 @@ enum Commands {
         base: GitRev,
         /// Target revision [default: working tree].
         head: Option<GitRev>,
-        /// Exit 1 on structural breaks or unwaived blocking drift; `review required` items pass. Use it as the PR review and CI gate.
-        #[arg(long)]
+        /// Exit 1 on changes at this level. Use it as the PR review and CI gate.
+        #[arg(long, value_enum, value_name = "LEVEL")]
+        fail_on: Option<FailOn>,
+        /// The original spelling of `--fail-on=breaking`.
+        #[arg(long, hide = true, conflicts_with = "fail_on")]
         fail_on_breaking: bool,
         /// Print JSON instead of Markdown.
         #[arg(long)]
@@ -1051,6 +1064,7 @@ fn dispatch(
         Commands::Diff {
             base,
             head,
+            fail_on,
             fail_on_breaking,
             json,
             pr_comment,
@@ -1058,14 +1072,19 @@ fn dispatch(
             impact,
             paths,
         } => {
+            let fail_on = fail_on.or(fail_on_breaking.then_some(FailOn::Breaking));
             if impact {
+                if fail_on == Some(FailOn::ReviewRequired) {
+                    eprintln!("error: `--impact` only supports `--fail-on=breaking`");
+                    return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
+                }
                 let request = CliDiffImpactRequest { base, head, paths };
                 let report = call_or_local(root, use_daemon, &request)?;
                 write_report(out, json, false, &report, || {
                     ael_engine::render_diff_impact_markdown(&report)
                 })?;
                 return Ok(exit_from_bool(
-                    !(fail_on_breaking && report.has_breaking_changes),
+                    !(fail_on.is_some() && report.has_breaking_changes),
                 ));
             }
             let report = call_or_local(root, use_daemon, &CliDiffRequest { base, head })?;
@@ -1076,12 +1095,15 @@ fn dispatch(
                 if pr_comment {
                     render::pr_comment(&report)
                 } else {
-                    render::diff(&report, fail_on_breaking)
+                    render::diff(&report, fail_on)
                 }
             })?;
-            Ok(exit_from_bool(
-                !(fail_on_breaking && report.has_breaking_changes()),
-            ))
+            let gate_failed = match fail_on {
+                None => false,
+                Some(FailOn::Breaking) => report.has_breaking_changes(),
+                Some(FailOn::ReviewRequired) => report.needs_pr_review(),
+            };
+            Ok(exit_from_bool(!gate_failed))
         }
         Commands::Features { lang, output } => {
             let mut features = ael_engine::workspace_features(root)?;

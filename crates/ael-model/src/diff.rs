@@ -147,7 +147,7 @@ pub struct ContractTextChange {
     pub after: String,
 }
 
-/// Gate tier a classified change falls in under `ael diff --fail-on-breaking`.
+/// Gate tier a classified change falls in under `ael diff --fail-on=breaking`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DiffTier {
     /// Structural spec change that weakens a contract; reported in [`GraphDiff::breaking_changes`].
@@ -172,7 +172,7 @@ impl DiffTier {
         }
     }
 
-    /// True if a change in this tier fails `--fail-on-breaking`.
+    /// True if a change in this tier fails `--fail-on=breaking`.
     #[must_use]
     const fn fails_gate(self) -> bool {
         matches!(self, Self::Breaking | Self::DriftBlocker)
@@ -693,7 +693,7 @@ impl ChangeMatch {
 /// `CHANGE_RULES_HELP_WIDTH`. `ael diff --help` prints it.
 #[must_use]
 pub fn render_change_rules_help() -> String {
-    let mut out = String::from("Breaking-change rules (--fail-on-breaking):\n");
+    let mut out = String::from("Breaking-change rules (--fail-on=breaking):\n");
     push_wrapped(
         &mut out,
         "  ",

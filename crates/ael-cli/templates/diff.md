@@ -24,6 +24,13 @@ Status: {{ status }}{% if let Some(verdict) = gate %} | **Gate:** {{ verdict }}{
 - **[{{ d.badge }}]** {{ d.kind }} `{{ d.target_short }}` on `{{ d.entity }}`{% if let Some(file) = d.file %} (`{{ file }}`){% endif %} — {{ d.detail }}{% if let Some(reasons) = d.compat_reasons %} ({{ reasons }}){% endif %}
 {%- endfor %}
 {%- endif %}
+{%- if !gaps_and_waivers.is_empty() %}
+
+## Gaps and waivers — review required
+{% for item in gaps_and_waivers %}
+- {{ item }}
+{%- endfor %}
+{%- endif %}
 {%- if !active_changes.is_empty() %}
 
 ## Active changes

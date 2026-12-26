@@ -33,10 +33,20 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `ael diff --fail-on=review-required` exits 1 on verifier re-pins and every
+  other change that needs review, so CI can block them. `--fail-on=breaking` is
+  the new spelling of `--fail-on-breaking`, which still works
+  ([#109](https://github.com/0xff-ai/ael/issues/109)).
 - `ael diff` and `ael check --base` say whether a changed Python function
   signature is `compatible`, `needs review` or `breaking` for existing callers,
   and why; `ael diff --json` reports it as `compat` on repinned signatures
   ([#184](https://github.com/0xff-ai/ael/issues/184)).
+
+### Changed
+
+- `ael diff` lists added verification gaps and waivers that need review, and no
+  longer reports a diff with only those as having no breaking changes
+  ([#109](https://github.com/0xff-ai/ael/issues/109)).
 
 ### Fixed
 
