@@ -140,6 +140,8 @@ fn cache_preserves_syntax_and_schema_diagnostics() {
     for source in [
         "import ael\nael.Component(\n",
         "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = 42 }\n",
+        "import ael\nael.Component(\"core\") { title = \"\", statement = \"Empty title.\" }\n",
+        "import ael.nonexistent\nx = nonexistent.Foo\n",
     ] {
         let repo = fixture();
         let cache = TempDir::new().unwrap();
@@ -147,6 +149,14 @@ fn cache_preserves_syntax_and_schema_diagnostics() {
         let fresh = run(repo.path(), cache.path(), true);
         let parsed: Value = serde_json::from_slice(&fresh).unwrap();
         assert_eq!(parsed["graph"]["diagnostics"][0]["rule"], "spec/schema");
+        let repo_canon = repo.path().canonicalize().unwrap();
+        let message = parsed["graph"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap();
+        assert!(
+            !message.contains(repo_canon.to_str().unwrap()),
+            "diagnostic message leaked host root: {message}"
+        );
         assert_eq!(run(repo.path(), cache.path(), false), fresh);
         assert_eq!(entries(cache.path()).len(), 1);
         let other = fixture();

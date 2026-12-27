@@ -37,18 +37,16 @@ pub struct ContextNeighborhood {
 impl ContextNeighborhood {
     /// Project the selected graph context, consuming cached closures for included operations.
     /// Every included operation has a footprint. Transitive sets include direct dependencies.
-    /// Callers may normalize source locations when copying entities into the envelope.
     pub fn project(
         &mut self,
         graph: &Graph,
         forbidden_origins: &ForbiddenOrigins,
         scope: ContextScope,
-        copy_entity: impl Fn(&Entity) -> Entity,
     ) -> ContextEnvelope {
         let entities = self
             .keys(scope)
             .filter_map(|key| graph.entities.get(key))
-            .map(copy_entity)
+            .cloned()
             .collect();
         let mut envelope = ContextEnvelope::from_entities(
             graph,
@@ -347,23 +345,13 @@ impl ContextNeighborhood {
                     }
                 }
             }
-            if key.kind == EntityKind::Tradeoff
-                && let Some(trd) = graph.tradeoff(key)
-            {
-                for v in trd.spec.via {
-                    included.insert(v.clone());
-                    record_dist(&mut entity_distance, &v, 2);
-                }
-                for a in trd.spec.assumes {
-                    let k: EntityKey = a.into();
-                    included.insert(k.clone());
-                    record_dist(&mut entity_distance, &k, 2);
-                }
-                for side in trd.spec.sides {
-                    for m in side.measures {
-                        let k: EntityKey = m.into();
-                        included.insert(k.clone());
-                        record_dist(&mut entity_distance, &k, 2);
+            if key.kind == EntityKind::Tradeoff {
+                for edge in graph.outgoing(key) {
+                    if matches!(edge.rel, EdgeRel::Via | EdgeRel::Assumes)
+                        || (edge.rel == EdgeRel::Sides && edge.dst.kind == EntityKind::Measure)
+                    {
+                        included.insert(edge.dst.clone());
+                        record_dist(&mut entity_distance, &edge.dst, 2);
                     }
                 }
             }

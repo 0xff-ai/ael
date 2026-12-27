@@ -39,7 +39,7 @@ mod native {
     use crate::layout::{KclManifest, WorkspaceLayout, reject_symlinks_under};
 
     // Bump whenever evaluation semantics or the private wire representation change.
-    const FORMAT: &[u8] = b"ael-kcl-workspace-v9";
+    const FORMAT: &[u8] = b"ael-kcl-workspace-v10";
 
     pub(crate) fn load(ael_dir: &Path) -> anyhow::Result<Workspace> {
         if let Some(workspace) = load_portable(ael_dir) {
@@ -110,15 +110,6 @@ mod native {
                 vendor_empty,
             }))
             .ok()?;
-        // KCL can embed absolute filenames in its rendered error text. Let the live compile
-        // report those errors with their original filenames.
-        if workspace.graph.diagnostics.iter().any(|diag| {
-            diag.message
-                .contains(snapshot.path().to_str().unwrap_or_default())
-                || diag.loc.as_ref().is_some_and(|loc| loc.file.is_absolute())
-        }) {
-            return None;
-        }
         let _ = write_entry(&path, &key, &workspace);
         sync_live_gen_dir(&root, &gen_dir, &manifest)?;
         Some(workspace)

@@ -1150,13 +1150,55 @@ fn relativize_loc(loc: &mut SourceLoc, repo_root: Option<&Path>) {
     }
 }
 
-/// Normalize every `SourceLoc.file` and `Change.source_file` in `ws` to a repo-relative path
-/// (stripping the canonical repository root parent of `ael_dir`) so CLI, MCP, and JSON outputs
-/// never leak host-absolute or temporary export paths.
+fn relativize_text(text: &str, root: &Path) -> String {
+    let root = root.to_string_lossy();
+    if root.is_empty() {
+        return text.to_owned();
+    }
+    let root = root.trim_end_matches(['/', '\\']);
+    let needle = if root.is_empty() { "/" } else { root };
+    let mut out = String::new();
+    let mut start = 0;
+    // A diagnostic can contain several paths, or a sibling with the same prefix.
+    for (i, _) in text.match_indices(needle) {
+        if i != 0 && !text[..i].ends_with(|c: char| c.is_whitespace() || "`'\"(:=".contains(c)) {
+            continue;
+        }
+        let end = i + root.len();
+        let rest = &text[end..];
+        if rest.starts_with(['/', '\\']) {
+            out.push_str(&text[start..i]);
+            start = end + 1;
+        } else if rest.is_empty()
+            || rest.starts_with(|c: char| c.is_whitespace() || "`'\"),:".contains(c))
+        {
+            out.push_str(&text[start..i]);
+            out.push('.');
+            start = end;
+        }
+    }
+    out.push_str(&text[start..]);
+    out
+}
+
+/// Normalize every `SourceLoc.file`, `Change.source_file`, and embedded root path inside
+/// diagnostic messages in `ws` to a repo-relative path (stripping the canonical repository root
+/// parent of `ael_dir`) so CLI, cache, WASI, and JSON outputs never leak host-absolute or
+/// temporary staging paths.
 fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
     let Some(repo_root) = ael_dir.parent() else {
         return;
     };
+    if let Some(sys) = ws.context.system.as_mut()
+        && let Some(loc) = sys.loc.as_mut()
+    {
+        strip_repo_root_prefix(&mut loc.file, repo_root);
+    }
+    for term in &mut ws.context.terms {
+        if let Some(loc) = term.loc.as_mut() {
+            strip_repo_root_prefix(&mut loc.file, repo_root);
+        }
+    }
     for entity in ws.graph.entities.values_mut() {
         if let Some(loc) = entity.loc.as_mut() {
             strip_repo_root_prefix(&mut loc.file, repo_root);
@@ -1171,6 +1213,7 @@ fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
         if let Some(loc) = diag.loc.as_mut() {
             strip_repo_root_prefix(&mut loc.file, repo_root);
         }
+        diag.message = relativize_text(&diag.message, repo_root);
     }
     for chg in &mut ws.active_changes {
         if let Some(file) = chg.source_file.as_mut() {
@@ -1199,6 +1242,22 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn relativize_text_rewrites_only_complete_root_paths() {
+        assert_eq!(
+            relativize_text("at /workspace", Path::new("/workspace")),
+            "at ."
+        );
+        assert_eq!(relativize_text("/.ael/a.k:1", Path::new("/")), ".ael/a.k:1");
+        assert_eq!(
+            relativize_text(
+                "at /workspace/a/b, /workspace_extra/c",
+                Path::new("/workspace")
+            ),
+            "at a/b, /workspace_extra/c"
+        );
+    }
 
     #[test]
     fn live_collector_is_deterministic_with_and_without_security() {
