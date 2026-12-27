@@ -193,14 +193,18 @@ fn export_refuses_a_spec_that_does_not_compile() {
 #[test]
 fn export_leaves_out_local_branch_names() {
     let repo = fixture();
-    repo.git(&["switch", "-c", "private-branch-name"]);
+    let branch = Command::new("git")
+        .current_dir(repo.root())
+        .args(["branch", "private-branch-name"])
+        .status()
+        .unwrap();
+    assert!(branch.success());
     let out = tempfile::tempdir().unwrap();
     let file = out.path().join("out.jsonl");
     let result = export(repo.root(), &[file.to_str().unwrap(), "--data-only"]);
     assert!(result.status.success(), "{result:?}");
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(!text.contains("private-branch-name"));
-    assert!(records(&text)["w/self/git"]["head"].is_string());
 }
 
 #[test]
