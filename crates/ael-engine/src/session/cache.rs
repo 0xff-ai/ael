@@ -783,7 +783,7 @@ enum RevisionKey {
 #[derive(Debug, Clone)]
 enum RevisionEntry {
     Workspace(Box<Workspace>),
-    Index(Arc<SymbolIndex>),
+    Index(Arc<SymbolIndex>, ael_ast::RepoFiles),
 }
 
 /// Workspaces and revision indices share one eviction budget.
@@ -849,9 +849,13 @@ impl GitRevCache {
     ) -> Result<()> {
         let key = RevisionKey::Index(oid.into(), config.fingerprint());
         if self.entries.get(&key).is_none() {
-            let idx =
-                GitRepo::new(repo_root).index_revision_with_cache(config, oid, &self.lowerings)?;
-            self.entries.put(key, RevisionEntry::Index(Arc::new(idx)));
+            let (idx, files) = GitRepo::new(repo_root).index_revision_snapshot(
+                config,
+                oid,
+                Some(&self.lowerings),
+            )?;
+            self.entries
+                .put(key, RevisionEntry::Index(Arc::new(idx), files));
         }
         Ok(())
     }
@@ -861,7 +865,7 @@ impl GitRevCache {
             .entries
             .peek(&RevisionKey::Index(oid.into(), config.fingerprint()))?
         {
-            RevisionEntry::Index(idx) => Some(idx.as_ref()),
+            RevisionEntry::Index(idx, _) => Some(idx.as_ref()),
             _ => unreachable!(),
         }
     }
@@ -871,7 +875,21 @@ impl GitRevCache {
             .entries
             .peek(&RevisionKey::Index(oid.into(), config.fingerprint()))?
         {
-            RevisionEntry::Index(idx) => Some(Arc::clone(idx)),
+            RevisionEntry::Index(idx, _) => Some(Arc::clone(idx)),
+            _ => unreachable!(),
+        }
+    }
+
+    pub(crate) fn repo_files(
+        &self,
+        oid: &str,
+        config: &IndexConfig,
+    ) -> Option<&ael_ast::RepoFiles> {
+        match self
+            .entries
+            .peek(&RevisionKey::Index(oid.into(), config.fingerprint()))?
+        {
+            RevisionEntry::Index(_, files) => Some(files),
             _ => unreachable!(),
         }
     }

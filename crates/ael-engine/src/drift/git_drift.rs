@@ -6,8 +6,7 @@ use std::path::PathBuf;
 
 pub use ael_ast::signature_compat::{CompatClass, SignatureCompat as PinnedChangeCompat};
 use ael_ast::{
-    IgnoreFilter, IndexConfig, SourceSet as _, SymbolIndex, SymbolKind, SymbolSpan,
-    symbols_touching_lines,
+    IgnoreFilter, IndexConfig, SymbolIndex, SymbolKind, SymbolSpan, symbols_touching_lines,
 };
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedFile, Rule, Severity,
@@ -887,18 +886,6 @@ impl CodeDriftComparer<'_> {
         });
         result.changed_files = evidence.changed_files.raw;
         Ok(result)
-    }
-}
-
-impl GitRepo<'_> {
-    pub(crate) fn bind_revision<'a>(
-        &self,
-        graph: &'a Graph,
-        index: &'a SymbolIndex,
-        rev: &GitRev,
-    ) -> Result<BoundWorkspace<'a>> {
-        let files = self.revision_source(rev)?.repo_files()?;
-        Ok(BoundWorkspace::for_revision_snapshot(graph, index, files))
     }
 }
 

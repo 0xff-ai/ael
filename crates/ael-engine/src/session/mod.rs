@@ -10,14 +10,6 @@ mod cache;
 mod reports;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::ffi::OsStr;
-use std::fs;
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt as _;
-#[cfg(unix)]
-use std::os::unix::fs::{PermissionsExt as _, symlink};
-#[cfg(windows)]
-use std::os::windows::fs::symlink_file as symlink;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -28,9 +20,7 @@ use ael_model::{
     AgentDiagnostic, CheckPhases, Diagnostic, EntityKey, PhaseState, Pinfile, Rule, Severity,
     Workspace,
 };
-use anyhow::{Context as _, anyhow, ensure};
-use gix::objs::tree::EntryKind;
-use tempfile::TempDir;
+use anyhow::anyhow;
 
 use crate::bound::BoundWorkspace;
 use crate::change;
@@ -77,9 +67,24 @@ enum BaseResolution {
 
 type ChangeBaseResolutions = BTreeMap<GitRev, BaseResolution>;
 
-/// Inputs specific to evaluating the exported Git tree for an incremental check.
-struct BaselineInputs<'a> {
-    change_bases: &'a mut ChangeBaseResolutions,
+fn resolve_rev_at_baseline(
+    git: &GitRepo<'_>,
+    pinned_oid: &str,
+    rev: &GitRev,
+) -> anyhow::Result<String> {
+    let raw = rev.as_str();
+    let effective = if raw == "HEAD" || raw == "@" {
+        return Ok(pinned_oid.to_owned());
+    } else if let Some(suffix) = raw
+        .strip_prefix("HEAD")
+        .filter(|s| s.starts_with(['~', '^', ':', '@']))
+        .or_else(|| raw.strip_prefix('@').filter(|s| s.starts_with(['~', '^'])))
+    {
+        GitRev::parse(format!("{pinned_oid}{suffix}"))?
+    } else {
+        rev.clone()
+    };
+    git.resolve_rev(&effective)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,21 +98,22 @@ struct CheckBaselineKey {
 struct CheckBaseline {
     key: CheckBaselineKey,
     change_bases: ChangeBaseResolutions,
-    git_metadata: Option<Arc<TempDir>>,
     diagnostics: Vec<AgentDiagnostic>,
 }
 
 impl CheckBaseline {
-    fn is_current(&self) -> bool {
-        self.git_metadata.as_ref().is_none_or(|metadata| {
-            let git = GitRepo::new(metadata.path());
-            self.change_bases
-                .iter()
-                .all(|(rev, res)| match (git.resolve_rev(rev).ok(), res) {
-                    (Some(live), BaseResolution::Resolved(cached)) => &live == cached,
-                    (None, BaseResolution::Failed(_)) => true,
-                    _ => false,
-                })
+    fn is_current(&self, repo_root: &Path) -> bool {
+        if self.change_bases.is_empty() {
+            return true;
+        }
+        let git = GitRepo::new(repo_root);
+        let pinned_oid = self.key.base.as_str();
+        self.change_bases.iter().all(|(rev, res)| {
+            match (resolve_rev_at_baseline(&git, pinned_oid, rev).ok(), res) {
+                (Some(live), BaseResolution::Resolved(cached)) => &live == cached,
+                (None, BaseResolution::Failed(_)) => true,
+                _ => false,
+            }
         })
     }
 }
@@ -273,7 +279,7 @@ impl Engine {
             } else {
                 None
             };
-        self.run_check(opts, &base, pinned_base.as_ref(), None, true)
+        self.run_check(opts, &base, pinned_base.as_ref())
     }
 
     fn run_check(
@@ -281,8 +287,6 @@ impl Engine {
         opts: &CheckOptions,
         base: &GitRev,
         pinned_base: Option<&GitRev>,
-        baseline: Option<BaselineInputs<'_>>,
-        allow_cache: bool,
     ) -> EngineResult<CheckReport> {
         let (prv_diags, sources) = self.check_preflight(opts, base, pinned_base)?;
         let meta =
@@ -296,13 +300,13 @@ impl Engine {
                         return Err(err);
                     }
                     let mut report = readonly_blocked_report(opts.strict, &prv_diags);
-                    if allow_cache && opts.review {
+                    if opts.review {
                         report.review = Some(crate::review::readonly_check_review());
                     }
                     return Ok(report);
                 }
             };
-        let cache_key = if allow_cache && prv_diags.is_empty() && !meta.has_active_changes {
+        let cache_key = if prv_diags.is_empty() && !meta.has_active_changes {
             pins_digest(&self.config.repo_root).map(|pins_digest| CheckCacheKey {
                 spec_fingerprint: meta.spec_fingerprint,
                 index_generation: meta.index_generation,
@@ -322,24 +326,43 @@ impl Engine {
         {
             return Ok(report);
         }
-        let inputs = self.live.check_inputs();
-        let mut report = Self::evaluate_check_loaded(
+        let CheckInputs {
+            snapshot,
+            workspace,
+            index,
+            config,
+            ownership,
+            clean_sources,
+        } = self.live.check_inputs();
+        let bound = BoundWorkspace::for_check(
+            &self.config.repo_root,
+            &workspace.graph,
+            index,
+            ownership,
+            snapshot,
+        );
+        let pins = SpecDir::new(&self.config.repo_root).read_pins();
+        let mut report = Self::evaluate_check_bound(
             &self.config.repo_root,
             &mut self.git_cache,
             CheckEvalContext {
                 opts,
                 base,
                 pinned_base,
-                baseline,
+                baseline_change_bases: None,
                 prv_diags,
+                pins,
+                clean_sources: Some(clean_sources),
             },
-            inputs,
+            workspace,
+            config,
+            &bound,
         )?;
-        if allow_cache && opts.incremental {
+        if opts.incremental {
             let baseline = self.check_baseline(opts, pinned_base, &report)?;
             report.retain_new_diagnostics(&baseline);
         }
-        if allow_cache && opts.review {
+        if opts.review {
             let review = if report.is_readonly_spec_violation() {
                 crate::review::readonly_check_review()
             } else {
@@ -392,7 +415,7 @@ impl Engine {
         }
     }
 
-    /// Diagnostics the pinned base has, evaluated with the same options and cached per base.
+    /// Diagnostics the pinned base has, evaluated in-memory via `GitRevCache` and cached per base.
     fn check_baseline(
         &mut self,
         opts: &CheckOptions,
@@ -412,40 +435,14 @@ impl Engine {
             allow_spec_edit: opts.allow_spec_edit,
         };
         if let Some(cached) = self.check_baselines.iter().find(|cached| cached.key == key)
-            && cached.is_current()
+            && cached.is_current(&self.config.repo_root)
         {
             return Ok(cached.diagnostics.clone());
         }
-        let (snapshot, subdirectory) =
-            snapshot_check_base(self.repo_root(), pinned).map_err(EngineError::Git)?;
-        let baseline_root = snapshot.path().join(subdirectory);
-        let mut change_bases = BTreeMap::new();
-        let diagnostics = if baseline_root.is_dir() {
-            let mut baseline = Self::new(EngineConfig::new(baseline_root))?;
-            let inputs = BaselineInputs {
-                change_bases: &mut change_bases,
-            };
-            match baseline.evaluate_check(opts, pinned, Some(pinned), Some(inputs)) {
-                Ok(base_report) => base_report.into_diagnostics(),
-                Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => Vec::new(),
-                Err(err) => return Err(err),
-            }
-        } else {
-            Vec::new()
-        };
 
-        // Preserve the pinned HEAD and shared refs for revalidation, releasing the exported tree.
-        let git_metadata = if change_bases.is_empty() {
-            None
-        } else {
-            let metadata = TempDir::new()
-                .context("creating base Git metadata directory")
-                .map_err(EngineError::Io)?;
-            fs::rename(snapshot.path().join(".git"), metadata.path().join(".git"))
-                .context("retaining base Git metadata")
-                .map_err(EngineError::Io)?;
-            Some(Arc::new(metadata))
-        };
+        let mut change_bases = BTreeMap::new();
+        let diagnostics = self.evaluate_revision_baseline(opts, pinned, &mut change_bases)?;
+
         self.check_baselines.retain(|cached| cached.key != key);
         if self.check_baselines.len() == MAX_CHECK_BASELINES {
             self.check_baselines.pop_back();
@@ -453,46 +450,100 @@ impl Engine {
         self.check_baselines.push_front(CheckBaseline {
             key,
             change_bases,
-            git_metadata,
             diagnostics: diagnostics.clone(),
         });
         Ok(diagnostics)
     }
 
-    fn evaluate_check(
+    fn evaluate_revision_baseline(
         &mut self,
         opts: &CheckOptions,
-        base: &GitRev,
-        pinned_base: Option<&GitRev>,
-        baseline: Option<BaselineInputs<'_>>,
-    ) -> EngineResult<CheckReport> {
-        self.run_check(opts, base, pinned_base, baseline, false)
+        pinned: &GitRev,
+        change_bases: &mut ChangeBaseResolutions,
+    ) -> EngineResult<Vec<AgentDiagnostic>> {
+        let git = GitRepo::new(&self.config.repo_root);
+        let repo = git.open_repo().map_err(EngineError::Git)?;
+        let root_tree = resolve_commit_tree(&repo, pinned.as_str()).map_err(EngineError::Git)?;
+        let Some(ael_tree) = git
+            .ael_tree_in(&repo, &root_tree)
+            .map_err(EngineError::Git)?
+        else {
+            return Ok(Vec::new());
+        };
+        if !GitRepo::ael_tree_has_authored_spec(&ael_tree).map_err(EngineError::Git)? {
+            return Ok(Vec::new());
+        }
+
+        self.git_cache
+            .ensure_workspace(&self.config.repo_root, pinned.as_str())
+            .map_err(|err| {
+                if err.downcast_ref::<ael_kcl::KclError>().is_some() {
+                    EngineError::Compile(err)
+                } else {
+                    EngineError::Git(err)
+                }
+            })?;
+        let ws = self
+            .git_cache
+            .workspace(pinned.as_str())
+            .expect("baseline workspace loaded")
+            .clone();
+        let config = build_head_index_config(&ws)?;
+        self.git_cache
+            .ensure_index(&self.config.repo_root, pinned.as_str(), &config)
+            .map_err(EngineError::Git)?;
+        let index = self
+            .git_cache
+            .index_arc(pinned.as_str(), &config)
+            .expect("baseline index loaded");
+        let repo_files = self
+            .git_cache
+            .repo_files(pinned.as_str(), &config)
+            .expect("baseline repo files loaded")
+            .clone();
+        let snapshot = git
+            .revision_check_snapshot(&repo, &root_tree, repo_files, &ws.graph, &index)
+            .map_err(EngineError::Git)?;
+        let pins = GitRepo::read_check_pins_in_tree(&ael_tree);
+        let bound = BoundWorkspace::for_revision_check(&ws.graph, &index, snapshot);
+
+        let base_report = Self::evaluate_check_bound(
+            &self.config.repo_root,
+            &mut self.git_cache,
+            CheckEvalContext {
+                opts,
+                base: pinned,
+                pinned_base: Some(pinned),
+                baseline_change_bases: Some(change_bases),
+                prv_diags: Vec::new(),
+                pins,
+                clean_sources: None,
+            },
+            &ws,
+            &config,
+            &bound,
+        )?;
+        Ok(base_report.into_diagnostics())
     }
 
-    fn evaluate_check_loaded(
+    fn evaluate_check_bound(
         repo_root: &Path,
         git_cache: &mut GitRevCache,
         ctx: CheckEvalContext<'_>,
-        inputs: CheckInputs<'_>,
+        ws: &Workspace,
+        config: &IndexConfig,
+        bound: &BoundWorkspace<'_>,
     ) -> EngineResult<CheckReport> {
         let CheckEvalContext {
             opts,
             base,
             pinned_base,
-            mut baseline,
+            mut baseline_change_bases,
             prv_diags,
+            pins,
+            clean_sources,
         } = ctx;
         let git = GitRepo::new(repo_root);
-        // Borrow live caches immutably while mutably accessing `git_cache` — zero full clones.
-        let CheckInputs {
-            snapshot,
-            workspace: ws,
-            index,
-            config,
-            ownership,
-            clean_sources,
-        } = inputs;
-        let bound = BoundWorkspace::for_check(repo_root, &ws.graph, index, ownership, snapshot);
         let coverage = bound.coverage();
         let (resolved_verifiers, total_verifiers) = bound.verifier_counts();
 
@@ -500,15 +551,17 @@ impl Engine {
         let mut root_warnings = Vec::new();
 
         let mut change_report = change::evaluate_changes_with_base_loader(ws, &mut diags, |rev| {
-            let workspace = if let Some(inputs) = baseline.as_mut()
+            let workspace = if let Some(change_bases) = baseline_change_bases.as_deref_mut()
+                && let Some(pinned) = pinned_base
                 && gix::ObjectId::from_hex(rev.as_str().as_bytes()).is_err()
             {
-                let res = inputs.change_bases.entry(rev.clone()).or_insert_with(|| {
-                    match git.resolve_rev(rev) {
-                        Ok(oid) => BaseResolution::Resolved(oid),
-                        Err(err) => BaseResolution::Failed(format!("{err:#}")),
-                    }
-                });
+                let res =
+                    change_bases.entry(rev.clone()).or_insert_with(
+                        || match resolve_rev_at_baseline(&git, pinned.as_str(), rev) {
+                            Ok(oid) => BaseResolution::Resolved(oid),
+                            Err(err) => BaseResolution::Failed(format!("{err:#}")),
+                        },
+                    );
                 match res {
                     BaseResolution::Resolved(oid) => {
                         git_cache
@@ -540,7 +593,9 @@ impl Engine {
         };
         let mut forbidden_imports = None;
         if !diags.iter().any(|d| d.severity == Severity::Error) {
-            let cached_base = if let Some(pinned) = pinned_base {
+            let cached_base = if baseline_change_bases.is_some() {
+                Some(bound.index())
+            } else if let Some(pinned) = pinned_base {
                 git_cache
                     .ensure_index(repo_root, pinned.as_str(), config)
                     .map_err(EngineError::Git)?;
@@ -553,13 +608,12 @@ impl Engine {
                 display_rev: base,
                 cached_index: cached_base,
             };
-            let pins = SpecDir::new(repo_root).read_pins();
             let code_outcome = bound.verify_code_detailed(
                 &base,
                 &config.exclude,
                 pins,
                 resolved_verifiers == total_verifiers,
-                Some(clean_sources),
+                clean_sources,
             );
             let mut code_diags = code_outcome.diagnostics;
             let assets_checked = bound.check_unowned_tracked_assets(
@@ -1005,13 +1059,22 @@ impl Engine {
             None => self.live.index().expect("live index loaded"),
         };
 
-        let before_bound = git
-            .bind_revision(&ws_a.graph, before_index, &pinned_base)
-            .map_err(EngineError::Git)?;
+        let before_files = self
+            .git_cache
+            .repo_files(&base_oid, &base_config)
+            .expect("base repo files loaded")
+            .clone();
+        let before_bound =
+            BoundWorkspace::for_revision_snapshot(&ws_a.graph, before_index, before_files);
         let after_bound = match &pinned_head {
-            DiffTarget::Revision(rev) => git
-                .bind_revision(&ws_b.graph, after_index, rev)
-                .map_err(EngineError::Git)?,
+            DiffTarget::Revision(rev) => {
+                let after_files = self
+                    .git_cache
+                    .repo_files(rev.as_str(), &head_config)
+                    .expect("head repo files loaded")
+                    .clone();
+                BoundWorkspace::for_revision_snapshot(&ws_b.graph, after_index, after_files)
+            }
             DiffTarget::Worktree => BoundWorkspace::for_worktree(
                 &self.config.repo_root,
                 &ws_b.graph,
@@ -1186,24 +1249,36 @@ impl Engine {
                     )
                     .0
                 };
-                let index = match self.git_cache.ensure_index(&repo_root, oid, &config) {
-                    Ok(()) => self
-                        .git_cache
-                        .index_arc(oid, &config)
-                        .expect("revision index just cached"),
-                    Err(err) => {
-                        let message = format!("{err:#}");
-                        degraded_notes.push(format!("{label} source index failed: {message}"));
-                        load_errors.push(message);
-                        let fallback = ael_langs::builtins().default_config();
-                        self.git_cache
-                            .ensure_index(&repo_root, oid, &fallback)
-                            .map_err(EngineError::Git)?;
-                        self.git_cache
-                            .index_arc(oid, &fallback)
-                            .expect("fallback revision index just cached")
-                    }
-                };
+                let (index, repo_files) =
+                    match self.git_cache.ensure_index(&repo_root, oid, &config) {
+                        Ok(()) => (
+                            self.git_cache
+                                .index_arc(oid, &config)
+                                .expect("revision index just cached"),
+                            self.git_cache
+                                .repo_files(oid, &config)
+                                .expect("revision files just cached")
+                                .clone(),
+                        ),
+                        Err(err) => {
+                            let message = format!("{err:#}");
+                            degraded_notes.push(format!("{label} source index failed: {message}"));
+                            load_errors.push(message);
+                            let fallback = ael_langs::builtins().default_config();
+                            self.git_cache
+                                .ensure_index(&repo_root, oid, &fallback)
+                                .map_err(EngineError::Git)?;
+                            (
+                                self.git_cache
+                                    .index_arc(oid, &fallback)
+                                    .expect("fallback revision index just cached"),
+                                self.git_cache
+                                    .repo_files(oid, &fallback)
+                                    .expect("fallback revision files just cached")
+                                    .clone(),
+                            )
+                        }
+                    };
                 let pin = match ael_tree
                     .as_ref()
                     .map(|tree| GitRepo::read_pins_in_tree(tree, oid))
@@ -1215,7 +1290,6 @@ impl Engine {
                         None
                     }
                 };
-                let repo_files = git.tree_repo_files(repo, tree).map_err(EngineError::Git)?;
                 let mut compile_errors = workspace.compile_error_messages();
                 compile_errors.extend(load_errors);
                 Ok(LoadedImpactSide {
@@ -1864,8 +1938,10 @@ struct CheckEvalContext<'a> {
     opts: &'a CheckOptions,
     base: &'a GitRev,
     pinned_base: Option<&'a GitRev>,
-    baseline: Option<BaselineInputs<'a>>,
+    baseline_change_bases: Option<&'a mut ChangeBaseResolutions>,
     prv_diags: Vec<Diagnostic>,
+    pins: anyhow::Result<Option<Pinfile>>,
+    clean_sources: Option<&'a mut crate::bound::CleanSources>,
 }
 
 fn readonly_blocked_report(strict: bool, diags: &[Diagnostic]) -> CheckReport {
@@ -2050,83 +2126,6 @@ fn revision_lookup_error(err: anyhow::Error) -> EngineError {
     } else {
         EngineError::Git(err)
     }
-}
-
-fn snapshot_check_base(root: &Path, pinned: &GitRev) -> anyhow::Result<(TempDir, String)> {
-    let git = GitRepo::new(root);
-    let repo = git.open_repo()?;
-    let tree = resolve_commit_tree(&repo, pinned.as_str())?;
-    let snapshot = TempDir::new().context("creating trusted-base check directory")?;
-    let worktree = snapshot.path().canonicalize()?;
-    let checkout = gix::init(&worktree)?;
-    let git_dir = checkout.git_dir();
-    // Keep HEAD and the worktree private while allowing change declarations to resolve
-    // the original repository's other refs. Evaluation only reads Git metadata.
-    fs::write(
-        git_dir.join("commondir"),
-        repo.common_dir().as_os_str().as_encoded_bytes(),
-    )?;
-    fs::write(git_dir.join("HEAD"), format!("{pinned}\n"))?;
-    let mut index = repo.index_from_tree(&tree.id)?;
-    index.set_path(git_dir.join("index"));
-    index.write(Default::default(), Default::default())?;
-
-    let mut links = Vec::new();
-    for entry in tree.traverse().breadthfirst.files()? {
-        let kind = entry.mode.kind();
-        if !matches!(
-            kind,
-            EntryKind::Blob | EntryKind::BlobExecutable | EntryKind::Link
-        ) {
-            continue;
-        }
-        let path = entry.filepath.as_slice();
-        ensure!(
-            path.split(|byte| *byte == b'/').all(|part| {
-                !part.is_empty()
-                    && (!cfg!(windows) || !part.iter().any(|b| matches!(b, b'\\' | b':')))
-                    && part != b"."
-                    && part != b".."
-                    && !part.eq_ignore_ascii_case(b".git")
-            }),
-            "unsafe path in trusted-base Git tree: {}",
-            entry.filepath
-        );
-        let dest = worktree.join(git_os_str(path)?);
-        fs::create_dir_all(dest.parent().expect("Git tree entry has a parent"))?;
-        let blob = repo.find_blob(entry.oid)?;
-        if kind == EntryKind::Link {
-            links.push((dest, blob.detach().data));
-        } else {
-            fs::write(&dest, &blob.data)?;
-            #[cfg(unix)]
-            if kind == EntryKind::BlobExecutable {
-                fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
-            }
-        }
-    }
-
-    for (link, target) in &links {
-        symlink(git_os_str(target)?, link)?;
-    }
-    for (link, _) in links {
-        // Keep external or dangling tracked links observable without exposing their targets.
-        if !link
-            .canonicalize()
-            .is_ok_and(|target| target.starts_with(&worktree) && !target.starts_with(git_dir))
-        {
-            fs::remove_file(&link)?;
-            symlink(git_dir.join("unavailable-snapshot-target"), link)?;
-        }
-    }
-    Ok((snapshot, git.repo_prefix(&repo).unwrap_or_default()))
-}
-
-fn git_os_str(bytes: &[u8]) -> anyhow::Result<&OsStr> {
-    #[cfg(unix)]
-    return Ok(OsStr::from_bytes(bytes));
-    #[cfg(windows)]
-    Ok(OsStr::new(std::str::from_utf8(bytes)?))
 }
 
 fn stale_pins(items: impl IntoIterator<Item = String>) -> EngineError {

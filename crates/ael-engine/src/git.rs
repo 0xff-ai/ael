@@ -757,25 +757,6 @@ impl GitRepo<'_> {
         })
     }
 
-    pub(crate) fn tree_repo_files(
-        &self,
-        repo: &gix::Repository,
-        root_tree: &gix::Tree<'_>,
-    ) -> Result<RepoFiles> {
-        let prefix = checked_prefix(self.root, repo)?;
-        let tree = match prefix.as_deref() {
-            Some(sub) if !sub.is_empty() => lookup_subtree(root_tree, sub)?,
-            _ => Some(root_tree.clone()),
-        };
-        let (blobs, _) = collect_tree_blobs(tree.as_ref())?;
-        Ok(RepoFiles::from_paths(
-            blobs
-                .into_keys()
-                .filter(|path| in_repo_scope(path))
-                .map(|path| path.to_string()),
-        ))
-    }
-
     pub fn repo_files(&self) -> Result<RepoFiles> {
         Ok(self.worktree_source()?.inventory.files)
     }
@@ -823,13 +804,22 @@ impl GitRepo<'_> {
     }
 
     /// Resolve the revision once and read all evidence from its pinned tree.
+    pub(crate) fn index_revision_snapshot(
+        &self,
+        config: &IndexConfig,
+        revision: &str,
+        cache: Option<&LoweringCache>,
+    ) -> Result<(SymbolIndex, RepoFiles)> {
+        let source = self.revision_source(&GitRev::parse(revision)?)?;
+        let files = source.repo_files()?;
+        let index = SymbolIndex::build_from_source(&source, config, ael_langs::builtins(), cache)?;
+        Ok((index, files))
+    }
+
+    /// Resolve the revision once and read all evidence from its pinned tree.
     pub fn index_revision(&self, config: &IndexConfig, revision: &str) -> Result<SymbolIndex> {
-        SymbolIndex::build_from_source(
-            &self.revision_source(&GitRev::parse(revision)?)?,
-            config,
-            ael_langs::builtins(),
-            None,
-        )
+        self.index_revision_snapshot(config, revision, None)
+            .map(|(index, _)| index)
     }
 
     pub fn index_revision_with_cache(
@@ -838,12 +828,8 @@ impl GitRepo<'_> {
         revision: &str,
         cache: &LoweringCache,
     ) -> Result<SymbolIndex> {
-        SymbolIndex::build_from_source(
-            &self.revision_source(&GitRev::parse(revision)?)?,
-            config,
-            ael_langs::builtins(),
-            Some(cache),
-        )
+        self.index_revision_snapshot(config, revision, Some(cache))
+            .map(|(index, _)| index)
     }
 }
 impl<'a> GitRepo<'a> {
@@ -1066,6 +1052,121 @@ impl<'a> GitRepo<'a> {
             return Ok(None);
         };
         Self::read_pins_in_tree(&tree, rev.as_str())
+    }
+
+    /// Read `.ael/ael.pins` from an `.ael/` Git tree with the same validation and legacy-lock
+    /// diagnostics as [`crate::spec_fs::SpecDir::read_pins`].
+    pub(crate) fn read_check_pins_in_tree(ael_tree: &gix::Tree<'_>) -> Result<Option<Pinfile>> {
+        if let Some(entry) = ael_tree.lookup_entry_by_path(PINS_FILENAME)? {
+            anyhow::ensure!(
+                entry.mode().is_blob(),
+                "ael.pins must be a regular file inside .ael/"
+            );
+            let blob = entry.object()?;
+            return crate::spec_fs::parse_pinfile(std::str::from_utf8(&blob.data)?)
+                .map(Some)
+                .with_context(|| format!("parsing `{}`", crate::spec_fs::PINS_REL_PATH));
+        }
+        if ael_tree
+            .lookup_entry_by_path(crate::spec_fs::LEGACY_PINS_FILENAME)?
+            .is_some()
+        {
+            return Err(crate::spec_fs::UnmigratedLegacyLock.into());
+        }
+        Ok(None)
+    }
+
+    /// Build an in-memory [`SourceSnapshot`] for `check` evaluation against a committed Git tree,
+    /// capturing bound `VerifierRef::File` blobs, out-of-scope `CodeRef::File` targets, and any
+    /// mixed-owner source files directly from the Git object database.
+    pub(crate) fn revision_check_snapshot(
+        &self,
+        repo: &gix::Repository,
+        root_tree: &gix::Tree<'_>,
+        files: RepoFiles,
+        graph: &Graph,
+        index: &SymbolIndex,
+    ) -> Result<Arc<SourceSnapshot>> {
+        let prefix = self.repo_prefix(repo);
+        let sub_tree = match prefix.as_deref() {
+            Some(sub) => lookup_subtree(root_tree, sub)?,
+            None => Some(root_tree.clone()),
+        };
+        let mut snapshot = SourceSnapshot::from(files);
+
+        for verifier in graph
+            .impl_bindings
+            .values()
+            .flat_map(|bind| &bind.verifiers)
+        {
+            let VerifierRef::File(file) = verifier else {
+                continue;
+            };
+            anyhow::ensure!(
+                crate::spec_fs::SpecDir::is_safe_relative_path(&file.path),
+                "invalid verifier path: {}",
+                file.path
+            );
+            let norm = normalize_repo_path(&file.path);
+            let Some(tree) = sub_tree.as_ref() else {
+                snapshot.missing_verifiers.insert(file.path.clone());
+                continue;
+            };
+            match tree.lookup_entry_by_path(norm.as_ref())? {
+                Some(entry) if entry.mode().is_blob() => {
+                    let obj = entry.object()?;
+                    snapshot
+                        .bytes
+                        .entry(norm.into_owned())
+                        .or_insert_with(|| Arc::from(obj.data.as_slice()));
+                }
+                Some(entry) if entry.mode().is_link() => {
+                    bail!("verifier `{}` is a symlink", file.path);
+                }
+                _ => {
+                    snapshot.missing_verifiers.insert(file.path.clone());
+                }
+            }
+        }
+
+        if let Some(tree) = sub_tree.as_ref() {
+            for binding in graph.impl_bindings.values() {
+                for file in binding.file_refs() {
+                    if !crate::spec_fs::SpecDir::is_safe_relative_path(&file.path) {
+                        continue;
+                    }
+                    let norm = normalize_repo_path(&file.path);
+                    if !snapshot.files.contains(norm.as_ref())
+                        && !snapshot.bytes.contains_key(norm.as_ref())
+                        && let Some(bytes) = read_tree_blob_bytes(tree, norm.as_ref())?
+                    {
+                        snapshot.bytes.insert(norm.into_owned(), Arc::from(bytes));
+                    }
+                }
+            }
+            for entity in graph
+                .entities
+                .values()
+                .filter(|entity| entity.key.kind == ael_model::EntityKind::Component)
+            {
+                let Some(binding) = graph.impl_bindings.get(&entity.key) else {
+                    continue;
+                };
+                for sym in binding.symbol_refs() {
+                    if let (crate::bound::AnchorResolution::Unique(span), _) =
+                        crate::bound::resolve_component_symbol(index, sym)
+                        && !snapshot.bytes.contains_key(span.file.as_str())
+                        && let Some(bytes) = read_tree_blob_bytes(tree, span.file.as_str())?
+                    {
+                        snapshot
+                            .bytes
+                            .insert(span.file.as_str().to_owned(), Arc::from(bytes));
+                    }
+                }
+            }
+        }
+
+        Ok(Arc::new(snapshot))
     }
 
     pub(crate) fn read_pins_in_tree(
@@ -1313,7 +1414,7 @@ impl<'a> GitRepo<'a> {
     }
 
     /// Compute changed 1-based working-tree line numbers vs `HEAD` for a batch of repo-relative
-    /// files in-process using `gix` + `similar`.
+    /// files in-process using [`Self::changed_lines_in`].
     #[must_use]
     pub fn working_tree_dirty_lines(&self, files: &[&str]) -> BTreeMap<String, BTreeSet<usize>> {
         if files.is_empty() {
@@ -1334,37 +1435,40 @@ impl<'a> GitRepo<'a> {
         let index = repo.index_or_empty().ok();
         let prefix = self.repo_prefix(&repo);
 
-        let mut out = BTreeMap::new();
         let dir = DirSource::new(self.root);
+        let mut snapshot = SourceSnapshot::default();
+        let mut tracked = Vec::with_capacity(files.len());
         for &file in files {
             let norm = normalize_repo_path(file);
             let repo_path = join_repo_prefix(prefix.as_deref(), norm.as_ref());
-
+            let in_index = index
+                .as_ref()
+                .is_some_and(|idx| idx.entry_by_path(repo_path.as_bytes().into()).is_some());
+            if !in_index
+                && !head_tree
+                    .lookup_entry_by_path(repo_path.as_str())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|entry| entry.mode().is_blob())
+            {
+                // Untracked files (absent from both HEAD and index) are not reported by `git diff HEAD`.
+                continue;
+            }
             // Deleted working-tree files have no live `After` lines (matching `+++ /dev/null`).
             let Ok(Some(new_bytes)) = dir.read_regular_file(&norm) else {
                 continue;
             };
-            let Ok(old_bytes) = read_tree_blob_bytes(&head_tree, &repo_path) else {
-                continue;
-            };
-            if old_bytes.is_none() {
-                // Untracked files (absent from both HEAD and index) are not reported by `git diff HEAD`.
-                let in_index = index
-                    .as_ref()
-                    .is_some_and(|idx| idx.entry_by_path(repo_path.as_bytes().into()).is_some());
-                if !in_index {
-                    continue;
-                }
-            }
-
-            let old_norm = old_bytes.as_deref().map(normalized_text_bytes);
-            let new_norm = normalized_text_bytes(&new_bytes);
-            let after_lines = diff_optional_bytes(old_norm.as_deref(), Some(&new_norm)).new;
-            if !after_lines.is_empty() {
-                out.insert(file.to_owned(), after_lines);
-            }
+            snapshot
+                .bytes
+                .insert(norm.into_owned(), Arc::from(new_bytes));
+            tracked.push(file.to_owned());
         }
-        out
+
+        self.changed_lines_in(&GitRev::head(), &DiffTarget::Worktree, &tracked, &snapshot)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(file, lines)| (!lines.new.is_empty()).then_some((file, lines.new)))
+            .collect()
     }
 
     pub(crate) fn ael_tree<'r>(

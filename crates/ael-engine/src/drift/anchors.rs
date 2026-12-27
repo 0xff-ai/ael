@@ -97,8 +97,8 @@ impl BoundWorkspace<'_> {
     /// broken-anchor and missing-verifier diagnostics).
     pub(crate) fn verify_anchors_expecting_source(&self, expect_source: bool) -> Vec<Diagnostic> {
         let repo_root = self.repo_root();
-        // A source-free architecture example without repo_root skips source symbol/anchor checks.
-        if !expect_source && repo_root.is_none() {
+        // A source-free architecture example without a repository inventory skips anchor checks.
+        if !expect_source && !self.has_inventory() {
             return Vec::new();
         }
 
@@ -348,11 +348,11 @@ impl BoundWorkspace<'_> {
     }
 
     fn check_verifier_file(&self, path: &str) -> Result<(), String> {
-        if self.repo_root().is_none() {
-            return self.check_local_file(None, path);
-        }
         if self.snapshot.missing_verifiers.contains(path) {
             return Err("local file missing".to_owned());
+        }
+        if self.repo_root().is_none() {
+            return self.check_local_file(None, path);
         }
         Ok(())
     }
@@ -371,10 +371,20 @@ impl BoundWorkspace<'_> {
             spec_dir
                 .resolve_local_file_with_canon(canon, target)
                 .map(|_| ())
-        } else if SpecDir::is_safe_relative_path(target) && self.repo_files().contains(target) {
-            Ok(())
         } else {
-            Err("local file missing".to_string())
+            if !SpecDir::is_safe_relative_path(target) {
+                return Err(format!(
+                    "invalid non-repo-relative path `{target}` (must stay inside repository root)"
+                ));
+            }
+            let norm = normalize_repo_path(target);
+            if self.snapshot.bytes.contains_key(norm.as_ref())
+                || self.repo_files().contains(norm.as_ref())
+            {
+                Ok(())
+            } else {
+                Err("local file missing".to_string())
+            }
         }
     }
 

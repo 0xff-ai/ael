@@ -159,7 +159,7 @@ static EMPTY_FILES: BTreeSet<String> = BTreeSet::new();
 /// Resolve a `Component`'s `impl.symbol(...)` ownership claim against production declarations.
 ///
 /// An explicit `file` scopes the lookup to that file; otherwise the lookup is repository-wide.
-fn resolve_component_symbol<'a>(
+pub(crate) fn resolve_component_symbol<'a>(
     index: &'a SymbolIndex,
     sym: &SymbolRef,
 ) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
@@ -294,6 +294,7 @@ pub(crate) struct CleanSources {
 /// repository root) with memoized component ownership and concrete anchor tables.
 pub struct BoundWorkspace<'a> {
     repo_root: Option<&'a Path>,
+    has_inventory: bool,
     path_ignore: Option<&'a IgnoreFilter>,
     graph: &'a Graph,
     index: &'a SymbolIndex,
@@ -339,6 +340,7 @@ impl<'a> BoundWorkspace<'a> {
     ) -> Self {
         Self::build_internal(
             Some(repo_root),
+            true,
             graph,
             index,
             Cow::Owned(ComponentOwnership::new(graph, index)),
@@ -349,10 +351,14 @@ impl<'a> BoundWorkspace<'a> {
     /// Bind without a repository. Only parsed files are available.
     #[must_use]
     pub fn in_memory(graph: &'a Graph, index: &'a SymbolIndex) -> Self {
-        Self::for_revision_snapshot(
+        let files = RepoFiles::from_paths(index.parsed_files().map(str::to_owned));
+        Self::build_internal(
+            None,
+            false,
             graph,
             index,
-            RepoFiles::from_paths(index.parsed_files().map(str::to_owned)),
+            Cow::Owned(ComponentOwnership::new(graph, index)),
+            Arc::new(files.into()),
         )
     }
 
@@ -365,6 +371,7 @@ impl<'a> BoundWorkspace<'a> {
     ) -> Self {
         Self::build_internal(
             Some(repo_root),
+            true,
             graph,
             index,
             Cow::Borrowed(ownership),
@@ -377,12 +384,21 @@ impl<'a> BoundWorkspace<'a> {
         index: &'a SymbolIndex,
         files: RepoFiles,
     ) -> Self {
+        Self::for_revision_check(graph, index, Arc::new(files.into()))
+    }
+
+    pub(crate) fn for_revision_check(
+        graph: &'a Graph,
+        index: &'a SymbolIndex,
+        snapshot: Arc<SourceSnapshot>,
+    ) -> Self {
         Self::build_internal(
             None,
+            true,
             graph,
             index,
             Cow::Owned(ComponentOwnership::new(graph, index)),
-            Arc::new(files.into()),
+            snapshot,
         )
     }
 
@@ -393,6 +409,7 @@ impl<'a> BoundWorkspace<'a> {
 
     fn build_internal(
         repo_root: Option<&'a Path>,
+        has_inventory: bool,
         graph: &'a Graph,
         index: &'a SymbolIndex,
         ownership: Cow<'a, ComponentOwnership>,
@@ -505,6 +522,7 @@ impl<'a> BoundWorkspace<'a> {
 
         Self {
             repo_root,
+            has_inventory,
             path_ignore: None,
             graph,
             index,
@@ -522,6 +540,12 @@ impl<'a> BoundWorkspace<'a> {
     #[must_use]
     pub const fn repo_root(&self) -> Option<&'a Path> {
         self.repo_root
+    }
+
+    /// True when backed by a real repository inventory (live worktree or committed Git tree).
+    #[must_use]
+    pub(crate) const fn has_inventory(&self) -> bool {
+        self.has_inventory
     }
 
     /// Borrow the semantic [`Graph`].

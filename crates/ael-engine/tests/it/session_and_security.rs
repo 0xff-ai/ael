@@ -1693,6 +1693,115 @@ change.Change("migration") {
 }
 
 #[test]
+fn incremental_check_evaluates_file_verifiers_and_head_relative_change_bases_in_memory() {
+    const SYSTEM_WITH_CALLER: &str = r#"
+ael.Component("legacy") { title = "Fixture", statement = "Legacy API.", external = True }
+ael.Component("core") {
+    title = "Fixture", statement = "Core."
+    preserves = [ref.invariant("proof_intact"), ref.invariant("missing_doc")]
+    uses = [ref.component("legacy")]
+}
+ael.Invariant("proof_intact") {
+    category = "safety", title = "Proof", statement = "Proof file stays pinned."
+    scope = [ref.component("core")]
+}
+ael.Invariant("missing_doc") {
+    category = "safety", title = "Missing", statement = "Pre-existing missing verifier."
+    scope = [ref.component("core")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.invariant("proof_intact")) { verifiers = [impl.file("proofs/invariant.txt")] }
+"#;
+    const CHANGE_AT_HEAD: &str = r#"
+change.Change("deprecate_legacy") {
+    title = "Fixture", statement = "Freeze legacy callers.", rationale = "No new callers."
+    base = "HEAD"
+    deprecates = [ref.component("legacy")]
+}
+"#;
+
+    let mut repo = TestRepo::new();
+    // Seed `.ael/ael.pins` with `"verified v1\n"`, then tamper `proofs/invariant.txt` and add a
+    // missing file verifier before committing `baseline`.
+    repo.with_kcl_mod("repo", &[])
+        .spec("system.k", &kcl(SYSTEM_WITH_CALLER))
+        .write("src/lib.rs", "pub fn core_fn() {}\n")
+        .write("proofs/invariant.txt", "verified v1\n");
+    engine(&repo).pin().unwrap();
+
+    let baseline_spec = kcl(&format!(
+        "{SYSTEM_WITH_CALLER}\nimpl.Bind(ref.invariant(\"missing_doc\")) {{ verifiers = [impl.file(\"proofs/absent.txt\")] }}\n"
+    ));
+    repo.spec("system.k", &baseline_spec)
+        .spec("changes/deprecate.k", &kcl_change(CHANGE_AT_HEAD))
+        .write("proofs/invariant.txt", "tampered in baseline\n");
+    // At `baseline` (Commit 1), `Change.base = "HEAD"` resolves to Commit 1 itself (which already
+    // has `uses = [legacy]`), so `ArchDeprecatedCaller` does NOT fire — only the modified and
+    // missing `VerifierRef::File` bindings do.
+    let baseline =
+        GitRev::parse(repo.commit("baseline with known file-verifier findings")).unwrap();
+
+    // 1. Advance live `HEAD` with a pure code commit: `code_boundaries` and `drift_and_pins` run,
+    //    and `--incremental --base <baseline>` evaluates `VerifierRef::File` blobs in-memory from
+    //    `baseline`'s Git tree, suppressing both pre-existing file-verifier errors while surfacing
+    //    a newly introduced unowned file.
+    repo.write("src/extra.rs", "pub fn extra() {}\n");
+    repo.commit("code commit advancing live HEAD");
+    repo.write("unowned.rs", "pub fn stray() {}\n");
+
+    let mut eng = engine(&repo);
+    let full = CheckOptions {
+        base: Some(baseline),
+        allow_spec_edit: true,
+        ..CheckOptions::default()
+    };
+    let inc = CheckOptions {
+        incremental: true,
+        ..full.clone()
+    };
+
+    let full_report = eng.check(&full).unwrap();
+    assert!(
+        has_rule(&full_report, Rule::DriftVerifierModified),
+        "{full_report:?}"
+    );
+    assert!(
+        has_rule(&full_report, Rule::BindMissingVerifier),
+        "{full_report:?}"
+    );
+    assert!(
+        has_rule(&full_report, Rule::BindUnboundFile),
+        "{full_report:?}"
+    );
+
+    let inc_report = eng.check(&inc).unwrap();
+    assert_eq!(inc_report.diagnostics().len(), 1, "{inc_report:?}");
+    assert_eq!(inc_report.diagnostics()[0].rule, Rule::BindUnboundFile);
+    assert_eq!(
+        inc_report.known,
+        Some(KnownFindings {
+            errors: 2,
+            warnings: 0,
+            spec_errors: 0,
+        })
+    );
+
+    // 2. Commit 3 drops `uses = [legacy]` at live `HEAD`, and the uncommitted worktree re-adds it.
+    //    Live `Change.base = "HEAD"` resolves to Commit 3 and flags `ArchDeprecatedCaller`, while
+    //    `check_baseline` resolves `Change.base = "HEAD"` relative to `baseline` (Commit 1) so it
+    //    never falsely suppresses `ArchDeprecatedCaller` as pre-existing.
+    repo.remove("unowned.rs");
+    let without_caller = baseline_spec.replace("uses = [ref.component(\"legacy\")]", "");
+    repo.spec("system.k", &without_caller);
+    repo.commit("remove legacy caller at live HEAD");
+    repo.spec("system.k", &baseline_spec);
+
+    let caller_inc = eng.check(&inc).unwrap();
+    assert_eq!(caller_inc.diagnostics().len(), 1, "{caller_inc:?}");
+    assert_eq!(caller_inc.diagnostics()[0].rule, Rule::ArchDeprecatedCaller);
+}
+
+#[test]
 fn bare_forbidden_import_reports_the_target_boundary_decision() {
     // Keep the repository (and its temporary directory) alive while the engine reads it.
     let (_repo, mut engine) = committed_kcl_engine(

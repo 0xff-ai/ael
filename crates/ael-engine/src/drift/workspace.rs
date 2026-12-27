@@ -737,7 +737,7 @@ impl<'a> BoundWorkspace<'a> {
                         line: 1,
                     },
                 )));
-            } else if self.spec_dir().is_some() {
+            } else if self.has_inventory() {
                 diagnostics.extend(self.missing_pin_diagnostic());
             }
             (PinnedCoverage::default(), SignatureGroups::default())
