@@ -1,7 +1,8 @@
 //! Graph-level lint rules: `lint/orphan-requirement`, `lint/unverified-invariant`,
-//! `lint/unverified-measure` and `lint/challenged-assumption`.
+//! and `lint/unverified-measure` (`lint/challenged-assumption` is evaluated at `Workspace`
+//! level against `active_changes`).
 
-use crate::entity::{AssumptionStatus, EntityBody, InvariantCategory};
+use crate::entity::{EntityBody, InvariantCategory};
 use crate::graph::EdgeRel;
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
@@ -57,13 +58,6 @@ impl RuleRunner<'_> {
                             entity,
                         );
                     }
-                }
-                EntityBody::Assumption(asm) if asm.status == AssumptionStatus::Challenged => {
-                    self.emit(
-                        Rule::LintChallengedAssumption,
-                        format!("{key} is marked challenged"),
-                        entity,
-                    );
                 }
                 _ => {}
             }

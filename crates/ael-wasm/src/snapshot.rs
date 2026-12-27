@@ -352,8 +352,6 @@ impl SnapshotProjection<'_> {
         let ws = self.ws;
         let mut raw: Vec<Diagnostic> = ws.graph.diagnostics.clone();
         raw.extend_from_slice(&self.globs.diagnostics);
-        raw.extend(ws.validate_changes());
-        raw.extend(ws.evaluate_challenged_assumptions());
         for diag in &mut raw {
             diag.loc = self.relative_loc(diag.loc.as_ref());
             diag.message = Self::relative_text(&diag.message, self.root);
@@ -1166,5 +1164,79 @@ ael.Term {
         assert_eq!(bundle.map.context.terms[0].avoid, ["URL formatting"]);
 
         assert_matches_registered_schema("MapReport", &bundle.map);
+    }
+
+    #[test]
+    fn wasm_check_evaluates_challenged_assumptions_and_waivers_once() {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("demo", &[])
+            .spec(
+                "system.k",
+                r#"import ael
+
+ael.Component("core") { title = "Core", statement = "Core service." }
+ael.Assumption("addressed") {
+    title = "Addressed", statement = "Single-node clock."
+    if_broken = "Clock skew breaks ordering.", status = "challenged"
+}
+ael.Assumption("unaddressed") {
+    title = "Unaddressed", statement = "Disk never stalls."
+    if_broken = "Tail latency spikes.", status = "challenged"
+}
+"#,
+            )
+            .spec(
+                "changes/migrate.k",
+                r#"import ael.change
+import ael.ref
+
+change.Change("migrate") {
+    title = "Migrate", statement = "Replace clock assumption."
+    rationale = "Adopt hybrid logical clocks."
+    motivated_by = [ref.assumption("addressed")]
+    waivers = [
+        change.Waiver {
+            rule = "spec/*"
+            scope = [ref.component("core")]
+            reason = "Invalid non-waivable category."
+        }
+    ]
+}
+"#,
+            );
+
+        let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        let challenged: Vec<_> = bundle
+            .check
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule == ael_model::Rule::LintChallengedAssumption)
+            .collect();
+        assert_eq!(
+            challenged.len(),
+            1,
+            "expected only unaddressed challenged assumption once, got: {challenged:#?}"
+        );
+        assert_eq!(
+            challenged[0]
+                .entity
+                .as_ref()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("assumption.unaddressed")
+        );
+
+        let invalid_waivers: Vec<_> = bundle
+            .check
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule == ael_model::Rule::SpecInvalidWaiver)
+            .collect();
+        assert_eq!(
+            invalid_waivers.len(),
+            1,
+            "expected invalid waiver diagnostic once, got: {invalid_waivers:#?}"
+        );
+        assert_matches_registered_schema("CheckReport", &bundle.check);
     }
 }

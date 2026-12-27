@@ -397,23 +397,19 @@ impl WorkspaceLayout {
 
         dedup_schema_diagnostics(&mut diagnostics);
 
-        let mut graph = Graph::build_with_overlays(
+        let graph = Graph::build_with_overlays(
             declarations.entities,
             declarations.impl_binds,
             declarations.security_binds,
             prepared.enabled_packs,
             diagnostics,
         );
+        let mut ws = Workspace::new(context, graph, active_changes);
         if !failed_dir_keys.is_empty() {
-            suppress_cascading_unresolved_refs(&mut graph.diagnostics, &failed_dir_keys);
+            suppress_cascading_unresolved_refs(&mut ws.graph.diagnostics, &failed_dir_keys);
         }
 
-        Ok(Workspace {
-            context,
-            graph,
-            active_changes,
-            ..Workspace::default()
-        })
+        Ok(ws)
     }
 
     fn parse_kcl_files(
@@ -803,11 +799,6 @@ impl PreparedWorkspace {
                         .with_loc(Some(file_loc.clone())),
                     );
                 }
-                for waiver in &chg.waivers {
-                    if let Some(diag) = waiver.rule.validate(&chg.id, Some(file_loc.clone())) {
-                        diagnostics.push(diag);
-                    }
-                }
                 out.push(chg);
             }
         }
@@ -1090,13 +1081,14 @@ fn suppress_cascading_unresolved_refs(
 }
 
 fn is_cascading_unresolved_ref(message: &str, failed_dir_keys: &BTreeSet<EntityKey>) -> bool {
-    const MARKER: &str = "unresolved target ";
-    let Some(pos) = message.find(MARKER) else {
-        return false;
-    };
-    let rest = &message[pos + MARKER.len()..];
-    let target = rest.split_whitespace().next().unwrap_or("");
-    failed_dir_keys.iter().any(|key| key.to_string() == target)
+    for marker in ["unresolved target ", "unresolved scope entity "] {
+        if let Some(pos) = message.find(marker) {
+            let rest = &message[pos + marker.len()..];
+            let target = rest.split_whitespace().next().unwrap_or("");
+            return failed_dir_keys.iter().any(|key| key.to_string() == target);
+        }
+    }
+    false
 }
 
 fn parse_kcl_bundle_json(raw: &str, selector: &str) -> Result<serde_json::Map<String, Value>> {
