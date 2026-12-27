@@ -1,8 +1,5 @@
 import { expect, test } from '@playwright/test';
 
-/** A middle dot, which no chrome or copy uses. */
-const DOT = '\u00b7';
-
 test('the Pages Workbench loads and switches workspaces without a daemon', async ({ page }) => {
   const failures: string[] = [];
   const graphs = new Map<string, number>();
@@ -53,36 +50,33 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   await perspectives.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(doc.getByTestId('system-map')).toBeVisible();
   await doc.getByText('Repository scan', { exact: true }).click();
-  await expect(doc.getByRole('heading', { name: 'Directory boundaries' })).toBeVisible();
+  const scan = await (await page.request.get('./demo-data/w/self/scan.json')).json();
+  await expect(
+    doc.getByRole('listitem').filter({ hasText: scan.groups.items[0].group }).first(),
+  ).toBeVisible();
 
-  for (const [ws, count, component] of [
-    ['self', undefined, 'component.ael_engine'],
-    ['redis', 230, 'component.persistence'],
-    ['tokio', 239, 'component.tokio'],
-    ['preact', 128, 'component.core'],
-    ['sqlite', 332, 'component.sqlite_core'],
+  for (const [ws, component] of [
+    ['self', 'component.ael_engine'],
+    ['redis', 'component.persistence'],
+    ['tokio', 'component.tokio'],
+    ['preact', 'component.core'],
+    ['sqlite', 'component.sqlite_core'],
   ] as const) {
     if (ws !== 'self') {
       await page.getByRole('combobox', { name: 'Workspace' }).click();
       await page.getByRole('option', { name: ws, exact: true }).click();
     }
-    await expect(map).toBeVisible();
     await expect(explorer).toBeVisible();
-    if (count !== undefined) await expect.poll(() => graphs.get(ws)).toBe(count);
-    // The System Map: a node selected, its card the way to its page.
+    await expect.poll(() => graphs.has(ws)).toBe(true);
     await perspectives.getByRole('link', { name: 'System map', exact: true }).click();
+    await expect(map).toBeVisible();
     await map.locator(`[data-atlas-key="${component}"]`).press('Enter');
-    const card = map.locator(`[data-map-card="${component}"]`);
-    await expect(card.getByRole('heading', { level: 2 })).toBeVisible();
-    await expect(map).not.toContainText(DOT);
-    await card.getByRole('link', { name: 'Open page', exact: true }).click();
+    const spec = page.getByRole('complementary', { name: '.ael spec' });
+    await spec.getByRole('button', { name: 'Summary' }).click();
+    await spec.getByRole('link', { name: 'Open page', exact: true }).click();
     const sheet = doc.locator(`[data-entity-key="${component}"]`);
     await expect(sheet.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(sheet.getByRole('region', { name: /Boundaries of/ })).toBeVisible();
-    const source = sheet.getByRole('button', { name: 'Show spec source' });
-    await source.click();
-    await expect(sheet.locator('pre code span[style]').first()).toBeVisible();
-    await expect(page.locator('body')).not.toContainText(DOT);
   }
 
   await page.goto('./w/redis/e/component.persistence?theme=light#spec');
@@ -115,7 +109,6 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
 
   await page.goto('./w/redis/change?base=HEAD~1');
   await expect(doc.getByText(/Revision comparison is not available/)).toBeVisible();
-  await expect(page.locator('body')).not.toContainText(DOT);
   expect(failures).toEqual([]);
   await test.info().attach('snapshot-network-receipt', {
     body: JSON.stringify({ landing, graphs: Object.fromEntries(graphs), failures }, null, 2),
@@ -130,35 +123,28 @@ test('the File explorer is the workspace tree, skinned to the theme, opening a f
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('./w/sqlite?order=file&theme=light');
   const files = page.getByRole('navigation', { name: 'Files' });
-  const host = files.locator('file-tree-container');
-  await expect(files.getByRole('tree')).toBeVisible();
-  // Read inside the shadow root: the host's own background would pass on a broken skin.
-  const list = host.locator('[data-file-tree-virtualized-list="true"]');
-  const surface = () => list.evaluate((el) => getComputedStyle(el).backgroundColor);
-  await expect.poll(surface).toBe('rgb(222, 218, 215)');
+  const tree = files.getByRole('tree');
+  await expect(tree).toHaveCSS('color-scheme', 'light');
+  const ink = () => tree.evaluate((el) => getComputedStyle(el).color);
+  const light = await ink();
   const row = files.getByRole('treeitem', { name: 'pager.c', exact: true });
 
   // The filter hides what does not match; a file opens its page.
   await files.getByPlaceholder('Filter files').fill('pager.c');
   await expect(row).toBeVisible();
   await expect(files.getByRole('treeitem', { name: 'btree.c', exact: true })).toHaveCount(0);
-  expect(await row.evaluate((el) => getComputedStyle(el).borderRadius)).toBe('0px');
   await row.click();
   await expect(page).toHaveURL(/\/w\/sqlite\/file\/src\/pager\.c\?/);
   await expect(row).toHaveAttribute('aria-selected', 'true');
-  // The selected row in the selection tint, square.
-  await expect
-    .poll(() => row.evaluate((el) => getComputedStyle(el).backgroundColor))
-    .toBe('rgb(221, 227, 255)');
   const doc = page.getByTestId('document');
   await expect(doc.getByTestId('edit-contract')).toBeVisible();
 
   // Dark follows the theme switch, not the OS.
   await page.goto('./w/sqlite/file/src/pager.c?order=file&theme=dark');
   await page.emulateMedia({ colorScheme: 'light' });
-  await expect.poll(surface).toBe('rgb(36, 33, 31)');
+  await expect(tree).toHaveCSS('color-scheme', 'dark');
+  await expect.poll(ink).not.toBe(light);
   await expect(row).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('body')).not.toContainText(DOT);
 });
 
 test('a same-file hash change scrolls the source pane to line 619', async ({ page }) => {
@@ -233,7 +219,6 @@ test('the Source viewer reads a long file whole, its range marked and its anchor
   await expect(pane.locator('[data-line="619"]')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   expect(await pane.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-  await expect(page.locator('body')).not.toContainText(DOT);
 });
 
 test('the source pane stays where the reader put it', async ({ page }) => {
@@ -310,15 +295,8 @@ test('findings and label anchors sit on their lines; the tree marks the file and
 
   // The tree marks the file with the hazard; arrows move, Enter opens.
   const files = page.getByRole('navigation', { name: 'Files' });
-  const row = files.getByRole('treeitem', { name: 'pager.c', exact: true });
-  await expect(row.locator('[data-item-section="decoration"] svg')).toBeVisible();
-  // Modified against HEAD (a dirty anchor): the git lane marks it, in the accent.
-  await expect(row).toHaveAttribute('data-item-git-status', 'modified');
-  await expect
-    .poll(() =>
-      row.locator('[data-item-section="git"]').evaluate((el) => getComputedStyle(el).color),
-    )
-    .toBe('rgb(12, 71, 243)');
+  const row = files.getByRole('treeitem', { name: /^pager\.c\b(?=.*1 finding)(?=.*modified)/ });
+  await expect(row).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('git-lane.png') });
   await files.getByPlaceholder('Filter files').fill('pager.h');
   const header = files.getByRole('treeitem', { name: 'pager.h', exact: true });

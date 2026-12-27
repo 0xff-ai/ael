@@ -29,7 +29,7 @@
         "crates::ael-langs::tests::architecture_guard::language_boundaries_and_pack_crate_isolation": {
           "file": "crates/ael-langs/tests/architecture_guard.rs",
           "signature_hash": "ec54127c7450ba639a381304a257ddfe8028b1815c843b9f45de29c0388ad39a",
-          "body_hash": "acd5acf6d341784b532f84682c213de2475f304792b730b639e62556bc8ad0df"
+          "body_hash": "0517ecdcfe1ac273b06a136644487ad04a36279c98e214652bd12d567bb881ce"
         }
       }
     },
@@ -208,7 +208,7 @@
         "crates::ael-cli::tests::cli_e2e::per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",
           "signature_hash": "fb7ef428ba664c895eef3fe2d38554e14723147ed07f8354b04aae3cda6174b5",
-          "body_hash": "12eb90b28717ef66e997a2b9ac4e4d06a9cf9d9f019d37b9d3b10f05d7ea4ef4"
+          "body_hash": "236a1eda8eb97b4526db678b53500cfe1897413082e7f1ec70cff59f00f3bb22"
         }
       }
     },

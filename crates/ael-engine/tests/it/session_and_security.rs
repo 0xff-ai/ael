@@ -1247,24 +1247,14 @@ fn computes_without_api() {
     );
 }
 
-fn extract_fenced_kcl_blocks(markdown: &str) -> Vec<String> {
-    let mut blocks = Vec::new();
-    let mut in_kcl = false;
-    let mut current = String::new();
-    for line in markdown.lines() {
-        let trimmed = line.trim();
-        if !in_kcl && trimmed == "```kcl" {
-            in_kcl = true;
-            current.clear();
-        } else if in_kcl && trimmed == "```" {
-            blocks.push(std::mem::take(&mut current));
-            in_kcl = false;
-        } else if in_kcl {
-            current.push_str(line);
-            current.push('\n');
-        }
-    }
-    blocks
+fn kcl_examples(markdown: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut rest = markdown;
+    std::iter::from_fn(move || {
+        let (intro, example) = rest.split_once("\n```kcl\n")?;
+        let (body, after) = example.split_once("\n```").expect("unclosed KCL example");
+        rest = after;
+        Some((intro.trim_end().lines().next_back().unwrap(), body))
+    })
 }
 
 const AUTHORING: &str = include_str!("../../../../handbook/authoring.md");
@@ -1304,12 +1294,10 @@ impl.Bind(ref.component("gateway")) { code = [impl.glob("src/gateway.rs")] }
 "#;
 
 #[test]
-fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check() {
-    let blocks = extract_fenced_kcl_blocks(AUTHORING);
-    assert_eq!(blocks.len(), 4);
+fn authoring_examples_pass_strict_check_and_enforce_endpoint_constraints() {
     let settlement = "#[test]\nfn rejects_unbalanced_entry() {}\n";
 
-    // 1. All four authoring.md blocks in one hermetic workspace with the files they name.
+    // Compile the authoring examples at their documented paths.
     let mut repo = spec_repo(
         "guide_authoring",
         &kcl(ACCOUNTS_SPEC),
@@ -1320,10 +1308,15 @@ fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check(
             ("tests/settlement.rs", settlement),
         ],
     );
-    repo.spec("context.k", &blocks[0])
-        .spec("ledger/ledger.k", &blocks[1])
-        .spec("ext/endpoint.k", &blocks[2])
-        .spec("api/endpoints.k", &blocks[3]);
+    for (intro, body) in kcl_examples(AUTHORING) {
+        let file = intro
+            .split('`')
+            .find_map(|s| s.strip_prefix(".ael/").filter(|p| p.ends_with(".k")))
+            .expect(intro);
+        let path = SpecPath::parse(file).unwrap();
+        assert!(!repo.path(&path.display_path()).exists(), "{file}");
+        repo.spec(path.as_str(), body);
+    }
     repo.commit("init authoring guide workspace");
     let mut pinned = engine(&repo);
     pinned.pin().expect("authoring guide blocks");
@@ -1331,29 +1324,34 @@ fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check(
     let report = pinned.check(&strict_opts()).expect("authoring blocks");
     assert_passed(&report);
 
-    // 2. The Endpoint `check:` rejects `idempotent = True` without `idempotency_header`.
+    // The Endpoint `check:` rejects `idempotent = True` without `idempotency_header`.
     let negative = spec_repo(
         "guide_neg",
         &kcl(API_SPEC),
         &[("src/api/http.rs", "pub fn put_entry() {}\n")],
     );
-    negative.spec("ext/endpoint.k", &blocks[2]).spec(
-        "api/bad_endpoint.k",
-        r#"import ael.ref
+    negative
+        .spec(
+            "ext/endpoint.k",
+            &fs::read_to_string(repo.path(".ael/ext/endpoint.k")).unwrap(),
+        )
+        .spec(
+            "api/bad_endpoint.k",
+            r#"import ael.ref
 import ext
 
 ext.Endpoint(ref.component("api"), "bad_put") {
     title = "Fixture", statement = "Missing idempotency header.", idempotent = True
 }
 "#,
-    );
+        );
     let report = check(&negative, &CheckOptions::default());
     assert!(!report.passed());
     assert_error(&report, Rule::SpecSchema, "idempotency_header");
+}
 
-    // 3. The workflow.md migration block compiles against its host entities and passes `--strict --allow-spec-edit`.
-    let workflow = extract_fenced_kcl_blocks(WORKFLOW);
-    assert_eq!(workflow.len(), 1);
+#[test]
+fn workflow_migration_passes_strict_check_against_main() {
     let mut repo = spec_repo(
         "guide_workflow",
         &kcl(WORKFLOW_HOSTS_SPEC),
@@ -1365,7 +1363,11 @@ ext.Endpoint(ref.component("api"), "bad_put") {
     repo.commit("init workflow base");
     // The block names `main` as its base, so the branch must exist.
     repo.git(&["branch", "-M", "main"]);
-    repo.spec("changes/retire_legacy_signer.k", &workflow[0]);
+    let mut examples = kcl_examples(WORKFLOW).peekable();
+    assert!(examples.peek().is_some(), "missing workflow example");
+    for (i, (_, migration)) in examples.enumerate() {
+        repo.spec(&format!("changes/example_{i}.k"), migration);
+    }
     let report = engine(&repo)
         .check(&CheckOptions {
             strict: true,

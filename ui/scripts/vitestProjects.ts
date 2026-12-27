@@ -7,7 +7,6 @@ const ALL_TESTS = ['src/**/*.test.{ts,tsx}'] as const;
 export const LEGACY_LIVE_TESTS = [
   'src/ael/graph.test.ts',
   'src/ael/schema.test.ts',
-  'src/app/sections.test.ts',
   'src/atlas/elk.test.ts',
   'src/atlas/focus.test.ts',
   'src/atlas/projection.test.ts',

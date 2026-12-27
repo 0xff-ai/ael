@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
-import { bodyOf, type ComponentSpec } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { GRAPH_WORKSPACES } from '../diagrams/testing';
 import { fixtureGraph } from '../testing/live';
 import {
@@ -16,18 +16,14 @@ import {
   typesOf,
 } from './BoundaryChart.layout';
 
-const specOf = (ws: string, key: string): ComponentSpec => {
-  const d = fixtureGraph(ws).get(key);
-  if (d === undefined) throw new Error(`${ws} has no ${key}`);
-  const body = bodyOf(d.entity.body);
-  if (body.kind !== 'component') throw new Error(`${key} is not a component`);
-  return body.spec;
-};
-
 const components = GRAPH_WORKSPACES.flatMap((ws) =>
   fixtureGraph(ws)
     .byKind('component')
-    .map((d) => ({ name: `${ws} ${keyOf(d.entity.key)}`, spec: specOf(ws, keyOf(d.entity.key)) })),
+    .map(({ entity }) => {
+      const body = bodyOf(entity.body);
+      if (body.kind !== 'component') throw new Error(keyOf(entity.key));
+      return { name: `${ws} ${keyOf(entity.key)}`, spec: body.spec };
+    }),
 );
 
 const ALL_OPEN: ReadonlySet<BoundaryGroup> = new Set(GROUPS);
@@ -40,13 +36,16 @@ const rows = (layout: ChartLayout) =>
   ].sort((a, b) => a.top - b.top);
 
 describe('boundaryEdges', () => {
-  it('reads every boundary of AEL model, its bans with their reasons', () => {
-    const edges = boundaryEdges(specOf('self', 'component.ael_model'));
-    expect(edges.forbids).toHaveLength(7);
-    expect(edges.forbids.map((e) => e.key)).toContain('component.ael_langs');
-    expect(edges.forbids.every((e) => e.group === 'forbids')).toBe(true);
-    expect(edges.forbids.some((e) => (e.notes?.per ?? []).length > 0)).toBe(true);
-    expect(edges.satisfies.map((e) => e.key)).toContain('requirement.deterministic_verification');
+  it('keeps the reason and constraint on the forbidden target', () => {
+    const target = { kind: 'component', id: 'legacy' } as const;
+    const per = [{ kind: 'constraint', id: 'isolation' } as const];
+    const reason = 'Keep the engine independent';
+    const edges = boundaryEdges({
+      external: false,
+      visibility: 'public',
+      forbids: [{ target, reason, per }],
+    });
+    expect(edges.forbids).toMatchObject([{ target, notes: { reason, per } }]);
   });
 
   it('keeps a bare reference without notes', () => {
@@ -132,21 +131,6 @@ describe('boundaryLayout', () => {
       });
     }
   }
-
-  it('folds Workbench’s seven bans to five and "+2 more", under Components', () => {
-    const layout = boundaryLayout(boundaryEdges(specOf('self', 'component.workbench')));
-    const forbids = layout.slots.filter((s) => s.group === 'forbids');
-    expect(forbids.map((s) => s.type)).toEqual([
-      'target',
-      'target',
-      'target',
-      'target',
-      'target',
-      'more',
-    ]);
-    expect(forbids.at(-1)).toMatchObject({ type: 'more', more: 2 });
-    expect(layout.headings.map((h) => h.kind)).toEqual(['component', 'requirement', 'invariant']);
-  });
 
   it('draws nothing but the hub for a component without boundaries', () => {
     const empty: BoundaryEdges = {

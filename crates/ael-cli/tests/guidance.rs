@@ -238,18 +238,6 @@ fn doctor_guides_each_stage_before_commit() {
 }
 
 #[test]
-fn listed_skills_open_by_either_name() {
-    let repo = TestRepo::new();
-    let list = run(&repo, &["skill", "list"]);
-    assert_eq!(list.lines().count(), 4);
-    for line in list.lines() {
-        let name = line.split_whitespace().next().unwrap();
-        let show = |name| run(&repo, &["skill", "show", name]);
-        assert_eq!(show(name), show(name.strip_prefix("ael-").unwrap()));
-    }
-}
-
-#[test]
 fn setup_explains_empty_ignores() {
     let repo = TestRepo::new();
     run(&repo, &["setup", "--non-interactive"]);

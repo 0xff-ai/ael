@@ -1,80 +1,50 @@
-import { describe, expect, it } from 'vitest';
-import { type AgentDiagnostic, CheckReport } from '../ael/schema';
+import { expect, it } from 'vitest';
+import { CheckReport } from '../ael/schema';
 import { fixture } from '../testing/live';
 import { groupDiagnostics, ruleGroup } from './diagnostics';
 
-const check = (path: string) => fixture(path, CheckReport);
-const findings = (path: string): AgentDiagnostic[] => check(path).diagnostics;
-
-describe('groupDiagnostics', () => {
-  it('keeps the engine order inside a rule', () => {
-    const taint = findings('scenarios/security-taint/check.json');
-    const [group] = groupDiagnostics(check('scenarios/security-taint/check.json')).groups;
-    expect(group?.rules[0]?.items.map((f) => f.d)).toEqual(taint);
-  });
-
-  it('orders nonempty categories in registry order', () => {
-    const report = check('scenarios/orphan-requirement/check.json');
-    if (report.status !== 'evaluated') throw new Error('fixture is not evaluated');
-    const mixed = {
-      ...report,
-      diagnostics: [
-        'scenarios/orphan-requirement/check.json',
-        'scenarios/drift/check.json',
-        'scenarios/security-taint/check.json',
-        'scenarios/forbidden-dep/check.json',
-        'scenarios/duplicate-id/check.json',
-      ].flatMap(findings),
-    };
-    expect(groupDiagnostics(mixed).groups.map((g) => g.category)).toEqual([
-      'spec',
-      'arch',
-      'security',
-      'bind',
-      'drift',
-      'pin',
-      'lint',
-    ]);
-  });
-
-  it('lists waived findings apart after the groups, and nothing for a clean check', () => {
-    expect(groupDiagnostics(check('self/check.json'))).toEqual({ groups: [], waived: [] });
-    const grouped = groupDiagnostics(check('scenarios/active-change/check.json'));
-    expect(grouped.groups).toEqual([]);
-    expect(grouped.waived.map((w) => [w.change_id, w.diagnostic.rule])).toEqual([
-      ['change.split_io', 'arch/forbidden-dep'],
-    ]);
-  });
+it('orders categories by registry, rules by first occurrence and findings by input', () => {
+  const report = fixture('scenarios/forbidden-dep/check.json', CheckReport);
+  const [first] = report.diagnostics;
+  if (!first) throw new Error('expected a forbidden dependency');
+  const second = { ...first, message: 'another dependency' };
+  const visibility = { ...first, rule: 'arch/visibility' } as const;
+  const duplicate = { ...first, rule: 'spec/duplicate-id' } as const;
+  const diagnostics = [first, visibility, duplicate, second];
+  const { groups } = groupDiagnostics({ ...report, diagnostics });
+  expect(groups.map((g) => g.category)).toEqual(['spec', 'arch']);
+  expect(groups.flatMap((g) => g.rules.map((r) => r.items.map((item) => item.d)))).toEqual([
+    [duplicate],
+    [first, second],
+    [visibility],
+  ]);
 });
 
-describe('ruleGroup', () => {
-  it('hoists a fix shared by every finding and leaves none on the findings', () => {
-    const taint = ruleGroup(findings('scenarios/security-taint/check.json'));
-    expect(taint.items).toHaveLength(4);
-    expect(taint.fix).toBe(findings('scenarios/security-taint/check.json')[0]?.fix_in_code);
-    expect(taint.items.every((f) => f.fix === undefined)).toBe(true);
-  });
+it('keeps waivers out of active findings', () => {
+  const report = fixture('scenarios/active-change/check.json', CheckReport);
+  if (report.status !== 'evaluated') throw new Error('expected an evaluated change');
+  expect(groupDiagnostics({ ...report, waived: [] })).toEqual({ groups: [], waived: [] });
+  expect(groupDiagnostics(report)).toEqual({ groups: [], waived: report.waived });
+});
 
-  it('keeps differing fixes on each finding', () => {
-    const drift = findings('scenarios/drift/check.json');
-    const two = drift.filter(
-      (d) => d.rule === 'bind/unbound-file' || d.rule === 'drift/signature-changed',
-    );
-    const group = ruleGroup(two);
-    expect(group.fix).toBeUndefined();
-    expect(group.items.map((f) => f.fix)).toEqual(two.map((d) => d.fix_in_code));
-  });
+it('hoists only guidance shared by every finding of a rule', () => {
+  const [first] = fixture('scenarios/undeclared-call/check.json', CheckReport).diagnostics;
+  if (!first?.governing_decisions?.length) throw new Error('expected a governed call');
+  const second = { ...first, message: 'another call' };
+  const common = ruleGroup([first, second]);
+  expect(common.fix).toBe(first.fix_in_code);
+  expect(common.governing).toEqual(first.governing_decisions);
+  for (const item of common.items) {
+    expect(item.fix).toBeUndefined();
+    expect(item.governing).toBeUndefined();
+  }
 
-  it('hoists governing decisions only when every finding has the same ones', () => {
-    const undeclared = ruleGroup(findings('scenarios/undeclared-call/check.json'));
-    expect(undeclared.governing?.map((g) => g.key.id)).toEqual(['fork_cow_snapshots']);
-    expect(undeclared.items[0]?.governing).toBeUndefined();
-
-    // broken-anchor: rdb::bgsave_cmd findings are governed by fork_cow_snapshots, others by nothing.
-    const broken = ruleGroup(
-      findings('scenarios/drift/check.json').filter((d) => d.rule === 'bind/broken-anchor'),
-    );
-    expect(broken.governing).toBeUndefined();
-    expect(broken.items.map((f) => f.governing?.length ?? 0)).toEqual([0, 1, 1, 0, 0]);
-  });
+  const other = { ...second, fix_in_code: 'remove the call', governing_decisions: [] };
+  const mixed = ruleGroup([first, other]);
+  expect(mixed.fix).toBeUndefined();
+  expect(mixed.governing).toBeUndefined();
+  expect(mixed.items.map((item) => [item.fix, item.governing])).toEqual([
+    [first.fix_in_code, first.governing_decisions],
+    [other.fix_in_code, other.governing_decisions],
+  ]);
 });

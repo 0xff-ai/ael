@@ -116,6 +116,27 @@ fn scan(parser: &mut Parser, dir: &Path, core: bool, tests: &mut Vec<PathBuf>) {
     }
 }
 
+fn check_exports(node: Node<'_>, src: &str) {
+    if node.kind() == "use_declaration"
+        && node
+            .named_child(0)
+            .is_some_and(|v| v.kind() == "visibility_modifier" && &src[v.byte_range()] == "pub")
+    {
+        let import = node.child_by_field_name("argument").unwrap();
+        assert!(!names_ast(import, src), "{}", &src[node.byte_range()]);
+    }
+    for child in node.named_children(&mut node.walk()) {
+        check_exports(child, src);
+    }
+}
+
+fn names_ast(node: Node<'_>, src: &str) -> bool {
+    (node.kind() == "identifier" && src[node.byte_range()].trim_start_matches("r#") == "ael_ast")
+        || node
+            .named_children(&mut node.walk())
+            .any(|child| names_ast(child, src))
+}
+
 fn manifest_deps(manifest_path: &Path) -> BTreeSet<String> {
     let raw = fs::read_to_string(manifest_path).unwrap();
     let parsed: toml::Value = toml::from_str(&raw).unwrap();
@@ -181,11 +202,10 @@ fn language_boundaries_and_pack_crate_isolation() {
         "ael-langs must depend only on ael-ast and ael-lang-*: {catalog_deps:?}"
     );
 
-    assert!(
-        !fs::read_to_string(root.join("src/lib.rs"))
-            .unwrap()
-            .contains("pub use")
-    );
+    let src = fs::read_to_string(root.join("src/lib.rs")).unwrap();
+    let tree = parser.parse(&src, None).unwrap();
+    assert!(!tree.root_node().has_error());
+    check_exports(tree.root_node(), &src);
     let engine = manifest_deps(&crates_dir.join("ael-engine/Cargo.toml"));
     assert!(engine.contains("ael-ast") && engine.contains("ael-langs"));
     assert!(
@@ -194,7 +214,7 @@ fn language_boundaries_and_pack_crate_isolation() {
             .all(|d| !d.starts_with("ael-lang-") && d != "ael-project-npm")
     );
 
-    let mut seen_packs = 0usize;
+    let mut packs = BTreeSet::new();
     for entry in fs::read_dir(crates_dir).unwrap() {
         let path = entry.unwrap().path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -203,7 +223,7 @@ fn language_boundaries_and_pack_crate_isolation() {
         if !name.starts_with("ael-lang-") {
             continue;
         }
-        seen_packs += 1;
+        packs.insert(name.to_owned());
         let deps = manifest_deps(&path.join("Cargo.toml"));
         assert!(deps.contains("ael-ast"), "{name} must depend on ael-ast");
         for dep in &deps {
@@ -223,5 +243,9 @@ fn language_boundaries_and_pack_crate_isolation() {
             }
         }
     }
-    assert_eq!(seen_packs, 11, "expected 11 ael-lang-* pack crates");
+    let registered: BTreeSet<_> = catalog_deps
+        .into_iter()
+        .filter(|d| d.starts_with("ael-lang-"))
+        .collect();
+    assert_eq!(packs, registered);
 }
