@@ -171,9 +171,9 @@
           "file": "crates/ael-cli/src/hook/install.rs",
           "signature_hash": "e157db07e06ade453c94b9a09c3592619dd3ffa1d9c73db2024514bd6251fde8"
         },
-        "crates::ael-cli::src::main::run_agent_hook": {
-          "file": "crates/ael-cli/src/main.rs",
-          "signature_hash": "26f23563cf37e440a075cffcebf2297fd34289f98ac9755b35d07c11c534e743"
+        "crates::ael-cli::src::hook::run_agent_hook": {
+          "file": "crates/ael-cli/src/hook.rs",
+          "signature_hash": "95a3315550d950350ef57424e570eb24de8b51ee6beb2a5a35fa53f031f19e79"
         }
       },
       "verifier_symbols": {
@@ -445,9 +445,9 @@
           "file": "crates/ael-engine/src/session/mod.rs",
           "signature_hash": "3495f01adab981309091831cc7a49e6247dfbaeec84a4410a03e9d7592044293"
         },
-        "crates::ael-engine::src::session::Engine::evaluate_check": {
+        "crates::ael-engine::src::session::Engine::evaluate_check_bound": {
           "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "2eb0df999d00d742c99f9d1c18271536ad8c12ebdc23c372a19651ed956b43fb"
+          "signature_hash": "61773c5ac553bcadd4724384d0c61cbeae57dc879b65b9c01405b5513d43348f"
         }
       },
       "verifier_symbols": {
@@ -475,9 +475,9 @@
     },
     "operation.ael_engine::survey_repository": {
       "signatures": {
-        "crates::ael-engine::src::session::Engine::scan_anchors": {
+        "crates::ael-engine::src::session::Engine::scan_anchors_report": {
           "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "6a7afead9f4ccc7e9da0c5d9748c7c5e258ad689b8ad7e78a4b4e467d34d46a5"
+          "signature_hash": "250bb339e53cabcf0f8694a4c47ba2b157a7d44acdb7344dc20c8465d853c6c5"
         },
         "crates::ael-engine::src::session::Engine::scan_report": {
           "file": "crates/ael-engine/src/session/mod.rs",
