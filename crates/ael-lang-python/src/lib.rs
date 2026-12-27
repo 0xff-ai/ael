@@ -144,10 +144,11 @@ impl core::Language for PythonLang {
         cx: &ResolveCx<'_, Self>,
         span: &SymbolSpan,
     ) -> Option<BTreeSet<String>> {
+        let import = span.import_ref()?.data::<PythonImport>()?;
         let module = cx.file_data(&span.file)?;
-        module
-            .selection(span)
-            .names(&module.uses_of(span.start_line(), &span.name))
+        import
+            .selection
+            .names(&module.uses_of(import.local.as_ref()))
     }
 
     fn unresolved_source_root_hint(
@@ -189,18 +190,32 @@ struct PythonImport {
     path: String,
     /// Number of leading dots, zero for absolute imports.
     level: usize,
+    selection: Selection,
+    local: Option<LocalName>,
+    key: String,
 }
 impl core::ImportData for PythonImport {
     fn sort_key(&self) -> &str {
-        if self.level == 0 {
-            "absolute"
-        } else {
-            "relative"
-        }
+        &self.key
     }
 }
 
 impl PythonImport {
+    fn new(level: usize, path: String, selection: Selection, local: Option<LocalName>) -> Self {
+        let key = format!("{level}:{selection:?}:{local:?}");
+        Self {
+            path,
+            level,
+            selection,
+            local,
+            key,
+        }
+    }
+
+    fn module(level: usize, path: String) -> Self {
+        Self::new(level, path, Selection::Module, None)
+    }
+
     fn lower(self, type_only: bool) -> core::ImportRef {
         let mut flags = ImportFlags::DYNAMIC_NAMES;
         if self.level > 0 {
@@ -247,6 +262,8 @@ fn extract(
     let path_is_test = is_python_test_path(&path.to_string_lossy());
     let mut variants = Vec::new();
     let mut guards = BTreeMap::new();
+    let mut imported_locals = BTreeSet::new();
+    let has_importlib = source.contains("importlib");
 
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {
@@ -334,20 +351,26 @@ fn extract(
                 "import" | "import_from" => {
                     let type_only = is_type_checking_only(node, source, &mut guards);
                     if tag == "import" {
-                        module.extract_import(node, type_only, &mut out);
+                        module.extract_import(node, type_only, &mut imported_locals, &mut out);
                     } else {
-                        module.extract_from(node, type_only, &mut out);
+                        module.extract_from(node, type_only, &mut imported_locals, &mut out);
                     }
                 }
                 "call" => {
-                    module.extract_dynamic_import(node, source, &mut guards, &mut out);
+                    module.extract_dynamic_import(
+                        node,
+                        source,
+                        has_importlib,
+                        &mut guards,
+                        &mut out,
+                    );
                 }
                 _ => {}
             }
         });
 
     module.bindings.sort_by_key(|binding| binding.position);
-    module.collect_attributes(tree.root_node(), source);
+    module.collect_attributes(tree.root_node(), source, &imported_locals);
     let mut spans = out.finish();
     merge_variants(&mut spans, variants);
     (spans, module)
@@ -590,6 +613,7 @@ fn merge_variants(spans: &mut Vec<SymbolSpan>, variants: Vec<Variant>) {
         );
         if let SymbolDetails::Decl(decl) = &mut merged.details {
             decl.replace_header(signature_from);
+            decl.parts = members.iter().map(|member| member.span).collect();
             decl.body = None;
             decl.body_hash = Some(hasher.finalize().to_hex().to_string());
         }
@@ -602,11 +626,6 @@ fn merge_variants(spans: &mut Vec<SymbolSpan>, variants: Vec<Variant>) {
 pub struct PythonModule {
     bindings: Vec<PythonBinding>,
     all: Option<BTreeSet<String>>,
-    // The public import ref identifies the source module. Named requests also need the
-    // requested member, which is independent of the local alias and the source path.
-    members: BTreeMap<usize, BTreeMap<String, Selection>>,
-    /// The local name each import statement binds, keyed like `members`.
-    locals: BTreeMap<usize, BTreeMap<String, LocalName>>,
     /// Attribute paths read from imported local names: `cli.AppGroup()` records `["AppGroup"]`
     /// under `cli`.
     attributes: BTreeMap<String, Uses>,
@@ -779,12 +798,14 @@ fn guard_binding(
                         .field_str("alias", src)
                         .unwrap_or_else(|| source.split('.').next().unwrap());
                     if local == name {
-                        // A conditional import cannot establish a binding after its block.
-                        let dominates = node
-                            .parent()
-                            .is_some_and(|block| block.end_byte() >= condition.end_byte());
+                        // A conditional import cannot establish a binding outside its block.
+                        let dominates = node.parent().is_some_and(|block| {
+                            block.start_byte() <= condition.start_byte()
+                                && block.end_byte() >= condition.end_byte()
+                        });
+                        let visible = before || (deferred && binding != Some(false));
                         binding =
-                            Some(before && dominates && expected.matches_import(module, source));
+                            Some(visible && dominates && expected.matches_import(module, source));
                     }
                 }
                 if node.text(src).ends_with('*') {
@@ -863,24 +884,19 @@ fn uses_after(uses: &Uses, name: &str) -> Uses {
 }
 
 impl PythonModule {
-    fn selection(&self, span: &SymbolSpan) -> &Selection {
-        self.members
-            .get(&span.start_line())
-            .and_then(|names| names.get(&span.name))
-            .unwrap_or(&Selection::Module)
-    }
-
-    fn extract_import(&mut self, node: Node<'_>, type_only: bool, out: &mut SpanBuilder<'_>) {
+    fn extract_import(
+        &mut self,
+        node: Node<'_>,
+        type_only: bool,
+        imported_locals: &mut BTreeSet<String>,
+        out: &mut SpanBuilder<'_>,
+    ) {
         let src = out.source();
         for child in node.field_children("name") {
             let path = dotted_path(import_name(child), src);
             if path.is_empty() {
                 continue;
             }
-            let target = PythonImport {
-                level: 0,
-                path: path.clone(),
-            };
             let alias = child.field_str("alias", src);
             let mut parts = path.split('/');
             let root = parts.next().unwrap();
@@ -890,22 +906,20 @@ impl PythonModule {
             } else {
                 parts.map(str::to_owned).collect()
             };
+            imported_locals.insert(local.to_owned());
             let binding = LocalName {
                 name: local.to_owned(),
                 through,
             };
-            self.locals
-                .entry(node.start_line())
-                .or_default()
-                .insert(path.clone(), binding);
             if matches!(binding_scope(node), Some((Scope::Module, _))) {
                 let bound = if alias.is_some() { path.as_str() } else { root };
-                let source = PythonImport {
-                    level: 0,
-                    path: bound.to_owned(),
-                };
-                self.bind(child, local, Some((source, Selection::Module)));
+                self.bind(
+                    child,
+                    local,
+                    Some(PythonImport::module(0, bound.to_owned())),
+                );
             }
+            let target = PythonImport::new(0, path.clone(), Selection::Module, Some(binding));
             out.push_import(node, path, target.lower(type_only));
         }
     }
@@ -915,36 +929,28 @@ impl PythonModule {
         &self,
         node: Node<'_>,
         src: &str,
+        has_importlib: bool,
         guards: &mut BTreeMap<usize, bool>,
         out: &mut SpanBuilder<'_>,
     ) -> Option<()> {
         let func = node.child_by_field_name("function")?;
-        let (receiver, expected, import) = match func.kind() {
+        let (receiver, expected) = match func.kind() {
             "identifier" if func.text(src) == "__import__" => {
-                (func, ExpectedBinding::BuiltinImport, None)
+                (func, ExpectedBinding::BuiltinImport)
             }
-            "identifier" => (
-                func,
-                ExpectedBinding::ImportModule { qualified: false },
-                Some("importlib import import_module"),
-            ),
-            "attribute" if func.field_str("attribute", src) == Some("import_module") => (
-                func.child_by_field_name("object")?,
-                ExpectedBinding::ImportModule { qualified: true },
-                Some("importlib"),
-            ),
+            "identifier" if has_importlib => {
+                (func, ExpectedBinding::ImportModule { qualified: false })
+            }
+            "attribute"
+                if has_importlib && func.field_str("attribute", src) == Some("import_module") =>
+            {
+                let object = func
+                    .child_by_field_name("object")
+                    .filter(|n| n.kind() == "identifier")?;
+                (object, ExpectedBinding::ImportModule { qualified: true })
+            }
             _ => return None,
         };
-        // Most calls stop here, before the scope walk in `proven_binding`.
-        if let Some(import) = import
-            && !self
-                .locals
-                .values()
-                .filter_map(|names| names.get(import))
-                .any(|local| local.name == receiver.text(src))
-        {
-            return None;
-        }
         let is_builtin_import = expected == ExpectedBinding::BuiltinImport;
         let mut name_arg = None;
         let mut package_arg = None;
@@ -978,10 +984,10 @@ impl PythonModule {
         }
         let module = string_literal(name_arg?, src)?;
         let target = if is_builtin_import {
-            PythonImport {
-                level: level_arg.map_or(Some(0), |n| n.text(src).parse().ok())?,
-                path: module_path(module)?,
-            }
+            PythonImport::module(
+                level_arg.map_or(Some(0), |n| n.text(src).parse().ok())?,
+                module_path(module)?,
+            )
         } else {
             resolve_import_module_target(module, package_arg, src)?
         };
@@ -993,7 +999,13 @@ impl PythonModule {
         Some(())
     }
 
-    fn extract_from(&mut self, node: Node<'_>, type_only: bool, out: &mut SpanBuilder<'_>) {
+    fn extract_from(
+        &mut self,
+        node: Node<'_>,
+        type_only: bool,
+        imported_locals: &mut BTreeSet<String>,
+        out: &mut SpanBuilder<'_>,
+    ) {
         let src = out.source();
         let Some(source) = node.child_by_field_name("module_name") else {
             return;
@@ -1018,8 +1030,6 @@ impl PythonModule {
         };
         let display = ".".repeat(level) + &path;
         let bare_relative = level > 0 && path.is_empty();
-        let target = PythonImport { level, path };
-        let import = target.clone().lower(type_only);
         for child in node.named_child_iter().filter(|child| *child != source) {
             if !matches!(
                 child.kind(),
@@ -1034,36 +1044,36 @@ impl PythonModule {
                 Selection::Named(member.to_owned(), Lookup::Import)
             };
             let name = format!("{display} import {member}");
-            let line = node.start_line();
-            self.members
-                .entry(line)
-                .or_default()
-                .insert(name.clone(), selection.clone());
             let local = child.field_str("alias", src).unwrap_or(member);
-            if member != "*" {
-                self.locals.entry(line).or_default().insert(
-                    name.clone(),
-                    LocalName {
-                        name: local.to_owned(),
-                        through: Vec::new(),
-                    },
+            let local_binding = (member != "*").then(|| {
+                imported_locals.insert(local.to_owned());
+                LocalName {
+                    name: local.to_owned(),
+                    through: Vec::new(),
+                }
+            });
+            if matches!(binding_scope(node), Some((Scope::Module, _))) {
+                self.bind(
+                    child,
+                    local,
+                    Some(PythonImport::new(
+                        level,
+                        path.clone(),
+                        selection.clone(),
+                        None,
+                    )),
                 );
             }
-            if matches!(binding_scope(node), Some((Scope::Module, _))) {
-                self.bind(child, local, Some((target.clone(), selection)));
+            let mut member_import =
+                PythonImport::new(level, path.clone(), selection, local_binding).lower(type_only);
+            if bare_relative && member != "*" {
+                member_import = member_import.with_display_module(format!("{display}{member}"));
             }
-            let member_import = if bare_relative && member != "*" {
-                import
-                    .clone()
-                    .with_display_module(format!("{display}{member}"))
-            } else {
-                import.clone()
-            };
             out.push_import(node, name, member_import);
         }
     }
 
-    fn bind(&mut self, node: Node<'_>, name: &str, source: Option<(PythonImport, Selection)>) {
+    fn bind(&mut self, node: Node<'_>, name: &str, source: Option<PythonImport>) {
         self.bindings.push(PythonBinding {
             name: name.to_owned(),
             position: node.start_byte(),
@@ -1079,8 +1089,8 @@ impl PythonModule {
     }
 
     /// The attribute paths the importing file reads from the module bound by one import span.
-    fn uses_of(&self, line: usize, name: &str) -> Uses {
-        let Some(local) = self.locals.get(&line).and_then(|locals| locals.get(name)) else {
+    fn uses_of(&self, local: Option<&LocalName>) -> Uses {
+        let Some(local) = local else {
             return Uses::new();
         };
         self.attributes
@@ -1094,13 +1104,7 @@ impl PythonModule {
     }
 
     /// Record every attribute path read from a name that an import binds.
-    fn collect_attributes(&mut self, root: Node<'_>, src: &str) {
-        let names: BTreeSet<&str> = self
-            .locals
-            .values()
-            .flat_map(BTreeMap::values)
-            .map(|local| local.name.as_str())
-            .collect();
+    fn collect_attributes(&mut self, root: Node<'_>, src: &str, names: &BTreeSet<String>) {
         if names.is_empty() && self.all.is_none() {
             return;
         }
@@ -1147,7 +1151,7 @@ struct PythonBinding {
     name: String,
     position: usize,
     line: usize,
-    source: Option<(PythonImport, Selection)>,
+    source: Option<PythonImport>,
 }
 
 fn string_literal<'a>(node: Node<'_>, src: &'a str) -> Option<&'a str> {
@@ -1196,7 +1200,7 @@ fn resolve_import_module_target(
     let level = module.len() - rest.len();
     if level == 0 {
         let path = module_path(rest)?;
-        return Some(PythonImport { level, path });
+        return Some(PythonImport::module(level, path));
     }
     let path = if rest.is_empty() {
         String::new()
@@ -1205,7 +1209,7 @@ fn resolve_import_module_target(
     };
     let package = package_arg?;
     if package.kind() == "identifier" && package.text(src) == "__package__" {
-        return Some(PythonImport { level, path });
+        return Some(PythonImport::module(level, path));
     }
     let package = module_path(string_literal(package, src)?)?;
     let mut parts: Vec<&str> = package.split('/').collect();
@@ -1214,10 +1218,7 @@ fn resolve_import_module_target(
     if !path.is_empty() {
         parts.push(&path);
     }
-    Some(PythonImport {
-        level: 0,
-        path: parts.join("/"),
-    })
+    Some(PythonImport::module(0, parts.join("/")))
 }
 
 fn python_export_list(node: Node<'_>, src: &str) -> Option<BTreeSet<String>> {
@@ -1354,7 +1355,7 @@ impl PythonResolver<'_> {
         member: Option<&str>,
     ) -> Option<String> {
         let (file, root) = self.index.find_module(from, import, member)?;
-        if let (Some(root), PythonImport { level: 0, path }) = (root, import) {
+        if let (Some(root), PythonImport { level: 0, path, .. }) = (root, import) {
             self.mappings.insert(MappingProvenance {
                 root: root.clone(),
                 import: external(path.clone(), member.map(str::to_owned)),
@@ -1389,7 +1390,7 @@ impl PythonResolver<'_> {
             {
                 return self.follow_submodule(&file, uses);
             }
-            let PythonImport { level: 0, path } = import else {
+            let PythonImport { level: 0, path, .. } = import else {
                 return PythonTargets::default();
             };
             // A local parent module also shadows a fully qualified external import of its child.
@@ -1483,27 +1484,32 @@ impl PythonResolver<'_> {
                             None,
                         );
                     }
-                    Some((import, Selection::Named(member, Lookup::Import)))
-                        if member == name
-                            && self
-                                .index
-                                .find_module(file, import, None)
-                                .is_some_and(|(path, _)| path == file) =>
+                    Some(import)
+                        if matches!(
+                            &import.selection,
+                            Selection::Named(member, Lookup::Import) if member == name
+                        ) && self
+                            .index
+                            .find_module(file, import, None)
+                            .is_some_and(|(path, _)| path == file) =>
                     {
+                        let Selection::Named(member, _) = &import.selection else {
+                            unreachable!()
+                        };
                         let Some((child, _)) = self.index.find_module(file, import, Some(member))
                         else {
                             continue;
                         };
                         self.follow_submodule(&child, uses)
                     }
-                    Some((import, selection)) => {
-                        self.follow(file, import, selection.clone(), uses, false)
+                    Some(import) => {
+                        self.follow(file, import, import.selection.clone(), uses, false)
                     }
                 };
                 return hits.forward(file, binding.line);
             }
             if binding.name == "*"
-                && let Some((import, _)) = &binding.source
+                && let Some(import) = &binding.source
                 && let Some((source, _)) = self.index.find_module(file, import, None)
             {
                 let source_module = self.index.file_data(&source).unwrap();
@@ -1561,7 +1567,7 @@ impl PythonResolver<'_> {
             }
             for binding in &self.index.file_data(&file).unwrap().bindings {
                 if binding.name == "*" {
-                    if let Some((import, _)) = &binding.source
+                    if let Some(import) = &binding.source
                         && let Some((source, _)) = self.index.find_module(&file, import, None)
                     {
                         if let Some(all) = &self.index.file_data(&source).unwrap().all {
@@ -1614,9 +1620,8 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
         span: &SymbolSpan,
     ) -> ImportResolution {
         let importer = self.file_data(from);
-        let selection = importer.map_or(Selection::Module, |m| m.selection(span).clone());
         let uses = importer
-            .map(|module| module.uses_of(span.start_line(), &span.name))
+            .map(|module| module.uses_of(import.local.as_ref()))
             .unwrap_or_default();
         let mut resolver = PythonResolver {
             index: self,
@@ -1628,7 +1633,9 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
             mappings: BTreeSet::new(),
         };
         let mut resolution = ImportResolution::default();
-        for (destination, hop) in resolver.follow(from, import, selection, &uses, true) {
+        for (destination, hop) in
+            resolver.follow(from, import, import.selection.clone(), &uses, true)
+        {
             if !matches!(&destination, ImportDestination::File(file) if file == from) {
                 resolution.add(destination, hop);
             }

@@ -9,7 +9,6 @@ description = "Rust and Cargo workspace language pack for AEL"
 [dependencies]
 ael-ast.workspace = true
 blake3.workspace = true
-cargo_toml.workspace = true
 globset.workspace = true
 memchr.workspace = true
 serde.workspace = true

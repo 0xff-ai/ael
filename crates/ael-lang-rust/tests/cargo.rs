@@ -810,13 +810,17 @@ mod suite {
         let index = REGISTRY.test_index(&[
             (
                 "src/lib.rs",
-                "mod shell; mod dry_run; mod keyword; pub use shell::Shell; pub use dry_run::DryRun;",
+                "mod shell; mod dry_run; mod keyword; mod inner_test; pub use shell::Shell; pub use dry_run::DryRun;",
             ),
             ("src/shell.rs", "pub struct Shell;"),
             ("src/dry_run.rs", "pub struct DryRun;"),
             (
                 "src/keyword.rs",
-                "use super::*; enum Keyword { Shell, Run(DryRun) }",
+                "use super::*; enum Keyword { Shell, Run(DryRun) } mod tests { #![cfg(test)] fn t(_: Shell) {} }",
+            ),
+            (
+                "src/inner_test.rs",
+                "#![cfg(test)]\nuse super::*;\nfn only_test(_: Shell) {}\n",
             ),
         ]);
         let targets: Vec<_> = index
@@ -825,6 +829,7 @@ mod suite {
             .collect();
         assert!(targets.iter().any(|t| t == "src/dry_run.rs"), "{targets:?}");
         assert!(!targets.iter().any(|t| t == "src/shell.rs"), "{targets:?}");
+        assert!(index.file_imports("src/inner_test.rs").next().is_none());
     }
 
     #[test]

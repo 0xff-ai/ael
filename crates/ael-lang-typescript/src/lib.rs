@@ -162,6 +162,15 @@ enum ImportForm {
     RequireCall,
 }
 
+struct PreparedTopImport {
+    spec: String,
+    named_symbols: Vec<String>,
+    bindings: Option<TypeScriptBindings>,
+    type_only_names: Vec<String>,
+    type_only: bool,
+    explicit_type: bool,
+}
+
 struct TsExtractor<'a> {
     ids: &'a TsKindIds,
     src: &'a str,
@@ -172,6 +181,40 @@ struct TsExtractor<'a> {
 }
 
 impl<'a> TsExtractor<'a> {
+    fn push_prepared_import(&mut self, node: Node<'_>, prepared: PreparedTopImport) {
+        let normalized = ts_relative_target(dir_of(self.out.file().as_str()), &prepared.spec)
+            .map(|s| RepoPath::new(&s));
+        let display = normalized
+            .as_ref()
+            .map_or_else(|| prepared.spec.clone(), ToString::to_string);
+        let mut flags = ImportFlags::EMPTY;
+        if prepared.explicit_type {
+            flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
+        }
+        if is_relative_ts_spec(&prepared.spec) {
+            flags = flags.union(ImportFlags::RELATIVE);
+        }
+        let mode = if prepared.type_only {
+            LookupMode::Type
+        } else {
+            LookupMode::Value
+        };
+        let import = ImportRef::simple(ID, prepared.spec)
+            .with_mode(mode)
+            .with_flags(flags)
+            .with_named_symbols(prepared.named_symbols)
+            .with_data(TsImportData {
+                key: format!(
+                    "{normalized:?}{:?}{:?}",
+                    prepared.bindings, prepared.type_only_names
+                ),
+                normalized,
+                bindings: prepared.bindings,
+                type_only_names: prepared.type_only_names,
+            });
+        self.out.push_import(node, display, import);
+    }
+
     fn emit_import(&mut self, node: Node<'_>, source_node: Node<'_>, form: ImportForm) {
         let is_module_call = form != ImportForm::Statement;
         let is_require = form == ImportForm::RequireCall;
@@ -191,11 +234,6 @@ impl<'a> TsExtractor<'a> {
         {
             return;
         }
-        let normalized =
-            ts_relative_target(dir_of(self.out.file().as_str()), &spec).map(|s| RepoPath::new(&s));
-        let display = normalized
-            .as_ref()
-            .map_or_else(|| spec.clone(), ToString::to_string);
         let type_only = if is_import_type {
             true
         } else if is_module_call {
@@ -205,52 +243,29 @@ impl<'a> TsExtractor<'a> {
         };
         let TsImports {
             bindings: imports,
-            named: named_imports,
+            named: named_symbols,
         } = ts_imports(node, self.src);
-        let mut type_only_names = Vec::new();
-        let bindings = if node.kind() == "export_statement" {
-            Some(TypeScriptBindings::Reexport(
-                ts_exports(node, self.src).unwrap_or(TypeScriptExports::Star),
-            ))
-        } else if !imports.is_empty() && imports.iter().all(|i| i.source.is_some()) {
-            if !type_only {
-                type_only_names = imports
-                    .iter()
-                    .filter(|i| {
-                        i.type_only && !imports.iter().any(|v| !v.type_only && v.source == i.source)
-                    })
-                    .filter_map(|i| i.source.clone())
-                    .collect();
-            }
-            Some(TypeScriptBindings::Import(
-                imports.into_iter().filter_map(|i| i.source).collect(),
-            ))
+        let (bindings, type_only_names) = if node.kind() == "export_statement" {
+            (
+                Some(TypeScriptBindings::Reexport(
+                    ts_exports(node, self.src).unwrap_or(TypeScriptExports::Star),
+                )),
+                Vec::new(),
+            )
         } else {
-            None
+            ts_import_bindings(imports, type_only)
         };
-        let mut flags = ImportFlags::EMPTY;
-        if !is_module_call && ts_explicit_type_only(node, self.src) {
-            flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
-        }
-        if is_relative_ts_spec(&spec) {
-            flags = flags.union(ImportFlags::RELATIVE);
-        }
-        let mode = if type_only {
-            LookupMode::Type
-        } else {
-            LookupMode::Value
-        };
-        let import = ImportRef::simple(ID, spec)
-            .with_mode(mode)
-            .with_flags(flags)
-            .with_named_symbols(named_imports)
-            .with_data(TsImportData {
-                key: format!("{normalized:?}{bindings:?}{type_only_names:?}"),
-                normalized,
+        self.push_prepared_import(
+            node,
+            PreparedTopImport {
+                spec,
+                named_symbols,
                 bindings,
                 type_only_names,
-            });
-        self.out.push_import(node, display, import);
+                type_only,
+                explicit_type: !is_module_call && ts_explicit_type_only(node, self.src),
+            },
+        );
     }
 
     fn scan_nested_calls(&mut self, root: Node<'_>, path_is_test: bool, scan_calls: bool) {
@@ -415,13 +430,38 @@ impl<'a> TsExtractor<'a> {
     }
 }
 
-fn extract_symbols(
+fn ts_import_bindings(
+    imports: Vec<Binding>,
+    type_only: bool,
+) -> (Option<TypeScriptBindings>, Vec<String>) {
+    if imports.is_empty() || !imports.iter().all(|i| i.source.is_some()) {
+        return (None, Vec::new());
+    }
+    let type_only_names = if type_only {
+        Vec::new()
+    } else {
+        imports
+            .iter()
+            .filter(|i| {
+                i.type_only && !imports.iter().any(|v| !v.type_only && v.source == i.source)
+            })
+            .filter_map(|i| i.source.clone())
+            .collect()
+    };
+    let names = imports.into_iter().filter_map(|i| i.source).collect();
+    (Some(TypeScriptBindings::Import(names)), type_only_names)
+}
+
+fn extract_file(
     path: &Path,
+    file: &str,
     source: &str,
     tree: &Tree,
     syntax: &'static SyntaxRules,
     ids: &TsKindIds,
-) -> Vec<SymbolSpan> {
+) -> (Vec<SymbolSpan>, TypeScriptModule) {
+    let root = tree.root_node();
+    let (module, mut prepared_imports) = TypeScriptModule::extract(root, file, source, ids);
     let mut parts = path_module_parts(path, META.extensions);
     let stem = parts.pop().unwrap_or_default();
     if parts.is_empty() || stem != "index" {
@@ -430,21 +470,22 @@ fn extract_symbols(
     let mut out = SpanBuilder::new(syntax, path, parts.join("::"), source);
     let path_is_test = is_ts_test_path(&path.to_string_lossy());
     out.test_verifiers_only = path_is_test;
-    let root = tree.root_node();
     let mut extractor = TsExtractor {
         ids,
         src: source,
         require_scopes: RequireScopes::default(),
         functions: BTreeSet::new(),
-        local_exports: ts_local_exported_names(root, source),
+        local_exports: module.local_exports.values().cloned().collect(),
         out,
     };
 
     for stmt in root.named_child_iter() {
         let kind_id = stmt.kind_id();
         if kind_id == ids.import_statement {
-            if let Some(source_node) = stmt.field_kind("source", ids.string) {
-                extractor.emit_import(stmt, source_node, ImportForm::Statement);
+            if stmt.field_kind("source", ids.string).is_some() {
+                if let Some(prepared) = prepared_imports.remove(&stmt.id()) {
+                    extractor.push_prepared_import(stmt, prepared);
+                }
             } else if memchr::memmem::find(stmt.text(source).as_bytes(), b"require").is_some() {
                 extractor.scan_nested_calls(stmt, false, false);
             }
@@ -452,8 +493,10 @@ fn extract_symbols(
         }
 
         if kind_id == ids.export_statement {
-            if let Some(source_node) = stmt.field_kind("source", ids.string) {
-                extractor.emit_import(stmt, source_node, ImportForm::Statement);
+            if stmt.field_kind("source", ids.string).is_some() {
+                if let Some(prepared) = prepared_imports.remove(&stmt.id()) {
+                    extractor.push_prepared_import(stmt, prepared);
+                }
                 continue;
             }
             for child in stmt.named_child_iter() {
@@ -472,7 +515,7 @@ fn extract_symbols(
         }
     }
 
-    extractor.out.finish()
+    (extractor.out.finish(), module)
 }
 
 struct TsResolveOutcome {
@@ -635,41 +678,6 @@ impl<'a> ImportResolveCtx<'a> {
             issue: resolver.issue,
         }
     }
-}
-
-/// Locally declared source identifiers exported by value or type-only export lists or a local
-/// `export default Foo`. Re-exports from another module and re-exported imports are excluded.
-fn ts_local_exported_names(root: Node<'_>, src: &str) -> BTreeSet<String> {
-    let mut imported = BTreeSet::new();
-    let mut exported = BTreeSet::new();
-    for node in root.named_child_iter() {
-        match node.kind() {
-            "import_statement" => {
-                for binding in ts_imports(node, src).bindings {
-                    imported.insert(binding.name);
-                }
-            }
-            "export_statement" if ts_module_source(node, src).is_none() => {
-                if let Some(TypeScriptExports::Named(names)) = ts_exports(node, src) {
-                    for export in names {
-                        if let Some(source) = export.source {
-                            exported.insert(source);
-                        }
-                    }
-                } else if has_keyword(node, src, "default")
-                    && let Some(value) = node
-                        .child_by_field_name("value")
-                        .map(unwrap_transparent_ts_expr)
-                        .filter(|value| value.kind() == "identifier")
-                {
-                    exported.insert(value.text(src).to_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-    exported.retain(|name| !imported.contains(name));
-    exported
 }
 
 fn named_binding(node: Node<'_>, src: &str) -> Option<Binding> {
@@ -840,12 +848,19 @@ pub struct TypeScriptModule {
 }
 
 impl TypeScriptModule {
-    fn extract(root: Node<'_>, file: &str, src: &str) -> Self {
+    fn extract(
+        root: Node<'_>,
+        file: &str,
+        src: &str,
+        ids: &TsKindIds,
+    ) -> (Self, HashMap<usize, PreparedTopImport>) {
         let explicit_esm = matches!(
             Path::new(file).extension().and_then(|ext| ext.to_str()),
             Some("mjs" | "mts")
         );
         let mut imports = BTreeMap::new();
+        let mut prepared_imports = HashMap::new();
+        let mut export_nodes = Vec::new();
         let mut es_module = explicit_esm;
         let mut declarations = BTreeMap::new();
         for node in root.named_child_iter() {
@@ -861,31 +876,51 @@ impl TypeScriptModule {
                     .and_modify(|ty| *ty &= is_type)
                     .or_insert(is_type);
             }
-            match node.kind() {
-                "import_statement" => {
-                    if let Some(spec) = ts_module_source(node, src) {
-                        es_module = true;
-                        let bindings = ts_imports(node, src).bindings;
-                        for binding in &bindings {
-                            let type_only = binding.type_only
-                                && !bindings.iter().any(|v| {
-                                    !v.type_only
-                                        && v.source == binding.source
-                                        && v.name == binding.name
-                                });
-                            imports.insert(
-                                binding.name.clone(),
-                                TsImportBinding {
-                                    specifier: spec.clone(),
-                                    source: binding.source.clone(),
-                                    type_only,
-                                },
-                            );
-                        }
+            let kind_id = node.kind_id();
+            if kind_id == ids.import_statement {
+                if let Some(source_node) = node.child_by_field_name("source")
+                    && let Some(spec) = ts_module_specifier(source_node, src)
+                {
+                    es_module = true;
+                    let TsImports { bindings, named } = ts_imports(node, src);
+                    for binding in &bindings {
+                        let type_only = binding.type_only
+                            && !bindings.iter().any(|v| {
+                                !v.type_only && v.source == binding.source && v.name == binding.name
+                            });
+                        imports.insert(
+                            binding.name.clone(),
+                            TsImportBinding {
+                                specifier: spec.clone(),
+                                source: binding.source.clone(),
+                                type_only,
+                            },
+                        );
+                    }
+                    if source_node.kind_id() == ids.string
+                        && !spec.is_empty()
+                        && !spec.starts_with('/')
+                    {
+                        let explicit_type = ts_explicit_type_only(node, src);
+                        let type_only = explicit_type || ts_statement_is_type_only(node, src);
+                        let (import_bindings, type_only_names) =
+                            ts_import_bindings(bindings, type_only);
+                        prepared_imports.insert(
+                            node.id(),
+                            PreparedTopImport {
+                                spec,
+                                named_symbols: named,
+                                bindings: import_bindings,
+                                type_only_names,
+                                type_only,
+                                explicit_type,
+                            },
+                        );
                     }
                 }
-                "export_statement" => es_module = true,
-                _ => {}
+            } else if kind_id == ids.export_statement {
+                es_module = true;
+                export_nodes.push(node);
             }
         }
 
@@ -901,21 +936,38 @@ impl TypeScriptModule {
             parsed,
             ..Self::default()
         };
-        for node in root
-            .named_child_iter()
-            .filter(|n| n.kind() == "export_statement")
-        {
+        for node in export_nodes {
             let line = node.start_line();
-            if let Some(spec) = ts_module_source(node, src) {
+            if let Some(source_node) = node.child_by_field_name("source")
+                && let Some(spec) = ts_module_specifier(source_node, src)
+            {
+                let exports = ts_exports(node, src).unwrap_or(TypeScriptExports::Star);
+                let explicit_type = ts_explicit_type_only(node, src);
+                let type_only = explicit_type || ts_statement_is_type_only(node, src);
+                if source_node.kind_id() == ids.string && !spec.is_empty() && !spec.starts_with('/')
+                {
+                    prepared_imports.insert(
+                        node.id(),
+                        PreparedTopImport {
+                            spec: spec.clone(),
+                            named_symbols: Vec::new(),
+                            bindings: Some(TypeScriptBindings::Reexport(exports.clone())),
+                            type_only_names: Vec::new(),
+                            type_only,
+                            explicit_type,
+                        },
+                    );
+                }
                 module.reexports.push(TypeScriptReexport {
                     specifier: spec,
                     line,
-                    exports: ts_exports(node, src).unwrap_or(TypeScriptExports::Star),
-                    type_only: ts_statement_is_type_only(node, src),
+                    exports,
+                    type_only,
                 });
             } else if let Some(TypeScriptExports::Named(names)) = ts_exports(node, src) {
+                let stmt_type_only = ts_statement_is_type_only(node, src);
                 for mut export in names {
-                    export.type_only |= ts_statement_is_type_only(node, src);
+                    export.type_only |= stmt_type_only;
                     module.export_binding(export, line, &imports);
                 }
             } else if has_keyword(node, src, "default") {
@@ -943,7 +995,7 @@ impl TypeScriptModule {
                 module.exports_known = false;
             }
         }
-        module
+        (module, prepared_imports)
     }
 
     fn export_binding(
@@ -985,10 +1037,6 @@ fn unwrap_transparent_ts_expr(mut node: Node<'_>) -> Node<'_> {
         };
         node = inner;
     }
-}
-
-fn ts_module_source(node: Node<'_>, src: &str) -> Option<String> {
-    ts_module_specifier(node.child_by_field_name("source")?, src)
 }
 
 fn ts_module_specifier(node: Node<'_>, src: &str) -> Option<String> {
@@ -2152,8 +2200,7 @@ impl core::Language for TypeScriptLang {
         } else {
             &*TS_KINDS
         };
-        let spans = extract_symbols(path, source, tree, self.syntax(), kinds);
-        let module = TypeScriptModule::extract(tree.root_node(), file, source);
+        let (spans, module) = extract_file(path, file, source, tree, self.syntax(), kinds);
         core::Extracted::new(spans, module)
     }
 

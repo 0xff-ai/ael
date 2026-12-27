@@ -106,6 +106,9 @@ ael_ast::define_kind_ids! {
         token_tree,
         identifier,
         type_identifier,
+        string_literal,
+        raw_string_literal,
+        struct_expression,
     }
 }
 
@@ -263,10 +266,11 @@ fn extract(
     source: &str,
     tree: &Tree,
     syntax: &'static core::SyntaxRules,
-) -> Vec<SymbolSpan> {
+) -> (Vec<SymbolSpan>, BTreeSet<String>) {
     let ids = &*RUST_KINDS;
     let base_module = rust_module(path);
     let mut out = SpanBuilder::new(syntax, path, base_module.clone(), source);
+    let mut root_mod_decls = BTreeSet::new();
 
     struct ContainerFrame<'tree> {
         children: ChildCursor<'tree>,
@@ -356,26 +360,29 @@ fn extract(
         }
 
         if kind_id == ids.mod_item {
-            if let Some(body) = node.field_kind("body", ids.declaration_list)
-                && let Some(name) = node
-                    .field_kind("name", ids.identifier)
-                    .map(|n| n.text(source))
+            if let Some(name) = node
+                .field_kind("name", ids.identifier)
+                .map(|n| n.text(source))
             {
-                let nested = format!("{}::{name}", frame.module_path);
-                let vis = rust_visibility(node, source, ids.visibility_modifier);
-                out.push_module(
-                    node,
-                    nested.clone(),
-                    name,
-                    nested.clone(),
-                    !item_cfg_test && vis == RustVisibility::Public,
-                    item_role,
-                );
-                let next_enclosing = frame.enclosing_type.clone();
-                let mut module =
-                    ContainerFrame::new(body, Rc::from(nested), next_enclosing, item_cfg_test);
-                module.module_visibility = frame.module_visibility.min(vis);
-                stack.push(module);
+                if let Some(body) = node.field_kind("body", ids.declaration_list) {
+                    let nested = format!("{}::{name}", frame.module_path);
+                    let vis = rust_visibility(node, source, ids.visibility_modifier);
+                    out.push_module(
+                        node,
+                        nested.clone(),
+                        name,
+                        nested.clone(),
+                        !item_cfg_test && vis == RustVisibility::Public,
+                        item_role,
+                    );
+                    let next_enclosing = frame.enclosing_type.clone();
+                    let mut module =
+                        ContainerFrame::new(body, Rc::from(nested), next_enclosing, item_cfg_test);
+                    module.module_visibility = frame.module_visibility.min(vis);
+                    stack.push(module);
+                } else if !item_cfg_test && stack.len() == 1 {
+                    root_mod_decls.insert(name.trim().to_owned());
+                }
             }
             continue;
         }
@@ -474,7 +481,7 @@ fn extract(
     }
     .walk(tree.root_node(), &base_module);
 
-    out.finish()
+    (out.finish(), root_mod_decls)
 }
 
 /// Derive `(crate_ident, crate_root)` for a Rust workspace member module path such as
@@ -646,16 +653,6 @@ fn rust_string(node: Node<'_>, src: &str) -> Option<String> {
         "raw_string_literal" => Some(text.split_once('"')?.1.rsplit_once('"')?.0.into()),
         _ => None,
     }
-}
-
-fn attributes(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    std::iter::successors(node.prev_named_sibling(), Node::prev_named_sibling)
-        .filter(|n| !n.is_extra())
-        .map_while(|n| {
-            (n.kind() == "attribute_item")
-                .then(|| n.named_child(0))
-                .flatten()
-        })
 }
 
 struct InlineImports<'a, 'src> {
@@ -1072,76 +1069,76 @@ fn is_non_code_macro_name(name: &str) -> bool {
     MACROS.contains(&name)
 }
 
-/// Extract top-level external `mod <name>;` declarations (without inline bodies) from a Rust crate
-/// root (`lib.rs` or `main.rs`) for Cargo target membership tracking.
-fn extract_rust_external_mod_decls(root: Node<'_>, src: &str) -> BTreeSet<String> {
-    let mut mods = BTreeSet::new();
-    for child in root.named_child_iter() {
-        if child.kind() == "mod_item"
-            && child.body().is_none()
-            && !has_cfg_test_attribute(child, src)
-            && let Some(name) = child.field_str("name", src)
-        {
-            mods.insert(name.trim().to_string());
-        }
-    }
-    mods
-}
-
 /// Extract identifiers referenced in non-test production code of a Rust file (for bounding
 /// consumer wildcard `use crate::facade::*;` expansion to actually referenced symbols).
 fn extract_rust_used_idents(root: Node<'_>, src: &str) -> BTreeSet<String> {
+    let ids = &*RUST_KINDS;
+
+    struct IdentFrame<'tree> {
+        children: ChildCursor<'tree>,
+        attrs: PendingAttrs,
+    }
+
     let mut out = BTreeSet::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if skip_item(node, src) {
+    let mut stack = vec![IdentFrame {
+        children: ChildCursor::new(root),
+        attrs: PendingAttrs::default(),
+    }];
+    while let Some(frame) = stack.last_mut() {
+        let Some(node) = frame.children.next() else {
+            stack.pop();
+            continue;
+        };
+        if !node.is_named() || node.is_extra() {
             continue;
         }
-        match node.kind() {
-            "use_declaration" | "string_literal" | "raw_string_literal" => continue,
-            "macro_invocation" if is_non_code_rust_macro(node, src) => continue,
-            "identifier" | "type_identifier" => {
-                // A name field declares a binding or finishes a qualified path. A struct
-                // expression is the exception: its constructor can come from the glob.
-                if let Some(parent) = node.parent()
-                    && parent.kind() != "struct_expression"
-                    && parent.child_by_field_name("name") == Some(node)
-                {
-                    continue;
-                }
-                let text = node.text(src).trim();
-                if !text.is_empty() {
-                    out.insert(text.to_owned());
-                }
+        let kind_id = node.kind_id();
+        if kind_id == ids.attribute_item {
+            frame.attrs.record_attribute_item(node, src);
+            continue;
+        }
+        if kind_id == ids.inner_attribute_item {
+            if is_inner_cfg_test(node, src) {
+                stack.pop();
             }
-            _ => stack.extend(node.named_child_iter()),
+            continue;
+        }
+        if kind_id == ids.line_comment || kind_id == ids.block_comment {
+            continue;
+        }
+        let attrs = frame.attrs.take();
+        if attrs.cfg_test
+            || (kind_id == ids.function_item && attrs.is_test)
+            || kind_id == ids.visibility_modifier
+            || kind_id == ids.macro_definition
+            || kind_id == ids.use_declaration
+            || kind_id == ids.string_literal
+            || kind_id == ids.raw_string_literal
+            || (kind_id == ids.macro_invocation && is_non_code_rust_macro(node, src))
+        {
+            continue;
+        }
+        if kind_id == ids.identifier || kind_id == ids.type_identifier {
+            // A name field declares a binding or finishes a qualified path. A struct
+            // expression is the exception: its constructor can come from the glob.
+            if let Some(parent) = node.parent()
+                && parent.kind_id() != ids.struct_expression
+                && parent.child_by_field_name("name") == Some(node)
+            {
+                continue;
+            }
+            let text = node.text(src).trim();
+            if !text.is_empty() {
+                out.insert(text.to_owned());
+            }
+        } else if node.named_child_count() > 0 {
+            stack.push(IdentFrame {
+                children: ChildCursor::new(node),
+                attrs: PendingAttrs::default(),
+            });
         }
     }
     out
-}
-
-fn skip_item(node: Node<'_>, src: &str) -> bool {
-    match node.kind() {
-        "attribute_item"
-        | "inner_attribute_item"
-        | "visibility_modifier"
-        | "macro_definition"
-        | "line_comment"
-        | "block_comment" => true,
-        "function_item" => has_cfg_test_attribute(node, src) || has_test_attribute(node, src),
-        "mod_item" | "impl_item" | "struct_item" | "enum_item" | "trait_item" | "type_item"
-        | "const_item" | "static_item" | "macro_invocation" => has_cfg_test_attribute(node, src),
-        _ => false,
-    }
-}
-
-fn has_cfg_test_attribute(node: Node<'_>, src: &str) -> bool {
-    attributes(node).any(|attr| {
-        attr.named_child(0).is_some_and(|n| n.text(src) == "cfg")
-            && attr
-                .child_by_field_name("arguments")
-                .is_some_and(|tree| cfg_test_only(tree, src))
-    })
 }
 
 /// Evaluate under test=false. Unknown predicates and excessive nesting cannot
@@ -1183,13 +1180,6 @@ fn cfg_test_only(tree: Node<'_>, src: &str) -> bool {
         }
     }
     values == [Some(false)]
-}
-
-fn has_test_attribute(node: Node<'_>, src: &str) -> bool {
-    attributes(node).any(|attr| {
-        attr.named_child(0)
-            .is_some_and(|path| is_test_attr_node(path, src))
-    })
 }
 
 fn extract_rust_type_ident(node: Node<'_>, src: &str) -> Option<String> {
@@ -1373,8 +1363,10 @@ impl core::Language for RustLang {
         source: &str,
         tree: &Tree,
     ) -> core::Extracted<RustFileRouting> {
-        let spans = extract(Path::new(file.as_str()), source, tree, self.syntax());
-        let facts = RustFileRouting::extract(file, tree.root_node(), source, &spans);
+        let (spans, root_mod_decls) =
+            extract(Path::new(file.as_str()), source, tree, self.syntax());
+        let facts =
+            RustFileRouting::extract(file, tree.root_node(), source, &spans, root_mod_decls);
         core::Extracted::new(spans, facts)
     }
     fn invalidate(&self, state: &mut RustState) {
@@ -1618,6 +1610,7 @@ impl RustFileRouting {
         root: tree_sitter::Node<'_>,
         source: &str,
         spans: &[SymbolSpan],
+        root_mod_decls: BTreeSet<String>,
     ) -> Self {
         let mut facts = Self {
             file_module: rust_module(Path::new(norm)),
@@ -1625,7 +1618,7 @@ impl RustFileRouting {
         };
         let target_scope = RustTargetScope::for_file(norm);
         if target_scope != RustTargetScope::Shared {
-            facts.root_mod_decls = extract_rust_external_mod_decls(root, source);
+            facts.root_mod_decls = root_mod_decls;
         }
         if spans
             .iter()
