@@ -97,10 +97,12 @@ pub(crate) fn build_check_review(
     repo_root: &Path,
     pinned_base: Option<&GitRev>,
     bound: Option<&BoundWorkspace<'_>>,
+    precomputed_changed: Option<Vec<String>>,
 ) -> CheckReview {
     let git = GitRepo::new(repo_root);
-    let (mut changed_paths, impact_note) = match pinned_base {
-        Some(base) => match git.changed_files(base, &DiffTarget::Worktree) {
+    let (mut changed_paths, impact_note) = match (pinned_base, precomputed_changed) {
+        (Some(_), Some(paths)) => (paths, None),
+        (Some(base), None) => match git.changed_files(base, &DiffTarget::Worktree) {
             Ok(paths) => (paths, None),
             Err(err) => (
                 Vec::new(),
@@ -110,7 +112,7 @@ pub(crate) fn build_check_review(
                 )),
             ),
         },
-        None => (
+        (None, _) => (
             Vec::new(),
             Some("no Git base revision; impact computation skipped".to_owned()),
         ),

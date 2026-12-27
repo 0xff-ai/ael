@@ -338,7 +338,7 @@ struct SharedLive {
 #[derive(Debug, Default)]
 struct LiveState {
     workspace: Option<Arc<CompiledWorkspace>>,
-    index: Option<LiveIndex>,
+    index: Option<Arc<LiveIndex>>,
     ownership: Option<Arc<ComponentOwnership>>,
     generation: u64,
 }
@@ -411,16 +411,16 @@ impl LiveState {
         let graph = self.workspace.as_ref().map(|ws| &ws.workspace.graph);
         let mut mutated = false;
         let refresh = || -> Result<(bool, bool)> {
-            let Some(current) = self.index.as_mut().filter(|live| {
+            let Some(current_arc) = self.index.as_mut().filter(|live| {
                 live.config.languages() == config.languages()
                     && live.config.exclude == config.exclude
             }) else {
-                self.index = Some(LiveIndex::new(root, config, lowerings, graph)?);
+                self.index = Some(Arc::new(LiveIndex::new(root, config, lowerings, graph)?));
                 self.generation = self.generation.wrapping_add(1);
                 return Ok((true, true));
             };
             // Discard prefetched inputs computed against an earlier shared index snapshot.
-            let inputs = if prefetched_for.is_some_and(|p| !Arc::ptr_eq(p, &current.index)) {
+            let inputs = if prefetched_for.is_some_and(|p| !Arc::ptr_eq(p, &current_arc.index)) {
                 None
             } else {
                 inputs
@@ -428,9 +428,10 @@ impl LiveState {
             // Changes to `exclude` rebuild above using the warm lowering cache.
             let inputs = match inputs.transpose()? {
                 Some(inputs) => inputs,
-                None => current.read_source_inputs(root)?,
+                None => current_arc.read_source_inputs(root)?,
             };
-            let old_snapshot = Arc::clone(&current.snapshot);
+            let old_snapshot = Arc::clone(&current_arc.snapshot);
+            let current = Arc::make_mut(current_arc);
             let changes = current.apply(&inputs, lowerings, config)?;
             mutated = changes.0;
             // A fast-path file skipped `source.read`, so confirm its stat still matches
@@ -482,6 +483,13 @@ impl LiveState {
         if paths_changed {
             self.ownership = None;
         }
+        if let (Some(ws), Some(idx)) = (&self.workspace, &self.index)
+            && ws.config == idx.config
+        {
+            self.ownership.get_or_insert_with(|| {
+                Arc::new(ComponentOwnership::new(&ws.workspace.graph, &idx.index))
+            });
+        }
         Ok(changed)
     }
 
@@ -532,7 +540,7 @@ pub(crate) struct LiveCache {
     pub(super) lowerings: Arc<LoweringCache>,
     shared: Arc<SharedLive>,
     workspace: Option<Arc<CompiledWorkspace>>,
-    index: Option<LiveIndex>,
+    index: Option<Arc<LiveIndex>>,
     ownership: Option<Arc<ComponentOwnership>>,
     clean_sources: CleanSources,
     index_generation: u64,
@@ -564,22 +572,24 @@ impl LiveCache {
     }
 
     fn with_state<R>(&mut self, f: impl FnOnce(&mut LiveState, &LoweringCache) -> R) -> R {
+        let prev_ws = self.workspace.take().map(|a| Arc::as_ptr(&a));
+        let prev_idx = self
+            .index
+            .take()
+            .map(|a| (Arc::as_ptr(&a.index), a.config.fingerprint()));
         let mut state = self
             .shared
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let result = f(&mut state, &self.lowerings);
-        let ws_changed = match (&self.workspace, &state.workspace) {
-            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
-            (None, None) => false,
-            _ => true,
-        };
-        let idx_changed = match (&self.index, &state.index) {
-            (Some(a), Some(b)) => !Arc::ptr_eq(&a.index, &b.index) || a.config != b.config,
-            (None, None) => false,
-            _ => true,
-        };
+        let ws_changed = prev_ws != state.workspace.as_ref().map(Arc::as_ptr);
+        let idx_changed = self.index_generation != state.generation
+            || prev_idx
+                != state
+                    .index
+                    .as_ref()
+                    .map(|b| (Arc::as_ptr(&b.index), b.config.fingerprint()));
         if ws_changed || idx_changed {
             self.clean_sources = CleanSources::default();
         }
@@ -596,6 +606,14 @@ impl LiveCache {
 
     pub(crate) fn index(&self) -> Option<&SymbolIndex> {
         self.index.as_ref().map(|c| c.index.as_ref())
+    }
+
+    pub(crate) fn index_config(&self) -> Option<&IndexConfig> {
+        self.index.as_ref().map(|c| &c.config)
+    }
+
+    pub(crate) fn ownership(&self) -> Option<&ComponentOwnership> {
+        self.ownership.as_deref()
     }
 
     pub(super) fn index_arc(&self) -> Arc<SymbolIndex> {
@@ -698,16 +716,7 @@ impl LiveCache {
                 lowerings,
                 sources,
                 prefetched_for.as_ref(),
-            )?;
-            let workspace = state.workspace.as_ref().expect("workspace loaded");
-            let index = state.index.as_ref().expect("index loaded");
-            state.ownership.get_or_insert_with(|| {
-                Arc::new(ComponentOwnership::new(
-                    &workspace.workspace.graph,
-                    &index.index,
-                ))
-            });
-            EngineResult::Ok(())
+            )
         })?;
         let workspace = self.workspace.as_ref().expect("workspace loaded");
         Ok(CheckKeyMeta {

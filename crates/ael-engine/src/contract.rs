@@ -208,17 +208,23 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .map(Path::canonicalize)
             .transpose()
             .map_err(ItemError::workspace)?;
-        let custom = root
-            .as_ref()
-            .map(|root| ael_kcl::load_ignore_patterns(&root.join(".ael")))
-            .transpose()
-            .map_err(ItemError::workspace)?
-            .unwrap_or_default();
+        let ignore = match bound.path_ignore() {
+            Some(ignore) => ignore.clone(),
+            None => {
+                let custom = root
+                    .as_ref()
+                    .map(|root| ael_kcl::load_ignore_patterns(&root.join(".ael")))
+                    .transpose()
+                    .map_err(ItemError::workspace)?
+                    .unwrap_or_default();
+                IgnoreFilter::new(custom)
+            }
+        };
         Ok(Self {
             bound,
             pin,
             root,
-            ignore: IgnoreFilter::new(custom),
+            ignore,
             forbidden_origins: ForbiddenOrigins::new(),
             batch_importers,
             importers: std::cell::OnceCell::new(),

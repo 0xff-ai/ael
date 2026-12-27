@@ -407,6 +407,55 @@ impl<'a> BoundWorkspace<'a> {
         self
     }
 
+    #[must_use]
+    pub(crate) const fn path_ignore(&self) -> Option<&'a IgnoreFilter> {
+        self.path_ignore
+    }
+
+    /// Unchanged parsed files in `self` whose import routing or component ownership changed
+    /// relative to `before_index` / `before` (including unchanged files that import a file whose
+    /// component ownership shifted via either `.ael/` edits or symbol-claim code moves).
+    pub(crate) fn routing_and_owner_affected_files<'b>(
+        &'b self,
+        before: Option<&BoundWorkspace<'_>>,
+        before_index: &'b SymbolIndex,
+        raw_changed_paths: &[String],
+        already_changed: &BTreeSet<&str>,
+    ) -> BTreeSet<&'b str> {
+        let mut affected = self.index.routing_affected(before_index, raw_changed_paths);
+        affected.retain(|file| self.index.contains_file(file) && !already_changed.contains(file));
+
+        if let Some(before_bound) = before {
+            let changed_owners: BTreeSet<&str> = self
+                .index
+                .parsed_files()
+                .filter(|file| {
+                    before_bound.file_components(file) != self.file_components(file)
+                        || before_bound.primary_file_components(file)
+                            != self.primary_file_components(file)
+                })
+                .collect();
+            if !changed_owners.is_empty() {
+                for file in self.index.parsed_files() {
+                    if already_changed.contains(file) || affected.contains(file) {
+                        continue;
+                    }
+                    if changed_owners.contains(file)
+                        || self.index.file_imports(file).any(|imp| {
+                            self.index.resolve_import(imp).files.iter().any(|target| {
+                                changed_owners.contains(normalize_repo_path(&target.file).as_ref())
+                            })
+                        })
+                    {
+                        affected.insert(file);
+                    }
+                }
+            }
+        }
+
+        affected
+    }
+
     fn build_internal(
         repo_root: Option<&'a Path>,
         has_inventory: bool,

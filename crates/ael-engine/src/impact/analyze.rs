@@ -918,46 +918,13 @@ fn import_pairs(
         changed_paths.extend(new);
         edge_pairs.insert((old.map(str::to_owned), new.map(str::to_owned)));
     }
-    let mut routing_files: BTreeSet<String> = after
-        .index
-        .routing_affected(before.index, raw_paths)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let spec_changed = raw_paths.iter().any(|path| path.starts_with(".ael/"));
-    let mut changed_owners: BTreeSet<String> = BTreeSet::new();
-    if before.has_spec && after.has_spec {
-        for file in after.index.parsed_files() {
-            if before.bound.file_components(file) != after.bound.file_components(file)
-                || before.bound.primary_file_components(file)
-                    != after.bound.primary_file_components(file)
-            {
-                changed_owners.insert(file.to_owned());
-            }
-        }
-    }
-    if spec_changed && !changed_owners.is_empty() {
-        for file in after.index.parsed_files() {
-            if changed_paths.contains(file)
-                || routing_files.contains(file)
-                || changed_owners.contains(file)
-            {
-                continue;
-            }
-            if after.index.file_imports(file).any(|imp| {
-                after.index.resolve_import(imp).files.iter().any(|target| {
-                    changed_owners.contains(normalize_repo_path(&target.file).as_ref())
-                })
-            }) {
-                routing_files.insert(file.to_owned());
-            }
-        }
-    }
-    routing_files.extend(changed_owners);
-    for file in routing_files {
-        if after.index.contains_file(&file) && !changed_paths.contains(file.as_str()) {
-            edge_pairs.insert((Some(file.clone()), Some(file)));
-        }
+    for file in after.bound.routing_and_owner_affected_files(
+        (before.has_spec && after.has_spec).then_some(before.bound),
+        before.index,
+        raw_paths,
+        &changed_paths,
+    ) {
+        edge_pairs.insert((Some(file.to_owned()), Some(file.to_owned())));
     }
     edge_pairs
 }
@@ -1487,5 +1454,59 @@ impl.Bind(ref.component("core").operation("beta")) { code = [impl.label("beta")]
             .collect();
         assert!(ids.iter().any(|id| id == "core::alpha"), "{ids:?}");
         assert!(!ids.iter().any(|id| id == "core::beta"), "{ids:?}");
+    }
+
+    #[test]
+    fn propagates_symbol_claimed_ownership_shifts_to_unchanged_importers_without_spec_edits() {
+        let mut repo = TestRepo::new();
+        repo.write(
+            "Cargo.toml",
+            "[package]\nname = \"owner_shift\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .with_kcl_mod("owner_shift", &[])
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("caller") { title = "Caller", statement = "Caller.", uses = [ref.component("providers")] }
+ael.Component("providers") { title = "Providers", statement = "Providers." }
+ael.Component("special") { title = "Special", statement = "Symbol-claimed component." }
+impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller.rs")] }
+impl.Bind(ref.component("providers")) { code = [impl.glob("src/providers/**")] }
+impl.Bind(ref.component("special")) { code = [impl.symbol("special_hook")] }
+"#,
+            ),
+        )
+        .write("src/lib.rs", "pub mod caller;\npub mod providers;\n")
+        .write("src/providers/mod.rs", "pub mod a;\npub mod b;\n")
+        .write(
+            "src/providers/a.rs",
+            "pub fn helper_a() {}\npub fn special_hook() {}\n",
+        )
+        .write("src/providers/b.rs", "pub fn helper_b() {}\n")
+        .write(
+            "src/caller.rs",
+            "use crate::providers::b::*;\npub fn call() { helper_b(); }\n",
+        );
+        repo.commit("baseline");
+
+        // Move `special_hook` from `a.rs` into `b.rs` with zero `.ael/` edits and zero edits to
+        // `src/caller.rs`. `src/caller.rs`'s wildcard import of `providers::b` now pulls in
+        // `component.special`, which `diff_impact` must report on the unchanged importer.
+        repo.write("src/providers/a.rs", "pub fn helper_a() {}\n")
+            .write(
+                "src/providers/b.rs",
+                "pub fn helper_b() {}\npub fn special_hook() {}\n",
+            );
+
+        let report = diff_impact(&repo);
+        assert!(
+            report
+                .added_import_edges
+                .iter()
+                .any(|edge| edge.from == "component.caller" && edge.to == "component.special"),
+            "expected added component.caller -> component.special import delta: {:?}",
+            report.added_import_edges
+        );
     }
 }
