@@ -19,6 +19,8 @@ pub(crate) trait CliRpc: Serialize + DeserializeOwned + Send + 'static {
     const PATH: &'static str;
     /// Whether in-process evaluation indexes repository code (and therefore benefits from Rayon).
     const INDEXES_CODE: bool = true;
+    /// Whether daemon RPC execution is read-only and safe to serve concurrently via `run_shared_read`.
+    const READ_ONLY_SHARED: bool = false;
     type Response: Serialize + DeserializeOwned + Send + 'static;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<Self::Response>;
@@ -145,6 +147,7 @@ pub(crate) struct CliMapRequest {
 impl CliRpc for CliMapRequest {
     const PATH: &'static str = "/_cli/map";
     const INDEXES_CODE: bool = false;
+    const READ_ONLY_SHARED: bool = true;
     type Response = MapReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<MapReport> {
@@ -204,6 +207,7 @@ pub(crate) struct CliShowRequest {
 impl CliRpc for CliShowRequest {
     const PATH: &'static str = "/_cli/show";
     const INDEXES_CODE: bool = false;
+    const READ_ONLY_SHARED: bool = true;
     type Response = ShowReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<ShowReport> {
@@ -225,6 +229,7 @@ pub(crate) struct CliContractsRequest {
 
 impl CliRpc for CliContractsRequest {
     const PATH: &'static str = "/_cli/contracts";
+    const READ_ONLY_SHARED: bool = true;
     type Response = EditContractBatch;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<EditContractBatch> {
@@ -261,6 +266,7 @@ pub(crate) struct CliContextRequest {
 
 impl CliRpc for CliContextRequest {
     const PATH: &'static str = "/_cli/context";
+    const READ_ONLY_SHARED: bool = true;
     type Response = RenderedContext;
 
     /// Render here, where the engine ran: the envelope's rendering inputs do not serialize.

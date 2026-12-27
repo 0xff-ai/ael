@@ -212,7 +212,7 @@ enum HookClient {
     /// Handle a Claude Code lifecycle event.
     ClaudeCode {
         #[arg(value_enum)]
-        event: HookEvent,
+        event: hook::HookEvent,
         /// Base revision for checks [default: HEAD].
         #[arg(long, env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
@@ -223,7 +223,7 @@ enum HookClient {
     /// `{"decision": "block" | "context" | "notice", "message": "..."}`.
     Pi {
         #[arg(value_enum)]
-        event: HookEvent,
+        event: hook::HookEvent,
         /// The pi session id; hook state is kept per session.
         #[arg(long, value_name = "ID")]
         session_id: String,
@@ -239,23 +239,6 @@ enum HookClient {
     },
     #[command(flatten)]
     Manage(hook::Manage),
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum HookEvent {
-    SessionStart,
-    PostToolUse,
-    Stop,
-}
-
-impl HookEvent {
-    const fn claude_name(self) -> &'static str {
-        match self {
-            Self::SessionStart => "SessionStart",
-            Self::PostToolUse => "PostToolUse",
-            Self::Stop => "Stop",
-        }
-    }
 }
 
 /// What makes `ael diff` exit 1. Each level includes the ones before it.
@@ -658,99 +641,87 @@ fn rebase_target(base: &Path, cwd: &Path, raw: &mut String, normalize_key: bool)
     Ok(())
 }
 
-fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
-    let explicit = cli.root.is_some();
-    let root = discover_workspace_root(cli)?;
-    if let Commands::Scan { path, .. } = &mut cli.command
-        && !path.targets.is_empty()
-    {
+fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
+    if matches!(cli.command, Commands::Hook { .. }) {
+        return Ok(cli.root.take().unwrap_or_else(|| ".".into()));
+    }
+    let (root, cwd) = if let Some(root) = cli.root.take() {
         let base = std::path::absolute(&root)?;
-        let cwd = if explicit {
-            base.clone()
-        } else {
-            std::env::current_dir()?
-        };
+        (root, base)
+    } else {
+        let cwd = std::env::current_dir()?;
+        let discovered = GitRepo::discover_worktree_root(&cwd)
+            .filter(|top| {
+                cwd.canonicalize()
+                    .is_ok_and(|canonical| canonical.starts_with(top))
+            })
+            .map(|top| -> Result<Option<PathBuf>> {
+                for dir in cwd.ancestors() {
+                    let at_top = dir.canonicalize().ok().as_deref() == Some(top.as_path());
+                    let spec = dir.join(".ael");
+                    match spec.symlink_metadata() {
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                            if at_top {
+                                break;
+                            }
+                            continue;
+                        }
+                        Err(err) => {
+                            return Err(err).with_context(|| format!("reading {}", spec.display()));
+                        }
+                        Ok(meta) if !meta.is_dir() => anyhow::bail!(
+                            "{} must be a directory, not a symlink or file",
+                            spec.display()
+                        ),
+                        Ok(_) => return Ok(Some(dir.to_owned())),
+                    }
+                }
+                Ok(None)
+            })
+            .transpose()?
+            .flatten();
+        (discovered.unwrap_or_else(|| cwd.clone()), cwd)
+    };
+
+    let base = std::path::absolute(&root)?;
+    if base != cwd {
+        // Only command-line paths are cwd-relative. Piped findings are workspace-relative.
+        match &mut cli.command {
+            Commands::Init { .. } => anyhow::bail!(
+                "existing workspace at {}. Use `ael --root . init` to create a nested workspace",
+                root.join(".ael").display()
+            ),
+            Commands::Contract(args) => {
+                for file in &mut args.files {
+                    if file != "-" {
+                        rebase_target(&base, &cwd, file, false)?;
+                    }
+                }
+            }
+            Commands::Scan { path, refs, .. } => {
+                if let Some(target) = refs {
+                    rebase_target(&base, &cwd, target, false)?;
+                }
+                if let Some(file) = &mut path.path {
+                    let joined = cwd
+                        .strip_prefix(&base)?
+                        .join(&*file)
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| anyhow::anyhow!("file path is not UTF-8"))?;
+                    *file = ael_engine::lexical_path_key(Some(&base), &joined)
+                        .context("scan path must be inside the workspace")?;
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Commands::Scan { path, .. } = &mut cli.command {
         for target in &mut path.targets {
             rebase_target(&base, &cwd, target, true)?;
         }
     }
     Ok(root)
-}
-
-fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
-    if let Some(root) = cli.root.take() {
-        return Ok(root);
-    }
-    if matches!(cli.command, Commands::Hook { .. }) {
-        return Ok(".".into());
-    }
-    let cwd = std::env::current_dir()?;
-    let Some(top) = GitRepo::discover_worktree_root(&cwd) else {
-        return Ok(cwd);
-    };
-    if !cwd
-        .canonicalize()
-        .is_ok_and(|canonical| canonical.starts_with(&top))
-    {
-        return Ok(cwd);
-    }
-    for dir in cwd.ancestors() {
-        let at_top = dir.canonicalize().ok().as_deref() == Some(top.as_path());
-        let spec = dir.join(".ael");
-        match spec.symlink_metadata() {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                if at_top {
-                    break;
-                }
-                continue;
-            }
-            Err(err) => return Err(err).with_context(|| format!("reading {}", spec.display())),
-            Ok(meta) if !meta.is_dir() => anyhow::bail!(
-                "{} must be a directory, not a symlink or file",
-                spec.display()
-            ),
-            Ok(_) => {}
-        }
-        if dir != cwd {
-            let prefix = cwd.strip_prefix(dir)?;
-            let rebase = |file: &mut String| -> Result<()> {
-                *file = prefix
-                    .join(&*file)
-                    .into_os_string()
-                    .into_string()
-                    .map_err(|_| anyhow::anyhow!("file path is not UTF-8"))?;
-                Ok(())
-            };
-            // Only command-line paths are cwd-relative. Piped findings are workspace-relative.
-            match &mut cli.command {
-                Commands::Init { .. } => anyhow::bail!(
-                    "existing workspace at {}. Use `ael --root . init` to create a nested workspace",
-                    spec.display()
-                ),
-                Commands::Contract(args) => {
-                    for file in &mut args.files {
-                        if file == "-" {
-                            continue;
-                        }
-                        rebase_target(dir, &cwd, file, false)?;
-                    }
-                }
-                Commands::Scan { path, refs, .. } => {
-                    if let Some(target) = refs {
-                        rebase_target(dir, &cwd, target, false)?;
-                    }
-                    if let Some(file) = &mut path.path {
-                        rebase(file)?;
-                        *file = ael_engine::lexical_path_key(Some(dir), file)
-                            .context("scan path must be inside the workspace")?;
-                    }
-                }
-                _ => {}
-            }
-        }
-        return Ok(dir.to_owned());
-    }
-    Ok(cwd)
 }
 
 fn main() -> ExitCode {
@@ -766,7 +737,7 @@ fn main() -> ExitCode {
             return ExitCode::from(err.exit_code() as u8);
         }
     };
-    let root = match workspace_root(&mut cli) {
+    let root = match discover_workspace_root(&mut cli) {
         Ok(root) => root,
         Err(err) => {
             eprintln!("error: {err:#}");
@@ -1181,8 +1152,9 @@ fn dispatch(
         Commands::Hook {
             client: HookClient::ClaudeCode { event, base },
         } => {
-            let request = HookRequest::Claude(hook::ClaudeHookInput::read(io::stdin().lock())?);
-            agent_hook_exit(run_agent_hook(root, request, event, base, use_daemon, out))
+            let request =
+                hook::HookRequest::Claude(hook::ClaudeHookInput::read(io::stdin().lock())?);
+            hook::run_agent_hook(root, request, event, base, use_daemon, out)
         }
         Commands::Hook {
             client:
@@ -1194,12 +1166,12 @@ fn dispatch(
                     base,
                 },
         } => {
-            let request = HookRequest::Pi {
+            let request = hook::HookRequest::Pi {
                 session_id,
                 stop_hook_active,
                 include_map,
             };
-            agent_hook_exit(run_agent_hook(root, request, event, base, use_daemon, out))
+            hook::run_agent_hook(root, request, event, base, use_daemon, out)
         }
         Commands::Hook {
             client: HookClient::Manage(command),
@@ -1644,230 +1616,7 @@ fn write_mermaid(
     Ok(())
 }
 
-fn nearest_committed_spec_root(anchor: &Path, base: Option<&GitRev>) -> Result<Option<PathBuf>> {
-    let git_top = GitRepo::discover_worktree_root(anchor);
-    for dir in anchor.ancestors() {
-        if GitRepo::new(dir).base_has_spec_k_files(base)? {
-            return Ok(Some(dir.to_path_buf()));
-        }
-        if git_top.as_deref() == Some(dir) {
-            break;
-        }
-    }
-    Ok(None)
-}
-
-fn resolve_claude_hook_root(
-    cli_root: &Path,
-    input: &hook::ClaudeHookInput,
-    base: Option<&GitRev>,
-) -> Result<Option<PathBuf>> {
-    let cwd = input
-        .cwd
-        .as_deref()
-        .and_then(|cwd| Path::new(cwd).canonicalize().ok());
-    // Anchor on `CLAUDE_PROJECT_DIR` first so moving `cwd` into a nested `git init` subdir
-    // cannot escape or silence the session's repository hooks.
-    if let Some(project_dir) = std::env::var_os("CLAUDE_PROJECT_DIR")
-        .filter(|v| !v.is_empty())
-        .and_then(|v| PathBuf::from(v).canonicalize().ok())
-    {
-        if let Some(found) = nearest_committed_spec_root(&project_dir, base)? {
-            return Ok(Some(found));
-        }
-        if let Some(cwd) = cwd.as_deref().filter(|c| c.starts_with(&project_dir)) {
-            return nearest_committed_spec_root(cwd, base);
-        }
-        return Ok(None);
-    }
-    if let Some(cwd) = cwd.as_deref() {
-        return nearest_committed_spec_root(cwd, base);
-    }
-    let fallback = cli_root
-        .canonicalize()
-        .unwrap_or_else(|_| cli_root.to_path_buf());
-    nearest_committed_spec_root(&fallback, base)
-}
-
-/// The agent that runs a hook, with the input that agent gives it.
-enum HookRequest {
-    /// Claude Code writes its hook JSON to stdin and reads Claude Code hook JSON.
-    Claude(hook::ClaudeHookInput),
-    /// The pi extension passes the session id in flags and reads `Response::into_pi`.
-    Pi {
-        session_id: String,
-        stop_hook_active: bool,
-        include_map: bool,
-    },
-}
-
-impl HookRequest {
-    /// The session whose open error counts the hook keeps.
-    fn session_id(&self) -> &str {
-        match self {
-            Self::Claude(input) => &input.session_id,
-            Self::Pi { session_id, .. } => session_id,
-        }
-    }
-
-    /// The repository root the hook checks, or `None` when the committed base has no spec.
-    fn root(&self, cli_root: &Path, base: Option<&GitRev>) -> Result<Option<PathBuf>> {
-        match self {
-            Self::Claude(input) => resolve_claude_hook_root(cli_root, input, base),
-            // pi runs the hook in the session folder, which `cd` in a tool call does not move.
-            Self::Pi { .. } => {
-                let anchor = cli_root
-                    .canonicalize()
-                    .context("resolving the pi session folder")?;
-                nearest_committed_spec_root(&anchor, base)
-            }
-        }
-    }
-
-    fn stop_hook_active(&self) -> bool {
-        match self {
-            Self::Claude(input) => input.stop_hook_active,
-            Self::Pi {
-                stop_hook_active, ..
-            } => *stop_hook_active,
-        }
-    }
-
-    /// Render a hook response in the agent's own wire format.
-    fn encode(&self, event: HookEvent, response: hook::Response) -> Value {
-        match self {
-            Self::Claude(_) => response.into_claude(event.claude_name()),
-            Self::Pi { .. } => response.into_pi(),
-        }
-    }
-}
-
-/// A repository without a compiled spec has nothing to check.
-fn agent_hook_exit(result: Result<ExitCode>) -> Result<ExitCode> {
-    match result {
-        Ok(code) => Ok(code),
-        Err(err) if command_error_code(&err) == Some(ApiErrorCode::MissingSpec) => {
-            Ok(ExitCode::SUCCESS)
-        }
-        Err(err) => Err(err),
-    }
-}
-
-fn readonly_spec_notice(rev: &GitRev, count: usize) -> String {
-    format!(
-        "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({count} file(s)). Ask the user to review intentional changes."
-    )
-}
-
-fn run_agent_hook(
-    root: &Path,
-    request: HookRequest,
-    event: HookEvent,
-    base: Option<GitRev>,
-    use_daemon: bool,
-    out: &mut impl Write,
-) -> Result<ExitCode> {
-    // Gate all agent hooks on whether the committed Git base has `.ael/**/*.k`.
-    let Some(resolved_root) = request.root(root, base.as_ref())? else {
-        return Ok(ExitCode::SUCCESS);
-    };
-    let root = resolved_root.as_path();
-    let allow_spec_edit = env_flag("AEL_ALLOW_SPEC_EDIT");
-    if matches!(event, HookEvent::SessionStart) {
-        let check_request = CheckOptions {
-            strict: false,
-            base: base.clone(),
-            allow_spec_edit,
-            incremental: true,
-            review: false,
-        };
-        let state_path = hook::session_state_path(root, request.session_id())?;
-        let response = hook::with_session_state(&state_path, |state| {
-            match call_or_local(root, use_daemon, &check_request) {
-                Ok(report) => {
-                    if report.is_readonly_spec_violation() && !allow_spec_edit {
-                        let rev = base.unwrap_or_else(GitRev::head);
-                        let notice = readonly_spec_notice(&rev, report.diagnostics().len());
-                        return Ok(Some(request.encode(event, hook::Response::Context(notice))));
-                    }
-                    let check = hook::HookCheck::new(report);
-                    let seeded = hook::seed_session_start(&check, state);
-                    let wants_map = matches!(
-                        &request,
-                        HookRequest::Pi {
-                            include_map: true,
-                            ..
-                        }
-                    ) || env_flag("AEL_HOOK_MAP");
-                    if wants_map {
-                        let map = system_map(root, None, use_daemon)?;
-                        return Ok(Some(
-                            request.encode(event, hook::Response::Context(render::map(&map))),
-                        ));
-                    }
-                    if let Some(response) = seeded {
-                        return Ok(Some(request.encode(event, response)));
-                    }
-                    if matches!(&request, HookRequest::Claude(_)) {
-                        return Ok(Some(request.encode(
-                            event,
-                            hook::Response::Context(
-                                "AEL protects this repository. Use `ael map` or `ael contract <file>` when exploring; edits are checked automatically."
-                                    .into(),
-                            ),
-                        )));
-                    }
-                    Ok(None)
-                }
-                Err(err) => {
-                    if !allow_spec_edit {
-                        let rev = base.unwrap_or_else(GitRev::head);
-                        if let Ok(diags) = GitRepo::new(root).check_readonly_spec(&rev)
-                            && !diags.is_empty()
-                        {
-                            let notice = readonly_spec_notice(&rev, diags.len());
-                            return Ok(Some(
-                                request.encode(event, hook::Response::Context(notice)),
-                            ));
-                        }
-                    }
-                    Err(err)
-                }
-            }
-        })?;
-        hook::write_output(out, response)?;
-        return Ok(ExitCode::SUCCESS);
-    }
-    let check_request = CheckOptions {
-        strict: false,
-        base,
-        allow_spec_edit,
-        incremental: true,
-        review: false,
-    };
-    let state_path = hook::session_state_path(root, request.session_id())?;
-    let (response, blocked) = hook::with_session_state(&state_path, |state| {
-        let report = call_or_local(root, use_daemon, &check_request)?;
-        let blocked = report.verification_blocked();
-        let check = hook::HookCheck::new(report);
-        let response = match (&request, event) {
-            (_, HookEvent::SessionStart) => unreachable!("session start handled above"),
-            (HookRequest::Claude(_), HookEvent::PostToolUse) => {
-                hook::handle_post_tool_use(&check, state)
-            }
-            (_, HookEvent::PostToolUse) => {
-                hook::post_tool_use(&check, state).map(|r| request.encode(event, r))
-            }
-            (_, HookEvent::Stop) => hook::stop(request.stop_hook_active(), &check, state)
-                .map(|r| request.encode(event, r)),
-        };
-        Ok((response, blocked))
-    })?;
-    hook::write_output(out, response)?;
-    Ok(exit_from_bool(!blocked))
-}
-
-fn env_flag(name: &str) -> bool {
+pub(crate) fn env_flag(name: &str) -> bool {
     matches!(
         std::env::var(name).ok().as_deref(),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
@@ -1877,7 +1626,11 @@ fn env_flag(name: &str) -> bool {
 /// Dispatch a CLI request through the worktree's warm daemon over its per-worktree Unix domain
 /// socket when enabled and `.ael/` exists. Fall back to in-process execution if the daemon is
 /// unavailable or transport fails, and propagate structured server errors directly.
-fn call_or_local<R: CliRpc>(root: &Path, use_daemon: bool, request: &R) -> Result<R::Response> {
+pub(crate) fn call_or_local<R: CliRpc>(
+    root: &Path,
+    use_daemon: bool,
+    request: &R,
+) -> Result<R::Response> {
     if use_daemon
         && let Ok(canon) = root.canonicalize()
         && canon.join(".ael").is_dir()
@@ -1902,7 +1655,11 @@ fn open_engine(root: &Path) -> Result<Engine> {
     Ok(Engine::new(EngineConfig::new(root))?)
 }
 
-fn system_map(root: &Path, query: Option<String>, use_daemon: bool) -> Result<MapReport> {
+pub(crate) fn system_map(
+    root: &Path,
+    query: Option<String>,
+    use_daemon: bool,
+) -> Result<MapReport> {
     call_or_local(root, use_daemon, &CliMapRequest { query })
 }
 
@@ -2007,7 +1764,7 @@ enum CommandFailurePolicy {
     Hook,
 }
 
-fn command_error_code(err: &anyhow::Error) -> Option<ApiErrorCode> {
+pub(crate) fn command_error_code(err: &anyhow::Error) -> Option<ApiErrorCode> {
     err.downcast_ref::<EngineError>()
         .map(|e| ApiErrorCode::from(e.code()))
         .or_else(|| {
@@ -2039,7 +1796,7 @@ fn command_error_exit(err: &anyhow::Error, policy: CommandFailurePolicy) -> Exit
     }
 }
 
-fn exit_from_bool(ok: bool) -> ExitCode {
+pub(crate) fn exit_from_bool(ok: bool) -> ExitCode {
     if ok {
         ExitCode::SUCCESS
     } else {
