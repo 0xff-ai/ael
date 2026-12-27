@@ -954,3 +954,81 @@ fn contract_batches_preserve_shared_owner_rules_and_refresh_between_requests() {
         }
     }
 }
+
+#[test]
+fn relocated_pinned_symbols_retain_pin_kind_badges_in_context() {
+    use ael_engine::{AnchorPinKind, Engine, EngineConfig};
+
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"ctx_reloc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .with_kcl_mod("ctx_reloc", &[])
+    .spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("core") {
+    title = "Core", statement = "Core."
+    preserves = [ref.invariant("safe")]
+}
+ael.Operation(ref.component("core"), "run") {
+    title = "Run", statement = "Run.", preserves = [ref.invariant("safe")]
+}
+ael.Invariant("safe") {
+    category = "safety", title = "Safe", statement = "Safe.", scope = [ref.component("core")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run_task")] }
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("verifies_run_task")] }
+"#,
+        ),
+    )
+    .write("src/lib.rs", "pub mod a;\n")
+    .write("src/a.rs", "pub fn run_task() -> i32 { 1 }\n")
+    .write(
+        "tests/t1.rs",
+        "#[test]\nfn verifies_run_task() { assert_eq!(ctx_reloc::a::run_task(), 1); }\n",
+    );
+
+    let mut eng = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    eng.pin().unwrap();
+    repo.commit("pinned in module a and test t1");
+
+    // Relocate `run_task` from `src/a.rs` (`crate::a::run_task`) to `src/b.rs` (`crate::b::run_task`)
+    // and `verifies_run_task` from `tests/t1.rs` (`tests::t1::verifies_run_task`) to `tests/t2.rs`
+    // without re-pinning. `ContextBuilder::resolve_anchors` must use `find_pinned_symbol` relocation
+    // matching so both anchors keep their `AnchorPinKind` badges.
+    repo.remove("src/a.rs")
+        .remove("tests/t1.rs")
+        .write("src/lib.rs", "pub mod b;\n")
+        .write("src/b.rs", "pub fn run_task() -> i32 { 1 }\n")
+        .write(
+            "tests/t2.rs",
+            "#[test]\nfn verifies_run_task() { assert_eq!(ctx_reloc::b::run_task(), 1); }\n",
+        );
+
+    let env = eng
+        .context(
+            &[
+                "operation.core::run".to_owned(),
+                "invariant.safe".to_owned(),
+            ],
+            &ContextOptions::default(),
+        )
+        .unwrap();
+    let code_anchor = env
+        .resolved_anchors
+        .iter()
+        .find(|a| a.file == "src/b.rs")
+        .expect("relocated code anchor");
+    assert_eq!(code_anchor.pinned, Some(AnchorPinKind::Signature));
+
+    let verifier_anchor = env
+        .resolved_anchors
+        .iter()
+        .find(|a| a.file == "tests/t2.rs")
+        .expect("relocated verifier anchor");
+    assert_eq!(verifier_anchor.pinned, Some(AnchorPinKind::Verifier));
+}

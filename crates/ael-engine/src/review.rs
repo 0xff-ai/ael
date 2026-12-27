@@ -9,7 +9,7 @@ use std::path::Path;
 
 use ael_ast::Role;
 use ael_model::views::one_line;
-use ael_model::{AgentDiagnostic, EdgeRel, EntityKey, EntityKind, Rule, Severity, VerifierRef};
+use ael_model::{AgentDiagnostic, EdgeRel, EntityKey, EntityKind, Rule, Severity};
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -269,20 +269,10 @@ fn compute_verifier_fanout(
         .filter_map(|(file, mut claims)| {
             let mut whole_file = false;
             if let Some(bound) = bound {
-                let graph = bound.graph();
-                for entity in bound.entities_for_verifier_path(&file, bound.index()) {
-                    claims.insert(entity.key.to_string());
-                    if graph.impl_bindings.get(&entity.key).is_some_and(|bind| {
-                        bind.verifiers.iter().any(|v| {
-                            matches!(
-                                v,
-                                VerifierRef::File(f)
-                                    if ael_ast::normalize_repo_path(&f.path).as_ref() == file
-                            )
-                        })
-                    }) {
-                        whole_file = true;
-                    }
+                let (entities, has_whole_file) = bound.verifier_fanout_for_path(&file);
+                whole_file = has_whole_file;
+                for key in entities {
+                    claims.insert(key.to_string());
                 }
             }
             if claims.is_empty() {

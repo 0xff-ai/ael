@@ -452,10 +452,15 @@ impl<'a> ImpactSnapshot<'a> {
         let is_test = span.is_test() || side.index.role(file) == Some(Role::Test);
         let code_entities: BTreeSet<_> = bound.concrete_owners(span).collect();
         let empty = BTreeSet::new();
-        let symbol_verifiers = self.bindings.verifiers_for_span(span).unwrap_or(&empty);
-        let file_verifiers = self
-            .bindings
-            .verifiers_for_file(file, None)
+        let symbol_verifiers = side
+            .has_spec
+            .then(|| bound.verifier_entities_for_span_exact(span))
+            .flatten()
+            .unwrap_or(&empty);
+        let file_verifiers = side
+            .has_spec
+            .then(|| bound.verifier_entities_for_file_or_label(file, None))
+            .flatten()
             .unwrap_or(&empty);
         let direct_entities: BTreeSet<_> = code_entities
             .iter()
@@ -760,8 +765,13 @@ impl RawFileChange {
         let (old, new) = self.paths();
         let mut entities: BTreeSet<&EntityKey> = BTreeSet::new();
         for (snapshot, path) in [(before, old), (after, new)] {
-            if let Some(found) =
-                path.and_then(|file| snapshot.bindings.verifiers_for_file(file, tag))
+            if snapshot.side.has_spec
+                && let Some(found) = path.and_then(|file| {
+                    snapshot
+                        .side
+                        .bound
+                        .verifier_entities_for_file_or_label(file, tag)
+                })
             {
                 entities.extend(found);
             }
@@ -1078,15 +1088,10 @@ pub(crate) fn build_diff_impact_report(inputs: DiffImpactInputs<'_>) -> DiffImpa
     let unmodeled = collect_unmodeled_changes(&file_rows, &file_classes, &symbols, after, partial);
 
     let changed_obligations = if after.has_spec && !partial {
-        let touched = collect_touched_entities(
-            &changes,
-            &changed_labels,
-            before,
-            after,
-            &base_snapshot.bindings,
-            &head_snapshot.bindings,
-            |change| change.changed_lines(&base_snapshot.bytes, &head_snapshot.bytes),
-        );
+        let touched =
+            collect_touched_entities(&changes, &changed_labels, before, after, |change| {
+                change.changed_lines(&base_snapshot.bytes, &head_snapshot.bytes)
+            });
         Some(head_snapshot.bindings.summarize_obligations(
             after.bound.graph(),
             &touched,
@@ -1203,8 +1208,6 @@ fn collect_touched_entities(
     changed_labels: &[BTreeSet<String>],
     before: &ImpactSide<'_, '_, '_>,
     after: &ImpactSide<'_, '_, '_>,
-    before_bindings: &SnapshotBindings,
-    after_bindings: &SnapshotBindings,
     mut changed_lines: impl FnMut(&RawFileChange) -> ChangedLines,
 ) -> BTreeSet<EntityKey> {
     let mut seeds: BTreeSet<EntityKey> = BTreeSet::new();
@@ -1247,9 +1250,9 @@ fn collect_touched_entities(
         }
         let (before_file, after_file) = change.paths();
         let lines = changed_lines(change);
-        for (side, file, bindings, edited) in [
-            (before, before_file, before_bindings, &lines.old),
-            (after, after_file, after_bindings, &lines.new),
+        for (side, file, edited) in [
+            (before, before_file, &lines.old),
+            (after, after_file, &lines.new),
         ] {
             let Some(file) = file else { continue };
             for span in file_declarations(side.index, file, true) {
@@ -1258,7 +1261,9 @@ fn collect_touched_entities(
                 }
                 seeds.extend(side.bound.concrete_owners(span).cloned());
                 seeds.extend(side.bound.symbol_owners(span).into_iter().cloned());
-                if let Some(found) = bindings.verifiers_for_span(span) {
+                if side.has_spec
+                    && let Some(found) = side.bound.verifier_entities_for_span_exact(span)
+                {
                     seeds.extend(found.iter().cloned());
                 }
             }
@@ -1272,12 +1277,17 @@ fn collect_touched_entities(
                     }
                 }
             }
-            if let Some(found) = bindings.verifiers_for_file(file, None) {
-                seeds.extend(found.iter().cloned());
-            }
-            for tag in tags {
-                if let Some(found) = bindings.verifiers_for_file(file, Some(tag)) {
+            if side.has_spec {
+                if let Some(found) = side.bound.verifier_entities_for_file_or_label(file, None) {
                     seeds.extend(found.iter().cloned());
+                }
+                for tag in tags {
+                    if let Some(found) = side
+                        .bound
+                        .verifier_entities_for_file_or_label(file, Some(tag))
+                    {
+                        seeds.extend(found.iter().cloned());
+                    }
                 }
             }
         }

@@ -1,9 +1,7 @@
-//! Unified per-snapshot `impl_bindings` resolution feeding verifier reverse lookups,
-//! broken-anchor checks, and touched-obligation classification in one pass.
+//! Obligation evidence classification over [`BoundWorkspace::resolved_bindings`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ael_ast::{ByteSpan, SymbolSpan, normalize_repo_path};
 use ael_model::{CodeRef, EdgeRel, EntityKey, EntityKind, Graph, Pinfile, VerifierRef};
 
 use super::{
@@ -11,8 +9,7 @@ use super::{
     UnmodeledChangeRow,
 };
 use crate::anchor_recipe::AnchorPinStatus;
-use crate::bound::{AnchorResolution, BoundWorkspace};
-use crate::drift::is_missing_repo_file;
+use crate::bound::{AnchorLoc, BoundWorkspace, ResolvedCodeAnchor, ResolvedVerifier};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObligationVerifierKind {
@@ -43,13 +40,10 @@ struct EntityEvidence {
     gap_count: usize,
 }
 
-/// Single-pass resolution of every `impl_bindings` entry in one snapshot.
+/// Per-snapshot obligation evidence projected from [`BoundWorkspace::resolved_bindings`].
 #[derive(Default)]
 pub(super) struct SnapshotBindings {
     per_entity: BTreeMap<EntityKey, EntityEvidence>,
-    verifier_symbols: BTreeMap<(String, ByteSpan), BTreeSet<EntityKey>>,
-    verifier_files: BTreeMap<String, BTreeSet<EntityKey>>,
-    verifier_labels: BTreeMap<(String, String), BTreeSet<EntityKey>>,
     broken_anchors: BTreeSet<(EntityKey, String)>,
 }
 
@@ -60,46 +54,47 @@ impl SnapshotBindings {
             return out;
         }
         let graph = bound.graph();
-        let index = bound.index();
+        let rb = bound.resolved_bindings();
 
         for (entity, binding) in &graph.impl_bindings {
-            let owned = bound.owned_files_for_entity(entity);
+            let Some(resolved) = rb.per_entity.get(entity) else {
+                continue;
+            };
             let mut evidence = EntityEvidence {
                 gap_count: binding.gaps.len(),
                 ..EntityEvidence::default()
             };
 
-            for code in &binding.code {
-                let (item, broken) = match code {
-                    CodeRef::Symbol(sym) => {
-                        let (resolution, _) = if entity.kind == EntityKind::Component {
-                            bound.resolve_component_symbol(sym)
-                        } else {
-                            bound.resolve_scoped_symbol_ref(owned, sym)
-                        };
-                        match resolution {
-                            AnchorResolution::Unique(span) => (
-                                CodeAnchorEvidence {
-                                    resolved: true,
-                                    non_callable_type: !span.kind().is_callable(),
-                                    pin_state: crate::drift::pin::compare_code_symbol_pin(
-                                        pin, entity, span,
-                                    ),
-                                },
-                                false,
-                            ),
-                            _ => (
-                                CodeAnchorEvidence {
-                                    resolved: false,
-                                    non_callable_type: false,
-                                    pin_state: None,
-                                },
-                                true,
-                            ),
-                        }
+            for (code, item) in binding.code.iter().zip(&resolved.code) {
+                let (entry, broken) = match (code, item) {
+                    (
+                        _,
+                        ResolvedCodeAnchor::Symbol {
+                            resolution: AnchorLoc::Unique(loc),
+                            ..
+                        },
+                    ) => {
+                        let span = bound.span_at(loc);
+                        (
+                            CodeAnchorEvidence {
+                                resolved: true,
+                                non_callable_type: !span.kind().is_callable(),
+                                pin_state: crate::drift::pin::compare_code_symbol_pin(
+                                    pin, entity, span,
+                                ),
+                            },
+                            false,
+                        )
                     }
-                    CodeRef::Label(label) => {
-                        let matches = index.resolve_label(owned, label.as_str());
+                    (_, ResolvedCodeAnchor::Symbol { .. }) => (
+                        CodeAnchorEvidence {
+                            resolved: false,
+                            non_callable_type: false,
+                            pin_state: None,
+                        },
+                        true,
+                    ),
+                    (CodeRef::Label(label), ResolvedCodeAnchor::Label { matches }) => {
                         if matches.is_empty() {
                             (
                                 CodeAnchorEvidence {
@@ -110,42 +105,40 @@ impl SnapshotBindings {
                                 true,
                             )
                         } else {
+                            let labels = bound.labels_at(matches);
                             (
                                 CodeAnchorEvidence {
                                     resolved: true,
                                     non_callable_type: false,
-                                    pin_state: if entity.kind == EntityKind::Component {
-                                        None
-                                    } else {
-                                        crate::drift::pin::compare_label_pin(
-                                            pin, entity, &label.tag, &matches,
-                                        )
-                                    },
+                                    pin_state: (entity.kind != EntityKind::Component)
+                                        .then(|| {
+                                            crate::drift::pin::compare_label_pin(
+                                                pin, entity, &label.tag, &labels,
+                                            )
+                                        })
+                                        .flatten(),
                                 },
                                 false,
                             )
                         }
                     }
-                    CodeRef::File(file) => {
-                        let missing = is_missing_repo_file(bound, &file.path);
-                        (
-                            CodeAnchorEvidence {
-                                resolved: !missing,
-                                non_callable_type: false,
-                                pin_state: None,
-                            },
-                            missing,
-                        )
-                    }
-                    CodeRef::Glob(glob) => (
+                    (_, ResolvedCodeAnchor::File { exists_in_repo }) => (
                         CodeAnchorEvidence {
-                            resolved: bound.repo_files().any_match(&glob.pattern),
+                            resolved: *exists_in_repo,
+                            non_callable_type: false,
+                            pin_state: None,
+                        },
+                        !exists_in_repo,
+                    ),
+                    (_, ResolvedCodeAnchor::Glob { matches_repo }) => (
+                        CodeAnchorEvidence {
+                            resolved: *matches_repo,
                             non_callable_type: false,
                             pin_state: None,
                         },
                         false,
                     ),
-                    CodeRef::Package(_) => (
+                    _ => (
                         CodeAnchorEvidence {
                             resolved: true,
                             non_callable_type: false,
@@ -158,46 +151,37 @@ impl SnapshotBindings {
                     out.broken_anchors
                         .insert((entity.clone(), format!("code:{code}")));
                 }
-                evidence.code_anchors.push(item);
+                evidence.code_anchors.push(entry);
             }
 
-            let verifier_scope = bound.verifier_scoped_files(entity);
-            for verifier in &binding.verifiers {
-                let item = match verifier {
-                    VerifierRef::Symbol(sym) => {
-                        match AnchorResolution::resolve_verification(index, sym).0 {
-                            AnchorResolution::Unique(span) => {
-                                out.verifier_symbols
-                                    .entry((span.file.to_string(), span.bytes))
-                                    .or_default()
-                                    .insert(entity.clone());
-                                VerifierEvidence {
-                                    kind: if span.is_test_entry() {
-                                        ObligationVerifierKind::TestEntry
-                                    } else {
-                                        ObligationVerifierKind::Helper
-                                    },
-                                    resolved: true,
-                                    pin_state: crate::drift::pin::compare_verifier_symbol_pin(
-                                        pin, entity, span,
-                                    ),
-                                }
-                            }
-                            _ => VerifierEvidence {
-                                kind: ObligationVerifierKind::Unknown,
-                                resolved: false,
-                                pin_state: None,
+            for (verifier, item) in binding.verifiers.iter().zip(&resolved.verifiers) {
+                let entry = match (verifier, item) {
+                    (
+                        _,
+                        ResolvedVerifier::Symbol {
+                            resolution: AnchorLoc::Unique(loc),
+                            ..
+                        },
+                    ) => {
+                        let span = bound.span_at(loc);
+                        VerifierEvidence {
+                            kind: if span.is_test_entry() {
+                                ObligationVerifierKind::TestEntry
+                            } else {
+                                ObligationVerifierKind::Helper
                             },
+                            resolved: true,
+                            pin_state: crate::drift::pin::compare_verifier_symbol_pin(
+                                pin, entity, span,
+                            ),
                         }
                     }
-                    VerifierRef::Label(label) => {
-                        let matches = index.resolve_label(&verifier_scope, label.as_str());
-                        for found in &matches {
-                            out.verifier_labels
-                                .entry((found.file.as_str().to_owned(), found.tag.clone()))
-                                .or_default()
-                                .insert(entity.clone());
-                        }
+                    (_, ResolvedVerifier::Symbol { .. }) => VerifierEvidence {
+                        kind: ObligationVerifierKind::Unknown,
+                        resolved: false,
+                        pin_state: None,
+                    },
+                    (VerifierRef::Label(label), ResolvedVerifier::Label { matches }) => {
                         if matches.is_empty() {
                             VerifierEvidence {
                                 kind: ObligationVerifierKind::Label,
@@ -205,6 +189,7 @@ impl SnapshotBindings {
                                 pin_state: None,
                             }
                         } else {
+                            let labels = bound.labels_at(matches);
                             VerifierEvidence {
                                 kind: ObligationVerifierKind::Label,
                                 resolved: true,
@@ -212,36 +197,40 @@ impl SnapshotBindings {
                                     pin,
                                     entity,
                                     label.as_str(),
-                                    &matches,
+                                    &labels,
                                 ),
                             }
                         }
                     }
-                    VerifierRef::File(file_ref) => {
-                        let path = normalize_repo_path(&file_ref.path);
-                        out.verifier_files
-                            .entry(path.as_ref().to_owned())
-                            .or_default()
-                            .insert(entity.clone());
-                        let resolved = !is_missing_repo_file(bound, &file_ref.path);
-                        VerifierEvidence {
-                            kind: ObligationVerifierKind::File,
-                            resolved,
-                            pin_state: resolved
-                                .then(|| {
-                                    crate::drift::pin::compare_verifier_file_pin(
-                                        bound, pin, entity, &path,
-                                    )
-                                })
-                                .flatten(),
-                        }
-                    }
+                    (
+                        _,
+                        ResolvedVerifier::File {
+                            norm_path,
+                            exists_in_repo,
+                            ..
+                        },
+                    ) => VerifierEvidence {
+                        kind: ObligationVerifierKind::File,
+                        resolved: *exists_in_repo,
+                        pin_state: exists_in_repo
+                            .then(|| {
+                                crate::drift::pin::compare_verifier_file_pin(
+                                    bound, pin, entity, norm_path,
+                                )
+                            })
+                            .flatten(),
+                    },
+                    _ => VerifierEvidence {
+                        kind: ObligationVerifierKind::Unknown,
+                        resolved: false,
+                        pin_state: None,
+                    },
                 };
-                if !item.resolved {
+                if !entry.resolved {
                     out.broken_anchors
                         .insert((entity.clone(), format!("verifier:{verifier:?}")));
                 }
-                evidence.verifiers.push(item);
+                evidence.verifiers.push(entry);
             }
 
             out.per_entity.insert(entity.clone(), evidence);
@@ -252,22 +241,6 @@ impl SnapshotBindings {
 
     pub(super) fn broken_anchors(&self) -> &BTreeSet<(EntityKey, String)> {
         &self.broken_anchors
-    }
-
-    pub(super) fn verifiers_for_span(&self, span: &SymbolSpan) -> Option<&BTreeSet<EntityKey>> {
-        self.verifier_symbols
-            .get(&(span.file.to_string(), span.bytes))
-    }
-
-    pub(super) fn verifiers_for_file(
-        &self,
-        file: &str,
-        tag: Option<&str>,
-    ) -> Option<&BTreeSet<EntityKey>> {
-        match tag {
-            Some(tag) => self.verifier_labels.get(&(file.to_owned(), tag.to_owned())),
-            None => self.verifier_files.get(file),
-        }
     }
 
     pub(super) fn summarize_obligations(
