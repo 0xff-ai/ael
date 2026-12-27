@@ -375,6 +375,7 @@ pub(crate) struct SourceSnapshot {
     pub untracked: BTreeSet<String>,
     pub bytes: BTreeMap<String, Arc<[u8]>>,
     pub missing_verifiers: BTreeSet<String>,
+    pub local_file_errors: BTreeMap<String, String>,
 }
 
 impl From<RepoFiles> for SourceSnapshot {
@@ -1136,11 +1137,22 @@ impl<'a> GitRepo<'a> {
                         continue;
                     }
                     let norm = normalize_repo_path(&file.path);
-                    if !snapshot.files.contains(norm.as_ref())
-                        && !snapshot.bytes.contains_key(norm.as_ref())
-                        && let Some(bytes) = read_tree_blob_bytes(tree, norm.as_ref())?
+                    if snapshot.files.contains(norm.as_ref())
+                        || snapshot.bytes.contains_key(norm.as_ref())
+                        || snapshot.local_file_errors.contains_key(norm.as_ref())
                     {
-                        snapshot.bytes.insert(norm.into_owned(), Arc::from(bytes));
+                        continue;
+                    }
+                    match resolve_tree_local_file(tree, norm.as_ref(), &file.path)? {
+                        TreeLocalFile::Regular(bytes) => {
+                            snapshot.bytes.insert(norm.into_owned(), Arc::from(bytes));
+                        }
+                        TreeLocalFile::Missing => {}
+                        TreeLocalFile::Error(message) => {
+                            snapshot
+                                .local_file_errors
+                                .insert(norm.into_owned(), message);
+                        }
                     }
                 }
             }
@@ -1542,9 +1554,102 @@ impl<'a> GitRepo<'a> {
         // An `.ael/` with no authored `.k` file has no model, the same as no `.ael/` at all.
         match ael_kcl::load_workspace_from_ael_dir(&ael_dir) {
             Err(err) if is_empty_workspace(&err) => Ok(Workspace::default()),
-            loaded => loaded,
+            Err(err) => Err(anyhow::Error::new(RevisionCompileError(err))),
+            Ok(workspace) => Ok(workspace),
         }
     }
+}
+
+/// Typed wrapper distinguishing KCL compilation failures inside [`GitRepo::compile_revision_str`]
+/// from Git object-database or export errors.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub(crate) struct RevisionCompileError(pub(crate) anyhow::Error);
+
+enum TreeLocalFile {
+    Regular(Vec<u8>),
+    Missing,
+    Error(String),
+}
+
+/// Resolve a repo-relative `impl.file(...)` target against a Git tree with the same error messages
+/// as `SpecDir::resolve_local_file_with_canon` (regular file, directory, broken symlink, or escape).
+fn resolve_tree_local_file(
+    tree: &gix::Tree<'_>,
+    norm: &str,
+    raw_target: &str,
+) -> Result<TreeLocalFile> {
+    let mut current = norm.to_owned();
+    let mut followed_symlink = false;
+    for _ in 0..16 {
+        let Some(entry) = tree.lookup_entry_by_path(current.as_str())? else {
+            return Ok(if followed_symlink {
+                TreeLocalFile::Error("local file missing or broken symlink".to_owned())
+            } else {
+                TreeLocalFile::Missing
+            });
+        };
+        if entry.mode().is_blob() {
+            let obj = entry.object()?;
+            return Ok(TreeLocalFile::Regular(obj.data.clone()));
+        }
+        if entry.mode().is_tree() {
+            return Ok(TreeLocalFile::Error(format!(
+                "target `{raw_target}` is not a regular file"
+            )));
+        }
+        if entry.mode().is_link() {
+            followed_symlink = true;
+            let obj = entry.object()?;
+            let Ok(link_target) = std::str::from_utf8(&obj.data) else {
+                return Ok(TreeLocalFile::Error(
+                    "local file missing or broken symlink".to_owned(),
+                ));
+            };
+            let Some(next) = resolve_symlink_within_tree(&current, link_target) else {
+                return Ok(TreeLocalFile::Error(format!(
+                    "path `{raw_target}` escapes repository root via symlink or traversal"
+                )));
+            };
+            current = next;
+            continue;
+        }
+        return Ok(TreeLocalFile::Error(format!(
+            "target `{raw_target}` is not a regular file"
+        )));
+    }
+    Ok(TreeLocalFile::Error(format!(
+        "I/O error resolving `{raw_target}`: too many symbolic links"
+    )))
+}
+
+fn resolve_symlink_within_tree(current: &str, link_target: &str) -> Option<String> {
+    let target_path = Path::new(link_target);
+    if target_path.is_absolute() {
+        return None;
+    }
+    let mut parts: Vec<String> = Path::new(current)
+        .parent()
+        .map(|p| {
+            p.components()
+                .filter_map(|c| match c {
+                    std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for comp in target_path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+            std::path::Component::ParentDir => {
+                parts.pop()?;
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => return None,
+        }
+    }
+    Some(parts.join("/"))
 }
 
 /// Typed error for caller-supplied Git revisions that do not resolve in the repository

@@ -1029,3 +1029,53 @@ mod suite {
         );
     }
 }
+
+#[test]
+fn many_external_globs_do_not_blow_up_and_chained_local_globs_resolve() {
+    let mut deps = String::from("[package]\nname = 'app'\n[dependencies]\n");
+    let mut src = String::new();
+    for n in 1..=14 {
+        deps.push_str(&format!("ext{n:02} = '1'\n"));
+        src.push_str(&format!("use ext{n:02}::prelude::*;\n"));
+    }
+    deps.push_str("ext99 = '1'\n");
+    src.push_str("use ext99::Thing;\n");
+
+    let index = index_with![
+        "crates/app/Cargo.toml" => &deps,
+        "crates/app/src/lib.rs" => &src,
+    ];
+    let mut saw_ext99 = false;
+    for imp in index.file_imports("crates/app/src/lib.rs") {
+        let res = index.resolve_import(imp);
+        if res.external.iter().any(|e| e.import.specifier() == "ext99") {
+            saw_ext99 = true;
+        }
+    }
+    assert!(saw_ext99, "expected ext99::Thing to resolve as external");
+
+    // Out-of-order chained local globs: `use sub_mod::*;` appears before `use crate::provider::*;`
+    let chained = index_with![
+        "crates/app/Cargo.toml" => "[package]\nname = 'app'\n",
+        "crates/app/src/lib.rs" => "pub mod provider;\npub mod consumer;\n",
+        "crates/app/src/provider.rs" => "pub mod sub_mod { pub struct Secret; }\n",
+        "crates/app/src/consumer.rs" => "use sub_mod::*;\nuse crate::provider::*;\nuse Secret as LocalSecret;\n",
+    ];
+    let alias = chained
+        .file_imports("crates/app/src/consumer.rs")
+        .find(|s| s.name == "Secret")
+        .expect("alias import span");
+    let res = chained.resolve_import(alias);
+    assert!(
+        res.external.is_empty(),
+        "chained local glob should not resolve as external: {:?}",
+        res.external
+    );
+    assert!(
+        res.files
+            .iter()
+            .any(|f| f.file == "crates/app/src/provider.rs"),
+        "expected crates/app/src/provider.rs, got: {:?}",
+        res.files
+    );
+}

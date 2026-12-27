@@ -100,13 +100,24 @@ mod native {
             .tempdir_in(dir)
             .ok()?;
         let staged = inputs.stage(&snapshot).ok()?;
-        let workspace = WorkspaceLayout::discover(&staged)
+        let mut workspace = WorkspaceLayout::discover(&staged)
             .ok()?
             .compile(Some(Snapshot {
                 live: &layout,
                 vendor_empty,
             }))
             .ok()?;
+        // Also strip the uncanonicalized snapshot path (e.g., macOS /var -> /private/var).
+        crate::compiler::relativize_workspace_locs_against(&mut workspace, snapshot.path());
+        // Safety guard: never persist a workspace that still contains the staging snapshot path
+        // or an absolute SourceLoc (broken specs whose paths were relativized still cache).
+        let snap_str = snapshot.path().to_string_lossy();
+        if workspace.graph.diagnostics.iter().any(|diag| {
+            (!snap_str.is_empty() && diag.message.contains(snap_str.as_ref()))
+                || diag.loc.as_ref().is_some_and(|loc| loc.file.is_absolute())
+        }) {
+            return None;
+        }
         let _ = write_entry(&path, &key, &workspace);
         sync_live_gen_dir(&root, &gen_dir, &manifest)?;
         Some(workspace)

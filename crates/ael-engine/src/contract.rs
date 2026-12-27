@@ -580,12 +580,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         let verifiers = BoundVerifierDto::for_file(
             kind,
             || self.verifiers(obligations.direct_verifier_owners(), None),
-            || {
-                self.verifiers(
-                    self.bound.verifier_entities_hitting_file(file).into_iter(),
-                    Some(file),
-                )
-            },
+            || self.verifiers(verified.iter().copied(), Some(file)),
         );
         let component_verifiers = self.verifiers(obligations.component_verifier_owners(), None);
         let tests =

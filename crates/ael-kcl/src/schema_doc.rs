@@ -1157,14 +1157,27 @@ fn populate_inherited_fields(modules: &mut [ModuleDoc]) {
             let mut overridden: BTreeSet<String> =
                 schema.fields.iter().map(|f| f.name.clone()).collect();
             let mut chosen: BTreeMap<String, InheritedFieldDoc> = BTreeMap::new();
-            for ancestor in &chain {
+            for (idx, ancestor) in chain.iter().enumerate() {
                 for field in &ancestor.fields {
                     if overridden.insert(field.name.clone()) {
+                        let mut resolved = field.clone();
+                        if resolved.ty.is_empty() {
+                            resolved.ty = chain[idx + 1..]
+                                .iter()
+                                .find_map(|deeper| {
+                                    deeper
+                                        .fields
+                                        .iter()
+                                        .find(|f| f.name == field.name && !f.ty.is_empty())
+                                        .map(|f| f.ty.clone())
+                                })
+                                .unwrap_or_else(|| "any".to_owned());
+                        }
                         chosen.insert(
                             field.name.clone(),
                             InheritedFieldDoc {
                                 from: ancestor.name.clone(),
-                                field: field.clone(),
+                                field: resolved,
                             },
                         );
                     }
@@ -1789,6 +1802,69 @@ mod tests {
                 .as_deref()
                 .is_some_and(|ex| ex.contains("ael.Component(\"core\")"))
         );
+    }
+
+    #[test]
+    fn populate_inherited_fields_resolves_untyped_intermediate_override() {
+        let mut modules = vec![ModuleDoc {
+            module: "demo".to_owned(),
+            source_path: "demo.k".to_owned(),
+            doc: None,
+            type_aliases: Vec::new(),
+            functions: Vec::new(),
+            schemas: vec![
+                SchemaDoc {
+                    name: "Base".to_owned(),
+                    module: "demo".to_owned(),
+                    parent: None,
+                    args: Vec::new(),
+                    doc: None,
+                    examples: None,
+                    fields: vec![FieldDoc {
+                        name: "tag".to_owned(),
+                        ty: "str".to_owned(),
+                        requirement: FieldRequirement::Required,
+                        default: None,
+                        doc: Some("Base tag.".to_owned()),
+                    }],
+                    inherited_fields: Vec::new(),
+                    checks: Vec::new(),
+                },
+                SchemaDoc {
+                    name: "Mid".to_owned(),
+                    module: "demo".to_owned(),
+                    parent: Some("Base".to_owned()),
+                    args: Vec::new(),
+                    doc: None,
+                    examples: None,
+                    fields: vec![FieldDoc {
+                        name: "tag".to_owned(),
+                        ty: String::new(),
+                        requirement: FieldRequirement::Auto,
+                        default: Some("\"mid\"".to_owned()),
+                        doc: None,
+                    }],
+                    inherited_fields: Vec::new(),
+                    checks: Vec::new(),
+                },
+                SchemaDoc {
+                    name: "Leaf".to_owned(),
+                    module: "demo".to_owned(),
+                    parent: Some("Mid".to_owned()),
+                    args: Vec::new(),
+                    doc: None,
+                    examples: None,
+                    fields: Vec::new(),
+                    inherited_fields: Vec::new(),
+                    checks: Vec::new(),
+                },
+            ],
+        }];
+        populate_inherited_fields(&mut modules);
+        let leaf = &modules[0].schemas[2];
+        assert_eq!(leaf.inherited_fields.len(), 1);
+        assert_eq!(leaf.inherited_fields[0].from, "Mid");
+        assert_eq!(leaf.inherited_fields[0].field.ty, "str");
     }
 
     #[test]

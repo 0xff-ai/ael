@@ -260,8 +260,15 @@ impl BoundWorkspace<'_> {
                         (CodeRef::Label(label), ResolvedCodeAnchor::Label { matches })
                             if expect_source && matches.is_empty() =>
                         {
+                            let fallback_scope;
+                            let scope = if owned_files.is_empty() {
+                                fallback_scope = self.verifier_scoped_files(&entity.key);
+                                &fallback_scope
+                            } else {
+                                owned_files
+                            };
                             let guidance =
-                                recipe_guidance(&near_labels(index, owned_files, label.as_str()));
+                                recipe_guidance(&near_labels(index, scope, label.as_str()));
                             findings.push(
                                 Diagnostic::new(
                                     Rule::BindBrokenAnchor,
@@ -358,6 +365,9 @@ impl BoundWorkspace<'_> {
                 ));
             }
             let norm = normalize_repo_path(target);
+            if let Some(err) = self.snapshot.local_file_errors.get(norm.as_ref()) {
+                return Err(err.clone());
+            }
             if self.snapshot.bytes.contains_key(norm.as_ref())
                 || self.repo_files().contains(norm.as_ref())
             {

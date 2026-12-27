@@ -1032,3 +1032,200 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("verifies_run_task")
         .expect("relocated verifier anchor");
     assert_eq!(verifier_anchor.pinned, Some(AnchorPinKind::Verifier));
 }
+
+#[test]
+fn symbol_focused_contract_on_test_file_scopes_verifiers_to_focus() {
+    use ael_engine::{EditContractItem, Engine, EngineConfig};
+
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"focus_verif\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .with_kcl_mod("focus_verif", &[])
+    .spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("core") { title = "Core", statement = "Core." }
+ael.Invariant("inv_a") { category = "safety", title = "A", statement = "A.", scope = [ref.component("core")] }
+ael.Invariant("inv_b") { category = "safety", title = "B", statement = "B.", scope = [ref.component("core")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.invariant("inv_a")) { verifiers = [impl.symbol("test_a")] }
+impl.Bind(ref.invariant("inv_b")) { verifiers = [impl.symbol("test_b")] }
+"#,
+        ),
+    )
+    .write("src/lib.rs", "pub fn run() -> i32 { 1 }\n")
+    .write(
+        "tests/foo.rs",
+        "#[test]\nfn test_a() { assert_eq!(focus_verif::run(), 1); }\n#[test]\nfn test_b() { assert_eq!(focus_verif::run(), 1); }\n",
+    );
+    repo.commit("baseline");
+
+    let mut eng = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let batch = eng
+        .edit_contracts_with_symbols(&["tests/foo.rs#test_a".to_owned()], &[])
+        .unwrap();
+    let EditContractItem::Ok { contract, .. } = &batch.items[0] else {
+        panic!("expected Ok contract item, got: {:?}", batch.items);
+    };
+    let verifier_entities: Vec<String> = contract
+        .verifiers
+        .iter()
+        .map(|v| v.entity.to_string())
+        .collect();
+    assert_eq!(verifier_entities, vec!["invariant.inv_a"]);
+}
+
+#[test]
+fn flow_code_label_anchor_scopes_to_participating_components_in_context() {
+    use ael_engine::{Engine, EngineConfig};
+
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"flow_lbl\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .with_kcl_mod("flow_lbl", &[])
+    .spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("cart") { title = "Cart", statement = "Cart." }
+ael.Component("billing") { title = "Billing", statement = "Billing." }
+ael.Component("admin") { title = "Admin", statement = "Unrelated admin." }
+ael.Operation(ref.component("cart"), "start") { title = "Start", statement = "Start." }
+ael.Operation(ref.component("billing"), "charge") { title = "Charge", statement = "Charge." }
+ael.Flow("checkout") {
+    title = "Checkout", statement = "Checkout flow."
+    mode = "pipeline"
+    trigger = "User checks out."
+    steps = [
+        ref.component("cart").operation("start")
+        ref.component("billing").operation("charge")
+    ]
+}
+impl.Bind(ref.component("cart")) { code = [impl.glob("src/cart.rs"), impl.file("src/lib.rs")] }
+impl.Bind(ref.component("billing")) { code = [impl.glob("src/billing.rs")] }
+impl.Bind(ref.component("admin")) { code = [impl.glob("src/admin.rs")] }
+impl.Bind(ref.flow("checkout")) { code = [impl.label("tx")] }
+"#,
+        ),
+    )
+    .write(
+        "src/lib.rs",
+        "pub mod cart;\npub mod billing;\npub mod admin;\n",
+    )
+    .write("src/cart.rs", "// @ael-label tx\npub fn start() {}\n")
+    .write("src/billing.rs", "pub fn charge() {}\n")
+    .write("src/admin.rs", "// @ael-label tx\npub fn audit() {}\n");
+    repo.commit("baseline");
+
+    let mut eng = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let env = eng
+        .context(&["flow.checkout".to_owned()], &ContextOptions::default())
+        .unwrap();
+    let files: Vec<&str> = env
+        .resolved_anchors
+        .iter()
+        .map(|a| a.file.as_str())
+        .collect();
+    assert!(
+        files.contains(&"src/cart.rs"),
+        "expected src/cart.rs in {files:?}"
+    );
+    assert!(
+        !files.contains(&"src/admin.rs"),
+        "unrelated component src/admin.rs must not match flow.checkout label: {files:?}"
+    );
+}
+
+#[test]
+fn incremental_check_baseline_matches_directory_file_anchor_and_classifies_compile_errors() {
+    use ael_engine::{CheckOptions, Engine, EngineConfig, ErrorCode, KnownFindings};
+
+    // 1. Pre-existing directory `impl.file("src")` error must match baseline `FindingId` and be suppressed.
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"inc_dir\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .with_kcl_mod("inc_dir", &[])
+    .spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("core") { title = "Core", statement = "Core." }
+ael.Operation(ref.component("core"), "op") { title = "Op", statement = "Op." }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core").operation("op")) { code = [impl.file("src")] }
+"#,
+        ),
+    )
+    .write("src/lib.rs", "pub fn op() {}\n");
+    repo.commit("baseline with dir anchor");
+
+    repo.write("src/lib.rs", "pub fn op() { let _ = 1; }\n");
+    let mut eng = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = eng
+        .check(&CheckOptions {
+            incremental: true,
+            ..CheckOptions::default()
+        })
+        .unwrap();
+    assert!(
+        report.diagnostics().is_empty(),
+        "pre-existing dir anchor error should be suppressed by incremental baseline: {:?}",
+        report.diagnostics()
+    );
+    assert_eq!(
+        report.known,
+        Some(KnownFindings {
+            errors: 1,
+            warnings: 0,
+            spec_errors: 0,
+        })
+    );
+
+    // 2. Broken KCL manifest/syntax at baseline must report CompileError (not GitError).
+    let mut broken = TestRepo::new();
+    broken
+        .write(
+            "Cargo.toml",
+            "[package]\nname = \"inc_broken\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .with_kcl_mod("inc_broken", &[])
+        .spec("kcl.mod", "not valid toml = [\n")
+        .spec(
+            "system.k",
+            "import ael\nael.Component(\"c\") { title = \"C\", statement = \"C.\" }\n",
+        )
+        .write("src/lib.rs", "pub fn x() {}\n");
+    broken.commit("broken baseline");
+
+    broken.with_kcl_mod("inc_broken", &[]).spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("c") { title = "C", statement = "C." }
+impl.Bind(ref.component("c")) { code = [impl.glob("src/**")] }
+ael.Operation(ref.component("c"), "op") { title = "Op", statement = "Op." }
+impl.Bind(ref.component("c").operation("op")) { code = [impl.symbol("missing_sym")] }
+"#,
+        ),
+    );
+    let mut eng = Engine::new(EngineConfig::new(broken.root())).unwrap();
+    let err = eng
+        .check(&CheckOptions {
+            incremental: true,
+            allow_spec_edit: true,
+            ..CheckOptions::default()
+        })
+        .unwrap_err();
+    assert_eq!(
+        err.code(),
+        ErrorCode::CompileError,
+        "unexpected error: {err:#}"
+    );
+}

@@ -138,7 +138,7 @@ pub struct Engine {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SpecLoadPolicy {
+pub(super) enum SpecLoadPolicy {
     /// Fail on invalid `.ael/` or invalid `kcl.mod`; missing/empty `.ael/` uses `kcl.mod` (or defaults).
     FailOnSpecError { use_manifest_when_empty: bool },
     /// Validate `kcl.mod` and keep working when `.ael/` is absent or `.k` files fail (`scan`).
@@ -147,14 +147,14 @@ enum SpecLoadPolicy {
     GracefulDegrade,
 }
 
-struct SpecLoadState {
-    has_authored_spec: bool,
-    spec_loaded: bool,
-    spec_reloaded: bool,
-    source_reloaded: bool,
-    config: IndexConfig,
-    degraded_notes: Vec<String>,
-    load_errors: Vec<String>,
+pub(super) struct SpecLoadState {
+    pub(super) has_authored_spec: bool,
+    pub(super) spec_loaded: bool,
+    pub(super) spec_reloaded: bool,
+    pub(super) source_reloaded: bool,
+    pub(super) config: IndexConfig,
+    pub(super) degraded_notes: Vec<String>,
+    pub(super) load_errors: Vec<String>,
 }
 
 impl Engine {
@@ -187,91 +187,8 @@ impl Engine {
     }
 
     fn load_best_effort(&mut self, policy: SpecLoadPolicy) -> EngineResult<SpecLoadState> {
-        let mut degraded_notes = Vec::new();
-        let mut load_errors = Vec::new();
-        let mut has_authored_spec = false;
-        let mut spec_loaded = false;
-        let mut spec_reloaded = false;
-
-        let config = match self
-            .live
-            .refresh_spec(&self.config.repo_root, &self.ael_dir)
-        {
-            Ok(reloaded) => {
-                has_authored_spec = true;
-                spec_loaded = true;
-                spec_reloaded = reloaded;
-                self.live
-                    .workspace_config()
-                    .expect("workspace config populated")
-                    .clone()
-            }
-            Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => match policy {
-                SpecLoadPolicy::FailOnSpecError {
-                    use_manifest_when_empty: false,
-                } => self
-                    .live
-                    .workspace_config()
-                    .cloned()
-                    .unwrap_or_else(|| ael_langs::builtins().default_config()),
-                SpecLoadPolicy::FailOnSpecError {
-                    use_manifest_when_empty: true,
-                }
-                | SpecLoadPolicy::BestEffortWithManifest => manifest_index_config(&self.ael_dir)?,
-                SpecLoadPolicy::GracefulDegrade => {
-                    let ws = if self.ael_dir.join("kcl.mod").is_file() {
-                        crate::features::manifest_settings(&self.ael_dir).unwrap_or_else(|e| {
-                            degraded_notes
-                                .push(format!("head manifest settings unreadable: {e:#}"));
-                            Workspace::default()
-                        })
-                    } else {
-                        Workspace::default()
-                    };
-                    head_index_config_or_fallback(&ws, false, &mut degraded_notes)
-                }
-            },
-            Err(err) => match policy {
-                SpecLoadPolicy::FailOnSpecError { .. } => return Err(err),
-                SpecLoadPolicy::BestEffortWithManifest => manifest_index_config(&self.ael_dir)?,
-                SpecLoadPolicy::GracefulDegrade => {
-                    has_authored_spec = self.ael_dir.is_dir()
-                        && ael_kcl::has_authored_files(&self.ael_dir).unwrap_or(false);
-                    let message = format!("{err:#}");
-                    degraded_notes.push(format!("head workspace load failed: {message}"));
-                    load_errors.push(message);
-                    head_index_config_or_fallback(
-                        &Workspace::default(),
-                        has_authored_spec,
-                        &mut degraded_notes,
-                    )
-                }
-            },
-        };
-
-        let source_reloaded = match self.live.refresh_index(&self.config.repo_root, &config) {
-            Ok(reloaded) => reloaded,
-            Err(err) if policy == SpecLoadPolicy::GracefulDegrade => {
-                let message = format!("{err:#}");
-                degraded_notes.push(format!("head worktree index failed: {message}"));
-                load_errors.push(message);
-                self.live.refresh_index(
-                    &self.config.repo_root,
-                    &ael_langs::builtins().default_config(),
-                )?
-            }
-            Err(err) => return Err(err),
-        };
-
-        Ok(SpecLoadState {
-            has_authored_spec,
-            spec_loaded,
-            spec_reloaded,
-            source_reloaded,
-            config,
-            degraded_notes,
-            load_errors,
-        })
+        self.live
+            .load_best_effort(&self.config.repo_root, &self.ael_dir, policy)
     }
 
     /// Construct a new lazily-loaded [`Engine`] for `config`.
@@ -606,13 +523,15 @@ impl Engine {
 
         git_cache
             .ensure_workspace(repo_root, pinned.as_str())
-            .map_err(|err| {
-                if err.downcast_ref::<ael_kcl::KclError>().is_some() {
-                    EngineError::Compile(err)
-                } else {
-                    EngineError::Git(err)
-                }
-            })?;
+            .map_err(
+                |err| match err.downcast::<crate::git::RevisionCompileError>() {
+                    Ok(compile) => EngineError::Compile(compile.0),
+                    Err(err) if err.downcast_ref::<ael_kcl::KclError>().is_some() => {
+                        EngineError::Compile(err)
+                    }
+                    Err(err) => EngineError::Git(err),
+                },
+            )?;
         let ws = git_cache
             .workspace(pinned.as_str())
             .expect("baseline workspace loaded")

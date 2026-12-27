@@ -912,7 +912,14 @@ impl<'a> BoundWorkspace<'a> {
                         }
                     }
                     CodeRef::Label(label) => {
-                        let matches = self.index.resolve_label(owned, label.as_str());
+                        let fallback_scope;
+                        let scope = if owned.is_empty() {
+                            fallback_scope = self.verifier_scoped_files(entity_key);
+                            &fallback_scope
+                        } else {
+                            owned
+                        };
+                        let matches = self.index.resolve_label(scope, label.as_str());
                         let locs: Vec<LabelLoc> =
                             matches.iter().map(|s| self.label_loc(s)).collect();
                         let mut seen_files = BTreeSet::new();
@@ -1178,18 +1185,6 @@ impl<'a> BoundWorkspace<'a> {
             .get(norm.as_ref())
             .is_some_and(|owners| owners.iter().any(|k| self.graph.entities.contains_key(k)));
         (entities, whole_file)
-    }
-
-    /// Entities whose `verifiers` hit ` file` (including graph bindings), in `EntityKey` order.
-    pub(crate) fn verifier_entities_hitting_file(&self, file: &str) -> Vec<&'a EntityKey> {
-        let norm = normalize_repo_path(file);
-        self.resolved_bindings()
-            .verifier_entities_by_path
-            .get(norm.as_ref())
-            .into_iter()
-            .flatten()
-            .filter_map(|k| self.graph.impl_bindings.get_key_value(k).map(|(ek, _)| ek))
-            .collect()
     }
 
     /// Entities whose verifier bindings resolve to `span` (plus whole-file verifier claims when

@@ -485,12 +485,22 @@ fn uses_ambient_kcl(
         let Some(root) = import_path.root_package() else {
             return !vendor_empty;
         };
-        // `net` has hostname/DNS operations whose results vary across hosts; unmapped
-        // packages fall back to KCL's ambient vendor directory when non-empty.
-        root == "net"
-            || (!vendor_empty
-                && !KCL_STDLIB_PACKAGES.contains(&root)
-                && !explicit.contains_key(root))
+        // Ambient KCL builtins can produce host/time-dependent output even when a local
+        // directory or `kcl.mod` dependency shares the same name (KCL resolves builtins first);
+        // unmapped packages fall back to KCL's ambient vendor directory when non-empty.
+        matches!(
+            root,
+            "manifests"
+                | "datetime"
+                | "yaml"
+                | "json"
+                | "crypto"
+                | "file"
+                | "template"
+                | "runtime"
+                | "net"
+                | "kcl_plugin"
+        ) || (!vendor_empty && !KCL_STDLIB_PACKAGES.contains(&root) && !explicit.contains_key(root))
     })
 }
 
@@ -1146,27 +1156,41 @@ fn relativize_loc(loc: &mut SourceLoc, repo_root: Option<&Path>) {
     }
 }
 
-fn relativize_text(text: &str, root: &Path) -> String {
-    let root = root.to_string_lossy();
+fn relativize_text_with_root(text: &str, root: &str) -> String {
     if root.is_empty() {
         return text.to_owned();
     }
-    let root = root.trim_end_matches(['/', '\\']);
-    let needle = if root.is_empty() { "/" } else { root };
+    let trimmed = root.trim_end_matches(['/', '\\']);
+    let is_fs_root = trimmed.is_empty();
+    let needle = if is_fs_root { "/" } else { trimmed };
     let mut out = String::new();
     let mut start = 0;
     // A diagnostic can contain several paths, or a sibling with the same prefix.
     for (i, _) in text.match_indices(needle) {
-        if i != 0 && !text[..i].ends_with(|c: char| c.is_whitespace() || "`'\"(:=".contains(c)) {
+        if i < start {
             continue;
         }
-        let end = i + root.len();
+        if i != 0 && !text[..i].ends_with(|c: char| c.is_whitespace() || "`'\"(:=[,{".contains(c)) {
+            continue;
+        }
+        let end = i + needle.len();
         let rest = &text[end..];
-        if rest.starts_with(['/', '\\']) {
+        if is_fs_root {
+            if rest.is_empty()
+                || rest.starts_with(|c: char| c.is_whitespace() || "`'\"),:]}".contains(c))
+            {
+                out.push_str(&text[start..i]);
+                out.push('.');
+                start = end;
+            } else {
+                out.push_str(&text[start..i]);
+                start = end;
+            }
+        } else if rest.starts_with(['/', '\\']) {
             out.push_str(&text[start..i]);
             start = end + 1;
         } else if rest.is_empty()
-            || rest.starts_with(|c: char| c.is_whitespace() || "`'\"),:".contains(c))
+            || rest.starts_with(|c: char| c.is_whitespace() || "`'\"),:]}".contains(c))
         {
             out.push_str(&text[start..i]);
             out.push('.');
@@ -1174,6 +1198,20 @@ fn relativize_text(text: &str, root: &Path) -> String {
         }
     }
     out.push_str(&text[start..]);
+    out
+}
+
+fn relativize_text(text: &str, root: &Path) -> String {
+    let raw = root.to_string_lossy();
+    let mut out = relativize_text_with_root(text, &raw);
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        out = relativize_text_with_root(&out, stripped);
+        if stripped.contains('\\') {
+            out = relativize_text_with_root(&out, &stripped.replace('\\', "/"));
+        }
+    } else if raw.contains('\\') {
+        out = relativize_text_with_root(&out, &raw.replace('\\', "/"));
+    }
     out
 }
 
@@ -1185,6 +1223,10 @@ fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
     let Some(repo_root) = ael_dir.parent() else {
         return;
     };
+    relativize_workspace_locs_against(ws, repo_root);
+}
+
+pub(crate) fn relativize_workspace_locs_against(ws: &mut Workspace, repo_root: &Path) {
     if let Some(sys) = ws.context.system.as_mut()
         && let Some(loc) = sys.loc.as_mut()
     {
@@ -1245,7 +1287,16 @@ mod tests {
             relativize_text("at /workspace", Path::new("/workspace")),
             "at ."
         );
+        assert_eq!(relativize_text("at /", Path::new("/")), "at .");
         assert_eq!(relativize_text("/.ael/a.k:1", Path::new("/")), ".ael/a.k:1");
+        assert_eq!(
+            relativize_text("in [/workspace/a.k]", Path::new("/workspace")),
+            "in [a.k]"
+        );
+        assert_eq!(
+            relativize_text("at C:/repo/.ael/a.k:1", Path::new(r"\\?\C:\repo")),
+            "at .ael/a.k:1"
+        );
         assert_eq!(
             relativize_text(
                 "at /workspace/a/b, /workspace_extra/c",

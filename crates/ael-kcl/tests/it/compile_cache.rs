@@ -339,3 +339,27 @@ fn cache_uses_the_temp_directory_without_a_home() {
         "expected a cache hit"
     );
 }
+
+#[test]
+fn cache_bypasses_ambient_builtin_shadowed_by_subsystem_dir() {
+    let repo = fixture();
+    let cache = TempDir::new().unwrap();
+    let datetime_dir = repo.path().join(".ael/datetime");
+    fs::create_dir(&datetime_dir).unwrap();
+    fs::write(
+        datetime_dir.join("now.k"),
+        "import datetime\nimport ael\n_stamp = datetime.now()\nael.Component(\"clock\") { title = \"Clock\", statement = _stamp }\n",
+    )
+    .unwrap();
+    let _ = run(repo.path(), cache.path(), false);
+    let cache_dir = cache.path().join("ael/kcl");
+    let count = if cache_dir.exists() {
+        fs::read_dir(&cache_dir).unwrap().count()
+    } else {
+        0
+    };
+    assert_eq!(
+        count, 0,
+        "ambient builtin `datetime` shadowed by local dir must bypass portable cache"
+    );
+}
