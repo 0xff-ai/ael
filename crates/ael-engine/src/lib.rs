@@ -164,8 +164,7 @@ impl<T> FromIterator<T> for Findings<T> {
     }
 }
 
-/// Directory names always excluded from repository walking, file watching, and indexing.
-pub const EXCLUDED_DIRS: [&str; 6] = ael_ast::EXCLUDED_DIRS;
+pub use ael_ast::EXCLUDED_DIRS;
 
 /// Resolve a Markdown fenced-code language tag from a repository file path using built-in adapters.
 #[must_use]
