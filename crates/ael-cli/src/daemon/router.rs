@@ -115,6 +115,29 @@ impl DaemonState {
         self.shutdown.notify_waiters();
     }
 
+    pub(crate) fn serves_ui(&self) -> bool {
+        self.http_url.is_some()
+            && !self.api_only
+            && match &self.ui_dir {
+                Some(dir) => dir
+                    .join("index.html")
+                    .canonicalize()
+                    .is_ok_and(|target| target.starts_with(dir) && target.is_file()),
+                None => has_embedded_ui(),
+            }
+    }
+
+    pub(crate) fn daemon_info(&self) -> DaemonInfo {
+        DaemonInfo {
+            pid: std::process::id(),
+            binary_id: self.binary_id.clone(),
+            root: self.root.clone(),
+            socket: self.socket.clone(),
+            http_url: self.http_url.clone(),
+            serves_ui: self.serves_ui(),
+        }
+    }
+
     fn workspace(&self, ws: &str) -> Result<&Workspace, ApiRejection> {
         self.workspaces.get(ws).ok_or_else(|| {
             ApiRejection::new(
@@ -367,13 +390,7 @@ async fn api_fallback(method: Method) -> Response {
 
 async fn daemon_health(State(state): State<Arc<DaemonState>>) -> impl IntoResponse {
     state.touch();
-    Json(DaemonInfo {
-        pid: std::process::id(),
-        binary_id: state.binary_id.clone(),
-        root: state.root.clone(),
-        socket: state.socket.clone(),
-        http_url: state.http_url.clone(),
-    })
+    Json(state.daemon_info())
 }
 
 async fn daemon_shutdown(

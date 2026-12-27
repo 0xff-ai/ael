@@ -34,6 +34,8 @@ pub(crate) struct DaemonInfo {
     pub(crate) socket: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) http_url: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) serves_ui: bool,
 }
 
 /// Closed set of machine-readable error codes returned by daemon HTTP endpoints.
