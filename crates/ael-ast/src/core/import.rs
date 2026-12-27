@@ -44,6 +44,8 @@ impl ImportFlags {
     pub const DYNAMIC_NAMES: Self = Self(1 << 4);
     /// Relative local request whose unresolved target may depend on unindexed probes.
     pub const RELATIVE: Self = Self(1 << 5);
+    /// Import sits inside a proven static type-checking guard (e.g. Python `if TYPE_CHECKING:`).
+    pub const PROVEN_TYPING_GUARD: Self = Self(1 << 6);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0

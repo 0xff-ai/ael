@@ -164,22 +164,6 @@ impl core::Language for PythonLang {
             .names(&module.uses_of(span.start_line(), &span.name))
     }
 
-    fn import_type_only_origin(
-        &self,
-        cx: &ResolveCx<'_, Self>,
-        span: &SymbolSpan,
-    ) -> ael_ast::model::TypeOnlyOrigin {
-        use ael_ast::model::TypeOnlyOrigin;
-        if cx
-            .file_data(&span.file)
-            .is_some_and(|m| m.type_only.contains(&span.start_line()))
-        {
-            TypeOnlyOrigin::ProvenTypingGuard
-        } else {
-            TypeOnlyOrigin::Ordinary
-        }
-    }
-
     fn unresolved_source_root_hint(
         &self,
         cx: &ResolveCx<'_, Self>,
@@ -231,10 +215,13 @@ impl core::ImportData for PythonImport {
 }
 
 impl PythonImport {
-    fn lower(self) -> core::ImportRef {
+    fn lower(self, type_only: bool) -> core::ImportRef {
         let mut flags = ImportFlags::DYNAMIC_NAMES;
         if self.level > 0 {
             flags = flags.union(ImportFlags::RELATIVE);
+        }
+        if type_only {
+            flags = flags.union(ImportFlags::PROVEN_TYPING_GUARD);
         }
         let dotted = ".".repeat(self.level) + &self.path.replace('/', ".");
         core::ImportRef::simple(ID, self.path.as_str())
@@ -359,20 +346,15 @@ fn extract(
                     );
                 }
                 "import" | "import_from" => {
-                    if is_type_checking_only(node, source, &mut guards) {
-                        module.type_only.insert(node.start_line());
-                    }
+                    let type_only = is_type_checking_only(node, source, &mut guards);
                     if tag == "import" {
-                        module.extract_import(node, &mut out);
+                        module.extract_import(node, type_only, &mut out);
                     } else {
-                        module.extract_from(node, &mut out);
+                        module.extract_from(node, type_only, &mut out);
                     }
                 }
-                "call"
-                    if module.extract_dynamic_import(node, &mut out).is_some()
-                        && is_type_checking_only(node, source, &mut guards) =>
-                {
-                    module.type_only.insert(node.start_line());
+                "call" => {
+                    module.extract_dynamic_import(node, source, &mut guards, &mut out);
                 }
                 _ => {}
             }
@@ -642,8 +624,6 @@ pub struct PythonModule {
     /// Attribute paths read from imported local names: `cli.AppGroup()` records `["AppGroup"]`
     /// under `cli`.
     attributes: BTreeMap<String, Uses>,
-    /// Lines of imports that only run for type checkers, under `if TYPE_CHECKING:`.
-    type_only: BTreeSet<usize>,
 }
 
 fn is_type_checking_only(node: Node<'_>, src: &str, guards: &mut BTreeMap<usize, bool>) -> bool {
@@ -904,7 +884,7 @@ impl PythonModule {
             .unwrap_or(&Selection::Module)
     }
 
-    fn extract_import(&mut self, node: Node<'_>, out: &mut SpanBuilder<'_>) {
+    fn extract_import(&mut self, node: Node<'_>, type_only: bool, out: &mut SpanBuilder<'_>) {
         let src = out.source();
         for child in node.field_children("name") {
             let path = dotted_path(import_name(child), src);
@@ -940,13 +920,18 @@ impl PythonModule {
                 };
                 self.bind(child, local, Some((source, Selection::Module)));
             }
-            out.push_import(node, path, target.lower());
+            out.push_import(node, path, target.lower(type_only));
         }
     }
 
     /// Record an `importlib.import_module("…")` or `__import__("…")` call with a literal target.
-    fn extract_dynamic_import(&self, node: Node<'_>, out: &mut SpanBuilder<'_>) -> Option<()> {
-        let src = out.source();
+    fn extract_dynamic_import(
+        &self,
+        node: Node<'_>,
+        src: &str,
+        guards: &mut BTreeMap<usize, bool>,
+        out: &mut SpanBuilder<'_>,
+    ) -> Option<()> {
         let func = node.child_by_field_name("function")?;
         let (receiver, expected, import) = match func.kind() {
             "identifier" if func.text(src) == "__import__" => {
@@ -1017,11 +1002,12 @@ impl PythonModule {
         if !proven_binding(node, receiver, expected, src) {
             return None;
         }
-        out.push_import(node, target.path.clone(), target.lower());
+        let type_only = is_type_checking_only(node, src, guards);
+        out.push_import(node, target.path.clone(), target.lower(type_only));
         Some(())
     }
 
-    fn extract_from(&mut self, node: Node<'_>, out: &mut SpanBuilder<'_>) {
+    fn extract_from(&mut self, node: Node<'_>, type_only: bool, out: &mut SpanBuilder<'_>) {
         let src = out.source();
         let Some(source) = node.child_by_field_name("module_name") else {
             return;
@@ -1047,7 +1033,7 @@ impl PythonModule {
         let display = ".".repeat(level) + &path;
         let bare_relative = level > 0 && path.is_empty();
         let target = PythonImport { level, path };
-        let import = target.clone().lower();
+        let import = target.clone().lower(type_only);
         for child in node.named_child_iter().filter(|child| *child != source) {
             if !matches!(
                 child.kind(),
@@ -1663,8 +1649,12 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
         }
         // TYPE_CHECKING suppresses external dependencies; local files stay resolved for
         // `refs`/`scan` while architectural component projection filters `ProvenTypingGuard`.
-        if importer.is_some_and(|m| m.type_only.contains(&span.start_line())) {
+        if span
+            .import_ref()
+            .is_some_and(|imp| imp.flags.contains(ImportFlags::PROVEN_TYPING_GUARD))
+        {
             resolution.external.clear();
+            resolution.type_only_origin = ael_ast::model::TypeOnlyOrigin::ProvenTypingGuard;
         }
         resolution.mappings = resolver.mappings;
         for target in &resolution.files {

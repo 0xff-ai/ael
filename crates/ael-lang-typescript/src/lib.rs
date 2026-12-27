@@ -2184,24 +2184,6 @@ impl core::Language for TypeScriptLang {
         state.ts_resolver.take();
     }
 
-    fn probe_candidates(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> Vec<String> {
-        let Some(import) = span.import_ref() else {
-            return Vec::new();
-        };
-        let Some(normalized) = import
-            .data::<TsImportData>()
-            .and_then(|d| d.normalized.as_ref())
-        else {
-            return Vec::new();
-        };
-        let resolution = self.resolve(cx, span, import).resolution;
-        if resolution.files.is_empty() && resolution.external.is_empty() {
-            ts_import_candidates(normalized)
-        } else {
-            Vec::new()
-        }
-    }
-
     fn invalidate(&self, state: &mut TypeScriptState) {
         state.ts_resolver.take();
     }
@@ -2214,9 +2196,12 @@ impl core::Language for TypeScriptLang {
     ) -> ResolutionOutcome {
         let TsResolveOutcome {
             resolution: mut result,
+            type_only_proven,
             mut issue,
-            ..
         } = ImportResolveCtx::new(cx, span).resolve_request(import);
+        if import.flags.contains(ImportFlags::EXPLICIT_TYPE_DECL) && type_only_proven {
+            result.type_only_origin = TypeOnlyOrigin::ExplicitTypeDeclaration;
+        }
         if !result.external.is_empty() {
             let npm = cx.models.get::<NpmModel>();
             if npm.issues.iter().any(|issue| {
@@ -2235,23 +2220,6 @@ impl core::Language for TypeScriptLang {
         ResolutionOutcome {
             resolution: result,
             issues: issue.into_iter().collect(),
-        }
-    }
-
-    fn import_type_only_origin(
-        &self,
-        cx: &core::ResolveCx<'_, Self>,
-        span: &SymbolSpan,
-    ) -> TypeOnlyOrigin {
-        let import = span.import_ref().unwrap();
-        if import.flags.contains(ImportFlags::EXPLICIT_TYPE_DECL)
-            && ImportResolveCtx::new(cx, span)
-                .resolve_request(import)
-                .type_only_proven
-        {
-            TypeOnlyOrigin::ExplicitTypeDeclaration
-        } else {
-            TypeOnlyOrigin::Ordinary
         }
     }
 }

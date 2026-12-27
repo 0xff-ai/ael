@@ -574,10 +574,12 @@ impl SymbolIndex {
                 .iter()
                 .filter(|span| span.is_import() && span.is_production())
             {
-                if let Some(import) = span.import_ref()
-                    && let Some(slot) = self.slots.get(&import.language)
-                {
-                    local.extend(slot.probe_candidates(self.view(import.language), span));
+                let candidates = span.unindexed_import_candidates();
+                if !candidates.is_empty() {
+                    let resolved = self.resolve_import(span);
+                    if resolved.files.is_empty() && resolved.external.is_empty() {
+                        local.extend(candidates);
+                    }
                 }
             }
             local
@@ -1515,11 +1517,19 @@ impl SymbolIndex {
         let Some(import) = span.import_ref() else {
             return TypeOnlyOrigin::Ordinary;
         };
-        self.slots
-            .get(&import.language)
-            .map_or(TypeOnlyOrigin::Ordinary, |slot| {
-                slot.import_type_only_origin(self.view(import.language), span)
-            })
+        if import
+            .flags
+            .contains(crate::ImportFlags::PROVEN_TYPING_GUARD)
+        {
+            return TypeOnlyOrigin::ProvenTypingGuard;
+        }
+        if !import
+            .flags
+            .contains(crate::ImportFlags::EXPLICIT_TYPE_DECL)
+        {
+            return TypeOnlyOrigin::Ordinary;
+        }
+        self.resolve_import(span).type_only_origin
     }
 
     /// Named imports in line, module specifier and symbol order. For package and module

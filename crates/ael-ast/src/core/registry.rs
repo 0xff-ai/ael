@@ -14,9 +14,7 @@ use crate::core::language::{
 };
 use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
 use crate::model::SymbolKind;
-use crate::model::{
-    LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan, TypeOnlyOrigin,
-};
+use crate::model::{LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan};
 use crate::query::{NodeExt, extract_comment_labels_from_tree, parse_tree};
 use crate::resolve::{FileFlags, LowerIssue, ParseRecoverySummary, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
@@ -152,9 +150,7 @@ pub(crate) trait LangSlot: Send + Sync {
         span: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome;
-    fn probe_candidates(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Vec<String>;
     fn import_names(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>>;
-    fn import_type_only_origin(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> TypeOnlyOrigin;
     fn unresolved_source_root_hint(
         &self,
         cx: SlotCx<'_>,
@@ -289,16 +285,8 @@ impl<L: Language> LangSlot for TypedSlot<L> {
         self.lang.resolve_for_scan(&self.cx(cx), span, import)
     }
 
-    fn probe_candidates(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Vec<String> {
-        self.lang.probe_candidates(&self.cx(cx), span)
-    }
-
     fn import_names(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>> {
         self.lang.import_names(&self.cx(cx), span)
-    }
-
-    fn import_type_only_origin(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> TypeOnlyOrigin {
-        self.lang.import_type_only_origin(&self.cx(cx), span)
     }
 
     fn unresolved_source_root_hint(

@@ -11,9 +11,7 @@ use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::project_model::{ModelLoad, ModelStore, ProjectModel};
 use crate::core::registry::LanguageMeta;
-use crate::model::{
-    DeclKind, SignatureMode, SourceRootHint, SymbolKind, SymbolSpan, TypeOnlyOrigin,
-};
+use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolKind, SymbolSpan};
 use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
 
@@ -307,11 +305,6 @@ pub trait Language: Send + Sync + 'static {
         self.resolve(cx, span, import)
     }
 
-    /// Extra repository-relative paths to probe on disk for `span` during probe discovery.
-    fn probe_candidates(&self, _cx: &ResolveCx<'_, Self>, _span: &SymbolSpan) -> Vec<String> {
-        Vec::new()
-    }
-
     /// Optional set of symbol names imported by `span`, when the language tracks symbol-level
     /// imports.
     fn import_names(
@@ -320,17 +313,6 @@ pub trait Language: Send + Sync + 'static {
         _span: &SymbolSpan,
     ) -> Option<BTreeSet<String>> {
         None
-    }
-
-    /// Classify whether `span` is an ordinary or type-only import.
-    ///
-    /// Also compared by the default [`Self::impact_since`] implementation to detect routing drift.
-    fn import_type_only_origin(
-        &self,
-        _cx: &ResolveCx<'_, Self>,
-        _span: &SymbolSpan,
-    ) -> TypeOnlyOrigin {
-        TypeOnlyOrigin::Ordinary
     }
 
     /// Suggest a missing `[ael.source_roots]` entry for an unresolved external import.
@@ -408,11 +390,7 @@ fn import_routes_changed<L: Language + ?Sized>(
         if relative && resolved.files.is_empty() && resolved.external.is_empty() {
             return true;
         }
-        if !delta.is_empty()
-            && (current != lang.resolve(before, old_span, old_import)
-                || lang.import_type_only_origin(after, span)
-                    != lang.import_type_only_origin(before, old_span))
-        {
+        if !delta.is_empty() && current != lang.resolve(before, old_span, old_import) {
             return true;
         }
     }

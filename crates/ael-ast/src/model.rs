@@ -621,9 +621,10 @@ pub struct ResolvedImportTarget {
 }
 
 /// Origin-level type-only evidence for an import (never conflated with forwarding hops).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TypeOnlyOrigin {
     /// No evidence that this import is restricted to types.
+    #[default]
     Ordinary,
     /// The entire declaration explicitly imports or exports types.
     ExplicitTypeDeclaration,
@@ -678,6 +679,7 @@ pub struct ImportResolution {
     /// here can supply any name: a star import, a dot import, a module object used whole, or a
     /// language that does not track names.
     pub names: BTreeMap<String, BTreeSet<String>>,
+    pub type_only_origin: TypeOnlyOrigin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
