@@ -234,7 +234,7 @@ impl<'a> RustScope<'a> {
         }
 
         // 2. Local binding in `source_module` (including private `use crate::backend as b;` referenced
-        //    by a sibling `pub use b::Secret;`).
+        //    by a sibling `pub use b::Secret;`, or an in-scope local glob `use crate::*;`).
         if first != "*" {
             let mut matched = false;
             for entry in self.bindings(logical_key, first) {
@@ -257,6 +257,41 @@ impl<'a> RustScope<'a> {
                     visited,
                     out,
                 );
+            }
+            if !matched {
+                for entry in self.bindings(logical_key, "*") {
+                    if !self.allows(entry.target_scope) {
+                        continue;
+                    }
+                    let mut glob_bases = RustBases::default();
+                    let mut branch_visited = visited.clone();
+                    entry.scope(self.index).resolve_raw_start(
+                        entry.base_target(),
+                        &entry.source_module,
+                        depth + 1,
+                        &mut branch_visited,
+                        &mut glob_bases,
+                    );
+                    out.incomplete |= glob_bases.incomplete;
+                    for base in glob_bases.local {
+                        if base.canonical == logical_key {
+                            continue;
+                        }
+                        let next = self.follow(&base.root, entry.target_scope, base.cross_crate);
+                        if next.exports_or_declares(&base.canonical, first, 0, &mut BTreeSet::new())
+                        {
+                            matched = true;
+                            out.local.push(LocalBase {
+                                canonical: append_path(
+                                    &format!("{}::{first}", base.canonical),
+                                    rest,
+                                ),
+                                root: base.root,
+                                cross_crate: base.cross_crate,
+                            });
+                        }
+                    }
+                }
             }
             if matched {
                 return;
@@ -676,61 +711,4 @@ pub(super) fn resolve_request(
         resolution,
         incomplete: bases.incomplete,
     }
-}
-
-pub(super) fn is_local_name(index: &Context<'_>, span: &SymbolSpan, path: &str) -> bool {
-    let (root, member) = path.split_once("::").unwrap_or((path, ""));
-    if root.is_empty() {
-        return false; // Leading :: selects the extern prelude.
-    }
-
-    for other in index
-        .files
-        .file_spans(span.file.as_str())
-        .iter()
-        .filter(|s| s.is_import())
-        .filter(|s| s.module_path == span.module_path.as_str())
-    {
-        match other.import_binding().and_then(|b| b.local_name.as_deref()) {
-            Some("*") if member.is_empty() => {
-                // Check a bare alias such as `use Mode as M` against each in-scope glob.
-                let base = other.name.trim_end_matches('*');
-                let qualified = format!("{base}{root}");
-                if !resolve_request(index, span, &qualified)
-                    .resolution
-                    .files
-                    .is_empty()
-                {
-                    return true;
-                }
-            }
-            Some(name) if name == root && other.name != path => return true,
-            _ => {}
-        }
-    }
-    !member.is_empty() && has_verification_module_member(index, span, root, member)
-}
-
-/// A module excluded from production indexing can still supply an indexed callable.
-fn has_verification_module_member(
-    index: &Context<'_>,
-    span: &SymbolSpan,
-    root: &str,
-    member: &str,
-) -> bool {
-    let file = Path::new(span.file.as_str());
-    let dir = match file.file_stem().and_then(|s| s.to_str()) {
-        Some("main" | "lib" | "mod") => file.parent().unwrap().to_path_buf(),
-        _ => file.with_extension(""),
-    };
-    let module = dir.join(root);
-    [module.with_extension("rs"), module.join("mod.rs")]
-        .iter()
-        .any(|path| {
-            index
-                .files
-                .file_verification_spans(&path.to_string_lossy())
-                .iter()
-                .any(|s| s.name == member)
-        })
 }

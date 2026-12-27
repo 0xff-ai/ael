@@ -1413,23 +1413,6 @@ impl core::Language for RustLang {
         }
         outcome.resolution.into()
     }
-
-    fn resolve_for_scan(
-        &self,
-        cx: &Context<'_>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome {
-        let mut outcome = self.resolve(cx, span, import);
-        let resolution = &mut outcome.resolution;
-        if !resolution.external.is_empty()
-            && let Some(path) = import_path(span)
-            && resolve::is_local_name(cx, span, path)
-        {
-            resolution.external.clear();
-        }
-        outcome
-    }
 }
 
 // A failed package lookup cannot invalidate independently resolved local selections.

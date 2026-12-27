@@ -1598,14 +1598,7 @@ impl SymbolIndex {
 
     /// Resolve a scan edge with full resolution issues preserved.
     pub fn resolve_import_for_scan_outcome(&self, span: &SymbolSpan) -> ResolutionOutcome {
-        let Some(import) = span.import_ref() else {
-            return ResolutionOutcome::default();
-        };
-        self.slots
-            .get(&import.language)
-            .map_or_else(ResolutionOutcome::default, |slot| {
-                slot.resolve_for_scan(self.view(import.language), span, import)
-            })
+        self.resolve_import_outcome(span)
     }
 
     /// Resolve a scan edge without counting uses of local bindings as external dependencies.

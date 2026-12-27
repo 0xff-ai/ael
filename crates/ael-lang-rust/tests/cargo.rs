@@ -702,6 +702,56 @@ mod suite {
             glob.insert(&path, &format!("use crate::facade::*;\n{local}\npub fn f() -> usize {{ std::mem::size_of::<Secret>() }}"));
             assert_eq!(glob.imports(&path), want);
         }
+
+        let nested_glob = REGISTRY.test_index(&[
+            (
+                "src/lib.rs",
+                "pub mod sub;\nmod types;\npub use types::Mode;\npub mod nested {\n    use crate::*;\n    use Mode as Local;\n    pub fn pick() -> Local { sub::run(); Local::On }\n}\npub mod self_glob {\n    use self::*;\n    pub use Missing;\n}\n",
+            ),
+            ("src/sub.rs", "pub fn run() {}\n"),
+            ("src/types.rs", "pub enum Mode { On, Off }\n"),
+        ]);
+        let imports: Vec<_> = nested_glob.file_imports("src/lib.rs").collect();
+        let alias = imports
+            .iter()
+            .copied()
+            .find(|imp| imp.name == "Mode" && imp.module_path == "crate::nested")
+            .expect("nested `use Mode as Local` import");
+        let alias_res = nested_glob.resolve_import(alias);
+        assert!(
+            alias_res.external.is_empty(),
+            "local glob alias must not emit false external package: {alias_res:?}"
+        );
+        assert_eq!(
+            alias_res.files,
+            vec![ResolvedImportTarget {
+                file: "src/types.rs".into(),
+                via_reexport: Some(ReexportHop::new("src/lib.rs", 3)),
+            }]
+        );
+        let inline = imports
+            .iter()
+            .copied()
+            .find(|imp| imp.name == "sub::run" && imp.module_path == "crate::nested")
+            .expect("nested `sub::run` inline path");
+        let inline_res = nested_glob.resolve_import(inline);
+        assert!(inline_res.external.is_empty());
+        assert_eq!(
+            inline_res.files,
+            vec![ResolvedImportTarget {
+                file: "src/sub.rs".into(),
+                via_reexport: None,
+            }]
+        );
+        let self_missing = imports
+            .iter()
+            .copied()
+            .find(|imp| imp.name == "Missing" && imp.module_path == "crate::self_glob")
+            .expect("self_glob `pub use Missing`");
+        let missing_res = nested_glob.resolve_import(self_missing);
+        assert!(missing_res.files.is_empty());
+        assert_eq!(missing_res.external.len(), 1);
+        assert_eq!(missing_res.external[0].import.specifier(), "Missing");
     }
 
     #[test]

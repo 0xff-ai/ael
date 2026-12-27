@@ -144,12 +144,6 @@ pub(crate) trait LangSlot: Send + Sync {
         delta: &LanguageDelta,
     ) -> Impact;
     fn resolve(&self, cx: SlotCx<'_>, span: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome;
-    fn resolve_for_scan(
-        &self,
-        cx: SlotCx<'_>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome;
     fn import_names(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>>;
     fn unresolved_source_root_hint(
         &self,
@@ -274,15 +268,6 @@ impl<L: Language> LangSlot for TypedSlot<L> {
 
     fn resolve(&self, cx: SlotCx<'_>, span: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome {
         self.lang.resolve(&self.cx(cx), span, import)
-    }
-
-    fn resolve_for_scan(
-        &self,
-        cx: SlotCx<'_>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome {
-        self.lang.resolve_for_scan(&self.cx(cx), span, import)
     }
 
     fn import_names(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>> {

@@ -293,18 +293,6 @@ pub trait Language: Send + Sync + 'static {
         ResolutionOutcome::default()
     }
 
-    /// Resolve an import span for scan reporting when it differs from semantic resolution.
-    ///
-    /// Defaults to [`Self::resolve`].
-    fn resolve_for_scan(
-        &self,
-        cx: &ResolveCx<'_, Self>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome {
-        self.resolve(cx, span, import)
-    }
-
     /// Optional set of symbol names imported by `span`, when the language tracks symbol-level
     /// imports.
     fn import_names(
