@@ -314,3 +314,37 @@ rgtest!(generated_case, { assert_eq!(1, 1); });
     assert!(index.test_role_files().any(|f| f == "tests/macro_only.rs"));
     assert!(index.file_test_entries("tests/macro_only.rs").is_empty());
 }
+
+#[test]
+fn python_classification_recognizes_conftest_tests_and_examples() {
+    let index = ael_langs::builtins().new_index();
+
+    for prod in [
+        "src/app/__init__.py",
+        "my_conftest.py",
+        "conftest_helper.py",
+        "conftest/foo.py",
+        "src/pkg/conftest_utils.py",
+        "Conftest.py",
+    ] {
+        assert_eq!(index.classify_path(prod), Role::Production, "{prod}");
+        assert!(!index.is_test_file(prod) && !index.is_irrelevant_file(prod));
+    }
+
+    for test in [
+        "conftest.py",
+        "src/pkg/conftest.py",
+        "unit/conftest.py",
+        "tests/conftest.py",
+        r"src\pkg\conftest.py",
+        "src/test_app.py",
+        "src/app_test.py",
+        "tests/helper.py",
+    ] {
+        assert_eq!(index.classify_path(test), Role::Test, "{test}");
+        assert!(index.is_test_file(test));
+    }
+
+    assert_eq!(index.classify_path("examples/demo.py"), Role::Irrelevant);
+    assert!(index.is_irrelevant_file("examples/demo.py"));
+}
