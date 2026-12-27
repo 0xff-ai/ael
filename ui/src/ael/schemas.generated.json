@@ -4938,6 +4938,17 @@
           },
           "target": {
             "type": "string"
+          },
+          "verifier_change": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VerifierChange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether a repinned verifier change weakens the test, when its language can tell."
           }
         },
         "required": ["kind", "status", "entity", "target", "detail"],
@@ -5090,6 +5101,38 @@
         },
         "required": ["change_id", "rule", "scope", "reason"],
         "type": "object"
+      },
+      "VerifierChange": {
+        "additionalProperties": false,
+        "description": "Classification of a verifier change with the reasons behind it.",
+        "properties": {
+          "class": {
+            "$ref": "#/$defs/VerifierClass"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["class", "reasons"],
+        "type": "object"
+      },
+      "VerifierClass": {
+        "description": "Effect of a verifier change on what the test checks, ordered from least to most severe.",
+        "oneOf": [
+          {
+            "const": "neutral",
+            "description": "The test checks at least what it checked before.",
+            "type": "string"
+          },
+          {
+            "const": "weakening",
+            "description": "The test checks less than before.",
+            "type": "string"
+          }
+        ]
       },
       "VerifierKind": {
         "description": "Typed verifier kind matching `schema/ael/impl/bind.k`.",
@@ -11285,6 +11328,17 @@
           },
           "target": {
             "type": "string"
+          },
+          "verifier_change": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VerifierChange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether a repinned verifier change weakens the test, when its language can tell."
           }
         },
         "required": ["kind", "status", "entity", "target", "detail"],
@@ -11437,6 +11491,38 @@
         },
         "required": ["change_id", "rule", "scope", "reason"],
         "type": "object"
+      },
+      "VerifierChange": {
+        "additionalProperties": false,
+        "description": "Classification of a verifier change with the reasons behind it.",
+        "properties": {
+          "class": {
+            "$ref": "#/$defs/VerifierClass"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["class", "reasons"],
+        "type": "object"
+      },
+      "VerifierClass": {
+        "description": "Effect of a verifier change on what the test checks, ordered from least to most severe.",
+        "oneOf": [
+          {
+            "const": "neutral",
+            "description": "The test checks at least what it checked before.",
+            "type": "string"
+          },
+          {
+            "const": "weakening",
+            "description": "The test checks less than before.",
+            "type": "string"
+          }
+        ]
       },
       "VerifierKind": {
         "description": "Typed verifier kind matching `schema/ael/impl/bind.k`.",

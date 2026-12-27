@@ -17,6 +17,7 @@ pub mod signature_compat;
 pub mod source;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+pub mod verifier_compat;
 
 pub use crate::config::{
     IndexConfig, SourceRootError, SourceRootValidation, StableDigest, ValidatedSourceRoots,

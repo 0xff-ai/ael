@@ -368,7 +368,12 @@ impl<'a> Bindings<'a> {
                     ),
                     AnchorScope::Verification => (
                         AnchorBindingKind::Verifier,
-                        crate::drift::pin::compare_verifier_symbol_pin(pin, entity, span),
+                        crate::drift::pin::compare_verifier_symbol_pin(
+                            bound.index(),
+                            pin,
+                            entity,
+                            span,
+                        ),
                     ),
                 };
                 bindings

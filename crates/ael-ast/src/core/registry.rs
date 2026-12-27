@@ -20,6 +20,7 @@ use crate::model::{
 use crate::query::{NodeExt, extract_comment_labels_from_tree, parse_tree};
 use crate::resolve::{FileFlags, LowerIssue, ParseRecoverySummary, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
+use crate::verifier_compat::VerifierChange;
 
 /// Static descriptor for a language pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +138,12 @@ pub(crate) trait LangSlot: Send + Sync {
         before: &str,
         after: &str,
     ) -> Option<SignatureCompat>;
+    fn classify_verifier(
+        &self,
+        before: &str,
+        after: &str,
+        base_line: Option<usize>,
+    ) -> Option<VerifierChange>;
     fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String>;
     fn impact_since(
         &self,
@@ -257,6 +264,15 @@ impl<L: Language> LangSlot for TypedSlot<L> {
         after: &str,
     ) -> Option<SignatureCompat> {
         self.lang.classify_signature(kind, before, after)
+    }
+
+    fn classify_verifier(
+        &self,
+        before: &str,
+        after: &str,
+        base_line: Option<usize>,
+    ) -> Option<VerifierChange> {
+        self.lang.classify_verifier(before, after, base_line)
     }
 
     fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String> {

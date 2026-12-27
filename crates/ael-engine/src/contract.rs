@@ -1039,7 +1039,7 @@ fn verifier_pin_state(
             let Some(span) = span else {
                 return Some(PinState::Unpinned);
             };
-            crate::drift::pin::compare_verifier_symbol_pin(pin, owner, span)
+            crate::drift::pin::compare_verifier_symbol_pin(bound.index(), pin, owner, span)
                 .map(crate::drift::pin::AnchorPinStatus::into_pin_state)
         }
         VerifierRef::File(file_ref) => {

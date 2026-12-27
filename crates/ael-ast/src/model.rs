@@ -572,6 +572,8 @@ pub struct DeclDetails {
     pub body: Option<ByteSpan>,
     /// Deterministic 256-bit BLAKE3 hex digest of non-comment AST tokens across the declaration node.
     pub body_hash: Option<String>,
+    /// The language pack's opaque summary of what a test callable checks, when it can read one.
+    pub verifier_summary: Option<String>,
     /// Module paths that also name the declaration, used when no name matches through
     /// [`SymbolSpan::module_path`]: a Go declaration is named through its package
     /// (`binding::Binding`, `gin::Context`) as well as its file (`binding::binding::Binding`).
@@ -947,6 +949,10 @@ impl SymbolSpan {
 
     pub fn signature(&self) -> Option<&str> {
         self.as_decl()?.signature.text.as_deref()
+    }
+
+    pub fn verifier_summary(&self) -> Option<&str> {
+        self.as_decl()?.verifier_summary.as_deref()
     }
 
     /// Deterministic 256-bit BLAKE3 hex digest of non-comment AST tokens for concrete declarations

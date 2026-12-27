@@ -179,7 +179,7 @@ impl SnapshotBindings {
                                     },
                                     resolved: true,
                                     pin_state: crate::drift::pin::compare_verifier_symbol_pin(
-                                        pin, entity, span,
+                                        index, pin, entity, span,
                                     ),
                                 }
                             }

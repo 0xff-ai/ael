@@ -1718,7 +1718,7 @@ impl Engine {
             .filter(|old| old.scheme != pin.scheme)
             .map(|old| bound.reproject_pins(&pin, old.scheme));
         let snapshot = recorded.as_ref().unwrap_or(&pin);
-        let mut delta = PinDelta::between(prior, snapshot);
+        let mut delta = PinDelta::between(prior, snapshot, Some(bound.index()));
         if mode == PinMode::Migrate && prior != Some(snapshot) {
             if delta.items.is_empty() {
                 delta.items.push("pinfile contains empty entries".into());
@@ -1769,7 +1769,7 @@ impl Engine {
             return Ok(false);
         };
         let bound = self.bound_live();
-        Ok(bound.live_pins(pin.scheme).matches(&pin))
+        Ok(bound.live_pins(pin.scheme).matches(bound.index(), &pin))
     }
 
     /// Return compact Git branch, HEAD OID, and dirty state for this workspace.
@@ -2173,7 +2173,11 @@ fn pin_input_error(err: anyhow::Error, fallback: fn(anyhow::Error) -> EngineErro
 }
 
 impl PinDelta {
-    pub(crate) fn between(prior: Option<&Pinfile>, next: &Pinfile) -> Self {
+    pub(crate) fn between(
+        prior: Option<&Pinfile>,
+        next: &Pinfile,
+        index: Option<&ael_ast::SymbolIndex>,
+    ) -> Self {
         let mut delta = Self::default();
         let migration = prior.filter(|old| old.scheme != next.scheme);
         if let Some(old) = migration {
@@ -2207,6 +2211,14 @@ impl PinDelta {
                     a.file != b.file
                         || a.body_hash != b.body_hash
                         || (migration.is_none() && a.signature_hash != b.signature_hash)
+                        || index.is_some_and(|idx| {
+                            crate::drift::pin::summaries_differ(
+                                idx,
+                                &b.file,
+                                a.verifier_summary.as_deref(),
+                                b.verifier_summary.as_deref(),
+                            )
+                        })
                 },
             );
             delta.record_map_changes(

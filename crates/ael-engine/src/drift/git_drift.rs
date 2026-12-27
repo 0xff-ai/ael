@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub use ael_ast::signature_compat::{CompatClass, SignatureCompat as PinnedChangeCompat};
+pub use ael_ast::verifier_compat::{VerifierChange, VerifierClass};
 use ael_ast::{
     IgnoreFilter, IndexConfig, LoweringCache, SourceSet, SymbolIndex, SymbolKind, SymbolSpan,
     symbols_touching_lines,
@@ -21,6 +22,7 @@ use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::anchors::diff_label_scope_hashes;
 use crate::drift::pin::{
     LabelKey, ast_pin_scheme, find_pinned_symbol, pin_file, pin_signature, pin_symbol, pin_targets,
+    summary_changed, verifier_drift_presentation,
 };
 use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
@@ -75,6 +77,9 @@ pub struct PinnedChange {
     /// How a repinned signature change affects callers, when its language can tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compat: Option<PinnedChangeCompat>,
+    /// Whether a repinned verifier change weakens the test, when its language can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verifier_change: Option<VerifierChange>,
 }
 
 /// Combined code-drift diagnostics and advisory pinned changes returned by revision comparison.
@@ -350,6 +355,7 @@ impl<'a> BaseEntityReview<'a> {
             file,
             detail,
             compat: None,
+            verifier_change: None,
         });
     }
 
@@ -447,6 +453,28 @@ impl<'a> BaseEntityReview<'a> {
         }
     }
 
+    /// Classify a change to a base-pinned verifier. Pins from before summaries were stored fall
+    /// back to the base source, only while it is the source that was pinned.
+    fn classify_verifier(
+        &self,
+        name: &str,
+        pinned: &ael_model::PinnedSymbol,
+        span: &SymbolSpan,
+    ) -> Option<VerifierChange> {
+        let base = self.base_span(name, &pinned.file, span);
+        let before = pinned.verifier_summary.as_deref().or_else(|| {
+            base.filter(|base| pin_symbol(base, self.base_scheme).1 == *pinned)
+                .and_then(SymbolSpan::verifier_summary)
+        })?;
+        let base_line = base.map_or(span.start_line(), SymbolSpan::start_line);
+        self.comparer.after.index().classify_verifier_for_file(
+            span.file.as_str(),
+            before,
+            span.verifier_summary()?,
+            Some(base_line),
+        )
+    }
+
     fn check_verifier_symbols(&self, out: &mut DiffDriftResult) {
         let after_bound = self.comparer.after;
         let resolved: Vec<_> = self
@@ -463,7 +491,8 @@ impl<'a> BaseEntityReview<'a> {
         for (base_canonical, base_sym) in &self.base_entry.verifier_symbols {
             if let Some(span) = matched_symbol(&resolved, base_canonical, &base_sym.file) {
                 let (live_canonical, live_pinned) = pin_symbol(span, self.base_scheme);
-                if live_pinned == *base_sym {
+                if live_pinned == *base_sym && !summary_changed(after_bound.index(), base_sym, span)
+                {
                     // Unchanged or clean restoration to the base pin fingerprint.
                     continue;
                 }
@@ -476,12 +505,18 @@ impl<'a> BaseEntityReview<'a> {
                     self.head_pin
                         .zip(head_pinned_sym)
                         .is_some_and(|(pin, saved)| {
-                            if pin.scheme == CURRENT_PIN_SCHEME {
+                            // Equality ignores the summary, the only record of a decorator edit.
+                            if summary_changed(after_bound.index(), saved, span) {
+                                false
+                            } else if pin.scheme == CURRENT_PIN_SCHEME {
                                 *saved == pin_symbol(span, CURRENT_PIN_SCHEME).1
                             } else {
                                 pin.scheme == self.base_scheme && *saved == live_pinned
                             }
                         });
+                let change = self
+                    .classify_verifier(base_canonical, base_sym, span)
+                    .filter(|_| live_pinned.file == base_sym.file);
                 if verified_repin {
                     self.push_change(
                         out,
@@ -493,18 +528,25 @@ impl<'a> BaseEntityReview<'a> {
                             "bound verifier `{live_canonical}` modified and repinned in `{PINS_REL_PATH}`"
                         ),
                     );
+                    if let Some(pushed) = out.pinned_changes.last_mut() {
+                        pushed.verifier_change = change;
+                    }
                 } else {
-                    self.push_error(
-                        out,
-                        Rule::DriftVerifierModified,
-                        format!(
-                            "verifier `{base_canonical}` for {} modified in `{}` without a matching repin in `{PINS_REL_PATH}`",
-                            self.display_key, span.file
-                        ),
-                        Some(SourceLoc {
+                    let (severity, classification) = verifier_drift_presentation(change.as_ref());
+                    out.findings.push(
+                        Diagnostic::with_severity(
+                            severity,
+                            Rule::DriftVerifierModified,
+                            format!(
+                                "verifier `{base_canonical}` for {} modified in `{}` without a matching repin in `{PINS_REL_PATH}`{classification}",
+                                self.display_key, span.file
+                            ),
+                        )
+                        .with_entity(self.display_key.clone())
+                        .with_loc(Some(SourceLoc {
                             file: PathBuf::from(span.file.as_str()),
                             line: span.start_line() as u64,
-                        }),
+                        })),
                     );
                 }
                 continue;
@@ -782,7 +824,7 @@ fn matches_projection(
 ) -> Result<bool> {
     Ok(bound
         .project_pins(pin.scheme, |_, path| target_pin(bound, git, target, path))?
-        .matches(pin))
+        .matches(bound.index(), pin))
 }
 
 /// Base protection covers every pre-existing target. Migration also reviews newly bound evidence.
@@ -808,6 +850,7 @@ fn review_migration(base: &Pinfile, head: &Pinfile, changes: &mut Vec<PinnedChan
             file,
             detail: format!("{} `{target}` added during pin migration", kind.noun()),
             compat: None,
+            verifier_change: None,
         });
     }
 }

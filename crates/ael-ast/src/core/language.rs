@@ -16,6 +16,7 @@ use crate::model::{
 };
 use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
+use crate::verifier_compat::VerifierChange;
 
 /// Read-only view of loaded project models exposed to path classification and advisory hooks.
 #[derive(Clone, Copy)]
@@ -194,6 +195,17 @@ pub trait Language: Send + Sync + 'static {
     /// keeping `extract()` and `LoweringCache` pure and model-independent.
     fn classify_path(&self, _path: &RepoPath, _models: &ModelViews<'_>) -> Role {
         Role::Production
+    }
+
+    /// Classify a change between two verifier summaries this pack extracted. `base_line` is the
+    /// line the earlier verifier started on.
+    fn classify_verifier(
+        &self,
+        _before: &str,
+        _after: &str,
+        _base_line: Option<usize>,
+    ) -> Option<VerifierChange> {
+        None
     }
 
     /// Explain a change between stored signatures when both headers are understood.

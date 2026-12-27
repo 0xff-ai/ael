@@ -250,7 +250,7 @@ fn compute_verifier_fanout(
 ) -> Vec<VerifierFanout> {
     let mut claims_by_file: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for diag in report.diagnostics() {
-        if diag.rule != Rule::DriftVerifierModified {
+        if diag.rule != Rule::DriftVerifierModified || diag.severity != Severity::Error {
             continue;
         }
         let Some(loc) = &diag.loc else {

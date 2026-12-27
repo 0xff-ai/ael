@@ -738,6 +738,7 @@ fn ael_pin_json_round_trip() {
             file: "tests/spec.rs".to_string(),
             signature_hash: Some("dddddddddddddddd".to_string()),
             body_hash: Some("eeeeeeeeeeeeeeee".to_string()),
+            verifier_summary: None,
         },
     );
 
@@ -3118,4 +3119,29 @@ fn pinned_signature_text_round_trips_without_affecting_equality() {
         serde_json::from_str(r#"{"file":"pkg/load.py","signature_hash":"0123456789abcdef"}"#)
             .unwrap();
     assert_eq!(legacy.signature_text, None);
+}
+
+#[test]
+fn pinned_verifier_summary_round_trips_without_affecting_equality() {
+    let with_summary = PinnedSymbol {
+        file: "tests/test_load.py".to_string(),
+        signature_hash: Some("0123456789abcdef".to_string()),
+        body_hash: Some("fedcba9876543210".to_string()),
+        verifier_summary: Some(r#"{"assertions":[]}"#.to_string()),
+    };
+
+    let decoded: PinnedSymbol =
+        serde_json::from_str(&serde_json::to_string(&with_summary).unwrap()).unwrap();
+    assert_eq!(decoded.verifier_summary, with_summary.verifier_summary);
+
+    let without_summary = PinnedSymbol {
+        verifier_summary: None,
+        ..with_summary.clone()
+    };
+    assert_eq!(with_summary, without_summary);
+    assert!(
+        !serde_json::to_string(&without_summary)
+            .unwrap()
+            .contains("verifier_summary")
+    );
 }

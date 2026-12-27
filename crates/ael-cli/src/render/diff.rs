@@ -183,6 +183,15 @@ fn breaking_item(
             };
             if let Some(kind) = kind {
                 line.push_str(&proof(kind, false, entity.as_ref(), &location));
+                if *rule == Rule::DriftVerifierModified
+                    && let Some(classification) = message
+                        .lines()
+                        .nth(1)
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                {
+                    let _ = write!(line, "<br>Classified {}", escape(classification));
+                }
             } else {
                 line.push_str(&escape(message));
                 line.push_str(&location);
@@ -263,11 +272,15 @@ pub fn pr_comment(report: &DiffReport) -> String {
         {
             let _ = write!(location, " · {}", escape(file));
         }
-        items.push(format!(
+        let mut item = format!(
             "{} — {}",
             name(&c.entity),
             proof(c.kind, removed, Some(&c.entity), &location)
-        ));
+        );
+        if let Some(change) = &c.verifier_change {
+            let _ = write!(item, "<br>Classified {}", escape(change));
+        }
+        items.push(item);
     }
     for (key, reason) in gaps {
         if !last.contains(key) {
@@ -390,12 +403,19 @@ pub fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
         .pinned_changes
         .iter()
         .map(|d| PinnedChangeView {
-            badge: match (d.status, &d.compat) {
-                (PinnedChangeStatus::Repinned, Some(compat)) => {
-                    format!("repinned: {}", compat.class)
+            badge: match d.status {
+                PinnedChangeStatus::Repinned => {
+                    let class = d
+                        .compat
+                        .as_ref()
+                        .map(|c| c.class.to_string())
+                        .or_else(|| d.verifier_change.as_ref().map(|c| c.class.to_string()));
+                    class.map_or_else(
+                        || "repinned".to_owned(),
+                        |class| format!("repinned: {class}"),
+                    )
                 }
-                (PinnedChangeStatus::Repinned, None) => "repinned".to_owned(),
-                (PinnedChangeStatus::RemovedOrRepointed, _) => "removed/repointed".to_owned(),
+                PinnedChangeStatus::RemovedOrRepointed => "removed/repointed".to_owned(),
             },
             kind: match d.kind {
                 PinnedChangeKind::Signature => "signature",
@@ -410,8 +430,10 @@ pub fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
             compat_reasons: d
                 .compat
                 .as_ref()
-                .filter(|c| !c.reasons.is_empty())
-                .map(|c| c.reasons.join("; ")),
+                .map(|c| &c.reasons)
+                .or_else(|| d.verifier_change.as_ref().map(|c| &c.reasons))
+                .filter(|reasons| !reasons.is_empty())
+                .map(|reasons| reasons.join("; ")),
         })
         .collect();
 

@@ -325,13 +325,14 @@ impl RawFileChange {
 }
 
 fn pin_edge_state(
+    index: &ael_ast::SymbolIndex,
     pin: Option<&Pinfile>,
     entity: &EntityKey,
     span: &SymbolSpan,
     verifier: bool,
 ) -> PinState {
     let status = if verifier {
-        crate::drift::pin::compare_verifier_symbol_pin(pin, entity, span)
+        crate::drift::pin::compare_verifier_symbol_pin(index, pin, entity, span)
     } else {
         crate::drift::pin::compare_code_symbol_pin(pin, entity, span)
     };
@@ -489,7 +490,8 @@ impl<'a> ImpactSnapshot<'a> {
                     Some(format!("whole-file verifier (kind: file) `{file}`")),
                 ));
             }
-            let pin = (code || verifier).then(|| pin_edge_state(side.pin, entity, span, !code));
+            let pin = (code || verifier)
+                .then(|| pin_edge_state(side.index, side.pin, entity, span, !code));
             direct_chains.push(ImpactEvidenceChain::for_entity(graph, entity, edges, pin));
         }
 

@@ -18,10 +18,12 @@ use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_
 use ael_ast::SymbolKind;
 use ael_ast::resolve::{ResolutionOutcome, Role};
 use ael_ast::signature_compat::SignatureCompat;
+use ael_ast::verifier_compat::VerifierChange;
 
 mod pyproject;
 mod signature;
 mod stdlib;
+mod verifier;
 pub(crate) use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel};
 
 pub const ID: core::LanguageId = core::LanguageId::new("python");
@@ -114,6 +116,15 @@ impl core::Language for PythonLang {
         after: &str,
     ) -> Option<SignatureCompat> {
         signature::classify(kind, before, after)
+    }
+
+    fn classify_verifier(
+        &self,
+        before: &str,
+        after: &str,
+        base_line: Option<usize>,
+    ) -> Option<VerifierChange> {
+        verifier::classify(before, after, base_line)
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
@@ -308,13 +319,17 @@ fn extract(
                                 && (path_is_test || is_test_class(class, source)),
                         ),
                     };
+                    let summary = (tag == "function" && (test || path_is_test))
+                        .then(|| verifier::summarize(container, node, source))
+                        .flatten();
                     out.push_decl(
                         DeclSpec::new(node, kind, name)
                             .qualified(qualified.clone())
                             .public(scope_public && !path_is_test && !name.starts_with('_'))
                             .test(test)
                             .test_entry(test)
-                            .signature(sig),
+                            .signature(sig)
+                            .verifier_summary(summary),
                     );
                     variants.push(Variant::new(
                         node, container, name, qualified, branch, source,
@@ -624,6 +639,8 @@ fn merge_variants(spans: &mut Vec<SymbolSpan>, variants: Vec<Variant>) {
             decl.replace_header(signature_from);
             decl.body = None;
             decl.body_hash = Some(hasher.finalize().to_hex().to_string());
+            // One summary cannot speak for every definition, so these stay hash-only.
+            decl.verifier_summary = None;
         }
         spans.push(merged);
     }

@@ -259,7 +259,7 @@ fn change_summary(path: &str, old: Option<&[u8]>, new: Option<&[u8]>) -> (u64, S
         if let (Some(prior), Some(current)) =
             (parse(old.unwrap_or(b"{}")), parse(new.unwrap_or(b"{}")))
         {
-            let delta = crate::session::PinDelta::between(Some(&prior), &current);
+            let delta = crate::session::PinDelta::between(Some(&prior), &current, None);
             if !delta.items.is_empty() {
                 const MAX_PIN_ITEMS: usize = 6;
                 let summary = if delta.items.len() > MAX_PIN_ITEMS {

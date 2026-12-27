@@ -1705,6 +1705,15 @@ export type PinnedChangeKind = z.infer<typeof PinnedChangeKind>;
 export const PinnedChangeStatus = z.enum(['repinned', 'removed_or_repointed']);
 export type PinnedChangeStatus = z.infer<typeof PinnedChangeStatus>;
 
+export const VerifierClass = z.enum(['neutral', 'weakening']);
+export type VerifierClass = z.infer<typeof VerifierClass>;
+
+export const VerifierChange = z.strictObject({
+  class: VerifierClass,
+  reasons: z.array(z.string()),
+});
+export type VerifierChange = z.infer<typeof VerifierChange>;
+
 export const PinnedChange = z.strictObject({
   compat: z.union([PinnedChangeCompat, z.null()]).optional(),
   detail: z.string(),
@@ -1713,6 +1722,7 @@ export const PinnedChange = z.strictObject({
   kind: PinnedChangeKind,
   status: PinnedChangeStatus,
   target: z.string(),
+  verifier_change: z.union([VerifierChange, z.null()]).optional(),
 });
 export type PinnedChange = z.infer<typeof PinnedChange>;
 

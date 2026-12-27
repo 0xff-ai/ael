@@ -85,7 +85,7 @@ pub use crate::diff::{
 };
 pub use crate::drift::{
     CodeDriftComparer, CompatClass, DriftBase, PinnedChange, PinnedChangeCompat, PinnedChangeKind,
-    PinnedChangeStatus,
+    PinnedChangeStatus, VerifierChange, VerifierClass,
 };
 pub use crate::error::{EngineError, EngineResult, ErrorCode};
 pub use crate::git::{

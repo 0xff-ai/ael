@@ -85,3 +85,55 @@ fn review_required_rejects_impact() {
 
     assert_eq!(code, Some(2));
 }
+
+#[test]
+fn a_repinned_python_verifier_reports_its_class_and_reasons() {
+    let test = "def test_load():\n    assert load() == 1\n";
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("fixture", &[])
+        .write("tests/test_load.py", test)
+        .spec(
+            "system.k",
+            &SYSTEM_K.replace(
+                r#"impl.file("proof.txt")"#,
+                r#"impl.symbol("test_load", file = "tests/test_load.py")"#,
+            ),
+        );
+    assert_eq!(exit_code(repo.root(), &["pin"]), Some(0));
+    repo.commit("pinned fixture");
+
+    repo.write("tests/test_load.py", &test.replace(" == 1", ""));
+    let unpinned_comment = repo.root().join("unpinned-comment.md");
+    let _ = run_ael(
+        repo.root(),
+        &[
+            "diff",
+            "--pr-comment-out",
+            unpinned_comment.to_str().unwrap(),
+        ],
+    );
+    let unpinned_comment = std::fs::read_to_string(unpinned_comment).expect("unpinned pr comment");
+    assert!(
+        unpinned_comment.contains("Classified weakening: assertion replaced"),
+        "{unpinned_comment}"
+    );
+
+    assert_eq!(exit_code(repo.root(), &["pin"]), Some(0));
+
+    let comment = repo.root().join("comment.md");
+    let markdown = run_ael(
+        repo.root(),
+        &["diff", "--pr-comment-out", comment.to_str().unwrap()],
+    );
+    let markdown = String::from_utf8_lossy(&markdown.stdout);
+    let comment = std::fs::read_to_string(comment).expect("pr comment");
+    assert!(markdown.contains("[repinned: weakening]"), "{markdown}");
+    assert!(markdown.contains("assertion replaced"), "{markdown}");
+    assert!(comment.contains("assertion replaced"), "{comment}");
+
+    let json = run_ael(repo.root(), &["diff", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("json report");
+    let change = &report["pinned_changes"][0]["verifier_change"];
+    assert_eq!(change["class"], "weakening", "{report}");
+    assert!(change["reasons"][0].is_string(), "{report}");
+}

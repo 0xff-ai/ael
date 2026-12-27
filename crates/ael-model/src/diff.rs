@@ -637,11 +637,6 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         statement: "An `@ael-label` section changed without a repin in `.ael/ael.pins` blocks the gate at any severity.",
     },
     ChangeRule {
-        tier: DiffTier::DriftBlocker,
-        matches: ChangeMatch::DriftRule(Rule::DriftVerifierModified),
-        statement: "A verifier changed without a repin in `.ael/ael.pins` blocks the gate at any severity.",
-    },
-    ChangeRule {
         tier: DiffTier::ReviewRequired,
         matches: ChangeMatch::Field {
             kinds: CONTRACTS_AND_MEASURES,
@@ -1653,34 +1648,19 @@ mod change_rule_tests {
         }
     }
 
-    #[test]
-    fn warning_check_drift_is_a_drift_blocker_through_the_table() {
-        let graph = Graph::build(Vec::new(), Vec::new());
-        let finding = Diagnostic::with_severity(
-            Severity::Warning,
-            Rule::DriftVerifierModified,
-            "verifier changed",
-        );
-
-        let row = ChangeRule::for_drift(&finding).expect("verifier drift row");
-        assert_eq!(row.tier, DiffTier::DriftBlocker);
-        assert_eq!(
-            row.matches,
-            ChangeMatch::DriftRule(Rule::DriftVerifierModified)
-        );
+    #[rstest]
+    #[case::weakening_or_unclassified(Severity::Error, true)]
+    #[case::neutral(Severity::Warning, false)]
+    fn verifier_drift_blocks_only_at_error_severity(
+        #[case] severity: Severity,
+        #[case] blocks: bool,
+    ) {
+        let graph = Graph::default();
+        let finding =
+            Diagnostic::with_severity(severity, Rule::DriftVerifierModified, "verifier changed");
 
         let diff = graph.diff(&graph, std::slice::from_ref(&finding));
-        assert_eq!(
-            diff.breaking_changes,
-            vec![BreakingChange::Drift {
-                verifier_kind: None,
-                entity: None,
-                loc: None,
-                severity: Severity::Warning,
-                rule: Rule::DriftVerifierModified,
-                message: "verifier changed".to_owned(),
-            }]
-        );
+        assert_eq!(!diff.breaking_changes.is_empty(), blocks);
     }
     #[test]
     fn narrowed_code_glob_is_breaking_while_widened_code_glob_is_not() {

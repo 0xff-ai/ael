@@ -182,14 +182,34 @@ impl Eq for PinnedSignature {}
 
 /// Pinned BLAKE3 signature and AST body token digests for an `impl.symbol(...)` verifier,
 /// keyed by canonical AST symbol name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PinnedSymbol {
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_hash: Option<String>,
+    /// The language's summary of what the verifier checked, kept so a later change can be
+    /// classified. It explains drift and never attests to it, so equality ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verifier_summary: Option<String>,
 }
+
+impl PartialEq for PinnedSymbol {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            file,
+            signature_hash,
+            body_hash,
+            verifier_summary: _,
+        } = self;
+        *file == other.file
+            && *signature_hash == other.signature_hash
+            && *body_hash == other.body_hash
+    }
+}
+
+impl Eq for PinnedSymbol {}
 
 /// Pinned `@ael-label` BLAKE3 AST scope hash multiset (sorted) for an `impl.label(...)` entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

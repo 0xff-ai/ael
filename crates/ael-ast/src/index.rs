@@ -17,6 +17,7 @@ use crate::model::{
 };
 use crate::paths::{IgnoreFilter, in_repo_scope, normalize_repo_path};
 use crate::signature_compat::SignatureCompat;
+use crate::verifier_compat::VerifierChange;
 use crate::{CoreFileView, DirSource, LoweringCache, Registry, SourceEntry, SourceSet};
 use crate::{EnabledLanguages, IndexConfig, RepoPath};
 use crate::{
@@ -353,6 +354,22 @@ impl SymbolIndex {
             before,
             after.signature()?,
         )
+    }
+
+    /// Compare two stored verifier summaries using the language pack owning `file`.
+    #[must_use]
+    pub fn classify_verifier_for_file(
+        &self,
+        file: &str,
+        before: &str,
+        after: &str,
+        base_line: Option<usize>,
+    ) -> Option<VerifierChange> {
+        let norm = normalize_repo_path(file);
+        let id = self.resolver_for(&norm)?;
+        self.slots
+            .get(&id)?
+            .classify_verifier(before, after, base_line)
     }
 
     /// Optional `[ael] ignore` suggestion from `file`'s owning pack or another enabled ecosystem pack.

@@ -316,7 +316,7 @@ define_rules! {
     DriftVerifierModified => {
         slug: "drift/verifier-modified",
         category: Drift,
-        statement: "Fires when a verifier (a test or file bound in `verifiers`) was edited, moved or removed since `.ael/ael.pins` or the base revision without a matching `ael pin`; it is an error and cannot be waived.",
+        statement: "Fires when a verifier (a test or file bound in `verifiers`) was edited, moved or removed since `.ael/ael.pins` or the base revision without a matching `ael pin`, with neutral Python test edits downgraded to a warning; it is an error and cannot be waived.",
         fix: "Restore the bound test or proof file. To test new behavior, add a new test instead.",
         escalate: "If the verifier must change, ask the user to review it and update the pins. This rule cannot be waived.",
     },

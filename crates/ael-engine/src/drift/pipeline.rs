@@ -566,6 +566,7 @@ impl<'a> SemanticChanges<'a> {
                             "signature of `{canonical}` changed and is repinned in `{PINS_REL_PATH}`"
                         ),
                         compat: compat.clone(),
+                        verifier_change: None,
                     });
                 }
                 SemanticChange::Signature(s) => result

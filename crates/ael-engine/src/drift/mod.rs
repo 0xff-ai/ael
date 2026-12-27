@@ -10,6 +10,7 @@ mod workspace;
 pub(crate) use self::anchors::is_missing_repo_file;
 pub use self::git_drift::{
     CompatClass, PinnedChange, PinnedChangeCompat, PinnedChangeKind, PinnedChangeStatus,
+    VerifierChange, VerifierClass,
 };
 pub(crate) use self::pin::signature_hash;
 pub use self::workspace::{CodeDriftComparer, DriftBase};

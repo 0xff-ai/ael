@@ -416,6 +416,7 @@ pub struct DeclSpec<'a> {
     pub is_test_entry: bool,
     pub is_definition: bool,
     pub signature: Option<NormalizedSignature>,
+    pub verifier_summary: Option<String>,
 }
 
 macro_rules! declaration_flags {
@@ -443,6 +444,7 @@ impl<'a> DeclSpec<'a> {
             is_test_entry: false,
             is_definition: true,
             signature: None,
+            verifier_summary: None,
         }
     }
 
@@ -489,6 +491,11 @@ impl<'a> DeclSpec<'a> {
 
     pub fn signature(mut self, signature: Option<String>) -> Self {
         self.signature = signature.map(|sig| NormalizedSignature::new(&sig));
+        self
+    }
+
+    pub fn verifier_summary(mut self, summary: Option<String>) -> Self {
+        self.verifier_summary = summary;
         self
     }
 }
@@ -669,6 +676,7 @@ impl<'a> SpanBuilder<'a> {
                 body: spec.body,
                 body_hash: Some(hash_ast_tokens_with_ids(node, self.source, &hash_kinds)),
                 package_paths: self.package_paths.clone(),
+                verifier_summary: spec.verifier_summary,
             }),
             lang: None,
         });

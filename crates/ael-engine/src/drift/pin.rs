@@ -4,11 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use ael_ast::verifier_compat::VerifierClass;
 use ael_ast::{LabelSpan, SignatureMode, SymbolIndex, SymbolSpan};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, GoverningDecision,
-    Pinfile, PinnedEntity, PinnedFile, PinnedLabel, PinnedSignature, PinnedSymbol, Rule, SourceLoc,
-    SymbolRef, VerifierRef,
+    Pinfile, PinnedEntity, PinnedFile, PinnedLabel, PinnedSignature, PinnedSymbol, Rule, Severity,
+    SourceLoc, SymbolRef, VerifierRef,
 };
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
@@ -278,6 +279,7 @@ pub(crate) fn compare_code_symbol_pin(
 /// Shared pin-state comparison for a verifier symbol binding (canonical name, relocation,
 /// signature and AST body token hashes).
 pub(crate) fn compare_verifier_symbol_pin(
+    index: &SymbolIndex,
     pin: Option<&Pinfile>,
     entity: &EntityKey,
     span: &SymbolSpan,
@@ -298,11 +300,56 @@ pub(crate) fn compare_verifier_symbol_pin(
     let sig_changed = live_sig != pinned.signature_hash;
     let file_moved = pinned.file != span.file.as_str();
     let body_changed = pinned.body_hash.is_none() || live_body != pinned.body_hash.as_deref();
-    Some(if sig_changed || file_moved || body_changed {
-        AnchorPinStatus::Drifted
-    } else {
-        AnchorPinStatus::Match
-    })
+    Some(
+        if sig_changed || file_moved || body_changed || summary_changed(index, pinned, span) {
+            AnchorPinStatus::Drifted
+        } else {
+            AnchorPinStatus::Match
+        },
+    )
+}
+
+/// Severity and diagnostic suffix for a classified verifier change (`check` and `diff` policy).
+pub(crate) fn verifier_drift_presentation(
+    change: Option<&ael_ast::verifier_compat::VerifierChange>,
+) -> (Severity, String) {
+    let severity = match change {
+        Some(change) if change.class == VerifierClass::Neutral => Severity::Warning,
+        _ => Severity::Error,
+    };
+    let suffix = change.map_or_else(String::new, |change| format!("\n    {change}"));
+    (severity, suffix)
+}
+
+/// Whether two serialized summaries differ beyond line movement or setup-only changes.
+pub(crate) fn summaries_differ(
+    index: &SymbolIndex,
+    file: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> bool {
+    let Some(before) = before else {
+        return false;
+    };
+    after != Some(before)
+        && !after
+            .and_then(|after| index.classify_verifier_for_file(file, before, after, None))
+            .is_some_and(|change| change.is_setup_only())
+}
+
+/// Whether the checks or markers of a verifier differ from the pinned summary, which catches the
+/// decorator edits its body hash does not cover. Moved lines alone are not a difference.
+pub(crate) fn summary_changed(
+    index: &SymbolIndex,
+    pinned: &PinnedSymbol,
+    span: &SymbolSpan,
+) -> bool {
+    summaries_differ(
+        index,
+        span.file.as_str(),
+        pinned.verifier_summary.as_deref(),
+        span.verifier_summary(),
+    )
 }
 
 /// Shared multiset pin-state comparison for an `@ael-label` anchor.
@@ -366,6 +413,7 @@ pub(crate) fn pin_symbol(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbo
             file: span.file.as_str().to_string(),
             signature_hash,
             body_hash,
+            verifier_summary: span.verifier_summary().map(str::to_owned),
         },
     )
 }
@@ -753,17 +801,41 @@ impl<'a> PinVerifier<'a> {
         let file_moved = span.file.as_str() != pinned_sym.file;
         let body_changed =
             pinned_sym.body_hash.is_none() || live_body != pinned_sym.body_hash.as_deref();
-        if sig_changed || file_moved || body_changed {
+        if sig_changed
+            || file_moved
+            || body_changed
+            || summary_changed(self.bound.index(), pinned_sym, span)
+        {
             let detail = if file_moved {
                 format!("moved from `{}` to `{}`", pinned_sym.file, span.file)
             } else {
                 format!("modified in `{}`", span.file)
             };
-            self.mismatch(
-                Rule::DriftVerifierModified,
-                entity_key,
-                format!("verifier `{sym}` for {entity_key} {detail} since `{PINS_REL_PATH}`"),
-                Self::loc_for(span.file.as_str(), span.start_line() as u64),
+            // The pin records no line, so the live one locates the earlier checks.
+            let change = pinned_sym
+                .verifier_summary
+                .as_deref()
+                .filter(|_| !file_moved)
+                .zip(span.verifier_summary())
+                .and_then(|(before, after)| {
+                    self.bound.index().classify_verifier_for_file(
+                        span.file.as_str(),
+                        before,
+                        after,
+                        Some(span.start_line()),
+                    )
+                });
+            let (severity, classification) = verifier_drift_presentation(change.as_ref());
+            self.diagnostics.push(
+                Diagnostic::with_severity(
+                    severity,
+                    Rule::DriftVerifierModified,
+                    format!(
+                        "verifier `{sym}` for {entity_key} {detail} since `{PINS_REL_PATH}`{classification}"
+                    ),
+                )
+                .with_entity(entity_key.clone())
+                .with_loc(Self::loc_for(span.file.as_str(), span.start_line() as u64)),
             );
         }
     }
@@ -905,8 +977,27 @@ impl PinProjection {
         Some(PinnedLabel { scope_hashes })
     }
 
-    pub(crate) fn matches(&self, pin: &Pinfile) -> bool {
-        self.errors.is_empty() && self.pin == *pin
+    pub(crate) fn matches(&self, index: &SymbolIndex, pin: &Pinfile) -> bool {
+        if !self.errors.is_empty() || self.pin != *pin {
+            return false;
+        }
+        !self.pin.entities.iter().any(|(entity, live_entry)| {
+            pin.entities.get(entity).is_some_and(|saved_entry| {
+                live_entry.verifier_symbols.iter().any(|(name, live_sym)| {
+                    saved_entry
+                        .verifier_symbols
+                        .get(name)
+                        .is_some_and(|saved_sym| {
+                            summaries_differ(
+                                index,
+                                &live_sym.file,
+                                saved_sym.verifier_summary.as_deref(),
+                                live_sym.verifier_summary.as_deref(),
+                            )
+                        })
+                })
+            })
+        })
     }
 }
 
@@ -1044,8 +1135,9 @@ impl BoundWorkspace<'_> {
     /// `.ael/ael.pins` is missing).
     ///
     /// - `code` symbol `signature_hash` mismatch → [`Rule::DriftSignatureChanged`] (error).
-    /// - verifier symbol (`file`, `signature_hash`, or `body_hash`) or verifier file
-    ///   (`content_hash`) mismatch → [`Rule::DriftVerifierModified`] (error).
+    /// - verifier symbol (`file`, `signature_hash`, `body_hash`, or `verifier_summary`) or
+    ///   verifier file (`content_hash`) mismatch → [`Rule::DriftVerifierModified`] (error, or
+    ///   warning for a neutral Python verifier edit).
     /// - Label `scope_hashes` multiset mismatch → [`Rule::DriftLabelModified`] (error).
     /// - Bound signature, verifier, or label absent from the pin file, a `code` symbol that moved
     ///   files with an unchanged signature, or a pin entry the spec no longer binds →

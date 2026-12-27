@@ -6,7 +6,7 @@ use ael_engine::{
     AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, CodeDriftComparer,
     CompatClass, DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo,
     GitRev, ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus,
-    SpecDir,
+    SpecDir, VerifierClass,
 };
 use ael_model::{
     AgentDiagnostic, Diagnostic, Entity, EntityKey, EntityKind, FileRef, Graph, ImplBinding,
@@ -2762,4 +2762,203 @@ fn pins_without_signature_text_still_verify_and_stay_unexplained() {
     fixture.write("pkg/loading.py", LOAD_AFTER);
     let message = signature_drift_message(&mut fixture);
     assert_eq!(message.lines().count(), 1, "{message}");
+}
+
+const PYTHON_VERIFIER_SPEC: &str = r#"
+ael.Component("core") { title = "Fixture", statement = "Core." }
+ael.Invariant("safe") { category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")] }
+ael.Operation(ref.component("core"), "load") { title = "Fixture", statement = "Load.", preserves = [ref.invariant("safe")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("pkg/**")] }
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("test_load", file = "tests/test_load.py")] }
+"#;
+
+const PYTHON_TEST: &str = r#"import pytest
+
+
+@pytest.mark.parametrize("name", ["a", "b"])
+def test_load(name):
+    with pytest.raises(ValueError, match="bad"):
+        load(None)
+    assert load(name) == name
+"#;
+
+const UNITTEST_TEST: &str = r#"import unittest
+
+
+class LoadTest(unittest.TestCase):
+    def test_load(self):
+        with self.assertRaises(ValueError):
+            load(None)
+        self.assertEqual(load("a"), "a")
+"#;
+
+fn python_verifier_fixture(source: &str) -> DriftFixture {
+    let symbol = if source.contains("class LoadTest") {
+        "LoadTest::test_load"
+    } else {
+        "test_load"
+    };
+    DriftFixture::pinned(
+        &PYTHON_VERIFIER_SPEC.replace("\"test_load\"", &format!("\"{symbol}\"")),
+        &[
+            ("pkg/load.py", "def load(name):\n    return name\n"),
+            ("tests/test_load.py", source),
+        ],
+    )
+}
+
+/// Edit the pinned test and assert that `check` and `diff` agree on the class, before and after
+/// the repin.
+fn assert_verifier_change(source: &str, from: &str, to: &str, class: VerifierClass) {
+    let mut fixture = python_verifier_fixture(source);
+    let base = GitRev::head();
+    assert!(source.contains(from), "{from}");
+    fixture.write("tests/test_load.py", &source.replacen(from, to, 1));
+    let (severity, blocks) = match class {
+        VerifierClass::Neutral => (Severity::Warning, false),
+        VerifierClass::Weakening => (Severity::Error, true),
+    };
+    let second_line = format!("{class}: ");
+
+    let check = fixture.check(&CheckOptions::default());
+    let finding = only(check.diagnostics(), Rule::DriftVerifierModified);
+    assert_eq!(finding.severity, severity, "{finding:?}");
+    let explanation = finding.message.lines().nth(1).expect("class line");
+    assert!(
+        explanation.trim_start().starts_with(&second_line),
+        "{finding:?}"
+    );
+    assert_eq!(check.passed(), !blocks, "{:?}", check.diagnostics());
+    assert!(!fixture.engine.pins_are_current().unwrap());
+
+    let unpinned = fixture.diff(&base);
+    let finding = only_owned(&unpinned.drift_findings, Rule::DriftVerifierModified);
+    assert_eq!(finding.severity, severity, "{finding:?}");
+    assert_eq!(unpinned.has_breaking_changes(), blocks, "{unpinned:?}");
+
+    let pin_report = fixture.pin();
+    assert!(
+        pin_report
+            .delta
+            .as_ref()
+            .is_some_and(|delta| !delta.items.is_empty()),
+        "{pin_report:?}"
+    );
+    let repinned = fixture.diff(&base);
+    let [change] = repinned.pinned_changes.as_slice() else {
+        panic!("{:?}", repinned.pinned_changes);
+    };
+    let verifier_change = change.verifier_change.as_ref().expect("classified");
+    assert_eq!(verifier_change.class, class, "{verifier_change:?}");
+    assert!(!verifier_change.reasons.is_empty());
+}
+
+#[rstest]
+#[case::assertion_removed("    assert load(name) == name\n", "")]
+#[case::assertion_replaced("assert load(name) == name", "assert load(name)")]
+#[case::exception_broadened("raises(ValueError", "raises(Exception")]
+#[case::match_removed(", match=\"bad\"", "")]
+#[case::parametrize_case_removed("[\"a\", \"b\"]", "[\"a\"]")]
+#[case::parametrize_case_swapped("[\"a\", \"b\"]", "[\"a\", \"a\"]")]
+#[case::skip_added("def test_load", "@pytest.mark.skip\ndef test_load")]
+#[case::xfail_added("def test_load", "@pytest.mark.xfail(reason=\"flaky\")\ndef test_load")]
+#[case::early_exit("    with pytest", "    if not name:\n        return\n    with pytest")]
+fn a_weakened_python_verifier_blocks(#[case] from: &str, #[case] to: &str) {
+    assert_verifier_change(PYTHON_TEST, from, to, VerifierClass::Weakening);
+}
+
+#[rstest]
+#[case::assertion_added("== name\n", "== name\n    assert name\n")]
+#[case::message_added("== name\n", "== name, \"loads\"\n")]
+#[case::setup_only("    with pytest", "    print(name)\n    with pytest")]
+fn a_neutral_python_verifier_change_only_warns(#[case] from: &str, #[case] to: &str) {
+    assert_verifier_change(PYTHON_TEST, from, to, VerifierClass::Neutral);
+}
+
+#[rstest]
+#[case::equal_removed(
+    "        self.assertEqual(load(\"a\"), \"a\")\n",
+    "",
+    VerifierClass::Weakening
+)]
+#[case::raises_broadened(
+    "assertRaises(ValueError)",
+    "assertRaises(Exception)",
+    VerifierClass::Weakening
+)]
+#[case::skip_call(
+    "        with self",
+    "        self.skipTest(\"later\")\n        with self",
+    VerifierClass::Weakening
+)]
+#[case::message_added("\"a\")\n", "\"a\", \"loads\")\n", VerifierClass::Neutral)]
+fn a_unittest_verifier_change_is_classified(
+    #[case] from: &str,
+    #[case] to: &str,
+    #[case] class: VerifierClass,
+) {
+    assert_verifier_change(UNITTEST_TEST, from, to, class);
+}
+
+#[test]
+fn comment_lines_that_move_python_checks_are_not_drift() {
+    let mut fixture = python_verifier_fixture(PYTHON_TEST);
+    fixture.write(
+        "tests/test_load.py",
+        &PYTHON_TEST.replace("    assert load", "    # why\n\n    assert load"),
+    );
+    let check = fixture.check(&accepted_strict_opts());
+    assert_no_rule(
+        check.diagnostics(),
+        Rule::DriftVerifierModified,
+        "moved lines only",
+    );
+}
+
+#[test]
+fn pins_without_a_verifier_summary_stay_valid_and_hash_only() {
+    let mut fixture = python_verifier_fixture(PYTHON_TEST);
+    let pins_path = fixture.repo.path(PINS_REL_PATH);
+    let mut pins: ael_model::Pinfile =
+        serde_json::from_str(&fs::read_to_string(&pins_path).unwrap()).unwrap();
+    for entity in pins.entities.values_mut() {
+        for verifier in entity.verifier_symbols.values_mut() {
+            assert!(verifier.verifier_summary.take().is_some());
+        }
+    }
+    fs::write(&pins_path, serde_json::to_string_pretty(&pins).unwrap()).unwrap();
+    fixture.commit("pins from before verifier summaries");
+    assert!(fixture.check(&CheckOptions::default()).passed());
+
+    fixture.write(
+        "tests/test_load.py",
+        &PYTHON_TEST.replace("== name\n", "== name, \"loads\"\n"),
+    );
+    let check = fixture.check(&CheckOptions::default());
+    let finding = only(check.diagnostics(), Rule::DriftVerifierModified);
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(finding.message.lines().count(), 1, "{finding:?}");
+}
+
+#[test]
+fn a_rust_verifier_keeps_no_summary_and_stays_hash_only() {
+    let mut fixture = DriftFixture::pinned(
+        VERIFIER_SPEC,
+        &[
+            ("src/lib.rs", "pub fn save() {}\n"),
+            ("tests/spec.rs", INVARIANT_TEST),
+            ("proofs/inv.tla", INVARIANT_PROOF),
+        ],
+    );
+    let pins = fs::read_to_string(fixture.repo.path(PINS_REL_PATH)).unwrap();
+    assert!(!pins.contains("verifier_summary"), "{pins}");
+
+    fixture.write(
+        "tests/spec.rs",
+        &INVARIANT_TEST.replace("assert_eq!(1, 1);", "assert_eq!(1, 1, \"why\");"),
+    );
+    let check = fixture.check(&CheckOptions::default());
+    let finding = only(check.diagnostics(), Rule::DriftVerifierModified);
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(finding.message.lines().count(), 1, "{finding:?}");
 }
