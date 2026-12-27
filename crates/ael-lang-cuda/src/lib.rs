@@ -2,7 +2,7 @@
 
 use ael_ast::{
     RepoPath,
-    core::{self, LanguageMeta, ModelViews},
+    core::{self, LanguageMeta, ModelStore},
     model::{ImportSupport, LanguageCapabilities, LanguageMaturity, TestDetection},
     resolve::Role,
 };
@@ -37,6 +37,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "cuda",
     extensions: &["cu", "cuh"],
     dir_entry_suffixes: &[],
+    models: &[],
+    suggests_ignores: false,
+    watches_all_files: false,
     accepts_dot_anchor_separator: false,
     accepts_source_roots: false,
     label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
@@ -211,7 +214,7 @@ impl core::Language for CudaLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
         let p = path.as_str();
         if is_cuda_test_path(p) {
             Role::Test

@@ -4,7 +4,7 @@ use ael_ast::{
         CoreBuildUnit, ManifestFiles, ModelLoad, NameCandidate, ProjectModel, ProjectModelId,
         UnitInclusion,
     },
-    project_model::{LoadInput, ManifestIssue, ManifestPattern, ManifestStatus, manifest_parts},
+    project_model::{ManifestIssue, ManifestPattern, ManifestStatus, manifest_parts},
 };
 use cargo_toml::{Dependency, Value};
 use globset::GlobSet;
@@ -27,15 +27,7 @@ impl ProjectModel for CargoModel {
     fn manifests(&self) -> &'static [ManifestPattern] {
         &[ManifestPattern::Exact("Cargo.toml")]
     }
-    fn load(&self, input: &LoadInput<'_>) -> ModelLoad<CargoData> {
-        let mut out = ModelLoad::default();
-        for (path, bytes) in input.manifests {
-            out.add(path, &Parsed::new(path, bytes));
-        }
-        out.finish();
-        out
-    }
-    fn load_files(&self, files: &ManifestFiles<Parsed>) -> ModelLoad<CargoData> {
+    fn load(&self, files: &ManifestFiles<Parsed>) -> ModelLoad<CargoData> {
         let mut out = ModelLoad::default();
         for (path, parsed) in files.get_or_parse_all(Parsed::new) {
             out.add(path, parsed);

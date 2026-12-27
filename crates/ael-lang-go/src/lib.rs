@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use tree_sitter::{Node, Query, Tree};
 
-use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelViews, ResolveCx};
+use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelStore, ResolveCx};
 use ael_ast::model::{
     DeclKind, ImportResolution, ImportSupport, LanguageCapabilities, LanguageMaturity, RepoPath,
     SymbolSpan, TestDetection,
@@ -37,6 +37,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "go",
     extensions: &["go"],
     dir_entry_suffixes: &[],
+    models: &[GOMOD_MODEL_ID],
+    suggests_ignores: true,
+    watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
     label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
@@ -75,11 +78,7 @@ impl core::Language for GoLang {
         }
     }
 
-    fn models(&self) -> &'static [core::ProjectModelId] {
-        &[GOMOD_MODEL_ID]
-    }
-
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
         if is_go_test_path(path.as_str()) {
             Role::Test
         } else {
@@ -87,14 +86,10 @@ impl core::Language for GoLang {
         }
     }
 
-    fn suggested_ignore(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Option<String> {
+    fn suggested_ignore(&self, path: &RepoPath, _models: &ModelStore) -> Option<String> {
         ael_ast::paths::enclosing_dirs(path.as_str())
             .rfind(|dir| dir.rsplit('/').next() == Some("testdata"))
             .map(|dir| format!("{}/**", ael_ast::escape_glob_path(dir)))
-    }
-
-    fn suggests_ignores(&self) -> bool {
-        true
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {

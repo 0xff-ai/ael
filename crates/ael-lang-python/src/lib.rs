@@ -6,7 +6,7 @@ use std::sync::{LazyLock, OnceLock};
 
 use tree_sitter::{Node, Query, Tree};
 
-use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelViews, ResolveCx};
+use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelStore, ResolveCx};
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportResolution, ImportSupport,
     LanguageCapabilities, LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolDetails,
@@ -47,6 +47,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "python",
     extensions: &["py"],
     dir_entry_suffixes: &["/__init__.py"],
+    models: &[PYPROJECT_MODEL_ID],
+    suggests_ignores: false,
+    watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: true,
     label_comment_forms: &["# @ael-label <tag>"],
@@ -92,11 +95,7 @@ impl core::Language for PythonLang {
         }
     }
 
-    fn models(&self) -> &'static [core::ProjectModelId] {
-        &[PYPROJECT_MODEL_ID]
-    }
-
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
         let p = path.as_str();
         if is_python_test_path(p) {
             Role::Test
@@ -128,19 +127,6 @@ impl core::Language for PythonLang {
     ) -> core::Extracted<Self::FileData> {
         let (spans, module) = extract(Path::new(file.as_str()), source, tree, self.syntax());
         core::Extracted::new(spans, module)
-    }
-
-    fn insert(&self, state: &mut Self::State, _: &RepoPath, _: Role, _: &Self::FileData) {
-        self.invalidate(state);
-    }
-
-    fn remove(&self, state: &mut Self::State, _: &RepoPath, _: Role, _: &Self::FileData) {
-        self.invalidate(state);
-    }
-
-    fn invalidate(&self, state: &mut Self::State) {
-        state.python_candidates.take();
-        state.python_providers.take();
     }
 
     fn resolve(

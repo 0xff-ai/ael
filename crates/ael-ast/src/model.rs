@@ -66,27 +66,7 @@ pub enum LanguageMaturity {
     Deprecated,
 }
 
-pub use crate::core::{CatalogBindError, LanguageId, LanguageMeta};
-
-/// Adapters selected for a workspace.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EnabledLanguages {
-    pub(crate) catalog: crate::core::EnabledCatalog,
-}
-
-impl EnabledLanguages {
-    pub fn catalog(&self) -> &crate::core::EnabledCatalog {
-        &self.catalog
-    }
-
-    pub fn contains(&self, lang: LanguageId) -> bool {
-        self.catalog.contains(lang)
-    }
-
-    pub fn languages(&self) -> &BTreeSet<LanguageId> {
-        self.catalog.languages()
-    }
-}
+pub use crate::core::{CatalogBindError, EnabledLanguages, LanguageId, LanguageMeta};
 
 /// Slash-normalized path. Source boundaries must validate repository confinement.
 #[derive(
@@ -528,10 +508,9 @@ impl Signature {
     pub(crate) fn new(
         text: Option<NormalizedSignature>,
         mode: SignatureMode,
-        contract: impl FnOnce() -> String,
+        contract: impl FnOnce() -> blake3::Hash,
     ) -> Self {
-        let contract_override =
-            (mode != SignatureMode::Header).then(|| blake3::Hash::from_hex(contract()).unwrap());
+        let contract_override = (mode != SignatureMode::Header).then(contract);
         Self::from_hash(text, mode, contract_override)
     }
 

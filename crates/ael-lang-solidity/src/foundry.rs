@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ael_ast::RepoPath;
 use ael_ast::core::{CoreBuildUnit, ModelLoad, ProjectModel, ProjectModelId, UnitInclusion};
 use ael_ast::project_model::{
-    LoadInput,
+    ManifestFiles,
     ManifestPattern::{self, Exact},
     manifest_parts,
 };
@@ -29,8 +29,8 @@ impl ProjectModel for FoundryModel {
         &[Exact("foundry.toml"), Exact("remappings.txt")]
     }
 
-    fn load(&self, input: &LoadInput) -> ModelLoad<FoundryData> {
-        ModelLoad::load(input, |data: &mut FoundryData, _issues, path, source| {
+    fn load(&self, files: &ManifestFiles) -> ModelLoad<FoundryData> {
+        ModelLoad::load(files, |data: &mut FoundryData, _issues, path, source| {
             let (dir, name) = manifest_parts(path);
             match name {
                 "foundry.toml" => {

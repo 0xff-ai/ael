@@ -12,8 +12,7 @@ use tree_sitter::{Node, Tree};
 use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 use ael_ast::core::{
-    self, ImportData, ImportFlags, LanguageMeta, ModelViews, ProjectModelId, RegistryBuilder,
-    SyntaxRules,
+    self, ImportData, ImportFlags, LanguageMeta, ModelStore, RegistryBuilder, SyntaxRules,
 };
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportMention, ImportRef, ImportResolution,
@@ -1955,7 +1954,7 @@ impl TsCxExt for Cx<'_> {
     }
 }
 
-fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> String {
+fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> blake3::Hash {
     let mut hasher = blake3::Hasher::new();
     if matches!(
         root.kind(),
@@ -1998,7 +1997,7 @@ fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> String {
             }
         }
     }
-    hasher.finalize().to_hex().to_string()
+    hasher.finalize()
 }
 
 pub fn register(b: &mut RegistryBuilder) {
@@ -2055,6 +2054,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "ts",
     extensions: &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
     dir_entry_suffixes: &["/index.ts", "/index.tsx"],
+    models: &[NPM_MODEL_ID],
+    suggests_ignores: true,
+    watches_all_files: true,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
     label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
@@ -2083,15 +2085,7 @@ impl core::Language for TypeScriptLang {
         &META
     }
 
-    fn watches_provider(&self, _: Option<core::LanguageId>) -> bool {
-        true
-    }
-
-    fn models(&self) -> &'static [ProjectModelId] {
-        &[NPM_MODEL_ID]
-    }
-
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
         let path = path.as_str();
         if is_ts_test_path(path) {
             Role::Test
@@ -2102,7 +2096,7 @@ impl core::Language for TypeScriptLang {
         }
     }
 
-    fn suggested_ignore(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Option<String> {
+    fn suggested_ignore(&self, path: &RepoPath, _models: &ModelStore) -> Option<String> {
         let p = path.as_str();
         if !is_ts_path(p) {
             return None;
@@ -2112,10 +2106,6 @@ impl core::Language for TypeScriptLang {
             return Some(ael_ast::escape_glob_path(p));
         }
         None
-    }
-
-    fn suggests_ignores(&self) -> bool {
-        true
     }
 
     type State = TypeScriptState;
@@ -2164,28 +2154,7 @@ impl core::Language for TypeScriptLang {
         };
         let spans = extract_symbols(path, source, tree, self.syntax(), kinds);
         let module = TypeScriptModule::extract(tree.root_node(), file, source);
-        let mut extracted = core::Extracted::new(spans, module);
-        if TS_DECLARATION_SUFFIXES
-            .iter()
-            .any(|suffix| file.as_str().ends_with(suffix))
-        {
-            extracted
-                .flags
-                .insert(ael_ast::resolve::FileFlags::DECLARATION);
-        }
-        extracted
-    }
-
-    fn insert(&self, state: &mut TypeScriptState, _: &RepoPath, _: Role, _: &TypeScriptModule) {
-        state.ts_resolver.take();
-    }
-
-    fn remove(&self, state: &mut TypeScriptState, _: &RepoPath, _: Role, _: &TypeScriptModule) {
-        state.ts_resolver.take();
-    }
-
-    fn invalidate(&self, state: &mut TypeScriptState) {
-        state.ts_resolver.take();
+        core::Extracted::new(spans, module)
     }
 
     fn resolve(

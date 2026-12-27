@@ -37,6 +37,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "rust",
     extensions: &["rs"],
     dir_entry_suffixes: &["/mod.rs"],
+    models: &[CARGO_MODEL_ID],
+    suggests_ignores: false,
+    watches_all_files: false,
     accepts_dot_anchor_separator: false,
     accepts_source_roots: false,
     label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
@@ -1210,7 +1213,7 @@ fn extract_rust_type_ident(node: Node<'_>, src: &str) -> Option<String> {
 
 /// Walk the original syntax, before any whitespace normalization. Only a method's
 /// implementation is opaque. Blocks in associated constants are contract data.
-fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> String {
+fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> blake3::Hash {
     const COMMA_LISTS: &[&str] = &[
         "parameters",
         "type_parameters",
@@ -1265,7 +1268,7 @@ fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> String {
             }
         }
     }
-    hasher.finalize().to_hex().to_string()
+    hasher.finalize()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1320,16 +1323,13 @@ impl core::Language for RustLang {
             ..core::SyntaxRules::DEFAULT
         }
     }
-    fn models(&self) -> &'static [core::ProjectModelId] {
-        &[CARGO_MODEL_ID]
-    }
-    fn classify_path(&self, path: &RepoPath, models: &core::ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, models: &core::ModelStore) -> Role {
         let p = path.as_str();
         let name = p.rsplit('/').next().unwrap_or(p);
         if name.ends_with("_test.rs") || name.ends_with("_bench.rs") {
             return Role::Test;
         }
-        let rel = if let Some(cargo) = models.get::<CargoModel>()
+        let rel = if let Some(cargo) = models.try_get::<CargoModel>()
             && !cargo.data.cargo_manifests.is_empty()
         {
             let Some((crate_dir, manifest)) =
@@ -1379,13 +1379,6 @@ impl core::Language for RustLang {
     }
     fn invalidate(&self, state: &mut RustState) {
         state.rust_crates.take();
-    }
-
-    fn insert(&self, state: &mut RustState, _: &RepoPath, _: Role, _: &RustFileRouting) {
-        *state = RustState::default();
-    }
-    fn remove(&self, state: &mut RustState, _: &RepoPath, _: Role, _: &RustFileRouting) {
-        *state = RustState::default();
     }
     fn resolve(
         &self,

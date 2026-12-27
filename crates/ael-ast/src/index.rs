@@ -17,11 +17,11 @@ use crate::model::{
 };
 use crate::paths::{IgnoreFilter, in_repo_scope, normalize_repo_path};
 use crate::signature_compat::SignatureCompat;
-use crate::{CoreFileView, DirSource, LoweringCache, Registry, SourceEntry, SourceSet};
+use crate::{DirSource, FilesView, LoweringCache, Registry, SourceEntry, SourceSet};
 use crate::{EnabledLanguages, IndexConfig, RepoPath};
 use crate::{
     core::{
-        LanguageDelta, ModelStore, ModelViews, ParsedFile, ProjectModelId, SlotCx, UnitInclusion,
+        LanguageDelta, ModelStore, ParsedFile, ProjectModelId, UnitInclusion,
         discover_model_closure, root_filenames_of,
     },
     project_model::*,
@@ -181,6 +181,7 @@ struct IndexedSource {
     base_role: Role,
     // Effective role under the current manifest snapshot.
     role: Role,
+    test_imports: OnceLock<Box<[SymbolSpan]>>,
 }
 
 // Queries made after the source borrow ends can introduce new dependencies.
@@ -217,7 +218,6 @@ pub struct SymbolIndex {
     source_issues: Vec<LowerIssue>,
     input_digests: BTreeMap<String, blake3::Hash>,
     verification: FileItems<SymbolSpan>,
-    verification_imports: BTreeMap<String, Vec<SymbolSpan>>,
     by_basename: OnceLock<std::collections::HashMap<String, Vec<String>>>,
     labels: FileItems<LabelSpan>,
 }
@@ -251,14 +251,13 @@ impl SymbolIndex {
         self.probes.get(path).copied().unwrap_or(fallback)
     }
 
+    pub fn has_indexed(&self, path: &str) -> bool {
+        self.verification.by_file.contains_key(path)
+    }
+
     pub fn new(registry: &'static Registry) -> Self {
         let ids = registry.languages().map(|meta| meta.id).collect();
-        Self::empty(
-            registry,
-            EnabledLanguages {
-                catalog: registry.select(ids).unwrap(),
-            },
-        )
+        Self::empty(registry, registry.select_languages(ids).unwrap())
     }
 
     fn empty(registry: &'static Registry, enabled_languages: EnabledLanguages) -> Self {
@@ -283,7 +282,6 @@ impl SymbolIndex {
             input_digests: Default::default(),
             spans: Default::default(),
             verification: Default::default(),
-            verification_imports: Default::default(),
             by_basename: Default::default(),
             labels: Default::default(),
         }
@@ -295,11 +293,8 @@ impl SymbolIndex {
         let Some(lang_id) = self.resolver_for(&norm) else {
             return Role::Production;
         };
-        let Some(slot) = self.slots.get(&lang_id) else {
-            return Role::Production;
-        };
-        let models = ModelViews::new(&self.models);
-        slot.classify_path(&RepoPath::new(&norm), models)
+        self.registry
+            .classify_path(lang_id, &RepoPath::new(&norm), &self.models)
     }
 
     /// True when `file` belongs to an enabled language pack classified as `Role::Test`.
@@ -348,7 +343,8 @@ impl SymbolIndex {
         before: &str,
         after: &SymbolSpan,
     ) -> Option<SignatureCompat> {
-        self.slots.get(&after.language()?)?.classify_signature(
+        self.registry.classify_signature(
+            after.language()?,
             after.kind(),
             before,
             after.signature()?,
@@ -359,19 +355,17 @@ impl SymbolIndex {
     pub fn suggested_ignore(&self, file: &str) -> Option<String> {
         let norm = normalize_repo_path(file);
         let repo_path = RepoPath::new(&norm);
-        let models = ModelViews::new(&self.models);
         let owner = self.resolver_for(&norm);
         if let Some(id) = owner
-            && let Some(slot) = self.slots.get(&id)
-            && let Some(glob) = slot.suggested_ignore(&repo_path, models)
+            && let Some(glob) = self.registry.suggested_ignore(id, &repo_path, &self.models)
         {
             return Some(glob);
         }
-        for (&id, slot) in &self.slots {
-            if Some(id) == owner || !self.enabled_languages.contains(id) {
+        for &id in self.enabled_languages.languages() {
+            if Some(id) == owner {
                 continue;
             }
-            if let Some(glob) = slot.suggested_ignore(&repo_path, models) {
+            if let Some(glob) = self.registry.suggested_ignore(id, &repo_path, &self.models) {
                 return Some(glob);
             }
         }
@@ -420,7 +414,7 @@ impl SymbolIndex {
             };
             if let Ok(bytes) = source.read(&entry) {
                 index.models.insert_manifest(
-                    index.enabled_languages.catalog.enabled_models(),
+                    index.enabled_languages.enabled_models(),
                     entry.path,
                     bytes.into(),
                 );
@@ -717,16 +711,11 @@ impl SymbolIndex {
 
     /// Whether a path can be a source in this revision, even before the file exists.
     pub fn is_enabled_source(&self, file: &str) -> bool {
-        in_repo_scope(file)
-            && self
-                .enabled_languages
-                .catalog
-                .for_path(Path::new(file))
-                .is_some()
+        in_repo_scope(file) && self.enabled_languages.for_path(Path::new(file)).is_some()
     }
 
     fn enabled_models(&self) -> &BTreeSet<ProjectModelId> {
-        self.enabled_languages.catalog.enabled_models()
+        self.enabled_languages.enabled_models()
     }
 
     fn load_manifests(&mut self, source: &dyn SourceSet) -> Result<Vec<SourceEntry>> {
@@ -813,21 +802,12 @@ impl SymbolIndex {
             .collect()
     }
 
-    pub fn file_flags(&self, file: &str) -> Option<FileFlags> {
-        self.sources.get(file).map(|source| {
-            let mut flags = source.lowered.flags;
-            if self.classify_path(file) == Role::Test {
-                flags.insert(FileFlags::TEST);
-            }
-            flags
-        })
-    }
-
     /// Whether `file` declares itself generated, as Go's `// Code generated ... DO NOT EDIT.`
     /// header does. A generated file is still owned, checked and anchorable.
     pub fn is_generated(&self, file: &str) -> bool {
-        self.file_flags(file)
-            .is_some_and(|f| f.contains(FileFlags::GENERATED))
+        self.sources
+            .get(normalize_repo_path(file).as_ref())
+            .is_some_and(|source| source.lowered.flags.contains(FileFlags::GENERATED))
     }
 
     /// Compare routing inputs independently of lazy cache population.
@@ -843,7 +823,6 @@ impl SymbolIndex {
                 && self.input_digests == before.input_digests
                 && self.same_model_state(before)
                 && self.labels.by_file == before.labels.by_file
-                && self.verification_imports == before.verification_imports
                 && self.sources.iter().all(|(path, item)| {
                     before.sources.get(path).is_some_and(|other| {
                         item.base_role == other.base_role
@@ -867,15 +846,7 @@ impl SymbolIndex {
     }
 
     fn resolver_for(&self, file: &str) -> Option<LanguageId> {
-        self.enabled_languages.catalog.for_path(Path::new(file))
-    }
-    fn view(&self, id: LanguageId) -> SlotCx<'_> {
-        SlotCx {
-            models: &self.models,
-            files: self,
-            roots: self.source_roots.get(&id).map_or(&[], Vec::as_slice),
-            checkout_root: self.workspace_root.as_deref(),
-        }
+        self.enabled_languages.for_path(Path::new(file))
     }
 
     // Include untracked and test providers, even when a byte edit leaves all public spans
@@ -957,13 +928,8 @@ impl SymbolIndex {
         let mut files = BTreeSet::new();
         let mut families = BTreeSet::new();
         for &id in active {
-            let lang_models = self
-                .registry
-                .schema()
-                .language_models
-                .get(&id)
-                .copied()
-                .unwrap_or(&[]);
+            let meta = self.registry.meta_expect(id);
+            let lang_models = meta.models;
             // A reported manifest edit may precede the new snapshot. Recheck all
             // callers owned by each language that consumes that manifest.
             if lang_models.iter().any(|&model| {
@@ -983,13 +949,11 @@ impl SymbolIndex {
                 .collect();
             delta.files = all_files
                 .iter()
-                .filter(|(path, _)| self.registry.watches_provider(id, self.resolver_for(path)))
+                .filter(|(path, _)| meta.watches_all_files || self.resolver_for(path) == Some(id))
                 .map(|(p, c)| (p.clone(), *c))
                 .collect();
             let impact = match (before.slots.get(&id), self.slots.get(&id)) {
-                (Some(prev), Some(curr)) => {
-                    curr.impact_since(prev.as_ref(), before.view(id), self.view(id), &delta)
-                }
+                (Some(prev), Some(curr)) => curr.impact_since(prev.as_ref(), before, self, &delta),
                 _ => Impact::Language(id),
             };
             match impact {
@@ -1079,14 +1043,11 @@ impl SymbolIndex {
     fn invalidate_models(&mut self, changed: BTreeSet<ProjectModelId>) {
         if !changed.is_empty() {
             for (&lang_id, slot) in &mut self.slots {
-                let deps = self
+                if self
                     .registry
-                    .schema()
-                    .language_models
-                    .get(&lang_id)
-                    .copied()
-                    .unwrap_or(&[]);
-                if deps.iter().any(|id| changed.contains(id)) {
+                    .meta(lang_id)
+                    .is_some_and(|meta| meta.models.iter().any(|id| changed.contains(id)))
+                {
                     slot.invalidate();
                 }
             }
@@ -1098,8 +1059,14 @@ impl SymbolIndex {
             self.production_dirty = true;
             return;
         }
-        for slot in self.slots.values_mut() {
-            slot.invalidate();
+        for (&lang_id, slot) in &mut self.slots {
+            if self
+                .registry
+                .meta(lang_id)
+                .is_some_and(|meta| meta.watches_all_files)
+            {
+                slot.invalidate();
+            }
         }
     }
 
@@ -1109,7 +1076,7 @@ impl SymbolIndex {
             self.input_digests.remove(file);
             let changed = self
                 .models
-                .remove_manifest(self.enabled_languages.catalog.enabled_models(), file);
+                .remove_manifest(self.enabled_languages.enabled_models(), file);
             self.invalidate_models(changed);
             self.refresh_roles();
             return;
@@ -1134,7 +1101,6 @@ impl SymbolIndex {
         if self.verification.remove(file).is_some() {
             self.by_basename.take();
         }
-        self.verification_imports.remove(file);
         if let Some(language) = self.resolver_for(file) {
             if let Some(slot) = self.slots.get_mut(&language) {
                 slot.remove(&RepoPath::new(file));
@@ -1170,7 +1136,7 @@ impl SymbolIndex {
                     self.input_digests
                         .insert(file.to_string(), blake3::hash(&bytes));
                     let changed = self.models.insert_manifest(
-                        self.enabled_languages.catalog.enabled_models(),
+                        self.enabled_languages.enabled_models(),
                         file,
                         bytes,
                     );
@@ -1211,6 +1177,7 @@ impl SymbolIndex {
                 lowered,
                 base_role,
                 role,
+                test_imports: OnceLock::new(),
             },
             role,
         );
@@ -1263,14 +1230,7 @@ impl SymbolIndex {
             .collect();
         self.verification.insert(&file, callables);
         self.by_basename.take();
-        if role == Role::Test {
-            let imports = spans
-                .iter()
-                .filter(|span| span.is_import())
-                .cloned()
-                .collect();
-            self.verification_imports.insert(file.clone(), imports);
-        } else {
+        if role != Role::Test {
             self.spans.insert(&file, spans.clone());
             let test_ranges: Vec<_> = spans
                 .iter()
@@ -1400,9 +1360,21 @@ impl SymbolIndex {
     /// Import spans indexed for a test (non-production) file, for discovering
     /// test-to-production import links.
     pub fn file_verification_imports(&self, path: &str) -> &[SymbolSpan] {
-        self.verification_imports
-            .get(normalize_repo_path(path).as_ref())
-            .map_or(&[], Vec::as_slice)
+        let Some(source) = self.sources.get(normalize_repo_path(path).as_ref()) else {
+            return &[];
+        };
+        if source.role != Role::Test {
+            return &[];
+        }
+        source.test_imports.get_or_init(|| {
+            source
+                .lowered
+                .spans
+                .iter()
+                .filter(|span| span.is_import())
+                .cloned()
+                .collect()
+        })
     }
 
     pub fn verification_files(&self) -> impl Iterator<Item = &str> {
@@ -1568,9 +1540,7 @@ impl SymbolIndex {
     /// None means unrestricted access or a language that does not track names.
     pub fn import_names(&self, span: &SymbolSpan) -> Option<BTreeSet<String>> {
         let import = span.import_ref()?;
-        self.slots
-            .get(&import.language)?
-            .import_names(self.view(import.language), span)
+        self.slots.get(&import.language)?.import_names(self, span)
     }
 
     /// Suggest a search directory for an unresolved external request. The caller must
@@ -1578,7 +1548,7 @@ impl SymbolIndex {
     pub fn unresolved_source_root_hint(&self, import: &ExternalImport) -> Option<SourceRootHint> {
         self.slots
             .get(&import.language)?
-            .unresolved_source_root_hint(self.view(import.language), import)
+            .unresolved_source_root_hint(self, import)
     }
 
     pub fn resolve_import(&self, span: &SymbolSpan) -> ImportResolution {
@@ -1592,7 +1562,7 @@ impl SymbolIndex {
         self.slots
             .get(&import.language)
             .map_or_else(ResolutionOutcome::default, |slot| {
-                slot.resolve(self.view(import.language), span, import)
+                slot.resolve(self, span, import)
             })
     }
 
@@ -1616,57 +1586,57 @@ impl SymbolIndex {
     }
 }
 
-impl CoreFileView for SymbolIndex {
-    fn role(&self, path: &str) -> Option<Role> {
-        self.role(path)
+impl<'a> FilesView<'a> {
+    pub fn role(&self, path: &str) -> Option<Role> {
+        self.0.role(path)
     }
 
-    fn contains_production(&self, path: &str) -> bool {
-        self.contains_file(path)
+    pub fn contains_production(&self, path: &str) -> bool {
+        self.0.contains_file(path)
     }
 
-    fn has_indexed(&self, path: &str) -> bool {
-        self.verification.by_file.contains_key(path)
+    pub fn has_indexed(&self, path: &str) -> bool {
+        self.0.has_indexed(path)
     }
 
-    fn probe(&self, path: &str) -> ProbeStatus {
-        self.probe(path)
-    }
-    fn dir_files<'a>(&'a self, dir: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a> {
+    pub fn dir_files<'b>(&self, dir: &'b str) -> impl Iterator<Item = &'a str> + use<'a, 'b> {
         let prefix = if dir.is_empty() {
             String::new()
         } else {
             format!("{dir}/")
         };
-        Box::new(
-            self.spans
-                .by_file
-                .range(prefix.clone()..)
-                .map(|(file, _)| file.as_str())
-                .take_while(move |file| file.starts_with(&prefix))
-                .filter(move |file| file.rsplit_once('/').map_or("", |(parent, _)| parent) == dir),
-        )
+        self.0
+            .spans
+            .by_file
+            .range(prefix.clone()..)
+            .map(|(file, _)| file.as_str())
+            .take_while(move |file| file.starts_with(&prefix))
+            .filter(move |file| file.rsplit_once('/').map_or("", |(parent, _)| parent) == dir)
     }
 
-    fn production_files_for(&self, resolver: LanguageId) -> Box<dyn Iterator<Item = &str> + '_> {
-        Box::new(
-            self.parsed_files()
-                .filter(move |file| self.resolver_for(file) == Some(resolver)),
-        )
+    pub fn production_files_for(
+        &self,
+        resolver: LanguageId,
+    ) -> impl Iterator<Item = &'a str> + use<'a> {
+        let index = self.0;
+        index
+            .parsed_files()
+            .filter(move |file| index.resolver_for(file) == Some(resolver))
     }
 
-    fn production_files(&self) -> Box<dyn Iterator<Item = &str> + '_> {
-        Box::new(self.parsed_files())
+    pub fn production_files(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        self.0.parsed_files()
     }
 
     /// A project may be nested below the repository root. Restrict suffix matching
     /// to files with the requested basename, including verification-only providers.
-    fn files_with_suffix(&self, suffix: &str) -> Vec<String> {
+    pub fn files_with_suffix(&self, suffix: &str) -> Vec<String> {
         fn basename(path: &str) -> &str {
             path.rsplit('/').next().unwrap()
         }
-        let files = self.by_basename.get_or_init(|| {
-            self.verification_files()
+        let files = self.0.by_basename.get_or_init(|| {
+            self.0
+                .verification_files()
                 .map(str::to_owned)
                 .into_group_map_by(|path| basename(path).to_owned())
         });
@@ -1679,16 +1649,12 @@ impl CoreFileView for SymbolIndex {
             .collect()
     }
 
-    fn file_spans(&self, path: &str) -> &[SymbolSpan] {
-        self.file(path)
+    pub fn file_spans(&self, path: &str) -> &'a [SymbolSpan] {
+        self.0.file(path)
     }
 
-    fn file_verification_spans(&self, path: &str) -> &[SymbolSpan] {
-        self.file_verification_spans(path)
-    }
-
-    fn resolve<'a>(&'a self, name: &str) -> Box<dyn Iterator<Item = &'a SymbolSpan> + 'a> {
-        Box::new(self.resolve(name))
+    pub fn resolve(&self, name: &str) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
+        self.0.resolve(name)
     }
 }
 

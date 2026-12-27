@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::RepoPath;
-use ael_ast::core::{self, LanguageMeta, ModelViews, ProjectModelId, RegistryBuilder, SyntaxRules};
+use ael_ast::core::{self, LanguageMeta, ModelStore, RegistryBuilder, SyntaxRules};
 use ael_ast::model::{
     DeclKind, ImportDestination, ImportRef, ImportResolution, ImportSupport, LanguageCapabilities,
     LanguageMaturity, LineSpan, SymbolDetails, SymbolSpan, TestDetection,
@@ -716,6 +716,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "solidity",
     extensions: &["sol"],
     dir_entry_suffixes: &[],
+    models: &[FOUNDRY_MODEL_ID, NPM_MODEL_ID],
+    suggests_ignores: true,
+    watches_all_files: true,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
     label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
@@ -742,20 +745,12 @@ impl core::Language for SolidityLang {
         &META
     }
 
-    fn watches_provider(&self, _: Option<core::LanguageId>) -> bool {
-        true
-    }
-
-    fn models(&self) -> &'static [ProjectModelId] {
-        &[FOUNDRY_MODEL_ID, NPM_MODEL_ID]
-    }
-
-    fn classify_path(&self, path: &RepoPath, models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, models: &ModelStore) -> Role {
         let p = path.as_str();
         if is_solidity_test_path(p) {
             return Role::Test;
         }
-        if let Some(foundry) = models.get::<FoundryModel>()
+        if let Some(foundry) = models.try_get::<FoundryModel>()
             && let Some((root, project)) =
                 ael_ast::paths::nearest_ancestor(&foundry.data.projects, p)
             && !foundry.is_rejected(root, "foundry.toml")
@@ -770,9 +765,9 @@ impl core::Language for SolidityLang {
         Role::Production
     }
 
-    fn suggested_ignore(&self, path: &RepoPath, models: &ModelViews<'_>) -> Option<String> {
+    fn suggested_ignore(&self, path: &RepoPath, models: &ModelStore) -> Option<String> {
         let p = path.as_str();
-        let foundry = models.get::<FoundryModel>()?;
+        let foundry = models.try_get::<FoundryModel>()?;
         // BTreeMap orders parent roots before descendants, so the outermost matching project wins
         // and vendored manifests under a parent's lib directory cannot propose rules.
         for (root, project) in &foundry.data.projects {
@@ -797,10 +792,6 @@ impl core::Language for SolidityLang {
             }
         }
         None
-    }
-
-    fn suggests_ignores(&self) -> bool {
-        true
     }
 
     type State = ();

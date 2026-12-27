@@ -623,7 +623,7 @@ impl LiveCache {
             .filter(|file| {
                 live.index.is_enabled_source(file)
                     && matches!(
-                        ael_ast::CoreFileView::role(live.index.as_ref(), file),
+                        live.index.role(file),
                         Some(ael_ast::resolve::Role::Test | ael_ast::resolve::Role::Irrelevant)
                     )
             })
