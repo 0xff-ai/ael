@@ -15,10 +15,10 @@ use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
 use crate::fidelity::{ImportFidelityAccumulator, IndexFidelity};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
+use crate::graph_metrics::{DependencyGraph, EdgePrecision, file_pair, instability};
 use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
 use crate::render::code_list;
-use crate::vet::{DependencyGraph, EdgePrecision, file_pair, instability};
 
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
 

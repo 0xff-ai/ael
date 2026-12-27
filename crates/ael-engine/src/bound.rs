@@ -56,6 +56,7 @@ impl<'a> AnchorResolution<'a> {
     /// implementation in `db.c`, or a static forward declaration plus definition in the same
     /// file), prefer a unique concrete definition (`span.is_definition()`).
     #[must_use]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn resolve_scoped(
         index: &'a SymbolIndex,
         owned_files: &BTreeSet<String>,
@@ -1410,6 +1411,7 @@ impl<'a> BoundWorkspace<'a> {
 
     /// Find owners of a path and the invariants those owners preserve or fall under.
     #[must_use]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn entities_for_path(&self, path: &str) -> Vec<&'a Entity> {
         let mut keys = self.path_root_keys(path);
         let invariants: Vec<_> = keys

@@ -1523,30 +1523,6 @@ impl Engine {
         })
     }
 
-    /// Render paste-ready anchors for a repository path.
-    ///
-    /// Compatibility wrapper around [`Self::scan_anchors_report`] for the bound engine API.
-    ///
-    /// # Errors
-    /// Returns an error if the path is outside the workspace, does not exist, or if
-    /// `.ael/kcl.mod` cannot be parsed.
-    pub fn scan_anchors(
-        &mut self,
-        path: &str,
-        name: Option<&str>,
-        include_internal: bool,
-        git_window: usize,
-    ) -> EngineResult<String> {
-        let _ = git_window;
-        let report = self.scan_anchors_report(&crate::anchor_recipe::AnchorScanOptions {
-            path: Some(path.to_owned()),
-            match_name: name.map(str::to_owned),
-            internal: include_internal,
-            ..Default::default()
-        })?;
-        Ok(crate::anchor_recipe::render_anchor_scan_markdown(&report))
-    }
-
     /// Resolve matching declarations, labels and file anchors.
     ///
     /// # Errors
@@ -1787,11 +1763,7 @@ impl Engine {
 
     /// Resolve and confine `file` to a regular, non-hidden file inside this workspace root
     /// (allowing `.ael/`).
-    ///
-    /// # Errors
-    /// Returns [`EngineError::InvalidInput`] for empty/NUL paths, escapes (including symlinks),
-    /// hidden paths outside `.ael/`, or non-regular files; [`EngineError::FileNotFound`] if missing.
-    pub fn confine_workspace_file(&self, file: &str) -> EngineResult<ael_ast::RepoPath> {
+    fn confine_workspace_file(&self, file: &str) -> EngineResult<ael_ast::RepoPath> {
         let path = RepoPath::parse_normalized(file)
             .map_err(|_| EngineError::InvalidInput("file escapes the workspace".into()))?;
         if path

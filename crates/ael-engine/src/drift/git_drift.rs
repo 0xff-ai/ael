@@ -2,18 +2,18 @@
 //! the working tree.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub use ael_ast::signature_compat::{CompatClass, SignatureCompat as PinnedChangeCompat};
 use ael_ast::{
-    IgnoreFilter, IndexConfig, LoweringCache, SourceSet, SymbolIndex, SymbolKind, SymbolSpan,
+    IgnoreFilter, IndexConfig, SourceSet as _, SymbolIndex, SymbolKind, SymbolSpan,
     symbols_touching_lines,
 };
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedFile, Rule, Severity,
     SourceLoc, SymbolRef, VerifierRef,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
@@ -813,77 +813,6 @@ fn review_migration(base: &Pinfile, head: &Pinfile, changes: &mut Vec<PinnedChan
 }
 
 impl CodeDriftComparer<'_> {
-    /// Inspect changed source and symbol ownership between Git revisions or against the working
-    /// tree, building `before` and `after` [`SymbolIndex`] snapshots automatically.
-    ///
-    /// # Errors
-    /// Returns an error if Git cannot read the requested comparison.
-    pub fn check_drift(
-        repo_root: &Path,
-        graph: &Graph,
-        custom_ignore: &[String],
-        requested_base: &GitRev,
-        requested_head: &DiffTarget,
-    ) -> Result<Vec<Diagnostic>> {
-        let config = ael_langs::builtins()
-            .config_from_exclude_filter(IgnoreFilter::new(custom_ignore.iter().cloned()));
-        Self::check_drift_with_config(repo_root, graph, &config, requested_base, requested_head)
-    }
-
-    /// Check drift under one graph and index configuration for both snapshots.
-    /// Use [`crate::Engine::diff`] for distinct revision manifests and repin review.
-    ///
-    /// # Errors
-    /// Returns an error if Git or pin evidence cannot be read.
-    pub fn check_drift_with_config(
-        repo_root: &Path,
-        graph: &Graph,
-        config: &IndexConfig,
-        requested_base: &GitRev,
-        requested_head: &DiffTarget,
-    ) -> Result<Vec<Diagnostic>> {
-        let checkout = repo_root
-            .canonicalize()
-            .context("resolving checkout root")?;
-        let repo_root = checkout.as_path();
-        let git = GitRepo::new(repo_root);
-        let base = GitRev::from_resolved_oid(git.resolve_rev(requested_base)?);
-        let head = match requested_head {
-            DiffTarget::Revision(rev) => {
-                DiffTarget::Revision(GitRev::from_resolved_oid(git.resolve_rev(rev)?))
-            }
-            DiffTarget::Worktree => DiffTarget::Worktree,
-        };
-        let cache = LoweringCache::default();
-        let before = git.index_revision_with_cache(config, base.as_str(), &cache)?;
-        let before_bound = git.bind_revision(graph, &before, &base)?;
-        let after;
-        let after_bound = match &head {
-            DiffTarget::Revision(rev) => {
-                after = git.index_revision_with_cache(config, rev.as_str(), &cache)?;
-                git.bind_revision(graph, &after, rev)?
-            }
-            DiffTarget::Worktree => {
-                let snapshot;
-                (after, snapshot) =
-                    crate::git::retry_worktree(|| git.index_snapshot(config, &cache, Some(graph)))?;
-                BoundWorkspace::for_worktree(repo_root, graph, &after, snapshot)
-            }
-        };
-        let mut result = CodeDriftComparer::for_revisions(
-            repo_root,
-            &base,
-            &before_bound,
-            &after_bound,
-            git.read_diff_pins(&base, &head)?,
-            &before,
-        )
-        .diff_revisions_detailed(graph, &config.exclude, &head)?
-        .finish(&before_bound, &after_bound, config)?;
-        result.groups.dedup(graph, &mut result.findings);
-        Ok(result.findings)
-    }
-
     /// Reconstruct the trusted tree with its original production role.
     fn migration_projection(
         &self,

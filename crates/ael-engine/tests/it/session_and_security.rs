@@ -4,28 +4,16 @@ use ael_ast::SymbolKind;
 use ael_engine::{
     AnchorResolution, CheckOptions, CheckReport, ContextOptions, DEFAULT_HISTORY_COMMIT_LIMIT,
     DiffTarget, Engine, EngineConfig, EngineError, GitRepo, GitRev, KnownFindings, ShowQuery,
-    SpecDir, SpecPath,
+    SpecDir,
 };
 use ael_model::{AgentDiagnostic, EntityKind, Rule, Severity, SymbolRef};
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, kcl, kcl_change};
 use rstest::rstest;
 
 use crate::{
     accepted_opts, assert_diag, assert_no_rule, frozen_head_opts, strict_opts,
     write_minimal_workspace,
 };
-
-const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
-
-/// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
-fn kcl(body: &str) -> String {
-    format!("{KCL_IMPORTS}\n\n{body}")
-}
-
-/// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
-fn kcl_change(body: &str) -> String {
-    format!("import ael.change\nimport ael.ref\n\n{body}")
-}
 
 /// A Git repo with an `.ael/kcl.mod` package `package`, `system.k` set to `body` verbatim, and
 /// `files` written on top of it.
@@ -405,29 +393,7 @@ fn an_implicit_base_is_absent_before_the_first_commit_or_outside_git() {
 
 #[test]
 fn spec_fs_containment_and_spec_mutations() {
-    // 1. Path validation table.
-    for invalid in [
-        "",
-        "/etc/passwd.k",
-        "../escape.k",
-        "sub/../../escape.k",
-        ".gen/refs.k",
-        ".git/config.k",
-        "notes.txt",
-        ".notes",
-        "dir/",
-    ] {
-        assert!(
-            SpecPath::parse(invalid).is_err(),
-            "expected err for {invalid:?}"
-        );
-    }
-    assert_eq!(
-        SpecPath::parse("./system/core.k").unwrap().segments(),
-        &["system", "core.k"]
-    );
-
-    // 2. Structured EngineError variants & codes (`MissingSpec` on empty dir).
+    // 1. Structured EngineError variants & codes (`MissingSpec` on empty dir).
     let empty = TestRepo::non_git();
     let mut empty_engine = Engine::new(EngineConfig::new(empty.root())).unwrap();
     let missing_err = empty_engine.map().unwrap_err();
@@ -437,26 +403,22 @@ fn spec_fs_containment_and_spec_mutations() {
     let repo = TestRepo::non_git();
     write_minimal_workspace(&repo);
 
-    // 5. Symlink escape containment on Unix.
+    // 2. Symlink escape containment on Unix for pinfile reads and atomic writes.
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
 
         let outside = TestRepo::non_git();
-        outside.write("victim.k", "secret");
-        symlink(outside.path("victim.k"), repo.path(".ael/escape.k")).unwrap();
-        symlink(outside.root(), repo.path(".ael/escape_dir")).unwrap();
+        outside.write("victim.json", "secret");
+        symlink(outside.path("victim.json"), repo.path(".ael/ael.pins")).unwrap();
 
         let spec_dir = SpecDir::new(repo.root());
-        for rel in ["escape.k", "escape_dir/victim.k"] {
-            let p = SpecPath::parse(rel).unwrap();
-            assert!(spec_dir.write_k(&p, "pwned").is_err(), "{rel}");
-            assert!(spec_dir.delete_k(&p).is_err(), "{rel}");
-            assert_eq!(
-                fs::read_to_string(outside.path("victim.k")).unwrap(),
-                "secret"
-            );
-        }
+        assert!(spec_dir.read_pins().is_err());
+        assert!(spec_dir.write_pins(&ael_model::Pinfile::new()).is_err());
+        assert_eq!(
+            fs::read_to_string(outside.path("victim.json")).unwrap(),
+            "secret"
+        );
     }
 }
 
@@ -1148,24 +1110,23 @@ fn spec_dir_rejects_symlinked_ael_dir_and_fifo_target() {
     use std::os::unix::fs::symlink;
     use std::process::Command;
 
-    // 1. Symlinked `.ael/` directory must be refused by write_k and delete_k.
+    // 1. Symlinked `.ael/` directory must be refused by read_pins and write_pins.
     let linked = TestRepo::non_git();
     let outside = TestRepo::non_git();
-    outside.write("system.k", "import ael\n");
+    outside.write("ael.pins", "{\"scheme\":2,\"entities\":{}}\n");
     symlink(outside.root(), linked.path(".ael")).unwrap();
-    let p = SpecPath::parse("system.k").unwrap();
     let sd = SpecDir::new(linked.root());
-    assert!(sd.write_k(&p, "# pwned\n").is_err());
-    assert!(sd.delete_k(&p).is_err());
+    assert!(sd.read_pins().is_err());
+    assert!(sd.write_pins(&ael_model::Pinfile::new()).is_err());
     assert_eq!(
-        fs::read_to_string(outside.path("system.k")).unwrap(),
-        "import ael\n"
+        fs::read_to_string(outside.path("ael.pins")).unwrap(),
+        "{\"scheme\":2,\"entities\":{}}\n"
     );
 
     // 2. Non-regular FIFO target inside real `.ael/` must be refused without hanging.
     let repo = TestRepo::non_git();
     write_minimal_workspace(&repo);
-    let fifo = repo.path(".ael/pipe.k");
+    let fifo = repo.path(".ael/ael.pins");
     assert!(
         Command::new("mkfifo")
             .arg(&fifo)
@@ -1173,10 +1134,9 @@ fn spec_dir_rejects_symlinked_ael_dir_and_fifo_target() {
             .unwrap()
             .success()
     );
-    let pipe_path = SpecPath::parse("pipe.k").unwrap();
     let real_sd = SpecDir::new(repo.root());
-    assert!(real_sd.write_k(&pipe_path, "# nope\n").is_err());
-    assert!(real_sd.delete_k(&pipe_path).is_err());
+    assert!(real_sd.read_pins().is_err());
+    assert!(real_sd.write_pins(&ael_model::Pinfile::new()).is_err());
     assert!(fifo.symlink_metadata().is_ok());
 }
 

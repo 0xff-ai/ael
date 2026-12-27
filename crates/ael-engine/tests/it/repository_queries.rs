@@ -656,7 +656,13 @@ fn anchor_scan_offers_binary_main_and_file_only_facades() {
     for (file, target) in files.into_iter().zip(&report.targets[2..]) {
         let recipe = format!("impl.file({file:?})");
         assert_eq!(target.file_recipe.as_ref(), Some(&recipe));
-        let text = engine.scan_anchors(file, None, false, 0).unwrap();
+        let scoped = engine
+            .scan_anchors_report(&AnchorScanOptions {
+                path: Some(file.to_owned()),
+                ..Default::default()
+            })
+            .unwrap();
+        let text = ael_engine::render_anchor_scan_markdown(&scoped);
         assert!(
             text.contains(&recipe) && text.contains("no bindable declarations"),
             "{text}"

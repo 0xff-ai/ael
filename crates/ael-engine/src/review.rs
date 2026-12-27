@@ -76,7 +76,7 @@ pub struct VerifierFanout {
 
 /// Minimal review for a read-only `.ael/` violation without running impact analysis.
 #[must_use]
-pub fn readonly_check_review() -> CheckReview {
+pub(crate) fn readonly_check_review() -> CheckReview {
     CheckReview::empty(
         Some(
             "spec/readonly: protected .ael/ specification changed; impact computation skipped"
@@ -92,7 +92,7 @@ pub fn readonly_check_review() -> CheckReview {
 /// A clean worktree against the base returns immediately without inspecting the workspace.
 /// If the worktree diff is unavailable, the reason is disclosed in [`CheckReview::impact_note`]
 /// and the structural check verdict is preserved.
-pub fn build_check_review(
+pub(crate) fn build_check_review(
     report: &CheckReport,
     repo_root: &Path,
     pinned_base: Option<&GitRev>,
