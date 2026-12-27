@@ -6,24 +6,21 @@
 import { PushPinIcon, PushPinSlashIcon, XIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { keyOf } from '../ael/keys';
-import type { CodeRef, MergedImplBinding, ShowEntityDetail, VerifierRef } from '../ael/schema';
+import type { ShowEntityDetail, VerifierRef } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import {
-  Anchor,
-  FileLink,
-  ForbidIcon,
-  KindIcon,
-  kindLabel,
-  layerText,
-  Mono,
-  useScope,
-} from '../atoms';
+import { ForbidIcon, isForbidRel, KindIcon, kindLabel, layerText } from '../atoms';
 import { FieldValue } from './FieldValue';
 import { classifyFields, fieldLabel } from './fields';
 import { RefList } from './layout';
-import { useCodeAnchors, VerifierTarget } from './Margin';
+import {
+  GroundingCode,
+  GroundingReferencedBy,
+  GroundingTrust,
+  gapsHeading,
+  purposeOf,
+  VerifierTarget,
+} from './Margin';
 import { referencedBy, refText } from './references';
-import { SourceSnippet } from './SourceSnippet';
 import { useSections } from './sections';
 
 /** Resolved anchors whose source the card shows; the rest list their file and lines. */
@@ -31,16 +28,6 @@ const SNIPPETS = 3;
 
 /** "Verified by" from "verified by": a label in sentence case. */
 const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
-
-/**
- * An anchor's authored purpose. Read defensively: the field is new on implementation-binding
- * anchors, and older engines do not send it.
- */
-function purposeOf(ref: CodeRef | VerifierRef | undefined): string | undefined {
-  if (ref === undefined || !('purpose' in ref)) return undefined;
-  const p: unknown = ref.purpose;
-  return typeof p === 'string' && p.trim() !== '' ? p : undefined;
-}
 
 function Part({ label, tone, children }: { label: string; tone?: 'forbid'; children: ReactNode }) {
   return (
@@ -56,103 +43,18 @@ function Part({ label, tone, children }: { label: string; tone?: 'forbid'; child
   );
 }
 
-function Purpose({ text }: { text: string | undefined }) {
-  return text === undefined ? null : <p className="t-body text-pretty">{text}</p>;
-}
-
-function Code({ detail, binding }: { detail: ShowEntityDetail; binding: MergedImplBinding }) {
-  const { ws, links } = useScope();
-  const code = binding.code ?? [];
-  const symbols = code.filter((ref) => ref.kind === 'symbol');
-  const anchors = useCodeAnchors(detail.entity.key, code);
-  const refOf = (symbol: string) => symbols.find((r) => refText(r) === symbol);
-  let shown = 0;
-  return (
-    <div className="flex flex-col gap-3">
-      {anchors.map((a) => {
-        const purpose = purposeOf(refOf(a.symbol));
-        if (a.state === 'declared') {
-          return (
-            <div key={a.symbol} className="flex flex-col gap-1">
-              <Purpose text={purpose} />
-              <Mono>{a.symbol}</Mono>
-            </div>
-          );
-        }
-        if (a.state === 'unresolved') {
-          return (
-            <div key={a.symbol} className="flex flex-col gap-1">
-              <Purpose text={purpose} />
-              <Anchor state="unresolved" symbol={a.symbol} />
-            </div>
-          );
-        }
-        const snippet = links === 'workbench' && shown < SNIPPETS;
-        if (snippet) shown += 1;
-        return (
-          <div key={a.symbol} className="flex min-w-0 flex-col gap-1.5" data-anchor={a.file}>
-            <Purpose text={purpose} />
-            <Anchor
-              state={a.state}
-              symbol={a.symbol}
-              file={a.file}
-              start={a.start}
-              end={a.end}
-              pinned={a.pinned}
-            />
-            {snippet && (
-              <div className="min-w-0 overflow-x-auto bg-panel px-2 py-1.5">
-                <SourceSnippet ws={ws} file={a.file} start={a.start} end={a.end} />
-              </div>
-            )}
-          </div>
-        );
-      })}
-      {code
-        .filter((ref) => ref.kind === 'file')
-        .map((ref) => (
-          <div key={ref.path} className="flex flex-col gap-1">
-            <Purpose text={purposeOf(ref)} />
-            <FileLink path={ref.path} />
-          </div>
-        ))}
-      {code
-        .filter((ref) => ref.kind === 'label')
-        .map((ref) => (
-          <div key={ref.tag} className="flex flex-col gap-1">
-            <Purpose text={purposeOf(ref)} />
-            <Mono>{ref.tag}</Mono>
-          </div>
-        ))}
-      {code
-        .filter((ref) => ref.kind === 'glob')
-        .map((ref) => (
-          <div key={ref.pattern} className="flex flex-col gap-1">
-            <Purpose text={purposeOf(ref)} />
-            <FileLink path={ref.pattern} />
-          </div>
-        ))}
-      {code
-        .filter((ref) => ref.kind === 'package')
-        .map((ref) => (
-          <div key={ref.name} className="flex flex-col gap-1">
-            <Purpose text={purposeOf(ref)} />
-            <Mono>{ref.name}</Mono>
-          </div>
-        ))}
-    </div>
-  );
-}
-
 function Verifiers({ verifiers }: { verifiers: readonly VerifierRef[] }) {
   return (
     <div className="flex flex-col gap-1.5">
-      {verifiers.map((c) => (
-        <div key={`${c.kind}:${refText(c)}`} className="flex flex-col gap-0.5">
-          <Purpose text={purposeOf(c)} />
-          <VerifierTarget verifier={c} />
-        </div>
-      ))}
+      {verifiers.map((c) => {
+        const purpose = purposeOf(c);
+        return (
+          <div key={`${c.kind}:${refText(c)}`} className="flex flex-col gap-0.5">
+            {purpose !== undefined && <p className="t-body text-pretty">{purpose}</p>}
+            <VerifierTarget verifier={c} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -174,11 +76,10 @@ export function GroundingCard({
   const section = useSections()[entity.key.kind];
   const title = titleOf(entity);
   const key = keyOf(entity.key);
-  const forbids = (detail.outgoing ?? []).filter(
-    (e) => e.rel === 'forbids' || e.rel === 'forbids_per',
-  );
+  const forbids = (detail.outgoing ?? []).filter((e) => isForbidRel(e.rel));
   const extra = classifyFields(entity, section?.owns).extra;
-  const incoming = referencedBy(detail.incoming ?? []);
+  const incoming = detail.incoming ?? [];
+  const hasIncoming = referencedBy(incoming).length > 0;
   const hasCode = binding !== undefined && (binding.code?.length ?? 0) > 0;
   const verifiers = binding?.verifiers ?? [];
   const gaps = binding?.gaps ?? [];
@@ -228,7 +129,7 @@ export function GroundingCard({
       </header>
       {hasCode && binding !== undefined && (
         <Part label="Code">
-          <Code detail={detail} binding={binding} />
+          <GroundingCode entity={entity.key} binding={binding} inlineSnippets={SNIPPETS} />
         </Part>
       )}
       {verifiers.length > 0 && (
@@ -237,7 +138,7 @@ export function GroundingCard({
         </Part>
       )}
       {gaps.length > 0 && (
-        <Part label={verifiers.length > 0 ? 'Unverified gaps (partial)' : 'Unverified gaps'}>
+        <Part label={gapsHeading(verifiers.length > 0, true)}>
           <ul className="flex flex-col gap-1.5">
             {gaps.map((gap) => (
               <li key={gap.reason} className="t-note break-words text-secondary">
@@ -266,46 +167,14 @@ export function GroundingCard({
           </dl>
         </Part>
       )}
-      {incoming.length > 0 && (
+      {hasIncoming && (
         <Part label="Referenced by">
-          <div className="flex flex-col gap-1.5">
-            {incoming.map((g) => (
-              <div key={g.rel} className="flex flex-col gap-0.5">
-                <span className="t-note">{g.phrase}</span>
-                <RefList keys={g.refs} tone={g.rel === 'forbids' ? 'forbid' : undefined} grouped />
-              </div>
-            ))}
-          </div>
+          <GroundingReferencedBy incoming={incoming} grouped />
         </Part>
       )}
       {trust !== undefined && (
         <Part label="Trust">
-          <dl className="flex flex-col gap-1">
-            {(
-              [
-                ['privilege', trust.privilege],
-                ['integrity', trust.integrity],
-                ['confidentiality', trust.confidentiality],
-              ] as const
-            )
-              .filter(([, v]) => v !== undefined)
-              .map(([label, v]) => (
-                <div key={label} className="flex flex-wrap items-baseline gap-x-2">
-                  <dt className="t-label text-secondary">{label}</dt>
-                  <dd>
-                    <Mono>{v}</Mono>
-                  </dd>
-                </div>
-              ))}
-            {(trust.sanitizes ?? []).length > 0 && (
-              <div className="flex flex-col">
-                <dt className="t-label text-secondary">sanitizes</dt>
-                <dd>
-                  <RefList keys={trust.sanitizes ?? []} />
-                </dd>
-              </div>
-            )}
-          </dl>
+          <GroundingTrust binding={trust} compact />
         </Part>
       )}
     </article>

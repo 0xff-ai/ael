@@ -1,9 +1,8 @@
-// The entity's grounding: CODE (implementation binding), REFERENCED BY and TRUST, as a strip
-// under the heading in the page's one column, its segments expanding one group at a time below
-// it. The groups share one proximity scale: 4 from a sub-label to its items, 16 between
-// sub-groups. A forbidden boundary wears the forbid red. Its decisions read in full in the page's
-// Why. It is the one document component that fetches: the CODE group reads the context envelope
-// to resolve its anchors.
+// The entity's grounding: CODE (implementation binding), REFERENCED BY and TRUST, shared between
+// the inline strip under the heading (`GroundingStrip`) and the Tufte margin card (`GroundingCard`).
+// The groups share one proximity scale: 4 from a sub-label to its items, 16 between sub-groups.
+// A forbidden boundary wears the forbid red (`isForbidRel`). The CODE group reads the context
+// envelope to resolve its anchors.
 import { CaretDownIcon, CaretRightIcon, CodeIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
@@ -11,6 +10,7 @@ import { contextQuery } from '../ael/api';
 import { type EntityKey, keyOf } from '../ael/keys';
 import type {
   CodeRef,
+  Edge,
   MergedImplBinding,
   MergedSecurityBinding,
   ShowEntityDetail,
@@ -37,19 +37,23 @@ function Runs({ children }: { children: ReactNode }) {
   return <div className="flex flex-col gap-4">{children}</div>;
 }
 
-/** A labelled run inside a group: t-label, 4, then its content. */
+/** A labelled run inside a group: t-label (or t-note when compact), 4, then its content. */
 function Labelled({
   label,
   tone,
+  note = false,
   children,
 }: {
   label: string;
   tone?: 'forbid';
+  note?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-1">
-      <span className={`t-label flex items-center gap-1 ${tone === 'forbid' ? 'text-forbid' : ''}`}>
+    <div className={note ? 'flex flex-col gap-0.5' : 'flex flex-col gap-1'}>
+      <span
+        className={`${note ? 't-note' : 't-label'} flex items-center gap-1 ${tone === 'forbid' ? 'text-forbid' : ''}`}
+      >
         {tone === 'forbid' && <ForbidIcon size={12} />}
         {label}
       </span>
@@ -58,52 +62,115 @@ function Labelled({
   );
 }
 
-/** A resolved anchor expands to its source lines in place. */
-function CodeAnchorView({ anchor }: { anchor: CodeAnchor }) {
+/**
+ * An anchor's authored purpose. Read defensively: the field is new on implementation-binding
+ * anchors, and older engines do not send it.
+ */
+export function purposeOf(ref: CodeRef | VerifierRef | undefined): string | undefined {
+  if (ref === undefined || !('purpose' in ref)) return undefined;
+  const p: unknown = ref.purpose;
+  return typeof p === 'string' && p.trim() !== '' ? p : undefined;
+}
+
+function Purpose({ text }: { text: string | undefined }) {
+  return text === undefined ? null : <p className="t-body text-pretty">{text}</p>;
+}
+
+/** Label for declared verification gaps alongside or without verifiers. */
+export function gapsHeading(hasVerifiers: boolean, sentenceCase = false): string {
+  const base = hasVerifiers ? 'unverified gaps (partial)' : 'unverified gaps';
+  return sentenceCase ? base.charAt(0).toUpperCase() + base.slice(1) : base;
+}
+
+/** Render a single symbol anchor, either with an expandable toggle or an inline snippet. */
+function CodeAnchorView({
+  anchor,
+  purpose,
+  inlineSnippet,
+}: {
+  anchor: CodeAnchor;
+  purpose?: string;
+  inlineSnippet?: boolean;
+}) {
   const { ws, links } = useScope();
   const [open, setOpen] = useState(false);
-  switch (anchor.state) {
-    case 'declared':
-      return <Mono>{anchor.symbol}</Mono>;
-    case 'unresolved':
-      return <Anchor state="unresolved" symbol={anchor.symbol} />;
-    default:
-      return (
-        <div className="flex flex-col gap-1">
-          <Anchor
-            state={anchor.state}
-            symbol={anchor.symbol}
-            file={anchor.file}
-            start={anchor.start}
-            end={anchor.end}
-            pinned={anchor.pinned}
-          />
-          {links === 'workbench' && (
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-label="Source"
-              title={open ? 'Hide source' : 'Show source'}
-              onClick={() => setOpen((o) => !o)}
-              className="touch-hit inline-flex h-5 items-center gap-1 self-start text-secondary hover:text-ink"
-            >
-              <CaretRightIcon
-                size={10}
-                aria-hidden
-                className={`transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
-              />
-              <CodeIcon size={14} aria-hidden />
-            </button>
-          )}
-          {open && (
-            <div className="bg-panel px-2 py-1.5">
-              <SourceSnippet ws={ws} file={anchor.file} start={anchor.start} end={anchor.end} />
-            </div>
-          )}
-        </div>
+  if (anchor.state === 'declared' || anchor.state === 'unresolved') {
+    const leaf =
+      anchor.state === 'declared' ? (
+        <Mono>{anchor.symbol}</Mono>
+      ) : (
+        <Anchor state="unresolved" symbol={anchor.symbol} />
       );
+    return purpose === undefined ? (
+      leaf
+    ) : (
+      <div className="flex flex-col gap-1">
+        <Purpose text={purpose} />
+        {leaf}
+      </div>
+    );
+  }
+  const expandable = inlineSnippet === undefined;
+  const showSnippet = expandable ? open : inlineSnippet && links === 'workbench';
+  return (
+    <div
+      className={`flex min-w-0 flex-col ${expandable ? 'gap-1' : 'gap-1.5'}`}
+      data-anchor={expandable ? undefined : anchor.file}
+    >
+      <Purpose text={purpose} />
+      <Anchor
+        state={anchor.state}
+        symbol={anchor.symbol}
+        file={anchor.file}
+        start={anchor.start}
+        end={anchor.end}
+        pinned={anchor.pinned}
+      />
+      {expandable && links === 'workbench' && (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label="Source"
+          title={open ? 'Hide source' : 'Show source'}
+          onClick={() => setOpen((o) => !o)}
+          className="touch-hit inline-flex h-5 items-center gap-1 self-start text-secondary hover:text-ink"
+        >
+          <CaretRightIcon
+            size={10}
+            aria-hidden
+            className={`transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
+          />
+          <CodeIcon size={14} aria-hidden />
+        </button>
+      )}
+      {showSnippet && (
+        <div className="min-w-0 overflow-x-auto bg-panel px-2 py-1.5">
+          <SourceSnippet ws={ws} file={anchor.file} start={anchor.start} end={anchor.end} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CodeRefTarget({ item }: { item: Exclude<CodeRef, { kind: 'symbol' }> }) {
+  switch (item.kind) {
+    case 'file':
+      return <FileLink path={item.path} />;
+    case 'glob':
+      return <FileLink path={item.pattern} />;
+    case 'label':
+      return <Mono>{item.tag}</Mono>;
+    case 'package':
+      return <Mono>{item.name}</Mono>;
   }
 }
+
+const NON_SYMBOL_GROUPS = [
+  ['file', 'files'],
+  ['label', 'labels'],
+  ['glob', 'globs'],
+  ['package', 'packages'],
+] as const;
 
 /** An entity's code anchors. Non-suspending: declared symbols show at once and resolve when
  *  the context envelope arrives. */
@@ -116,13 +183,54 @@ export function useCodeAnchors(entity: EntityKey, code: readonly CodeRef[]): Cod
   return codeAnchors(entity, code, data);
 }
 
-function Code({ entity, binding }: { entity: EntityKey; binding: MergedImplBinding }) {
+/** Shared implementation-binding code renderer for both `GroundingStrip` and `GroundingCard`. */
+export function GroundingCode({
+  entity,
+  binding,
+  inlineSnippets,
+}: {
+  entity: EntityKey;
+  binding: MergedImplBinding;
+  inlineSnippets?: number;
+}) {
   const code = binding.code ?? [];
-  const files = code.flatMap((ref) => (ref.kind === 'file' ? [ref.path] : []));
-  const globs = code.flatMap((ref) => (ref.kind === 'glob' ? [ref.pattern] : []));
-  const labels = code.flatMap((ref) => (ref.kind === 'label' ? [ref.tag] : []));
-  const packages = code.flatMap((ref) => (ref.kind === 'package' ? [ref.name] : []));
   const anchors = useCodeAnchors(entity, code);
+  const nonSymbols = code.filter(
+    (ref): ref is Exclude<CodeRef, { kind: 'symbol' }> => ref.kind !== 'symbol',
+  );
+
+  if (inlineSnippets !== undefined) {
+    const symbols = code.filter((ref) => ref.kind === 'symbol');
+    let shown = 0;
+    return (
+      <div className="flex flex-col gap-3">
+        {anchors.map((a) => {
+          const resolved = a.state !== 'declared' && a.state !== 'unresolved';
+          const inline = resolved && shown < inlineSnippets;
+          if (inline) shown += 1;
+          return (
+            <CodeAnchorView
+              key={a.symbol}
+              anchor={a}
+              purpose={purposeOf(symbols.find((r) => refText(r) === a.symbol))}
+              inlineSnippet={inline}
+            />
+          );
+        })}
+        {NON_SYMBOL_GROUPS.flatMap(([kind]) =>
+          nonSymbols
+            .filter((ref) => ref.kind === kind)
+            .map((ref) => (
+              <div key={`${ref.kind}:${refText(ref)}`} className="flex flex-col gap-1">
+                <Purpose text={purposeOf(ref)} />
+                <CodeRefTarget item={ref} />
+              </div>
+            )),
+        )}
+      </div>
+    );
+  }
+
   const verifiers = binding.verifiers ?? [];
   const gaps = binding.gaps ?? [];
   return (
@@ -134,34 +242,18 @@ function Code({ entity, binding }: { entity: EntityKey; binding: MergedImplBindi
           ))}
         </div>
       )}
-      {files.length > 0 && (
-        <Labelled label="files">
-          {files.map((file) => (
-            <FileLink key={file} path={file} />
-          ))}
-        </Labelled>
-      )}
-      {labels.length > 0 && (
-        <Labelled label="labels">
-          {labels.map((tag) => (
-            <Mono key={tag}>{tag}</Mono>
-          ))}
-        </Labelled>
-      )}
-      {globs.length > 0 && (
-        <Labelled label="globs">
-          {globs.map((glob) => (
-            <FileLink key={glob} path={glob} />
-          ))}
-        </Labelled>
-      )}
-      {packages.length > 0 && (
-        <Labelled label="packages">
-          {packages.map((pkg) => (
-            <Mono key={pkg}>{pkg}</Mono>
-          ))}
-        </Labelled>
-      )}
+      {NON_SYMBOL_GROUPS.map(([kind, label]) => {
+        const items = nonSymbols.filter((ref) => ref.kind === kind);
+        return (
+          items.length > 0 && (
+            <Labelled key={kind} label={label}>
+              {items.map((ref) => (
+                <CodeRefTarget key={refText(ref)} item={ref} />
+              ))}
+            </Labelled>
+          )
+        );
+      })}
       {verifiers.length > 0 && (
         <Labelled label="verified by">
           {verifiers.map((c) => (
@@ -170,7 +262,7 @@ function Code({ entity, binding }: { entity: EntityKey; binding: MergedImplBindi
         </Labelled>
       )}
       {gaps.length > 0 && (
-        <Labelled label={verifiers.length > 0 ? 'unverified gaps (partial)' : 'unverified gaps'}>
+        <Labelled label={gapsHeading(verifiers.length > 0)}>
           {gaps.map((gap) => (
             <span key={gap.reason} className="t-note break-words text-secondary">
               {gap.reason}
@@ -194,47 +286,59 @@ export function VerifierTarget({ verifier: c }: { verifier: VerifierRef }) {
   );
 }
 
-function Trust({ binding }: { binding: MergedSecurityBinding }) {
-  const rows: [string, ReactNode][] = [];
-  if (binding.privilege !== undefined) {
-    rows.push(['privilege', <Mono key="privilege">{binding.privilege}</Mono>]);
-  }
-  if (binding.integrity !== undefined) {
-    rows.push(['integrity', <Mono key="integrity">{binding.integrity}</Mono>]);
-  }
-  if (binding.confidentiality !== undefined) {
-    rows.push(['confidentiality', <Mono key="confidentiality">{binding.confidentiality}</Mono>]);
-  }
+export function GroundingTrust({
+  binding,
+  compact = false,
+}: {
+  binding: MergedSecurityBinding;
+  compact?: boolean;
+}) {
+  const rows: { label: string; list?: boolean; value: ReactNode }[] = (
+    [
+      ['privilege', binding.privilege],
+      ['integrity', binding.integrity],
+      ['confidentiality', binding.confidentiality],
+    ] as const
+  ).flatMap(([label, v]) => (v === undefined ? [] : [{ label, value: <Mono>{v}</Mono> }]));
   if (binding.sanitizes !== undefined && binding.sanitizes.length > 0) {
-    rows.push(['sanitizes', <RefList key="sanitizes" keys={binding.sanitizes} />]);
+    rows.push({ label: 'sanitizes', list: true, value: <RefList keys={binding.sanitizes} /> });
   }
-  return (
-    <Runs>
-      <dl className={`${PAIRS} flex flex-col gap-1.5`}>
-        {rows.map(([label, value]) => (
-          <div key={label} className={PAIR}>
-            <dt className={`t-label ${PAIR_LABEL}`}>{label}</dt>
-            <dd className="min-w-0 flex-1">{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </Runs>
+  const dl = (
+    <dl className={compact ? 'flex flex-col gap-1' : `${PAIRS} flex flex-col gap-1.5`}>
+      {rows.map(({ label, list, value }) => (
+        <div
+          key={label}
+          className={
+            compact ? (list ? 'flex flex-col' : 'flex flex-wrap items-baseline gap-x-2') : PAIR
+          }
+        >
+          <dt className={`t-label ${compact ? 'text-secondary' : PAIR_LABEL}`}>{label}</dt>
+          <dd className={compact ? undefined : 'min-w-0 flex-1'}>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
+  return compact ? dl : <Runs>{dl}</Runs>;
 }
 
-function Referenced({ detail }: { detail: ShowEntityDetail }) {
-  const groups = referencedBy(detail.incoming ?? []);
+export function GroundingReferencedBy({
+  incoming,
+  grouped = false,
+}: {
+  incoming: Edge[];
+  grouped?: boolean;
+}) {
   return (
-    <Runs>
-      {groups.map((g) => {
+    <div className={grouped ? 'flex flex-col gap-1.5' : 'flex flex-col gap-4'}>
+      {referencedBy(incoming).map((g) => {
         const tone = isForbidRel(g.rel) ? 'forbid' : undefined;
         return (
-          <Labelled key={g.rel} label={g.phrase} tone={tone}>
-            <RefList keys={g.refs} tone={tone} />
+          <Labelled key={g.rel} label={g.phrase} tone={tone} note={grouped}>
+            <RefList keys={g.refs} tone={tone} grouped={grouped} />
           </Labelled>
         );
       })}
-    </Runs>
+    </div>
   );
 }
 
@@ -262,21 +366,21 @@ function groundingOf(detail: ShowEntityDetail): Grounding[] {
     out.push({
       id: 'code',
       label: 'code',
-      render: () => <Code entity={entity.key} binding={impl_binding} />,
+      render: () => <GroundingCode entity={entity.key} binding={impl_binding} />,
     });
   }
   if (groups.length > 0) {
     out.push({
       id: 'referenced',
       label: 'referenced by',
-      render: () => <Referenced detail={detail} />,
+      render: () => <GroundingReferencedBy incoming={incoming} />,
     });
   }
   if (security_binding !== undefined) {
     out.push({
       id: 'trust',
       label: 'trust',
-      render: () => <Trust binding={security_binding} />,
+      render: () => <GroundingTrust binding={security_binding} />,
     });
   }
   return out;

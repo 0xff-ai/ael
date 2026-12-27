@@ -425,13 +425,19 @@ const CLAUSE_FIELDS = new Set([
   'statement',
 ]);
 
+/** Leading ASCII space count of `text` (for clean hanging-indent soft wraps). */
+export function leadingSpaces(text: string): number {
+  let n = 0;
+  while (n < text.length && text[n] === ' ') n++;
+  return n;
+}
+
 export function structuralBreaks(
   tokens: readonly ThemedToken[] | undefined,
   line: string,
 ): ReadonlyMap<number, number> | undefined {
   if (tokens === undefined || line.length < STRUCTURAL_WRAP_MIN) return undefined;
-  let baseIndent = 0;
-  while (baseIndent < line.length && line[baseIndent] === ' ') baseIndent++;
+  const baseIndent = leadingSpaces(line);
   const nextNonSpace = (from: number): number => {
     let k = from;
     while (k < tokens.length && /^\s+$/.test(tokens[k]?.content ?? '')) k++;
