@@ -150,13 +150,18 @@ pub struct IndexSettings {
 }
 
 /// Compiled workspace context, semantic graph, active changes, enabled packs and indexing settings.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default)]
     pub context: WorkspaceContext,
+    #[serde(default)]
     pub graph: Graph,
+    #[serde(default)]
     pub active_changes: Vec<Change>,
     /// Enabled built-in opt-in packs from `[ael] packs = [...]` in `.ael/kcl.mod`.
+    #[serde(default)]
     pub packs: BTreeSet<PackId>,
+    #[serde(default)]
     pub settings: IndexSettings,
 }
 
