@@ -117,7 +117,6 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     for (item, name, expected) in [
         (component, "id", Auto),
         (component, "kind", Auto),
-        (component, "visibility", Defaulted),
         (component, "parent", Optional),
         (external, "kind", Auto),
         (external, "runtime", Optional),
@@ -272,10 +271,12 @@ fn render_markdown_is_deterministic_and_free_of_broken_placeholders() {
         "**Inherited fields:**",
         "| `statement` | `Documented` | `str` | yes |",
         "| `id` | `str` | auto |",
-        "| `visibility` | `Visibility` | default |",
+        "| `parent` | `ComponentRef` | no |",
     ] {
         assert!(component.contains(expected));
     }
+    let state = reference.filter("State").unwrap().render_markdown();
+    assert!(state.contains("| `access` | `StateAccess` | default |"));
     let ref_md = reference.filter("ael.ref").unwrap().render_markdown();
     assert!(ref_md.contains("### Functions"));
     assert!(ref_md.contains("| `decision` | `(slug: str) -> ael.DecisionRef` |"));

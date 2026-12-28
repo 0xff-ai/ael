@@ -101,7 +101,6 @@ export const Rule = z.enum([
   'spec/schema',
   'spec/invalid-dependency',
   'spec/readonly',
-  'arch/visibility',
   'arch/forbidden-dep',
   'arch/undeclared-call',
   'arch/state-access',
@@ -825,9 +824,6 @@ export const ComponentDeps = z.strictObject({
 });
 export type ComponentDeps = z.infer<typeof ComponentDeps>;
 
-export const Visibility = z.enum(['public', 'internal']);
-export type Visibility = z.infer<typeof Visibility>;
-
 export const ComponentSpec = z.strictObject({
   consumes: z.array(InterfaceRef).optional(),
   external: z.boolean(),
@@ -838,7 +834,6 @@ export const ComponentSpec = z.strictObject({
   runtime: z.string().optional(),
   satisfies: z.array(RequirementRef).optional(),
   uses: z.array(ComponentUse).optional(),
-  visibility: Visibility,
 });
 export type ComponentSpec = z.infer<typeof ComponentSpec>;
 

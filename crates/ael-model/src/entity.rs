@@ -340,7 +340,7 @@ define_entities! {
         accessor: as_component,
         layer: Architecture,
         fields: [
-            "parent", "external", "visibility", "runtime",
+            "parent", "external", "runtime",
             "uses", "forbids", "implements", "consumes", "satisfies", "preserves",
         ],
     },
@@ -1242,9 +1242,6 @@ pub struct ComponentSpec {
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub external: bool,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub visibility: Visibility,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub runtime: Option<String>,

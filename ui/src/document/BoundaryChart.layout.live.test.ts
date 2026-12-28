@@ -42,7 +42,6 @@ describe('boundaryEdges', () => {
     const reason = 'Keep the engine independent';
     const edges = boundaryEdges({
       external: false,
-      visibility: 'public',
       forbids: [{ ...target, reason, per }],
     });
     expect(edges.forbids).toMatchObject([{ target, notes: { reason, per } }]);
@@ -51,7 +50,6 @@ describe('boundaryEdges', () => {
   it('keeps a bare reference without notes', () => {
     const edges = boundaryEdges({
       external: false,
-      visibility: 'public',
       uses: [{ kind: 'component', id: 'gix' }],
       forbids: [{ kind: 'component', id: 'ael_ast' }],
     });
@@ -65,7 +63,6 @@ describe('boundaryEdges', () => {
     const gix = { kind: 'component', id: 'gix' } as const;
     const edges = boundaryEdges({
       external: false,
-      visibility: 'public',
       uses: [gix, { target: gix, purpose: 'again' }],
     });
     expect(edges.uses).toHaveLength(1);

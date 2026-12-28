@@ -8,7 +8,6 @@ mod lint;
 mod model;
 mod state_access;
 pub(crate) mod taint;
-mod visibility;
 
 use std::collections::BTreeSet;
 
@@ -77,7 +76,6 @@ impl<'a> RuleRunner<'a> {
     /// Run all static model, architecture, and lint rules against the compiled graph.
     pub(crate) fn run_all(&mut self) {
         self.check_component_dependencies();
-        self.check_visibility();
         self.check_forbidden_deps();
         self.check_undeclared_calls();
         self.check_state_access();

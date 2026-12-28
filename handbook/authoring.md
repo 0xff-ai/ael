@@ -67,7 +67,9 @@ An external fact often has a consequence for your code. Record that separately: 
 
 ## Choose entities and fields
 
-Give a `Component` a distinct responsibility or dependency boundary. A logical parent can leave ownership to its children. They inherit its `forbids` and can use `visibility = "internal"` to stay private to that parent. A broad glob like `src/plugins/**` suits a subsystem that grows by adding siblings. A catch-all owner for leftover files hides missing boundaries.
+Give a `Component` a distinct responsibility or dependency boundary. A logical parent can leave ownership to its children. They inherit its `forbids`. A broad glob like `src/plugins/**` suits a subsystem that grows by adding siblings. A catch-all owner for leftover files hides missing boundaries.
+
+A `parent` does not restrict who may use its children. A component may use any other until an entry in its own or an inherited `forbids` rules it out, and `ael check` tests that entry against source imports as well as the spec. To reserve a component for some callers, forbid it in the others: `forbids = [ref.component("etcd", reason = "Only the API server talks to etcd.")]`. Put the entry on a parent that the excluded components share, so that children added later inherit it. A new component outside that parent can use the reserved one until someone adds the entry there too.
 
 Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.component("etcd")`, and bind its packages with `impl.package`.
 

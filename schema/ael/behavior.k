@@ -22,7 +22,7 @@ schema EffectSpec:
 schema Operation[comp: ComponentRef, slug: str](Entity):
     """Coarse boundary entry point or operation family owned by a `Component` (`<comp>::<slug>`).
 
-    Cross-component `calls` require `Component.uses` (`arch/undeclared-call`) and respect `forbids` and `visibility`.
+    Cross-component `calls` require `Component.uses` (`arch/undeclared-call`) and respect `forbids`.
 
     Do not model a dense algorithm or numeric kernel step by step. Declare its interface, invariants, assumptions and failure modes instead.
     """
@@ -30,7 +30,7 @@ schema Operation[comp: ComponentRef, slug: str](Entity):
     kind = "operation"
     component: ComponentRef = comp
     interface?: InterfaceRef # `Interface` through which callers invoke this operation.
-    calls?: [OperationRef] # Downstream `Operation`s invoked here (checked for uses, forbids, visibility, effects, taint).
+    calls?: [OperationRef] # Downstream `Operation`s invoked here (checked for uses, forbids, effects, taint).
     effects?: [Effect] | EffectSpec # Direct hazards list or `EffectSpec` with transitive `forbids`.
     reads?: [StateRef] # `State` entities read here (checked against `State.access` and `Confidentiality`).
     writes?: [StateRef] # `State` entities mutated here (checked against `State.access` and `DataIntegrity`).

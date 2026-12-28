@@ -72,7 +72,6 @@
           "spec/schema",
           "spec/invalid-dependency",
           "spec/readonly",
-          "arch/visibility",
           "arch/forbidden-dep",
           "arch/undeclared-call",
           "arch/state-access",
@@ -1199,7 +1198,6 @@
           "spec/schema",
           "spec/invalid-dependency",
           "spec/readonly",
-          "arch/visibility",
           "arch/forbidden-dep",
           "arch/undeclared-call",
           "arch/state-access",
@@ -1767,13 +1765,9 @@
               "$ref": "#/$defs/ComponentUse"
             },
             "type": "array"
-          },
-          "visibility": {
-            "$ref": "#/$defs/Visibility",
-            "default": "public"
           }
         },
-        "required": ["external", "visibility"],
+        "required": ["external"],
         "type": "object"
       },
       "ComponentUse": {
@@ -2960,11 +2954,6 @@
           }
         ],
         "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef`, matching `schema/ael/arch.k`)."
-      },
-      "Visibility": {
-        "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
-        "enum": ["public", "internal"],
-        "type": "string"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4630,7 +4619,6 @@
           "spec/schema",
           "spec/invalid-dependency",
           "spec/readonly",
-          "arch/visibility",
           "arch/forbidden-dep",
           "arch/undeclared-call",
           "arch/state-access",
@@ -8276,13 +8264,9 @@
               "$ref": "#/$defs/ComponentUse"
             },
             "type": "array"
-          },
-          "visibility": {
-            "$ref": "#/$defs/Visibility",
-            "default": "public"
           }
         },
-        "required": ["external", "visibility"],
+        "required": ["external"],
         "type": "object"
       },
       "ComponentUse": {
@@ -9555,11 +9539,6 @@
           }
         ],
         "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef`, matching `schema/ael/arch.k`)."
-      },
-      "Visibility": {
-        "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
-        "enum": ["public", "internal"],
-        "type": "string"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -10256,7 +10235,6 @@
           "spec/schema",
           "spec/invalid-dependency",
           "spec/readonly",
-          "arch/visibility",
           "arch/forbidden-dep",
           "arch/undeclared-call",
           "arch/state-access",
@@ -11750,13 +11728,9 @@
               "$ref": "#/$defs/ComponentUse"
             },
             "type": "array"
-          },
-          "visibility": {
-            "$ref": "#/$defs/Visibility",
-            "default": "public"
           }
         },
-        "required": ["external", "visibility"],
+        "required": ["external"],
         "type": "object"
       },
       "ComponentUse": {
@@ -12855,11 +12829,6 @@
           }
         ],
         "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef`, matching `schema/ael/arch.k`)."
-      },
-      "Visibility": {
-        "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
-        "enum": ["public", "internal"],
-        "type": "string"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",

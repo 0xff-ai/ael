@@ -2073,3 +2073,26 @@ fn invalid_extern_declarations_are_reported_at_the_authored_line() {
         );
     }
 }
+
+#[test]
+fn removed_component_visibility_is_reported_at_the_authored_line() {
+    let repo = workspace(&[(
+        ".ael/system.k",
+        "import ael\nimport ael.ref\n\n\
+         ael.Component(\"langs\") { title = \"Languages\", statement = \"Registers packs.\" }\n\
+         ael.Component(\"lang_go\") {\n    title = \"Go\"\n    statement = \"Extracts Go.\"\n    \
+         parent = ref.component(\"langs\")\n    visibility = \"internal\"\n}\n",
+    )]);
+    let ws = load_workspace(repo.root()).unwrap();
+    let [diag] = ws.graph.diagnostics.as_slice() else {
+        panic!("{:?}", ws.graph.diagnostics);
+    };
+    assert_eq!(diag.rule, Rule::SpecSchema);
+    let message = "Cannot add member 'visibility' to schema 'Component'";
+    assert!(diag.message.contains(message), "{}", diag.message);
+    let loc = diag.loc.as_ref().unwrap();
+    assert_eq!(
+        (loc.file.as_path(), loc.line),
+        (Path::new(".ael/system.k"), 9)
+    );
+}

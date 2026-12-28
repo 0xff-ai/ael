@@ -4,9 +4,6 @@ Models static subsystems, permitted/forbidden dependency boundaries, interfaces,
 Attach file globs, symbol anchors, and security tiers separately via `impl.Bind` and `security.Label`.
 """
 
-# Component encapsulation boundary (`public` or `internal` to `parent` subtree).
-type Visibility = "public" | "internal"
-
 # Interface boundary form (`api`, `wire`, `format`, `plugin`, or `stream`).
 type Mechanism = "api" | "wire" | "format" | "plugin" | "stream"
 
@@ -46,6 +43,9 @@ schema Component[slug: str](Entity):
     `import { type T }` counts, because the module can still be loaded. When a type-only dependency across a
     boundary matters, give the shared types a component of their own that both sides use.
 
+    A component may use any other that neither it nor an ancestor `forbids`. To reserve a component for some
+    callers, add a `forbids` entry to the others or to a parent they share, and to each caller added later.
+
     Examples
     --------
     ```kcl
@@ -62,8 +62,7 @@ schema Component[slug: str](Entity):
     """
     id = slug
     kind = "component"
-    parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids` and `internal` visibility shields this subtree from outside `parent`.
-    visibility: Visibility = "public" # `"public"` or `"internal"` (private to `parent`'s subtree, enforced by `arch/visibility`).
+    parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids`. Does not restrict who may use the children.
     runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
     uses?: [ComponentRef | Use] # Permitted direct dependencies (bare `ComponentRef` or `ael.Use(...)`).
     forbids?: [ComponentRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.component("x", per = ref.decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.

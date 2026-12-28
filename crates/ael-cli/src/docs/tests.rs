@@ -169,7 +169,7 @@ fn rule_statements_and_structured_reports_are_consistent() {
         }
         assert!(full_md.contains(rule.statement()));
     }
-    assert!(markdown("arch/visibility", false).contains(Rule::ArchVisibility.statement()));
+    assert!(markdown("arch/forbidden-dep", false).contains(Rule::ArchForbiddenDep.statement()));
 
     let json = serde_json::to_value(&compact).expect("serialize doc report");
     let rules = json["sections"][0]["rules"]["rules"].as_array().unwrap();

@@ -1265,7 +1265,7 @@ ael.Tradeoff("cache_vs_freshness") {
     let store_compact = render::compact_context(&store_env);
     assert!(
         store_compact.starts_with(
-            "# Component `component.store` — Storage engine.\n\n- visibility: public\n"
+            "# Component `component.store` — Storage engine.\n\n## Direct relations\n"
         ),
         "{store_compact}"
     );

@@ -305,7 +305,7 @@ describe('Hegel properties: diagram layouts', () => {
             key: { kind: 'component', id: `c${i}` },
             title: `Component ${i}`,
             statement: `Comp ${i}`,
-            body: { Component: { external, visibility: 'public' } },
+            body: { Component: { external } },
             ...(hasLoc
               ? {
                   loc: {
