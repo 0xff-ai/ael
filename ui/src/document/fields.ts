@@ -69,7 +69,7 @@ export const PLACEMENT: Placements = {
   },
   interface: { mechanism: 'table', compatibility: 'prose', delivery: 'prose', preserves: 'table' },
   state: {
-    component: 'table',
+    owner: 'table',
     access: 'table',
     derived_from: 'table',
     guarantees: 'table',
@@ -78,7 +78,7 @@ export const PLACEMENT: Placements = {
     preserves: 'table',
   },
   operation: {
-    component: 'table',
+    owner: 'table',
     exposed_on: 'table',
     calls: 'table',
     effects: 'section',
@@ -156,7 +156,7 @@ export const DENSITY: DensityTable = {
   },
   interface: { mechanism: 'full', compatibility: 'prose', delivery: 'prose', preserves: 'full' },
   state: {
-    component: 'full',
+    owner: 'full',
     access: 'full',
     derived_from: 'full',
     guarantees: 'prose',
@@ -165,7 +165,7 @@ export const DENSITY: DensityTable = {
     preserves: 'full',
   },
   operation: {
-    component: 'full',
+    owner: 'full',
     exposed_on: 'full',
     calls: 'full',
     effects: 'full',

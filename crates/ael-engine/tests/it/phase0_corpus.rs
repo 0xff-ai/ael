@@ -479,9 +479,9 @@ fn contract_signatures(#[case] changes: Files) {
     let mut r = TestRepo::new();
     let spec = kcl(
         r#"ael.Component("caller") { title="Caller",statement="Task contracts." }
-ael.Operation(ref.Component("caller"), "contracts") { title="Contracts", statement="Type contracts." }
+ael.Operation("contracts") { owner = ref.Component("caller"), title="Contracts", statement="Type contracts." }
 impl.Bind(ref.Component("caller")) { code = [impl.Glob("caller/**")] }
-impl.Bind(ref.Component("caller").operation("contracts")) { code = [impl.Symbol("Task"), impl.Symbol("Job"), impl.Symbol("Code")] }"#,
+impl.Bind(ref.Operation("contracts")) { code = [impl.Symbol("Task"), impl.Symbol("Job"), impl.Symbol("Code")] }"#,
     );
     r.with_kcl_mod("corpus", &[]).spec("system.k", &spec);
     r.write("caller/api.rs", "pub trait Task { fn id(&self) -> u32; }");

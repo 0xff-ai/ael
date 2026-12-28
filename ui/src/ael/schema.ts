@@ -49,4 +49,4 @@ export const forbidTarget = ({ kind, id }: ComponentForbid): EntityRef => ({ kin
 export const isExplained = (f: ComponentForbid): boolean =>
   f.per !== undefined || f.reason !== undefined;
 
-export { bodyOf, guaranteeAnswers, type KindBody, stepMeta } from './body';
+export { bodyOf, guaranteeAnswers, type KindBody, ownerOf, stepMeta } from './body';

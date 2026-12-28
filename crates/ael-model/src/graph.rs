@@ -48,7 +48,7 @@ pub enum EdgeRel {
     Preserves,
     DerivedFrom,
     Transitions,
-    Component,
+    Owner,
     ExposedOn,
     Calls,
     Reads,
@@ -92,7 +92,7 @@ impl EdgeRel {
             Self::Preserves => Some("preserved by"),
             Self::DerivedFrom => Some("derived into"),
             Self::Transitions => Some("drives"),
-            Self::Component => Some("hosts"),
+            Self::Owner => Some("owns"),
             Self::ExposedOn => Some("exposes"),
             Self::Calls => Some("called by"),
             Self::Reads => Some("read by"),
@@ -396,13 +396,16 @@ impl Graph {
         enabled_packs: BTreeSet<PackId>,
         mut diagnostics: Vec<Diagnostic>,
     ) -> Self {
-        let mut entity_map = BTreeMap::new();
+        let mut entity_map: BTreeMap<EntityKey, Entity> = BTreeMap::new();
         for entity in entities {
-            if entity_map.contains_key(&entity.key) {
+            if let Some(first) = entity_map.get(&entity.key) {
+                let first_loc = first.loc.as_ref().map_or_else(String::new, |loc| {
+                    format!(", first declared at {}:{}", loc.file.display(), loc.line)
+                });
                 diagnostics.push(
                     Diagnostic::new(
                         Rule::SpecDuplicateId,
-                        format!("duplicate entity {}", entity.key),
+                        format!("duplicate entity {}{first_loc}", entity.key),
                     )
                     .with_entity(entity.key.clone())
                     .with_loc(entity.loc.clone()),
@@ -883,9 +886,7 @@ impl Graph {
         let entity = self.entities.get(key)?;
         let owner = match &entity.body {
             EntityBody::Component(_) => return Some(key.clone()),
-            EntityBody::Operation(op) => op.component.key(),
-            EntityBody::State(st) => st.component.key(),
-            _ => return None,
+            _ => entity.owner()?.key(),
         };
         self.entities.contains_key(&owner).then_some(owner)
     }

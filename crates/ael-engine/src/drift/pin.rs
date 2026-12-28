@@ -557,13 +557,17 @@ struct PinVerifier<'a> {
     /// Bound signatures missing from the pin file, grouped by `(file, canonical_name)` so a symbol
     /// bound by several entities yields one `pin/needs-update` warning.
     unpinned_signatures: BTreeMap<(String, String), BTreeMap<EntityKey, (String, usize)>>,
+    /// Pin entries under a previous key of a live entity, as old key to live key. One
+    /// `pin/needs-update` warning covers them instead of one per binding and side.
+    renamed: BTreeMap<EntityKey, EntityKey>,
 }
 
 impl<'a> PinVerifier<'a> {
-    fn new(bound: &'a BoundWorkspace<'a>, scheme: u32) -> Self {
+    fn new(bound: &'a BoundWorkspace<'a>, pin: &Pinfile) -> Self {
         Self {
             bound,
-            scheme,
+            scheme: pin.scheme,
+            renamed: pin.owner_qualified_keys(bound.graph()),
             changed: Vec::new(),
             coverage: PinnedCoverage::default(),
             diagnostics: Vec::new(),
@@ -604,8 +608,13 @@ impl<'a> PinVerifier<'a> {
         let rb = self.bound.resolved_bindings();
         let mut groups = SignatureGroups::default();
 
+        self.report_renamed_entities();
+        let renamed: BTreeSet<EntityKey> = self.renamed.values().cloned().collect();
         for entity in graph.entities.values() {
             let entity_key = &entity.key;
+            if renamed.contains(entity_key) {
+                continue;
+            }
             let pinned = pin.entities.get(entity_key);
             let Some(bind) = graph.impl_bindings.get(entity_key) else {
                 continue;
@@ -684,6 +693,20 @@ impl<'a> PinVerifier<'a> {
         }
     }
 
+    fn report_renamed_entities(&mut self) {
+        let Some((old, new)) = self.renamed.first_key_value() else {
+            return;
+        };
+        let count = self.renamed.len();
+        let entries = if count == 1 { "entry" } else { "entries" };
+        self.diagnostics.push(Diagnostic::new(
+            Rule::PinNeedsUpdate,
+            format!(
+                "`{PINS_REL_PATH}` has {count} {entries} under the old ID of an operation or state, such as `{old}` for `{new}`. AEL does not compare them with the code. Run `ael pin` to rename them, and review the hashes it lists as updated."
+            ),
+        ));
+    }
+
     fn report_unpinned_signatures(&mut self) {
         for ((file, _), bindings) in std::mem::take(&mut self.unpinned_signatures) {
             let owners: BTreeSet<&EntityKey> = bindings.keys().collect();
@@ -713,6 +736,7 @@ impl<'a> PinVerifier<'a> {
                 PinnedChangeKind::Label => !has_source,
             };
             if skip
+                || self.renamed.contains_key(entity)
                 || self
                     .matched
                     .contains(&(entity.clone(), kind, key.to_owned()))
@@ -1188,7 +1212,7 @@ impl BoundWorkspace<'_> {
     ///   files with an unchanged signature, or a pin entry the spec no longer binds →
     ///   [`Rule::PinNeedsUpdate`] (warning; fails `--strict`).
     pub(crate) fn verify_pins(&self, pin: &Pinfile) -> PinVerifyOutcome {
-        PinVerifier::new(self, pin.scheme).verify_all(pin)
+        PinVerifier::new(self, pin).verify_all(pin)
     }
 
     pub(crate) fn anchor_governing_decisions(&self, entity: &EntityKey) -> Vec<GoverningDecision> {

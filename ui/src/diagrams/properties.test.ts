@@ -128,7 +128,7 @@ describe('Hegel properties: diagram layouts', () => {
       const pool = phases.length >= 2 ? phases : ['idle', 'active'];
       const spec: StateSpec = {
         access: 'owner_only',
-        component: { kind: 'component', id: 'c0' },
+        owner: { kind: 'component', id: 'c0' },
         guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
         phases: pool.map((name) => ({ name })),
         transitions: drawStateTransitions(tc, pool, 6),
@@ -144,7 +144,7 @@ describe('Hegel properties: diagram layouts', () => {
       const pool = phases.length > 0 ? phases : ['idle'];
       const spec: StateSpec = {
         access: 'owner_only',
-        component: { kind: 'component', id: 'c0' },
+        owner: { kind: 'component', id: 'c0' },
         guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
         phases: phases.map((name) => ({ name })),
         transitions: drawStateTransitions(tc, pool, 4),
@@ -267,7 +267,7 @@ describe('Hegel properties: diagram layouts', () => {
       const directHas: Effect[] = tc.draw(uniqueEffectsGen);
       const directForbids: Effect[] = tc.draw(uniqueEffectsGen);
       const spec: OperationSpec = {
-        component: { kind: 'component', id: 'c0' },
+        owner: { kind: 'component', id: 'c0' },
         reads,
         writes,
         calls,

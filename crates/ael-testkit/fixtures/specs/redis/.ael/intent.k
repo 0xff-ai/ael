@@ -49,7 +49,7 @@ ael.Invariant("no_expired_key_visible") {
     category = "consistency"
     title = "No expired key visible"
     statement = "A client never observes a key whose TTL has elapsed (enforced lazily on access + actively in serverCron)."
-    scope = [ref.Component("keyspace").state("keyspace"), ref.Component("expire")]
+    scope = [ref.State("keyspace"), ref.Component("expire")]
 }
 
 ael.Invariant("deterministic_propagation") {
@@ -63,21 +63,21 @@ ael.Invariant("io_threads_no_keyspace_access") {
     category = "safety"
     title = "I/O threads no keyspace access"
     statement = "I/O threads only parse socket reads and flush reply buffers while the main thread is parked; they never access state.keyspace."
-    scope = [ref.Component("networking"), ref.Component("keyspace").state("keyspace")]
+    scope = [ref.Component("networking"), ref.State("keyspace")]
 }
 
 ael.Invariant("watched_key_aborts_exec") {
     category = "consistency"
     title = "Watched key aborts exec"
     statement = "If any WATCHed key is modified before EXEC, EXEC aborts and returns nil without running queued commands."
-    scope = [ref.Component("multi"), ref.Component("multi").operation("exec_cmd")]
+    scope = [ref.Component("multi"), ref.Operation("exec_cmd")]
 }
 
 ael.Invariant("aof_always_durable") {
     category = "safety"
     title = "AOF always durable"
     statement = "Committed writes are fsynced to the AOF file before replying to the client."
-    scope = [ref.Component("aof"), ref.Component("aof").state("aof_buf")]
+    scope = [ref.Component("aof"), ref.State("aof_buf")]
     holds_in = [ext.Regime {appendfsync = ["always"]}]
 }
 

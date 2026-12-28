@@ -47,7 +47,7 @@ ael.Tradeoff("in_memory_rebuild_vs_incremental_cache") {
     title = "Session reuse versus rebuild cost"
     statement = "Reusing independent session caches saves repeated work but makes fresh and incremental results harder to keep equivalent."
     rationale = "A changed ignore pattern affects both compilation and file selection. A moving Git ref can invalidate a previously correct comparison."
-    via = [ref.Component("ael_engine").state("engine_session")]
+    via = [ref.State("engine_session")]
     sides = [
         ael.TradeoffSide {
             item = ref.Requirement("interactive_queries")
@@ -66,7 +66,7 @@ ael.Decision("split_session_caches") {
     title = "Separate session caches"
     statement = "The engine refreshes the specification, source index and immutable revision snapshots independently for each repository."
     rationale = "Source edits are common during an agent session and rarely require running the KCL compiler again."
-    affects = [ref.Component("ael_engine"), ref.Component("ael_engine").state("engine_session")]
+    affects = [ref.Component("ael_engine"), ref.State("engine_session")]
     motivated_by = [ref.Tradeoff("in_memory_rebuild_vs_incremental_cache")]
 }
 
@@ -83,7 +83,7 @@ ael.Decision("selective_pins") {
     title = "Pin reviewable evidence"
     statement = "Production symbols contribute signatures while verifier bodies and labeled regions contribute hashes of the covered content."
     rationale = "Routine implementation changes should preserve the contract. Weakening an assertion or changing an explicitly guarded section needs review."
-    affects = [ref.Component("ael_engine").state("pins"), ref.Component("ael_engine").operation("record_pins")]
+    affects = [ref.State("pins"), ref.Operation("record_pins")]
     motivated_by = [ref.Requirement("review_changes"), ref.Invariant("static_evidence")]
 }
 

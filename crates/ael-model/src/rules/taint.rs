@@ -587,16 +587,26 @@ impl<'a> TaintSolver<'a> {
     }
 }
 
+/// `key`, followed by the owning component in parentheses for an operation or state.
+fn with_owner(graph: &Graph, key: &EntityKey) -> String {
+    match graph.entities.get(key).and_then(Entity::owner) {
+        Some(owner) => format!("{key} ({owner})"),
+        None => key.to_string(),
+    }
+}
+
 impl RuleRunner<'_> {
     /// Check privilege, integrity, and confidentiality boundaries across operations and flows (`security/taint`).
     pub(crate) fn check_taint(&mut self) {
-        let solver = TaintSolver::new(self.graph);
+        let graph = self.graph;
+        let solver = TaintSolver::new(graph);
         let mut flow_entities: Vec<(&EntityKey, &Entity, &FlowSpec)> = Vec::new();
 
         for (key, entity) in &self.graph.entities {
             match &entity.body {
                 EntityBody::Operation(op) => {
                     let privilege = solver.op_component_privilege(key);
+                    let owner = op.owner.key();
                     let sanitized = solver.is_sanitizer_gate(key);
                     let untrusted_in = solver.ingests_untrusted(key);
                     let introduces_taint = !sanitized && solver.op_introduces_taint(key);
@@ -606,7 +616,7 @@ impl RuleRunner<'_> {
                         self.emit(
                             Rule::SecurityTaint,
                             format!(
-                                "{key} in privileged component ingests untrusted input without sanitizing a scoped security/safety invariant"
+                                "{key} in privileged {owner} ingests untrusted input without sanitizing a scoped security/safety invariant"
                             ),
                             entity,
                         );
@@ -620,7 +630,8 @@ impl RuleRunner<'_> {
                         self.emit(
                             Rule::SecurityTaint,
                             format!(
-                                "{key} propagates untrusted input to privileged {priv_op} without an intermediate sanitizer gate (`sanitizes`)"
+                                "{key} propagates untrusted input to privileged {} without an intermediate sanitizer gate (`sanitizes`)",
+                                with_owner(graph, &priv_op)
                             ),
                             entity,
                         );
@@ -651,7 +662,8 @@ impl RuleRunner<'_> {
                         self.emit(
                             Rule::SecurityTaint,
                             format!(
-                                "{key} launders untrusted input via {callee_op} into `{st_integrity}` state {st_key} without an intermediate sanitizer gate (`sanitizes`)"
+                                "{key} launders untrusted input via {} into `{st_integrity}` state {st_key} without an intermediate sanitizer gate (`sanitizes`)",
+                                with_owner(graph, &callee_op)
                             ),
                             entity,
                         );
@@ -668,7 +680,7 @@ impl RuleRunner<'_> {
                                 self.emit(
                                     Rule::SecurityTaint,
                                     format!(
-                                        "{key} in untrusted component reads `secret` state {st_key} without sanitizing a scoped security/safety invariant"
+                                        "{key} in untrusted {owner} reads `secret` state {st_key} without sanitizing a scoped security/safety invariant"
                                     ),
                                     entity,
                                 );
@@ -683,7 +695,7 @@ impl RuleRunner<'_> {
                                 self.emit(
                                     Rule::SecurityTaint,
                                     format!(
-                                        "{key} in untrusted component accesses `secret` interface {iface_key} without sanitizing a scoped security/safety invariant"
+                                        "{key} in untrusted {owner} accesses `secret` interface {iface_key} without sanitizing a scoped security/safety invariant"
                                     ),
                                     entity,
                                 );
@@ -695,7 +707,8 @@ impl RuleRunner<'_> {
                             self.emit(
                                 Rule::SecurityTaint,
                                 format!(
-                                    "{key} in untrusted component accesses `secret` {secret_target} via {callee_op} without an intermediate sanitizer gate (`sanitizes`)"
+                                    "{key} in untrusted {owner} accesses `secret` {secret_target} via {} without an intermediate sanitizer gate (`sanitizes`)",
+                                    with_owner(graph, &callee_op)
                                 ),
                                 entity,
                             );
@@ -731,7 +744,8 @@ impl RuleRunner<'_> {
                     FlowViolation::PrivilegedSink(priv_target) => self.emit(
                         Rule::SecurityTaint,
                         format!(
-                            "{key} propagates untrusted input across steps into privileged {priv_target} without an intermediate sanitizer gate (`sanitizes`)"
+                            "{key} propagates untrusted input across steps into privileged {} without an intermediate sanitizer gate (`sanitizes`)",
+                            with_owner(graph, priv_target)
                         ),
                         entity,
                     ),
@@ -742,7 +756,8 @@ impl RuleRunner<'_> {
                     } => self.emit(
                         Rule::SecurityTaint,
                         format!(
-                            "{key} propagates untrusted input across steps into {op}, laundering it into `{integrity}` state {state} without an intermediate sanitizer gate (`sanitizes`)"
+                            "{key} propagates untrusted input across steps into {}, laundering it into `{integrity}` state {state} without an intermediate sanitizer gate (`sanitizes`)",
+                            with_owner(graph, op)
                         ),
                         entity,
                     ),

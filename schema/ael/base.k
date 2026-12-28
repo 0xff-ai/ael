@@ -12,7 +12,7 @@ type EntityKind = "requirement" | "invariant" | "component" | "interface" | "sta
 schema Ref:
     """Typed handle referencing an AEL entity by `(kind, id)`. Construct via `import ael.ref`."""
     kind: EntityKind # Canonical entity kind of the referenced target.
-    id: str # Canonical entity ID (`"slug"` or `"<component>::<slug>"`).
+    id: str # ID of the referenced entity, as its declaration names it.
 
     check:
         len(id) > 0, "reference id must be non-empty"
@@ -34,11 +34,11 @@ schema InterfaceRef(Ref):
     purpose?: str # Why the component depends on this interface, in the present tense. Must be non-empty when set.
 
 schema StateRef(Ref):
-    """Ref to `State` (`ref.Component(...).state(...)`)."""
+    """Ref to `State` (`ref.State`)."""
     kind = "state"
 
 schema OperationRef(Ref):
-    """Ref to `Operation` (`ref.Component(...).operation(...)`)."""
+    """Ref to `Operation` (`ref.Operation`)."""
     kind = "operation"
 
 schema FlowRef(Ref):
@@ -58,33 +58,21 @@ schema AssumptionRef(Ref):
     kind = "assumption"
 
 schema ComponentRef(Ref):
-    """Ref to `Component` (`ref.Component`) with `.operation()` and `.state()` builders.
+    """Ref to `Component` (`ref.Component`).
 
     `purpose` describes one `Component.uses` entry, `per` and `reason` one `Component.forbids` entry. AEL rejects
-    them on a reference in any other field, and `.operation()` and `.state()` do not carry them over.
+    them on a reference in any other field.
     """
     kind = "component"
     per?: RequirementRef | InvariantRef | DecisionRef # Recorded `Requirement`, `Invariant` or `Decision` the prohibition follows from.
     reason?: str # Local explanation of the prohibition, for when no recorded entity states it. Must be non-empty when set.
     purpose?: str # Why the component depends on this one, in the present tense. Must be non-empty when set.
 
-    # Build an `OperationRef` with `id = "<component>::<slug>"`.
-    operation: (str) -> OperationRef = lambda slug: str -> OperationRef {
-        assert len(slug) > 0, "operation slug must be non-empty"
-        OperationRef { id = "${id}::${slug}" }
-    }
-
-    # Build a `StateRef` with `id = "<component>::<slug>"`.
-    state: (str) -> StateRef = lambda slug: str -> StateRef {
-        assert len(slug) > 0, "state slug must be non-empty"
-        StateRef { id = "${id}::${slug}" }
-    }
-
 schema ExternRef(Ref):
     """Ref to `Extern` (`ref.Extern`).
 
     `purpose`, `per` and `reason` mean the same as on a `ComponentRef` and are valid in the same fields. An `Extern`
-    has no operations or states to refer to.
+    owns no operations or states.
     """
     kind = "component"
     external: True = True # Tells this reference from a `ComponentRef`. AEL compares it with the declaration, then drops it.

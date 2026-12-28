@@ -11,6 +11,7 @@ import {
   XIcon,
 } from '@phosphor-icons/react';
 import { type KeyboardEvent, useRef, useState } from 'react';
+import { ownerOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { titleOf } from '../ael/title';
 import { Glide, KindIcon, kindLabel, layerText } from '../atoms';
@@ -154,6 +155,7 @@ function Row({ item }: { item: JumpItem }) {
     case 'entity': {
       const title = titleOf(item.detail.entity);
       const { kind } = item.detail.entity.key;
+      const owner = ownerOf(item.detail.entity.body)?.id;
       return (
         <>
           <KindIcon kind={kind} />
@@ -162,7 +164,7 @@ function Row({ item }: { item: JumpItem }) {
             {title.text}
           </span>
           <span className="t-mono-s ml-auto shrink-0 pl-3 text-tertiary max-lg:hidden">
-            {item.key}
+            {owner === undefined ? item.key : `${item.key} in ${owner}`}
           </span>
         </>
       );

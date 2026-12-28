@@ -104,7 +104,7 @@ fn verification_file_modified() {
 #[test]
 fn promise_and_proof_changes() {
     let spec = r#"ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.Component("core"), "save") { title = "Save records", statement = "Save.", post = ["Persisted"] }
+ael.Operation("save") { owner = ref.Component("core"), title = "Save records", statement = "Save.", post = ["Persisted"] }
 ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
 impl.Bind(ref.Requirement("safe")) { verifiers = [impl.Symbol("check_records"), impl.Symbol("check_backup")] }
 "#;

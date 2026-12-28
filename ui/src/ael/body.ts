@@ -52,6 +52,12 @@ export function regimesOf(body: EntityBody): readonly Regime[] {
   return kind === 'invariant' ? (spec.holds_in ?? []) : [];
 }
 
+/** The component that owns a state or an operation; undefined for every other kind. */
+export function ownerOf(body: EntityBody): EntityRef | undefined {
+  const { kind, spec } = bodyOf(body);
+  return kind === 'state' || kind === 'operation' ? spec.owner : undefined;
+}
+
 /** Each answered guarantee with its field name, in the order of the KCL schema. */
 export const guaranteeAnswers = (g: StateGuarantees): (readonly [string, string])[] => [
   ['durability', g.durability],

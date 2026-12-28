@@ -8,16 +8,17 @@ const PREAMBLE: &str = r#"import ael
 import ael.ref
 
 ael.Component("store") { title = "Store", statement = "Stores entries." }
-ael.Operation(ref.Component("store"), "append") { title = "Append", statement = "Appends an entry." }
+ael.Operation("append") { owner = ref.Component("store"), title = "Append", statement = "Appends an entry." }
 "#;
 
 const KCL_MOD: &str =
     "[package]\nname = \"phases\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\n";
 
-/// A state whose phases start at line 5 of the declaration.
+/// A state whose phases start at line 6 of the declaration.
 fn state(phases: &str, transitions: &str) -> String {
     format!(
-        r#"ael.State(ref.Component("store"), "log") {{
+        r#"ael.State("log") {{
+    owner = ref.Component("store")
     title = "Log", statement = "Keeps entries in order."
     guarantees = {{ durability = "Survives a crash.", isolation = "Whole entries." }}
     phases = [
@@ -30,9 +31,7 @@ fn state(phases: &str, transitions: &str) -> String {
 }
 
 fn transition(from: &str, to: &str) -> String {
-    format!(
-        "ael.Transition {{ from = {from}, to = {to}, via = [ref.Component(\"store\").operation(\"append\")] }}"
-    )
+    format!("ael.Transition {{ from = {from}, to = {to}, via = [ref.Operation(\"append\")] }}")
 }
 
 /// Compile `PREAMBLE` followed by `spec`. The first line of `spec` is `PREAMBLE` + 1.
@@ -67,7 +66,7 @@ fn phases_are_typed_and_stay_out_of_the_entity_graph() {
         &transition(r#"ref.Phase("open")"#, r#"ref.Phase("sealed")"#),
     ));
     assert_eq!(schema_errors(&workspace), []);
-    let key: EntityKey = "state.store::log".parse().unwrap();
+    let key: EntityKey = "state.log".parse().unwrap();
     let spec = workspace.graph.entities[&key].as_state().unwrap();
     let phases: Vec<_> = spec
         .phases
@@ -89,7 +88,7 @@ fn phases_are_typed_and_stay_out_of_the_entity_graph() {
         .map(|edge| edge.dst.to_string())
         .collect();
     targets.sort();
-    assert_eq!(targets, ["component.store", "operation.store::append"]);
+    assert_eq!(targets, ["component.store", "operation.append"]);
 }
 
 #[test]
@@ -102,49 +101,49 @@ fn invalid_phases_and_references_fail_at_the_authored_line() {
         (
             r#""open", "sealed""#,
             valid.clone(),
-            4,
+            5,
             "expected [Phase], got [str(open) | str(sealed)]",
         ),
         (
             two,
             transition(r#""open""#, sealed),
-            8,
+            9,
             "expected PhaseRef, got str(open)",
         ),
         (
             two,
             transition(r#"ael.Phase("open")"#, sealed),
-            8,
+            9,
             "expected PhaseRef, got Phase",
         ),
         (
             two,
             transition(open, r#"ref.Phase("seald")"#),
-            8,
-            "`state.store::log` has a transition to the phase `seald`, which it does not declare. Its phases are `open`, `sealed`",
+            9,
+            "`state.log` has a transition to the phase `seald`, which it does not declare. Its phases are `open`, `sealed`",
         ),
         (
             "ael.Phase(\"open\")\n        ael.Phase(\"open\")",
             transition(open, open),
-            6,
-            "`state.store::log` declares the phase `open` more than once",
+            7,
+            "`state.log` declares the phase `open` more than once",
         ),
         (
             "ael.Phase(\"open\")\n        ael.Phase(\" \")",
             transition(open, open),
-            6,
-            "`state.store::log` declares a phase without a name",
+            7,
+            "`state.log` declares a phase without a name",
         ),
         (
             "ael.Phase(\"open\")\n        ael.Phase(\"sealed\") { statement = \" \" }",
             valid.clone(),
-            6,
+            7,
             "Phase `sealed` has an empty statement",
         ),
         (
             "ael.Phase(\"open\") { title = \"Open\" }\n        ael.Phase(\"sealed\")",
             valid.clone(),
-            5,
+            6,
             "Cannot add member 'title' to schema 'Phase'",
         ),
         (
@@ -183,31 +182,34 @@ fn errors_in_shared_and_computed_phases_name_the_line_that_wrote_them() {
     ael.Phase("open")
     ael.Phase("open")
 ]
-ael.State(ref.Component("store"), "other") {
+ael.State("other") {
+    owner = ref.Component("store")
     title = "Other", statement = "Declares the phase that the log lacks."
     guarantees = { durability = "None.", isolation = "None." }
     phases = [ael.Phase("gone")]
-    transitions = [ael.Transition { from = ref.Phase("gone"), to = ref.Phase("gone"), via = [ref.Component("store").operation("append")] }]
+    transitions = [ael.Transition { from = ref.Phase("gone"), to = ref.Phase("gone"), via = [ref.Operation("append")] }]
 }
-ael.State(ref.Component("store"), "log") {
+ael.State("log") {
+    owner = ref.Component("store")
     title = "Log", statement = "Keeps entries in order."
     guarantees = { durability = "None.", isolation = "None." }
     phases = _phases
     transitions = [
-        ael.Transition { from = ref.Phase("open"), to = ref.Phase("gone"), via = [ref.Component("store").operation("append")] }
+        ael.Transition { from = ref.Phase("open"), to = ref.Phase("gone"), via = [ref.Operation("append")] }
     ]
 }
-computed = [ael.State(ref.Component("store"), "shard_${n}") {
+computed = [ael.State("shard_${n}") {
+    owner = ref.Component("store")
     title = "Shard", statement = "Keeps a part of the entries."
     guarantees = { durability = "None.", isolation = "None." }
     phases = [ael.Phase("ready")]
     transitions = [
-        ael.Transition { from = ref.Phase("ready"), to = ref.Phase("raedy"), via = [ref.Component("store").operation("append")] }
+        ael.Transition { from = ref.Phase("ready"), to = ref.Phase("raedy"), via = [ref.Operation("append")] }
     ]
 } for n in ["a"]]
 "#;
     let mut errors = schema_errors(&compile(spec));
     errors.sort();
     let lines: Vec<_> = errors.iter().map(|(line, _)| *line).collect();
-    assert_eq!(lines, [3, 16, 24], "{errors:?}");
+    assert_eq!(lines, [3, 18, 27], "{errors:?}");
 }

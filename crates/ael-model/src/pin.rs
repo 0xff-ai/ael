@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 
+use crate::Graph;
 use crate::entity::{EntityKey, SymbolRef};
 
 /// Fingerprint algorithms supported by this reader. The wire retains unknown versions
@@ -92,6 +93,40 @@ impl Pinfile {
                 || !entry.verifier_symbols.is_empty()
                 || !entry.labels.is_empty()
         })
+    }
+
+    /// Entries keyed by `<owner>::<id>`, the ID that operations and states had before `owner` was a
+    /// field, mapped to the key the entity has in `graph`.
+    ///
+    /// Lists only entities whose current key has no entry of its own.
+    #[must_use]
+    pub fn owner_qualified_keys(&self, graph: &Graph) -> BTreeMap<EntityKey, EntityKey> {
+        graph
+            .entities
+            .values()
+            .filter(|entity| !self.entities.contains_key(&entity.key))
+            .filter_map(|entity| {
+                let owner = entity.owner()?;
+                let old = EntityKey::new(
+                    entity.key.kind,
+                    format!("{}::{}", owner.key().id, entity.key.id),
+                );
+                self.entities
+                    .contains_key(&old)
+                    .then(|| (old, entity.key.clone()))
+            })
+            .collect()
+    }
+
+    /// Move each entry in `renames` from its old key to its new one, replacing an entry there.
+    #[must_use]
+    pub fn with_renamed_entities(mut self, renames: &BTreeMap<EntityKey, EntityKey>) -> Self {
+        for (old, new) in renames {
+            if let Some(entry) = self.entities.remove(old) {
+                self.entities.insert(new.clone(), entry);
+            }
+        }
+        self
     }
 
     /// Total number of pinned `code` symbol signatures across all entities.

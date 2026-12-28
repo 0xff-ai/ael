@@ -24,19 +24,19 @@ describe('buildGraph', () => {
   });
 
   it('finds an entity by key object or canonical string', () => {
-    const byString = self.get('operation.ael_engine::run_check');
-    expect(byString?.entity.key).toEqual({ kind: 'operation', id: 'ael_engine::run_check' });
-    expect(self.get({ kind: 'operation', id: 'ael_engine::run_check' })).toBe(byString);
+    const byString = self.get('operation.run_check');
+    expect(byString?.entity.key).toEqual({ kind: 'operation', id: 'run_check' });
+    expect(self.get({ kind: 'operation', id: 'run_check' })).toBe(byString);
     expect(self.get('operation.nope')).toBeUndefined();
   });
 
   it('filters engine edges by relation', () => {
-    const all = self.outgoing('operation.ael_engine::run_check');
-    const reads = self.outgoing('operation.ael_engine::run_check', 'reads');
+    const all = self.outgoing('operation.run_check');
+    const reads = self.outgoing('operation.run_check', 'reads');
     expect(reads.length).toBeGreaterThan(0);
     expect(reads).toEqual(all.filter((e) => e.rel === 'reads'));
-    for (const e of self.incoming('state.ael_engine::engine_session')) {
-      expect(keyOf(e.dst)).toBe('state.ael_engine::engine_session');
+    for (const e of self.incoming('state.engine_session')) {
+      expect(keyOf(e.dst)).toBe('state.engine_session');
     }
   });
 

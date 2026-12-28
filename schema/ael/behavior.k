@@ -19,16 +19,18 @@ schema EffectSpec:
             e not in forbids
         } if (has and forbids), "EffectSpec cannot both declare and forbid the same effect"
 
-schema Operation[comp: ComponentRef, slug: str](Entity):
-    """Coarse boundary entry point or operation family owned by a `Component` (`<comp>::<slug>`).
+schema Operation[_id: str](Entity):
+    """Coarse boundary entry point or operation family that a `Component` owns.
+
+    The ID does not depend on the owner: to move an operation to another component, change `owner`, and every reference stays valid.
 
     Cross-component `calls` require `Component.uses` (`arch/undeclared-call`) and respect `forbids`.
 
     Do not model a dense algorithm or numeric kernel step by step. Declare its interface, invariants, assumptions and failure modes instead.
     """
-    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
+    id = _id
     kind = "operation"
-    component: ComponentRef = comp
+    owner: ComponentRef # `Component` that performs this operation.
     exposed_on?: InterfaceRef # `Interface` through which callers reach this operation.
     calls?: [OperationRef] # Downstream `Operation`s invoked here (checked for uses, forbids, effects, taint).
     effects?: [Effect] | EffectSpec # Direct hazards list or `EffectSpec` with transitive `forbids`.
@@ -48,7 +50,7 @@ schema Step[exec: OperationRef | FlowRef | ComponentRef | ExternRef]:
     ```kcl
     ael.Step(ref.Component("card_vault")) {
         action = "Detokenizes PAN inside PCI enclave and authorizes via card_network."
-        on_error = ref.Component("ledger").operation("void_auth")
+        on_error = ref.Operation("void_auth")
     }
     ```
     """

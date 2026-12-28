@@ -50,8 +50,8 @@ ael.Component("outer") { title = "Outer", statement = "Manage jobs.", uses = [re
 ael.Component("inner") { title = "Inner", statement = "Queue jobs.", parent = ref.Component("outer") }
 impl.Bind(ref.Component("outer")) { code = [impl.Glob("src/leaf/**")] }
 impl.Bind(ref.Component("inner")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.Component("inner"), "enqueue") { title = "Enqueue", statement = "Queue a job." }
-impl.Bind(ref.Component("inner").operation("enqueue")) {
+ael.Operation("enqueue") { owner = ref.Component("inner"), title = "Enqueue", statement = "Queue a job." }
+impl.Bind(ref.Operation("enqueue")) {
     code = [impl.File("src/leaf/jobs.rs") {purpose = "Queue a job."}]
 }
 ael.Invariant("ordered") {
@@ -92,8 +92,8 @@ ael.Component("alpha") { title = "Alpha", statement = "Save jobs.", uses = [ref.
 ael.Component("beta") { title = "Beta", statement = "Log jobs.", uses = [ref.Component("audit")] }
 impl.Bind(ref.Component("alpha")) { code = [impl.Glob("src/leaf/**")] }
 impl.Bind(ref.Component("beta")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.Component("alpha"), "enqueue") { title = "Enqueue", statement = "Queue a job." }
-impl.Bind(ref.Component("alpha").operation("enqueue")) {
+ael.Operation("enqueue") { owner = ref.Component("alpha"), title = "Enqueue", statement = "Queue a job." }
+impl.Bind(ref.Operation("enqueue")) {
     code = [impl.File("src/leaf/shared.rs") {purpose = "Queue a job."}]
 }
 "#,
@@ -135,7 +135,7 @@ fn parity_scoped_rules_and_operation_bindings() {
     assert_eq!(native.invariants[1].entity, "invariant.ordered");
     assert_eq!(native.invariants[1].scope, ScopeLevel::Component);
     assert_eq!(native.also_in_scope.requirements, ["requirement.offline"]);
-    let operation = "operation.inner::enqueue";
+    let operation = "operation.enqueue";
     assert!(native.operations.contains_key(operation));
     assert_eq!(native.code_bindings[0].entity, operation);
     let fields = |c: &EditContract| {
@@ -165,14 +165,16 @@ ael.Component("child") {
     parent = ref.Component("parent")
 }
 impl.Bind(ref.Component("child")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.Component("child"), "run") {
+ael.Operation("run") {
+    owner = ref.Component("child")
     title = "Run", statement = "Run work."
     effects = { forbids = ["unsafe"] }
 }
-ael.Operation(ref.Component("child"), "helper") {
+ael.Operation("helper") {
+    owner = ref.Component("child")
     title = "Helper", statement = "Sibling operation in scope."
 }
-impl.Bind(ref.Component("child").operation("run")) {
+impl.Bind(ref.Operation("run")) {
     code = [impl.File("src/work.rs") {purpose = "Runs work."}]
     gaps = [impl.Gap { reason = "Edge case pending" }]
 }
@@ -259,8 +261,8 @@ import ael.impl
 import ael.ref
 
 ael.Component("jobs") { title = "Jobs", statement = "Queue jobs." }
-ael.Operation(ref.Component("jobs"), "enqueue") { title = "Add", statement = "Add job." }
-impl.Bind(ref.Component("jobs").operation("enqueue")) {
+ael.Operation("enqueue") { owner = ref.Component("jobs"), title = "Add", statement = "Add job." }
+impl.Bind(ref.Operation("enqueue")) {
     code = [impl.File("src/jobs.rs")]
     verifiers = [impl.Symbol("check")]
 }
@@ -279,8 +281,8 @@ fn source_does_not_inherit_unrelated_verifiers_by_path() {
 import ael.impl
 import ael.ref
 ael.Component("jobs") { title = "Jobs", statement = "Queue jobs." }
-ael.Operation(ref.Component("jobs"), "enqueue") { title = "Add", statement = "Add job." }
-impl.Bind(ref.Component("jobs").operation("enqueue")) {
+ael.Operation("enqueue") { owner = ref.Component("jobs"), title = "Add", statement = "Add job." }
+impl.Bind(ref.Operation("enqueue")) {
     code = [impl.File("src/jobs.rs")]
     verifiers = [impl.File("tests/jobs.rs")]
 }
@@ -316,8 +318,8 @@ ael.Component("vault") {
 ael.Extern("external") { title = "External", statement = "External dependency." }
 impl.Bind(ref.Component("modules")) { code = [impl.Glob("src/modules/**")] }
 impl.Bind(ref.Component("vault")) { code = [impl.Glob("src/modules/vault/**")] }
-ael.Operation(ref.Component("vault"), "read") { title = "Read", statement = "Read key." }
-impl.Bind(ref.Component("vault").operation("read")) {
+ael.Operation("read") { owner = ref.Component("vault"), title = "Read", statement = "Read key." }
+impl.Bind(ref.Operation("read")) {
     code = [impl.File("src/modules/vault/config.rs")]
 }
 "#;

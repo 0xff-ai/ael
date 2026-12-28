@@ -25,17 +25,18 @@ impl.Bind(ref.Invariant("honest_snapshot")) {
     gaps = [impl.Gap {reason = "The schema fixture checks the drift phase explicitly but could miss an incorrect code-boundary phase value."}]
 }
 
-ael.Operation(ref.Component("ael_wasm"), "compile_bundle") {
+ael.Operation("compile_bundle") {
+    owner = ref.Component("ael_wasm")
     title = "Compile a Workbench bundle"
     statement = "Projects the typed workspace into reports, per-entity context and file snapshots using only the supplied spec and revision metadata."
     exposed_on = ref.Interface("workbench_reports")
-    calls = [ref.Component("ael_kcl").operation("load_workspace")]
+    calls = [ref.Operation("load_workspace")]
     errors = {load_failed = "An absent or unreadable workspace prevents bundle creation. Inspect graph diagnostics for recoverable package errors."}
     preserves = [ref.Invariant("honest_snapshot")]
     satisfies = [ref.Requirement("explore_workspace")]
 }
 
-impl.Bind(ref.Component("ael_wasm").operation("compile_bundle")) {
+impl.Bind(ref.Operation("compile_bundle")) {
     code = [impl.Symbol("build_workbench_bundle"), impl.Symbol("build_bundle")]
     verifiers = [
         impl.Symbol("parity_unrelated_owners_contribute_both_dependencies")
@@ -45,7 +46,8 @@ impl.Bind(ref.Component("ael_wasm").operation("compile_bundle")) {
     gaps = [impl.Gap {reason = "Native comparisons exercise selected reports and do not exercise transfer through the browser worker."}]
 }
 
-ael.State(ref.Component("workspace_data"), "bundle_cache") {
+ael.State("bundle_cache") {
+    owner = ref.Component("workspace_data")
     title = "Browser bundle cache"
     statement = "The browser shares one pending or resolved compilation promise per GitHub workspace identifier."
     description = "Failure removes the entry so another request can retry. A different commit receives a different workspace key."
@@ -55,11 +57,12 @@ ael.State(ref.Component("workspace_data"), "bundle_cache") {
     }
 }
 
-ael.Operation(ref.Component("workspace_data"), "load_github_workspace") {
+ael.Operation("load_github_workspace") {
+    owner = ref.Component("workspace_data")
     title = "Load a GitHub workspace"
     statement = "Fetches a revision's specification, delegates compilation to a worker and validates the returned bundle before exposing it."
-    reads = [ref.Component("workspace_data").state("bundle_cache")]
-    writes = [ref.Component("workspace_data").state("bundle_cache")]
+    reads = [ref.State("bundle_cache")]
+    writes = [ref.State("bundle_cache")]
     effects = ["io"]
     errors = {
         truncated_tree = "Refuse a truncated listing even if it includes the manifest. Compiling it could silently omit packages."
@@ -68,20 +71,21 @@ ael.Operation(ref.Component("workspace_data"), "load_github_workspace") {
     satisfies = [ref.Requirement("explore_workspace")]
 }
 
-impl.Bind(ref.Component("workspace_data").operation("load_github_workspace")) {
+impl.Bind(ref.Operation("load_github_workspace")) {
     code = [impl.Symbol("fetchGithubSpecFiles"), impl.Symbol("loadGithubWasmBundle")]
     verifiers = [impl.Symbol("github_spec_tree::refuses_a_truncated_tree_even_when_it_lists_ael_kcl_mod")]
     gaps = [impl.Gap {reason = "The fetch fixture cannot detect duplicate compilations, stale rejected promises or a failed worker reused on retry."}]
 }
 
-ael.Operation(ref.Component("workbench"), "navigate") {
+ael.Operation("navigate") {
+    owner = ref.Component("workbench")
     title = "Navigate the Workbench"
     preserves = [ref.Invariant("selection_survives_navigation")]
     statement = "Resolves the workspace and subject from the URL and carries entity selection between system views."
     satisfies = [ref.Requirement("explore_workspace")]
 }
 
-impl.Bind(ref.Component("workbench").operation("navigate")) {
+impl.Bind(ref.Operation("navigate")) {
     code = [impl.Symbol("createWorkbenchRouter")]
     verifiers = [
         impl.Symbol("workspace_switcher::derives_the_active_workspace_from_the_route_not_the_served_pathname")
@@ -96,9 +100,9 @@ ael.Flow("browser_compilation") {
     statement = "A commit-specific workspace becomes navigable after the browser obtains and validates a spec-only bundle."
     steps = [
         "Resolve the requested ref to a commit and construct the workspace ID."
-        ael.Step(ref.Component("workspace_data").operation("load_github_workspace")) {action = "Reuse the workspace promise or fetch the specification for a cache miss."}
-        ael.Step(ref.Component("ael_wasm").operation("compile_bundle")) {action = "On a miss, compile in the worker and return the bundle for schema validation."}
-        ael.Step(ref.Component("workbench").operation("navigate")) {action = "Display the requested subject from the validated workspace graph."}
+        ael.Step(ref.Operation("load_github_workspace")) {action = "Reuse the workspace promise or fetch the specification for a cache miss."}
+        ael.Step(ref.Operation("compile_bundle")) {action = "On a miss, compile in the worker and return the bundle for schema validation."}
+        ael.Step(ref.Operation("navigate")) {action = "Display the requested subject from the validated workspace graph."}
     ]
     satisfies = [ref.Requirement("explore_workspace")]
 }

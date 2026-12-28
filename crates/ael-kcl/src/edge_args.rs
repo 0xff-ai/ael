@@ -71,8 +71,6 @@ struct ArgumentSite {
     text: Option<String>,
     /// Innermost config key around the call, such as `uses`.
     field: Option<String>,
-    /// `operation` or `state` when the call is only the receiver of that builder.
-    builder: Option<String>,
     loc: SourceLoc,
 }
 
@@ -100,29 +98,11 @@ impl EdgeArgumentIndex {
                 file: &parsed.path,
                 ref_modules: parsed.names_of_import("ael.ref"),
                 field: None,
-                builder: None,
                 sites: &mut sites,
             };
             walker.walk_module(&parsed.module);
         }
         Self { sites }
-    }
-
-    /// Report arguments that `.operation()` or `.state()` drops. Evaluation cannot show them.
-    pub(crate) fn dropped_by_builders(&self) -> impl Iterator<Item = Diagnostic> {
-        self.sites.iter().filter_map(|site| {
-            let builder = site.builder.as_deref()?;
-            Some(
-                Diagnostic::new(
-                    Rule::SpecSchema,
-                    format!(
-                        "`{}` describes a component reference in `Component.{}`; `.{builder}()` does not carry it over",
-                        site.argument.name, site.argument.field,
-                    ),
-                )
-                .with_loc(Some(site.loc.clone())),
-            )
-        })
     }
 
     /// Report misplaced and blank edge arguments in one evaluated declaration, and remove them so
@@ -238,7 +218,6 @@ impl EdgeArgumentIndex {
             .filter(|site| {
                 site.argument.name == argument
                     && site.constructor == constructor
-                    && site.builder.is_none()
                     && site.target.as_deref().is_none_or(|id| id == target)
                     && (site.text.is_none() || site.text.as_deref() == text)
             })
@@ -260,12 +239,11 @@ struct SiteWalker<'a> {
     /// Names under which the module imports `ael.ref`.
     ref_modules: Vec<String>,
     field: Option<String>,
-    builder: Option<String>,
     sites: &'a mut Vec<ArgumentSite>,
 }
 
 impl SiteWalker<'_> {
-    fn record(&mut self, call: &CallExpr, called: &str, builder: Option<&str>) {
+    fn record(&mut self, call: &CallExpr, called: &str) {
         let target = call
             .args
             .first()
@@ -287,7 +265,6 @@ impl SiteWalker<'_> {
                 target: target.clone(),
                 text: string_literal(&value.node),
                 field: self.field.clone(),
-                builder: builder.map(str::to_owned),
                 loc: SourceLoc {
                     file: self.file.to_path_buf(),
                     line: value.line,
@@ -323,13 +300,10 @@ impl MutSelfWalker for SiteWalker<'_> {
     }
 
     fn walk_call_expr(&mut self, call: &CallExpr) {
-        let builder = self.builder.take();
         if let Some(constructor) = ref_constructor(call, &self.ref_modules) {
-            self.record(call, constructor, builder.as_deref());
+            self.record(call, constructor);
         }
-        self.builder = builder_receiver(call);
         self.walk_expr(&call.func.node);
-        self.builder = None;
         for arg in &call.args {
             self.walk_expr(&arg.node);
         }
@@ -355,14 +329,6 @@ pub(crate) fn ref_constructor<'a>(call: &'a CallExpr, ref_modules: &[String]) ->
     }
 }
 
-/// `operation` or `state` when `call` calls that builder on another call.
-pub(crate) fn builder_receiver(call: &CallExpr) -> Option<String> {
-    matches!(&call.func.node, Expr::Selector(_))
-        .then(|| callee_name(call))
-        .flatten()
-        .filter(|name| matches!(name.as_str(), "operation" | "state"))
-}
-
 /// Field that a config entry sets, when written as a name or a string literal.
 pub(crate) fn config_key(entry: &ConfigEntry) -> Option<String> {
     match &entry.key.as_ref()?.node {
@@ -372,7 +338,7 @@ pub(crate) fn config_key(entry: &ConfigEntry) -> Option<String> {
     }
 }
 
-/// Last segment of the called name: `operation` for `ref.Component(...).operation(...)`.
+/// Last segment of the called name: `Component` for `ref.Component(...)`.
 pub(crate) fn callee_name(call: &CallExpr) -> Option<String> {
     let names = match &call.func.node {
         Expr::Identifier(ident) => &ident.names,

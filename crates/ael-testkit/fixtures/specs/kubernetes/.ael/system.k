@@ -40,14 +40,14 @@ ael.Invariant("optimistic_concurrency_rv") {
     category = "consistency"
     title = "Optimistic concurrency RV"
     statement = "Conflicting writes carrying a stale resourceVersion are rejected with 409 Conflict rather than silently overwriting newer state."
-    scope = [ref.Component("apiserver"), ref.Component("apiserver").operation("resource_crud")]
+    scope = [ref.Component("apiserver"), ref.Operation("resource_crud")]
 }
 
 ael.Invariant("watch_monotonic_rv") {
     category = "consistency"
     title = "Watch monotonic RV"
     statement = "Watch streams deliver resource updates in strictly monotonic resourceVersion order with no silent gaps (410 Gone if compacted)."
-    scope = [ref.Component("apiserver"), ref.Component("controller_manager").state("informer_cache"), ref.Component("apiserver").operation("list_watch")]
+    scope = [ref.Component("apiserver"), ref.State("informer_cache"), ref.Operation("list_watch")]
     assumes = [ref.Assumption("etcd_quorum_available")]
 }
 
@@ -98,8 +98,8 @@ ext.Controller("deployment_controller") {
     runtime = "control_plane_goroutine"
     uses = [ref.Component("apiserver")]
     forbids = [ref.Extern("etcd")]
-    watches = [ref.Component("apiserver").state("deployments"), ref.Component("apiserver").state("pods")]
-    owns_resources = [ref.Component("apiserver").state("pods")]
+    watches = [ref.State("deployments"), ref.State("pods")]
+    owns_resources = [ref.State("pods")]
     satisfies = [ref.Requirement("declarative_convergence")]
     preserves = [ref.Invariant("level_triggered_reconcilers")]
 }
@@ -110,7 +110,7 @@ ext.Controller("scheduler") {
     runtime = "control_plane_process"
     uses = [ref.Component("apiserver")]
     forbids = [ref.Extern("etcd")]
-    watches = [ref.Component("apiserver").state("pods")]
+    watches = [ref.State("pods")]
     satisfies = [ref.Requirement("declarative_convergence")]
     preserves = [ref.Invariant("level_triggered_reconcilers")]
 }
@@ -162,7 +162,8 @@ ael.Interface("admission_webhook") {
     statement = "External HTTP mutating and validating webhooks invoked inline during apiserver write pipeline."
 }
 
-ext.K8sResource(ref.Component("apiserver"), "deployments") {
+ext.K8sResource("deployments") {
+    owner = ref.Component("apiserver")
     group_version = "apps/v1"
     subresources = ["status", "scale"]
     title = "Deployments"
@@ -173,7 +174,8 @@ ext.K8sResource(ref.Component("apiserver"), "deployments") {
     }
 }
 
-ext.K8sResource(ref.Component("apiserver"), "pods") {
+ext.K8sResource("pods") {
+    owner = ref.Component("apiserver")
     access = "shared_write"
     group_version = "v1"
     subresources = ["status", "binding", "eviction"]
@@ -191,17 +193,18 @@ ext.K8sResource(ref.Component("apiserver"), "pods") {
         ael.Phase("Unknown") {statement = "The heartbeat of the node is lost."}
     ]
     transitions = [
-        ael.Transition { from = ref.Phase("Pending"), to = ref.Phase("Running"), via = [ref.Component("scheduler").operation("bind_pod"), ref.Component("apiserver").operation("resource_crud")], condition = "scheduled and containers started" }
-        ael.Transition { from = ref.Phase("Pending"), to = ref.Phase("Failed"), via = [ref.Component("apiserver").operation("resource_crud")] }
-        ael.Transition { from = ref.Phase("Running"), to = ref.Phase("Succeeded"), via = [ref.Component("apiserver").operation("resource_crud")] }
-        ael.Transition { from = ref.Phase("Running"), to = ref.Phase("Failed"), via = [ref.Component("apiserver").operation("resource_crud")] }
-        ael.Transition { from = ref.Phase("Running"), to = ref.Phase("Unknown"), via = [ref.Component("apiserver").operation("resource_crud")], condition = "node heartbeat lost" }
+        ael.Transition { from = ref.Phase("Pending"), to = ref.Phase("Running"), via = [ref.Operation("bind_pod"), ref.Operation("resource_crud")], condition = "scheduled and containers started" }
+        ael.Transition { from = ref.Phase("Pending"), to = ref.Phase("Failed"), via = [ref.Operation("resource_crud")] }
+        ael.Transition { from = ref.Phase("Running"), to = ref.Phase("Succeeded"), via = [ref.Operation("resource_crud")] }
+        ael.Transition { from = ref.Phase("Running"), to = ref.Phase("Failed"), via = [ref.Operation("resource_crud")] }
+        ael.Transition { from = ref.Phase("Running"), to = ref.Phase("Unknown"), via = [ref.Operation("resource_crud")], condition = "node heartbeat lost" }
     ]
 }
 
-ael.State(ref.Component("controller_manager"), "informer_cache") {
+ael.State("informer_cache") {
+    owner = ref.Component("controller_manager")
     access = "shared_read"
-    derived_from = ref.Component("apiserver").state("pods")
+    derived_from = ref.State("pods")
     title = "Informer cache"
     statement = "Local in-memory Reflector/DeltaFIFO cache populated by List-Watch so controllers avoid hammering apiserver."
     description = "A watch keeps it up to date. It relists after 410 Gone and on a periodic resync."
@@ -213,8 +216,9 @@ ael.State(ref.Component("controller_manager"), "informer_cache") {
     preserves = [ref.Invariant("watch_monotonic_rv")]
 }
 
-ael.State(ref.Component("kubelet"), "node_containers") {
-    derived_from = ref.Component("apiserver").state("pods")
+ael.State("node_containers") {
+    owner = ref.Component("kubelet")
+    derived_from = ref.State("pods")
     title = "Node containers"
     statement = "Actual OS containers and sandboxes observed on a node via CRI."
     guarantees = {
@@ -226,12 +230,13 @@ ael.State(ref.Component("kubelet"), "node_containers") {
 
 # --- Operations, Flows & Reasoning ---
 
-ael.Operation(ref.Component("apiserver"), "resource_crud") {
+ael.Operation("resource_crud") {
+    owner = ref.Component("apiserver")
     exposed_on = ref.Interface("k8s_api")
     title = "Resource crud"
     statement = "Generic write pipeline shared across all Kubernetes GVR resources."
-    reads = [ref.Component("apiserver").state("deployments"), ref.Component("apiserver").state("pods")]
-    writes = [ref.Component("apiserver").state("deployments"), ref.Component("apiserver").state("pods")]
+    reads = [ref.State("deployments"), ref.State("pods")]
+    writes = [ref.State("deployments"), ref.State("pods")]
     pre = ["AuthN succeeds", "RBAC AuthZ permits verb on GVR/namespace", "mutating & validating admission plugins pass"]
     post = ["etcd CAS commits atomically and advances global resourceVersion"]
     errors = {
@@ -242,23 +247,25 @@ ael.Operation(ref.Component("apiserver"), "resource_crud") {
     preserves = [ref.Invariant("optimistic_concurrency_rv")]
 }
 
-ael.Operation(ref.Component("apiserver"), "list_watch") {
+ael.Operation("list_watch") {
+    owner = ref.Component("apiserver")
     exposed_on = ref.Interface("k8s_api")
     title = "List watch"
     statement = "Consistent initial List snapshot followed by monotonic Watch event stream."
-    reads = [ref.Component("apiserver").state("deployments"), ref.Component("apiserver").state("pods")]
+    reads = [ref.State("deployments"), ref.State("pods")]
     errors = {
         "410" = "requested resourceVersion has been compacted in etcd; client must relist"
     }
     preserves = [ref.Invariant("watch_monotonic_rv")]
 }
 
-ael.Operation(ref.Component("scheduler"), "bind_pod") {
+ael.Operation("bind_pod") {
+    owner = ref.Component("scheduler")
     exposed_on = ref.Interface("k8s_api")
     title = "Bind pod"
     statement = "Assign an unscheduled Pod to a chosen Node by writing its binding subresource."
-    reads = [ref.Component("controller_manager").state("informer_cache")]
-    writes = [ref.Component("apiserver").state("pods")]
+    reads = [ref.State("informer_cache")]
+    writes = [ref.State("pods")]
     pre = ["pod.spec.nodeName is empty", "chosen node passes Filter & Score plugins"]
     post = ["pod.spec.nodeName is set immutably in apiserver"]
     errors = {
@@ -272,12 +279,12 @@ ael.Flow("deployment_reconcile") {
     title = "Deployment reconcile"
     statement = "Level-triggered reconciliation loop converging Deployment desired state with observed Pods."
     trigger = "watch: state.deployments | state.pods changes in state.informer_cache"
-    watches = [ref.Component("apiserver").state("deployments"), ref.Component("apiserver").state("pods")]
+    watches = [ref.State("deployments"), ref.State("pods")]
     steps = [
         "1. enqueue owning Deployment key on workqueue (deduplicated)"
         "2. read desired Deployment spec and observed Pods from state.informer_cache"
         "3. compute diff (scale up/down or rolling update surge/unavailable bounds)"
-        ref.Component("apiserver").operation("resource_crud")
+        ref.Operation("resource_crud")
     ]
     preserves = [ref.Invariant("optimistic_concurrency_rv")]
 }
@@ -287,7 +294,7 @@ ael.Flow("kubelet_pod_sync") {
     title = "kubelet pod sync"
     statement = "Node-level reconciliation loop syncing assigned Pod specs with CRI containers and CNI networking."
     trigger = "watch: Pods assigned to this node OR periodic housekeeping sync"
-    watches = [ref.Component("apiserver").state("pods"), ref.Component("kubelet").state("node_containers")]
+    watches = [ref.State("pods"), ref.State("node_containers")]
     steps = [
         "1. compare desired Pod spec against observed state.node_containers via CRI"
         "2. create/start pod sandbox (CRI + CNI) and containers as needed"
@@ -303,7 +310,7 @@ ael.Decision("watch_cache_in_apiserver") {
     rejected_alternatives = {
         direct_etcd_watches = "Exhausts etcd memory and gRPC streams at >1,000 nodes."
     }
-    affects = [ref.Component("apiserver"), ref.Component("apiserver").operation("list_watch"), ref.Component("controller_manager").state("informer_cache")]
+    affects = [ref.Component("apiserver"), ref.Operation("list_watch"), ref.State("informer_cache")]
     assumes = [ref.Assumption("etcd_quorum_available"), ref.Assumption("controllers_are_idempotent")]
 }
 
@@ -337,7 +344,7 @@ impl.Bind(ref.Invariant("pod_sandbox_isolation")) {
     verifiers = [impl.Symbol("security_context_test::TestPodSandboxIsolation")]
 }
 
-impl.Bind(ref.Component("apiserver").operation("resource_crud")) {
+impl.Bind(ref.Operation("resource_crud")) {
     code = [
         impl.Symbol("handlers::CreateResource")
         impl.Symbol("handlers::UpdateResource")
@@ -346,14 +353,14 @@ impl.Bind(ref.Component("apiserver").operation("resource_crud")) {
     ]
 }
 
-impl.Bind(ref.Component("apiserver").operation("list_watch")) {
+impl.Bind(ref.Operation("list_watch")) {
     code = [
         impl.Symbol("cacher::Cacher::GetList")
         impl.Symbol("cacher::Cacher::Watch")
     ]
 }
 
-impl.Bind(ref.Component("scheduler").operation("bind_pod")) {
+impl.Bind(ref.Operation("bind_pod")) {
     code = [impl.Symbol("scheduler::Scheduler::bind")]
 }
 

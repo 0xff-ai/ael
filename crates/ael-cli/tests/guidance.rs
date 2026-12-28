@@ -13,9 +13,9 @@ const PORTABLE_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
 ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
-ael.Operation(ref.Component("fixture"), "tick") { title = "Tick", statement = "Run a tick." }
+ael.Operation("tick") { owner = ref.Component("fixture"), title = "Tick", statement = "Run a tick." }
 impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("fixture").operation("tick")) {
+impl.Bind(ref.Operation("tick")) {
     code = [impl.File("src/lib.rs")]
 }
 "#;
@@ -239,7 +239,7 @@ fn setup_explains_empty_ignores() {
 fn inspect_follows_reverse_edges_without_expanding_neighbors() {
     let repo = portable_repo();
     let compact = run(&repo, &["inspect", "component.fixture"]);
-    assert!(compact.contains("operation.fixture::tick") && compact.contains("- hosts: "));
+    assert!(compact.contains("operation.tick") && compact.contains("- owns: "));
     assert!(compact.contains("Fixture") && !compact.contains("Run a tick."));
     assert!(compact.contains("ael inspect component.fixture --full"));
     let full = run(&repo, &["inspect", "component.fixture", "--full"]);
@@ -298,7 +298,7 @@ fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
     category = "safety", title = "Once", statement = "Never duplicate ticks."
     scope = [ref.Component("fixture")]
 }
-impl.Bind(ref.Component("fixture").operation("tick")) {
+impl.Bind(ref.Operation("tick")) {
     verifiers = [impl.File("tests/tick.rs") {purpose = "Exercises tick."}]
 }
 impl.Bind(ref.Invariant("once")) {
@@ -306,7 +306,7 @@ impl.Bind(ref.Invariant("once")) {
 }"#;
     repo.write("tests/tick.rs", "#[test] fn tick_test() {}")
         .spec("system.k", &format!("{spec}\n{proof}"));
-    let inspect = run(&repo, &["inspect", "operation.fixture::tick"]);
+    let inspect = run(&repo, &["inspect", "operation.tick"]);
     assert!(inspect.contains("Whole-file tick entrypoint.") && inspect.contains("Exercises tick."));
     let contract = run(&repo, &["contract", "src/lib.rs"]);
     assert_eq!(contract.matches("tests/tick.rs").count(), 1);
@@ -314,6 +314,34 @@ impl.Bind(ref.Invariant("once")) {
         .lines()
         .find(|line| line.contains("tests/tick.rs"))
         .unwrap();
-    assert_contains(test, &["operation.fixture::tick", "invariant.once"]);
+    assert_contains(test, &["operation.tick", "invariant.once"]);
     assert_contains(test, &["Exercises tick.", "Checks timing."]);
+}
+
+#[test]
+fn reports_name_the_owner_that_the_id_of_an_operation_does_not() {
+    let repo = portable_repo();
+    repo.write("src/lib.rs", "pub fn tick() {}\npub fn tock() {}");
+    let tock = r#"
+ael.Operation("tock") {
+    owner = ref.Component("fixture")
+    title = "Tock", statement = "Runs after a tick."
+}
+impl.Bind(ref.Operation("tock")) { code = [impl.Symbol("tock")] }
+"#;
+    repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{tock}"));
+
+    let list = run(&repo, &["inspect", "--kind", "operation"]);
+    assert_contains(&list, &["`operation.tock` [owner: fixture]"]);
+    let contract = run(&repo, &["contract", "src/lib.rs"]);
+    assert_contains(&contract, &["`operation.tock` [fixture]"]);
+    let diff = run(&repo, &["diff"]);
+    assert_contains(
+        &diff,
+        &["**ADDED** `operation.tock` in `component.fixture`"],
+    );
+
+    // The owner is a search term, as it was while the ID held it.
+    let map = run(&repo, &["map", "fixture"]);
+    assert_contains(&map, &["`operation.tick`", "`operation.tock`"]);
 }

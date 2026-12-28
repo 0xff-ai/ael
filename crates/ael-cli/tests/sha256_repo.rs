@@ -9,7 +9,8 @@ ael.Component("fixture") {
     title = "Fixture", statement = "SHA-256 fixture component."
 }
 
-ael.Operation(ref.Component("fixture"), "tick") {
+ael.Operation("tick") {
+    owner = ref.Component("fixture")
     title = "Fixture", statement = "Run fixture tick."
 }
 
@@ -17,7 +18,7 @@ impl.Bind(ref.Component("fixture")) {
     code = [impl.Glob("src/**")]
 }
 
-impl.Bind(ref.Component("fixture").operation("tick")) {
+impl.Bind(ref.Operation("tick")) {
     code = [
         impl.File("src/lib.rs")
         impl.Symbol("tick")

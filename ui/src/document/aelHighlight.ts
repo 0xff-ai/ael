@@ -48,12 +48,6 @@ const KIND_COLOR: Record<string, string> = {
   Assumption: C.reasoning,
 };
 
-/** Colour of the builders chained to `ref.Component("c")`. */
-const BUILDER_COLOR: Record<string, string> = {
-  state: C.architecture,
-  operation: C.behavior,
-};
-
 /** Clickable target inside an AEL `.k` line, keyed by token character offset on that line. */
 export type AelLink = { kind: 'entity'; key: string } | { kind: 'file'; path: string };
 
@@ -70,9 +64,7 @@ export interface AelLineMeta {
 const TOP_DECL = /^(?:ael|ext)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)|^impl\.Bind\(/;
 const FORBIDS_FIELD = /^\s*forbids\s*\+?=/;
 // `ref.Component("x", reason = "…")` keeps its link: only `)` or the comma before an argument ends an id.
-const REF_CHAIN =
-  /\bref\.[A-Z][A-Za-z]*\("[^"]+"(?:\)|(?=\s*,))(?:\.[a-z]+\("[^"]+"(?:\)|(?=\s*,)))*/g;
-const REF_PART = /\.([A-Za-z]+)\("([^"]+)"(?:\)|$)/g;
+const REF = /\bref\.([A-Z][A-Za-z]*)\("([^"]+)"(?=\)|\s*,)/g;
 const IMPL_PATH = /\bimpl\.(?:File|Glob)\(\s*"([^"]+)"/g;
 
 /** Extracts clickable `ref.<Kind>("id")` and `impl.File`/`impl.Glob` targets plus line metadata. */
@@ -96,25 +88,13 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
     const commentAt = findCommentStart(line);
     const code = commentAt === -1 ? line : line.slice(0, commentAt);
 
-    for (const m of code.matchAll(REF_CHAIN)) {
-      const full = m[0];
-      const baseOffset = m.index ?? 0;
-      const parts = [...full.matchAll(REF_PART)];
-      const ids: string[] = [];
-      for (const part of parts) {
-        // An `ael.Extern` is an entity of kind `component`.
-        const kind = part[1] === 'Extern' ? 'component' : part[1]?.toLowerCase();
-        const id = part[2];
-        if (kind === undefined || id === undefined) continue;
-        ids.push(id);
-        const key = `${kind}.${ids.join('::')}`;
-        // `ref.Phase` names a phase of the enclosing state, which is not an entity and has no page.
-        if (parseKey(key) === null) continue;
-        const idText = `"${id}"`;
-        const partOffset = part.index ?? 0;
-        const idOffset = baseOffset + partOffset + part[0].indexOf(idText);
-        links.set(idOffset, { kind: 'entity', key });
-      }
+    for (const m of code.matchAll(REF)) {
+      // An `ael.Extern` is an entity of kind `component`.
+      const kind = m[1] === 'Extern' ? 'component' : m[1]?.toLowerCase();
+      const key = `${kind}.${m[2]}`;
+      // `ref.Phase` names a phase of the enclosing state, which is not an entity and has no page.
+      if (parseKey(key) === null) continue;
+      links.set((m.index ?? 0) + m[0].indexOf('"'), { kind: 'entity', key });
     }
 
     for (const m of code.matchAll(IMPL_PATH)) {
@@ -223,7 +203,7 @@ function tokenizeCodeSlice(
   push: (content: string, offset: number, color: string, fontStyle?: number) => void,
 ) {
   let i = 0;
-  // When we just tokenized `ref.<Kind>` or a chained `.<kind>` before `("id")`,
+  // When we just tokenized `ref.<Kind>` before `("id")`,
   // color that quoted reference id in the target kind's 4-facet layer color.
   let pendingRefColor: string | undefined;
   let pendingRefParens = false;
@@ -384,18 +364,7 @@ function tokenizeCodeSlice(
       continue;
     }
 
-    // Chained dot before `.operation(` / `.state(` on a ref chain
     if (ch === '.') {
-      const chainMatch = /^\.([a-z_]+)(?=\()/.exec(slice.slice(i));
-      if (chainMatch !== null) {
-        const refKind = chainMatch[1] as string;
-        const color = BUILDER_COLOR[refKind];
-        pendingRefColor = color;
-        push('.', baseOffset + i, C.tertiary);
-        push(refKind, baseOffset + i + 1, color ?? C.secondary);
-        i += chainMatch[0].length;
-        continue;
-      }
       pendingRefColor = undefined;
       pendingRefParens = false;
       push('.', baseOffset + i, C.tertiary);

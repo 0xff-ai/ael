@@ -24,29 +24,29 @@ fn component(id: &str) -> Entity {
 }
 
 fn operation_key() -> EntityKey {
-    EntityKey::new(EntityKind::Operation, "a::run")
+    EntityKey::new(EntityKind::Operation, "run")
 }
 
-/// Component `a` owns `src/a/**`, `b` owns `src/b/**`, and operation `a::run` anchors `symbol`.
+/// Component `a` owns `src/a/**`, `b` owns `src/b/**`, and operation `run` anchors `symbol`.
 fn two_components(symbol: &str) -> Graph {
     graph(
         vec![
             component("a"),
             component("b"),
             entity(json!({
-                "kind": "operation", "id": "a::run", "statement": "Runs.",
-                "component": {"kind": "component", "id": "a"}
+                "kind": "operation", "id": "run", "statement": "Runs.",
+                "owner": {"kind": "component", "id": "a"}
             })),
         ],
         vec![
             bind_code("a", &["src/a/**"]),
             bind_code("b", &["src/b/**"]),
-            bind_symbols(EntityKind::Operation, "a::run", &[symbol]),
+            bind_symbols(EntityKind::Operation, "run", &[symbol]),
         ],
     )
 }
 
-/// The file `symbol` resolves to for `a::run`, or the broken-anchor message.
+/// The file `symbol` resolves to for `run`, or the broken-anchor message.
 fn anchor(files: &[(&str, &str)], symbol: &str) -> Result<String, String> {
     let index = index(files);
     let graph = two_components(symbol);
@@ -199,9 +199,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("a") { title = "A", statement = "Owns a." }
-ael.Operation(ref.Component("a"), "run") { title = "Run", statement = "Runs." }
+ael.Operation("run") { owner = ref.Component("a"), title = "Run", statement = "Runs." }
 impl.Bind(ref.Component("a")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("a").operation("run")) {
+impl.Bind(ref.Operation("run")) {
     code = [impl.Symbol("go")]
     verifiers = [impl.Symbol("goes")]
 }
@@ -232,7 +232,7 @@ impl.Bind(ref.Component("a").operation("run")) {
         .write("tests/io.rs", "#[test]\nfn stays() {}\n");
     let mut engine = open_engine(&repo);
     for file in ["src/io.rs", "tests/io.rs"] {
-        assert_eq!(bound_to(&mut engine, file), ["operation.a::run"], "{file}");
+        assert_eq!(bound_to(&mut engine, file), ["operation.run"], "{file}");
     }
     assert_eq!(verifier_file(&mut engine).as_deref(), Some("tests/io.rs"));
 
@@ -319,12 +319,12 @@ import ael.ref
 
 ael.Component("a") { title = "A", statement = "Owns a." }
 ael.Component("b") { title = "B", statement = "Owns b." }
-ael.Operation(ref.Component("a"), "run") { title = "Run", statement = "Runs." }
-ael.Operation(ref.Component("a"), "stop") { title = "Stop", statement = "Stops." }
+ael.Operation("run") { owner = ref.Component("a"), title = "Run", statement = "Runs." }
+ael.Operation("stop") { owner = ref.Component("a"), title = "Stop", statement = "Stops." }
 impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a/**")] }
 impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b/**")] }
-impl.Bind(ref.Component("a").operation("run")) { code = [impl.Symbol("go")] }
-impl.Bind(ref.Component("a").operation("stop")) { code = [impl.Symbol("halt")] }
+impl.Bind(ref.Operation("run")) { code = [impl.Symbol("go")] }
+impl.Bind(ref.Operation("stop")) { code = [impl.Symbol("halt")] }
 "#,
         )
         .write("src/a/io.rs", "pub fn halt() {}\n")
@@ -333,7 +333,7 @@ impl.Bind(ref.Component("a").operation("stop")) { code = [impl.Symbol("halt")] }
     let [contract] = crate::index_config::contracts(&mut engine, ["src/b/io.rs"]);
     let owners: Vec<_> = contract.owners.iter().map(|owner| &owner.entity).collect();
     assert_eq!(owners, ["component.b"]);
-    assert_eq!(contract.anchors[0].entities, ["operation.a::run"]);
+    assert_eq!(contract.anchors[0].entities, ["operation.run"]);
 
     let envelope = engine
         .context(&["component.a".to_owned()], &ContextOptions::default())

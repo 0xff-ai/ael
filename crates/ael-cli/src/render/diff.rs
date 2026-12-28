@@ -3,7 +3,8 @@ use std::fmt::{Display, Write as _};
 
 use ael_model::diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange};
 use ael_model::{
-    Change, Diagnostic, EntityKey, Regime, Rule, Severity, UnusedWaiver, WaivedDiagnostic,
+    Change, ComponentRef, Diagnostic, EntityKey, Regime, Rule, Severity, UnusedWaiver,
+    WaivedDiagnostic,
 };
 use askama::Template;
 use serde::Deserialize as _;
@@ -564,12 +565,14 @@ impl SemanticEntryView {
                 key,
                 subtype,
                 headline,
+                owner,
                 ..
             } => Self {
                 headline: format_added_or_removed(
                     "ADDED",
                     key,
                     subtype.as_deref(),
+                    owner.as_ref(),
                     headline.as_deref(),
                 ),
                 field_lines: Vec::new(),
@@ -578,12 +581,14 @@ impl SemanticEntryView {
                 key,
                 subtype,
                 headline,
+                owner,
                 ..
             } => Self {
                 headline: format_added_or_removed(
                     "REMOVED",
                     key,
                     subtype.as_deref(),
+                    owner.as_ref(),
                     headline.as_deref(),
                 ),
                 field_lines: Vec::new(),
@@ -787,11 +792,13 @@ fn format_added_or_removed(
     verb: &str,
     key: &EntityKey,
     subtype: Option<&str>,
+    owner: Option<&ComponentRef>,
     headline: Option<&str>,
 ) -> String {
     let sub = subtype.map(|s| format!(" `[{s}]`")).unwrap_or_default();
+    let owner = owner.map(|o| format!(" in `{o}`")).unwrap_or_default();
     let desc = headline.map(|h| format!(" — {h}")).unwrap_or_default();
-    format!("**{verb}** `{key}`{sub}{desc}")
+    format!("**{verb}** `{key}`{sub}{owner}{desc}")
 }
 
 fn format_field_change_lines(fc: &FieldChange) -> Vec<String> {

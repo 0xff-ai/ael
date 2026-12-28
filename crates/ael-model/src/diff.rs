@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::entity::{
-    ComponentForbid, ComponentUse, Confidentiality, DataIntegrity, Entity, EntityBody, EntityKey,
-    EntityKind, Privilege, Regime,
+    ComponentForbid, ComponentRef, ComponentUse, Confidentiality, DataIntegrity, Entity,
+    EntityBody, EntityKey, EntityKind, Privilege, Regime,
 };
 use crate::graph::Graph;
 use crate::rule::Rule;
@@ -38,6 +38,10 @@ pub enum EntityChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema", schemars(required))]
         headline: Option<String>,
+        /// Component that owns the operation or state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema", schemars(required))]
+        owner: Option<ComponentRef>,
     },
     Removed {
         key: EntityKey,
@@ -48,6 +52,10 @@ pub enum EntityChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema", schemars(required))]
         headline: Option<String>,
+        /// Component that owns the operation or state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema", schemars(required))]
+        owner: Option<ComponentRef>,
     },
     RenamedEntity {
         key: EntityKey,
@@ -401,7 +409,7 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::Operation],
-            fields: &["component", "exposed_on", "errors", "pre", "post"],
+            fields: &["owner", "exposed_on", "errors", "pre", "post"],
             when: FieldCondition::AnyChange,
         },
         statement: "Moving an operation to another component or interface, or changing its errors, preconditions or postconditions, breaks its callers.",
@@ -530,7 +538,7 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::State],
-            fields: &["component", "access"],
+            fields: &["owner", "access"],
             when: FieldCondition::AnyChange,
         },
         statement: "Changing a state's owning component or access breaks code that reads or writes it.",
@@ -829,6 +837,7 @@ impl<'a> GraphDiffer<'a> {
                         title: e.title.clone(),
                         subtype: e.subtype.clone(),
                         headline: e.headline().map(ToOwned::to_owned),
+                        owner: e.owner().cloned(),
                     });
                 }
                 (Some(e), None) => {
@@ -838,6 +847,7 @@ impl<'a> GraphDiffer<'a> {
                         title: e.title.clone(),
                         subtype: e.subtype.clone(),
                         headline: e.headline().map(ToOwned::to_owned),
+                        owner: e.owner().cloned(),
                     });
                 }
                 (Some(a), Some(b)) => {

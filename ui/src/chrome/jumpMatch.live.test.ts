@@ -21,19 +21,24 @@ describe('jumpResults', () => {
   });
 
   it('puts an exact title or id first, whatever the case or separator', () => {
-    expect(labels(self, 'run check')[0]).toBe('operation.ael_engine::run_check');
-    expect(labels(self, 'RUN_CHECK')[0]).toBe('operation.ael_engine::run_check');
-    expect(labels(redis, 'bgsave')[0]).toBe('operation.rdb::bgsave_cmd');
+    expect(labels(self, 'run check')[0]).toBe('operation.run_check');
+    expect(labels(self, 'RUN_CHECK')[0]).toBe('operation.run_check');
+    expect(labels(redis, 'bgsave')[0]).toBe('operation.bgsave_cmd');
   });
 
   it('ranks a title prefix above a match inside a word', () => {
     // `flow.check_pipeline` starts with "Check", outranking operations containing "check" mid-title.
     const hits = labels(self, 'check');
     expect(hits[0]).toBe('flow.check_pipeline');
-    expect(hits).toContain('operation.ael_engine::run_check');
-    expect(hits.indexOf('flow.check_pipeline')).toBeLessThan(
-      hits.indexOf('operation.ael_engine::run_check'),
-    );
+    expect(hits).toContain('operation.run_check');
+    expect(hits.indexOf('flow.check_pipeline')).toBeLessThan(hits.indexOf('operation.run_check'));
+  });
+
+  it('finds operations and states by their owner, after the entities it names', () => {
+    const hits = labels(redis, 'rdb');
+    expect(hits[0]).toBe('component.rdb');
+    expect(hits).toContain('operation.bgsave_cmd');
+    expect(hits).not.toContain('operation.exec_cmd');
   });
 
   it('finds reminders by category and slug', () => {

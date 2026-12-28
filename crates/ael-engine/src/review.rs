@@ -583,7 +583,7 @@ mod tests {
             changed_paths: vec!["src/a.rs".into()],
             affected_operations: (1..=4)
                 .map(|i| ReviewedOperation {
-                    entity: format!("operation.very_long_component_name::very_long_operation_{i}"),
+                    entity: format!("operation.very_long_operation_{i}"),
                     title: format!("Op {i}"),
                 })
                 .collect(),
@@ -605,7 +605,7 @@ mod tests {
         let with_gaps = CheckReview {
             relevant_gaps: (1..=5)
                 .map(|i| ReviewedGap {
-                    entity: format!("operation.core::op_{i}"),
+                    entity: format!("operation.op_{i}"),
                     reason: format!("Gap {i} ").repeat(25),
                 })
                 .collect(),
@@ -618,7 +618,7 @@ mod tests {
             rendered_gaps.len()
         );
         assert!(
-            rendered_gaps.contains("Gap: `operation.core::op_1`"),
+            rendered_gaps.contains("Gap: `operation.op_1`"),
             "{rendered_gaps}"
         );
         assert!(rendered_gaps.contains("more declared"), "{rendered_gaps}");

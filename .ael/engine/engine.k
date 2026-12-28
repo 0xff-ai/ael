@@ -8,7 +8,8 @@ ael.Interface("engine_api") {
     statement = "Native callers use a synchronous engine rooted at one repository for queries, comparisons, checks and pin updates."
 }
 
-ael.State(ref.Component("ael_engine"), "engine_session") {
+ael.State("engine_session") {
+    owner = ref.Component("ael_engine")
     title = "Engine session"
     statement = "A session retains compiled declarations, source facts and revision snapshots for successive requests against one worktree."
     description = "Source changes refresh the index. Spec edits refresh the workspace and changed ignores also invalidate source selection. Resolve moving Git names before reusing snapshots by object ID."
@@ -22,34 +23,35 @@ ael.State(ref.Component("ael_engine"), "engine_session") {
             from = ref.Phase("cold")
             to = ref.Phase("loaded")
             via = [
-                ref.Component("ael_engine").operation("run_check")
-                ref.Component("ael_engine").operation("refresh_inputs")
-                ref.Component("ael_engine").operation("edit_contracts")
-                ref.Component("ael_engine").operation("project_context")
-                ref.Component("ael_engine").operation("record_pins")
-                ref.Component("ael_engine").operation("vet_boundaries")
+                ref.Operation("run_check")
+                ref.Operation("refresh_inputs")
+                ref.Operation("edit_contracts")
+                ref.Operation("project_context")
+                ref.Operation("record_pins")
+                ref.Operation("vet_boundaries")
             ]
             condition = "The first request requiring both workspace and index loads them successfully."
         }
     ]
 }
 
-impl.Bind(ref.Component("ael_engine").state("engine_session")) {
+impl.Bind(ref.State("engine_session")) {
     code = [impl.Symbol("Engine")]
 }
 
-ael.Operation(ref.Component("ael_engine"), "refresh_inputs") {
+ael.Operation("refresh_inputs") {
+    owner = ref.Component("ael_engine")
     title = "Refresh stale inputs"
     statement = "Refreshes stale workspace and source data independently and reports which layers changed."
     exposed_on = ref.Interface("engine_api")
-    reads = [ref.Component("ael_engine").state("engine_session")]
-    writes = [ref.Component("ael_engine").state("engine_session")]
-    calls = [ref.Component("ael_kcl").operation("load_workspace"), ref.Component("ael_ast").operation("extract_and_index")]
+    reads = [ref.State("engine_session")]
+    writes = [ref.State("engine_session")]
+    calls = [ref.Operation("load_workspace"), ref.Operation("extract_and_index")]
     effects = ["io"]
     satisfies = [ref.Requirement("interactive_queries")]
 }
 
-impl.Bind(ref.Component("ael_engine").operation("refresh_inputs")) {
+impl.Bind(ref.Operation("refresh_inputs")) {
     code = [impl.Symbol("Engine::refresh_if_stale")]
     verifiers = [impl.Symbol("split_invalidation_reloads_only_stale_layers")]
 }
@@ -72,7 +74,8 @@ impl.Bind(ref.Invariant("protected_spec")) {
     gaps = [impl.Gap {reason = "A branch moving between the protection and drift stages is outside these single-revision cases."}]
 }
 
-ael.State(ref.Component("ael_engine"), "pins") {
+ael.State("pins") {
+    owner = ref.Component("ael_engine")
     title = "Accepted evidence hashes"
     statement = "The versioned .ael/ael.pins file stores signature, verifier and label hashes keyed by the bound entity."
     access = "owner_only"
@@ -83,18 +86,19 @@ ael.State(ref.Component("ael_engine"), "pins") {
     description = "The engine replaces this file on explicit request. Acceptance of that change belongs to the repository review process."
 }
 
-ael.Operation(ref.Component("ael_engine"), "run_check") {
+ael.Operation("run_check") {
+    owner = ref.Component("ael_engine")
     title = "Run check"
     statement = "Combines graph diagnostics, source boundaries, migration rules and evidence drift into a verdict against one resolved base."
     exposed_on = ref.Interface("engine_api")
     description = "Only implicit HEAD may be absent. Outstanding graph errors block code and drift phases. Strict mode counts warnings as failures. Incremental mode compares matching baseline diagnostics and reports known counts separately."
     calls = [
-        ref.Component("ael_kcl").operation("load_workspace")
-        ref.Component("ael_ast").operation("extract_and_index")
-        ref.Component("ael_engine").operation("evaluate_changes")
+        ref.Operation("load_workspace")
+        ref.Operation("extract_and_index")
+        ref.Operation("evaluate_changes")
     ]
-    reads = [ref.Component("ael_engine").state("engine_session"), ref.Component("ael_engine").state("pins")]
-    writes = [ref.Component("ael_engine").state("engine_session")]
+    reads = [ref.State("engine_session"), ref.State("pins")]
+    writes = [ref.State("engine_session")]
     effects = ["io"]
     post = ["A returned report may contain failures. Only its verdict establishes success, and no pin is updated."]
     errors = {
@@ -105,7 +109,7 @@ ael.Operation(ref.Component("ael_engine"), "run_check") {
     preserves = [ref.Invariant("protected_spec"), ref.Invariant("static_evidence")]
 }
 
-impl.Bind(ref.Component("ael_engine").operation("run_check")) {
+impl.Bind(ref.Operation("run_check")) {
     code = [
         impl.Symbol("Engine::check")
         impl.Symbol("Engine::evaluate_check_bound")
@@ -122,14 +126,15 @@ impl.Bind(ref.Component("ael_engine").operation("run_check")) {
     gaps = [impl.Gap {reason = "These fixtures do not compare all diagnostics for a cold and a reused session after concurrent source and spec edits."}]
 }
 
-ael.Operation(ref.Component("ael_engine"), "evaluate_changes") {
+ael.Operation("evaluate_changes") {
+    owner = ref.Component("ael_engine")
     title = "Evaluate active migrations"
     statement = "Evaluates deprecations against migration bases and records diagnostics covered by scoped rule waivers separately."
     errors = {bad_base = "An unavailable or incomplete migration base prevents a reliable freeze comparison and produces a finding."}
     satisfies = [ref.Requirement("review_changes")]
 }
 
-impl.Bind(ref.Component("ael_engine").operation("evaluate_changes")) {
+impl.Bind(ref.Operation("evaluate_changes")) {
     code = [impl.Symbol("evaluate_changes_with_base_loader")]
     verifiers = [impl.Symbol("engine_check_evaluates_active_change_freeze_and_waivers_end_to_end")]
     gaps = [impl.Gap {reason = "Waiving one rule while retaining another does not exercise overlapping waivers on several migrations."}]
@@ -142,10 +147,10 @@ ael.Flow("check_pipeline") {
     trigger = "A developer, hook or CI job requests verification."
     description = "These are logical stages. The engine resolves protection first and may reuse cached stages or read source concurrently."
     steps = [
-        ref.Component("ael_kcl").operation("load_workspace")
-        ref.Component("ael_model").operation("build_and_check_graph")
-        ref.Component("ael_ast").operation("extract_and_index")
-        ref.Component("ael_engine").operation("run_check")
+        ref.Operation("load_workspace")
+        ref.Operation("build_and_check_graph")
+        ref.Operation("extract_and_index")
+        ref.Operation("run_check")
     ]
     satisfies = [ref.Requirement("deterministic_verification")]
 }
@@ -161,13 +166,14 @@ impl.Bind(ref.Invariant("pin_preflight")) {
     gaps = [impl.Gap {reason = "The fixture compares bytes after compiler and anchor failures but omits a missing verifier."}]
 }
 
-ael.Operation(ref.Component("ael_engine"), "record_pins") {
+ael.Operation("record_pins") {
+    owner = ref.Component("ael_engine")
     title = "Record accepted pins"
     statement = "Validates candidate bindings independently of old pins and atomically replaces the pin file with fresh hashes."
     exposed_on = ref.Interface("engine_api")
     description = "A corrupt old file can be regenerated. Review the delta and rerun verification because preflight checks only compilation and binding resolution."
-    reads = [ref.Component("ael_engine").state("pins")]
-    writes = [ref.Component("ael_engine").state("pins"), ref.Component("ael_engine").state("engine_session")]
+    reads = [ref.State("pins")]
+    writes = [ref.State("pins"), ref.State("engine_session")]
     effects = ["io"]
     post = ["The write completed before the caller received the pin counts and delta."]
     errors = {
@@ -178,7 +184,7 @@ ael.Operation(ref.Component("ael_engine"), "record_pins") {
     satisfies = [ref.Requirement("review_changes")]
 }
 
-impl.Bind(ref.Component("ael_engine").operation("record_pins")) {
+impl.Bind(ref.Operation("record_pins")) {
     code = [
         impl.Symbol("Engine::pin")
         impl.Symbol("BoundWorkspace::verify_anchors")

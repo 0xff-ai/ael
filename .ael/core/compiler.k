@@ -36,11 +36,12 @@ impl.Bind(ref.Invariant("package_isolation")) {
     gaps = [impl.Gap {reason = "The rejected root import leaves direct imports between two nested siblings untested by this fixture."}]
 }
 
-ael.Operation(ref.Component("ael_kcl"), "load_workspace") {
+ael.Operation("load_workspace") {
+    owner = ref.Component("ael_kcl")
     title = "Compile workspace packages"
     statement = "Discovers authored packages, checks import isolation and lowers valid declarations into a typed workspace with located diagnostics."
     exposed_on = ref.Interface("workspace_format")
-    calls = [ref.Component("ael_model").operation("build_and_check_graph")]
+    calls = [ref.Operation("build_and_check_graph")]
     effects = ["io"]
     post = ["Callers inspect compile diagnostics before relying on completeness. Healthy packages remain available for queries."]
     errors = {
@@ -51,7 +52,7 @@ ael.Operation(ref.Component("ael_kcl"), "load_workspace") {
     preserves = [ref.Invariant("package_isolation")]
 }
 
-impl.Bind(ref.Component("ael_kcl").operation("load_workspace")) {
+impl.Bind(ref.Operation("load_workspace")) {
     code = [impl.Symbol("load_workspace"), impl.Symbol("WorkspaceLayout::compile"), impl.Symbol("load_portable")]
     verifiers = [
         impl.Symbol("kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade")
@@ -64,11 +65,12 @@ ael.Decision("compile_snapshot") {
     title = "Compile the hashed inputs"
     statement = "Eligible Unix cache misses compile a private snapshot of the workspace inputs used to derive the cache key."
     rationale = "Reading files again by path could associate a later edit with an earlier digest and return it to unrelated sessions."
-    affects = [ref.Component("ael_kcl").operation("load_workspace")]
+    affects = [ref.Operation("load_workspace")]
     motivated_by = [ref.Requirement("deterministic_verification")]
 }
 
-ael.Operation(ref.Component("ael_model"), "build_and_check_graph") {
+ael.Operation("build_and_check_graph") {
+    owner = ref.Component("ael_model")
     title = "Build and validate graph"
     statement = "Indexes declarations and reverse references, merges overlays and evaluates static rules over the resulting graph."
     description = "Duplicate keys retain the first declaration and produce diagnostics. The security pack enables additional taint checks."
@@ -76,7 +78,7 @@ ael.Operation(ref.Component("ael_model"), "build_and_check_graph") {
     satisfies = [ref.Requirement("deterministic_verification")]
 }
 
-impl.Bind(ref.Component("ael_model").operation("build_and_check_graph")) {
+impl.Bind(ref.Operation("build_and_check_graph")) {
     code = [impl.Symbol("Graph::build_with_overlays"), impl.Symbol("RuleRunner::run_all")]
     verifiers = [
         impl.Symbol("reverse_indices_and_exact_resolution")
@@ -97,7 +99,8 @@ impl.Bind(ref.Invariant("language_pack_isolation")) {
     gaps = [impl.Gap {reason = "The source and Cargo manifest guard checks crate dependencies and production AST tokens, not runtime Any downcasts for per-file FileData, ProjectModel slots, or ImportRef::data."}]
 }
 
-ael.Operation(ref.Component("ael_ast"), "extract_and_index") {
+ael.Operation("extract_and_index") {
+    owner = ref.Component("ael_ast")
     title = "Index source evidence"
     statement = "Extracts symbol spans, labels and imports and resolves language-specific targets against the selected repository files."
     description = "Ignored tests remain available to verifier lookup. Import resolution can follow re-exports through files outside production coverage."
@@ -106,7 +109,7 @@ ael.Operation(ref.Component("ael_ast"), "extract_and_index") {
     preserves = [ref.Invariant("language_pack_isolation")]
 }
 
-impl.Bind(ref.Component("ael_ast").operation("extract_and_index")) {
+impl.Bind(ref.Operation("extract_and_index")) {
     code = [impl.Symbol("SymbolIndex::build_with_registry"), impl.Symbol("SymbolIndex::build_from_source"), impl.Symbol("SymbolIndex::resolve_import")]
     verifiers = [
         impl.Symbol("verification_index_and_scoped_labels_work_across_ignored_paths")

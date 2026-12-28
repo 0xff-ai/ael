@@ -1,10 +1,10 @@
 // An entity's relations as the reading view shows them: every edge, grouped by direction and
 // relation, each group named by a verb that reads from this entity's side.
-import { byKey, type EntityKey, type EntityKind, keyOf } from '../ael/keys';
+import { byKey, type EntityKey, keyOf } from '../ael/keys';
 import type { CoreEdgeRel, Edge, ShowEntityDetail } from '../ael/schema';
 import { relationPhrase } from '../document/references';
 
-/** A relation read from its source's side: "BGSAVE reads Keyspace". Kinds may override. */
+/** A relation read from its source's side: "BGSAVE reads Keyspace". */
 const ACTIVE: Record<CoreEdgeRel, string> = {
   scope: 'scopes',
   assumes: 'assumes',
@@ -17,7 +17,7 @@ const ACTIVE: Record<CoreEdgeRel, string> = {
   preserves: 'preserves',
   derived_from: 'derived from',
   transitions: 'transitions',
-  component: 'owned by',
+  owner: 'owned by',
   exposed_on: 'exposed on',
   calls: 'calls',
   reads: 'reads',
@@ -33,16 +33,11 @@ const ACTIVE: Record<CoreEdgeRel, string> = {
   sides: 'weighs',
 };
 
-/** A component owns its states; its operations run in it. */
-const ACTIVE_BY_KIND: Partial<Record<EntityKind, Partial<Record<CoreEdgeRel, string>>>> = {
-  operation: { component: 'runs in' },
-};
-
 const isCore = (rel: string): rel is CoreEdgeRel => Object.hasOwn(ACTIVE, rel);
 
-/** The verb of a `kind` entity's outgoing relation (or body field of that name): "reads", "runs in". */
-export const activeVerb = (rel: string, kind: EntityKind): string =>
-  isCore(rel) ? (ACTIVE_BY_KIND[kind]?.[rel] ?? ACTIVE[rel]) : rel.replaceAll('_', ' ');
+/** The verb of an outgoing relation (or body field of that name): "reads", "owned by". */
+export const activeVerb = (rel: string): string =>
+  isCore(rel) ? ACTIVE[rel] : rel.replaceAll('_', ' ');
 
 /** Group order: why first, then what the entity does, then what points at it. */
 const REL_ORDER: readonly string[] = [
@@ -57,7 +52,7 @@ const REL_ORDER: readonly string[] = [
   'uses',
   'implements',
   'exposed_on',
-  'component',
+  'owner',
   'parent',
   'trigger',
   'steps',
@@ -89,22 +84,22 @@ const relRank = (rel: string): number => {
   return i === -1 ? REL_ORDER.length : i;
 };
 
-function groups(dir: 'out' | 'in', kind: EntityKind, edges: readonly Edge[]): RelGroup[] {
+function groups(dir: 'out' | 'in', edges: readonly Edge[]): RelGroup[] {
   const byRel = Map.groupBy(edges, (e) => e.rel);
   return [...byRel]
     .sort(([a], [b]) => relRank(a) - relRank(b) || (a < b ? -1 : a > b ? 1 : 0))
     .map(([rel, list]) => {
       const other = list.map((e) => (dir === 'out' ? e.dst : e.src));
       const refs = [...new Map(other.map((k) => [keyOf(k), k])).values()].sort(byKey);
-      const verb = dir === 'in' ? relationPhrase(rel) : activeVerb(rel, kind);
+      const verb = dir === 'in' ? relationPhrase(rel) : activeVerb(rel);
       return { id: `${dir}.${rel}`, dir, rel, verb, refs };
     });
 }
 
 /** Outgoing groups, then incoming; within each, why relations first. */
 export const relationGroups = (d: ShowEntityDetail): RelGroup[] => [
-  ...groups('out', d.entity.key.kind, d.outgoing ?? []),
-  ...groups('in', d.entity.key.kind, d.incoming ?? []),
+  ...groups('out', d.outgoing ?? []),
+  ...groups('in', d.incoming ?? []),
 ];
 
 /** "broken anchor" for `bind/broken-anchor`. */

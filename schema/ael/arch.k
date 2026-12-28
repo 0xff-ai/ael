@@ -130,7 +130,7 @@ schema _StateGuarantees:
     isolation?: str # What can a reader see while someone else accesses the data? Describe what is visible, not the lock or thread that causes it.
     freshness?: str # How far behind its source can this copy be? Required with `derived_from`, and an error without it.
 
-schema State[comp: ComponentRef, slug: str](Entity):
+schema State[_id: str](Entity):
     """Data a component owns, such as a store, log, cache, stream, in-memory model or state machine, described by what a reader can count on.
 
     `guarantees` describes neither the shape of the data nor how it is built. Each field answers what a
@@ -145,10 +145,11 @@ schema State[comp: ComponentRef, slug: str](Entity):
     Examples
     --------
     ```kcl
-    ael.State(ref.Component("store"), "balances") {
+    ael.State("balances") {
+        owner = ref.Component("store")
         title = "Balances"
         statement = "Current balance per account."
-        derived_from = ref.Component("store").state("log")
+        derived_from = ref.State("log")
         guarantees = {
             durability = "Lost on a crash and rebuilt from the log."
             isolation = "Readers see only complete updates."
@@ -157,9 +158,9 @@ schema State[comp: ComponentRef, slug: str](Entity):
     }
     ```
     """
-    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
+    id = _id
     kind = "state"
-    component: ComponentRef = comp
+    owner: ComponentRef # `Component` that holds the data. `access` does not restrict its own operations.
     access: StateAccess = "owner_only" # Cross-component access policy enforced by `arch/state-access`.
     derived_from?: StateRef # Authoritative upstream `State` this copy, cache, index or projection derives from. Requires `guarantees.freshness`.
     guarantees: _StateGuarantees # What a reader can count on, one sentence or two per field.

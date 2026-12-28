@@ -128,36 +128,32 @@ ael.Component("api") {
     ] + _shared
     forbids = [ref.Component("unknown")]
 }
-ael.Operation(ref.Component("etcd"), "put") {
-    title = "Put", statement = "Stores an object."
+ael.Operation("put") {
+    owner = ref.Component("etcd"), title = "Put", statement = "Stores an object."
 }
 ael.Invariant("stored") {
     title = "Stored", statement = "Objects reach etcd.", category = "safety", scope = [ref.Component("etcd")]
 }
 ael.Flow("sync") {
     title = "Sync", statement = "Copies objects.", mode = "pipeline"
-    steps = [ref.Component("etcd").operation("put")]
+    steps = [ref.Operation("put")]
 }
 impl.Bind(ref.Component("etcd")) { code = [impl.Package("go.etcd.io/etcd")] }
 "#,
         "",
     );
-    let owns =
-        "`etcd` is declared with `ael.Extern`: only an `ael.Component` has operations and states";
+    let component_only = |field: &str| {
+        format!("`etcd` is declared with `ael.Extern`: `{field}` accepts only an `ael.Component`")
+    };
     assert_eq!(
         schema_errors(&workspace),
         [
             (2, write_extern("s3")),
-            (
-                6,
-                "`etcd` is declared with `ael.Extern`: `parent` accepts only an `ael.Component`"
-                    .into()
-            ),
+            (6, component_only("parent")),
             (8, write_extern("etcd")),
             (10, write_component("wal")),
-            (15, owns.into()),
+            (16, component_only("owner")),
             (19, write_extern("etcd")),
-            (23, owns.into()),
             (25, write_extern("etcd")),
         ]
     );
@@ -221,12 +217,12 @@ fn an_extern_does_not_fit_where_a_component_is_required() {
             "expected ComponentRef, got ExternRef",
         ),
         (
-            "\n\nael.Operation(ref.Extern(\"etcd\"), \"put\") { title = \"Put\", statement = \"Stores.\" }\n",
+            "ael.Operation(\"put\") {\n    title = \"Put\", statement = \"Stores.\"\n    owner = ref.Extern(\"etcd\")\n}\n",
             "expected ComponentRef, got ExternRef",
         ),
         (
-            "\n\nput = ref.Extern(\"etcd\").operation(\"put\")\n",
-            "attribute 'operation' not found in 'ExternRef'",
+            "ael.State(\"objects\") {\n    title = \"Objects\", statement = \"Stored.\", guarantees = {durability = \"Kept.\", isolation = \"Whole.\"}\n    owner = ref.Extern(\"etcd\")\n}\n",
+            "expected ComponentRef, got ExternRef",
         ),
     ] {
         let errors = schema_errors(&compile(body, ""));

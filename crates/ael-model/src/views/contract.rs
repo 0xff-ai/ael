@@ -587,6 +587,8 @@ impl PinState {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OperationContractDto {
     pub title: String,
+    /// Id of the component that owns the operation.
+    pub owner: String,
     pub statement: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -622,6 +624,7 @@ impl OperationContractDto {
                     key.to_string(),
                     Self {
                         title: entity.title.clone(),
+                        owner: operation.owner.key().id.to_string(),
                         statement: entity.statement.clone(),
                         description: entity.description.clone(),
                         rationale: entity.rationale.clone(),

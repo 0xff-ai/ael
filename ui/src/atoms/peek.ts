@@ -44,13 +44,13 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
         return fact('mechanism', body.spec.mechanism, true);
       case 'state':
         return [
-          ...fact('component', body.spec.component),
+          ...fact('owner', body.spec.owner),
           ...fact('access', body.spec.access, true),
           ...fact('durability', body.spec.guarantees.durability),
         ];
       case 'operation':
         return [
-          ...fact('component', body.spec.component),
+          ...fact('owner', body.spec.owner),
           ...fact('reads', body.spec.reads),
           ...fact('writes', body.spec.writes),
         ];

@@ -51,14 +51,14 @@ fn contract_verify_section_and_also_in_scope_cover_file_component_and_unowned_sc
             &scope.decisions[..],
         ),
         (
-            &["operation.core::run".to_owned()][..],
+            &["operation.run".to_owned()][..],
             &["invariant.run_rule".to_owned()][..],
             &["requirement.run_limit".to_owned()][..],
             &["decision.run_design".to_owned()][..],
         )
     );
     for id in [
-        "`operation.core::run`",
+        "`operation.run`",
         "`invariant.run_rule`",
         "`requirement.run_limit`",
         "`decision.run_design`",
@@ -82,8 +82,8 @@ fn contract_of_a_non_code_check_file_lists_its_own_check() {
             &kcl(r#"
 ael.Component("api") { title = "Fixture", statement = "API." }
 impl.Bind(ref.Component("api")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.Component("api"), "serve") { title = "Fixture", statement = "Serve." }
-impl.Bind(ref.Component("api").operation("serve")) {
+ael.Operation("serve") { owner = ref.Component("api"), title = "Fixture", statement = "Serve." }
+impl.Bind(ref.Operation("serve")) {
     code = [impl.Symbol("serve")]
     verifiers = [impl.File("proofs/api.tla")]
 }
@@ -97,9 +97,9 @@ impl.Bind(ref.Component("api").operation("serve")) {
             .iter()
             .map(|c| (c.entity.as_str(), c.target.as_str()))
             .collect::<Vec<_>>(),
-        [("operation.api::serve", "proofs/api.tla")]
+        [("operation.serve", "proofs/api.tla")]
     );
-    assert!(md.contains("`proofs/api.tla` — operation.api::serve"));
+    assert!(md.contains("`proofs/api.tla` — operation.serve"));
 }
 
 #[test]

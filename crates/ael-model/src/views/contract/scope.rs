@@ -289,7 +289,7 @@ impl EditContract {
         let mut operations: BTreeSet<&EntityKey> = primary
             .iter()
             .flat_map(|owner| graph.incoming(owner))
-            .filter(|edge| edge.rel == EdgeRel::Component && edge.src.kind == EntityKind::Operation)
+            .filter(|edge| edge.rel == EdgeRel::Owner && edge.src.kind == EntityKind::Operation)
             .map(|edge| &edge.src)
             .collect();
         let mut pending: Vec<&EntityKey> = local

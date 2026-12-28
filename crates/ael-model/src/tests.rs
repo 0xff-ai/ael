@@ -196,7 +196,7 @@ impl Scn {
         self.merge(
             K::State,
             id,
-            json!({ "component": rc(cmp), "guarantees": guarantees() }),
+            json!({ "owner": rc(cmp), "guarantees": guarantees() }),
             raw,
         )
     }
@@ -204,7 +204,7 @@ impl Scn {
         self.op_with(id, cmp, json!({}))
     }
     fn op_with(self, id: &str, cmp: &str, raw: Value) -> Self {
-        self.merge(K::Operation, id, json!({ "component": rc(cmp) }), raw)
+        self.merge(K::Operation, id, json!({ "owner": rc(cmp) }), raw)
     }
     fn flow(self, id: &str, steps: &[Value]) -> Self {
         self.flow_with(id, json!({ "steps": steps }))
@@ -395,7 +395,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         })),
         (K::Interface, "kv_api", json!({ "mechanism": "api", "compatibility": "semver", "delivery": "at_least_once", "preserves": [rinv("inv_wal")] })),
         (K::State, "wal_log", json!({
-            "component": rc("storage"), "access": "owner_only", "derived_from": rs("memtable"),
+            "owner": rc("storage"), "access": "owner_only", "derived_from": rs("memtable"),
             "guarantees": {
                 "durability": "Synced entries survive power loss.",
                 "isolation": "Readers see complete entries.",
@@ -405,7 +405,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "transitions": [{ "from": { "name": "open" }, "to": { "name": "sealed" }, "via": [ro("seal")], "condition": "size >= max" }]
         })),
         (K::Operation, "append", json!({
-            "subtype": "redis_command", "component": rc("storage"), "exposed_on": ri("kv_api"),
+            "subtype": "redis_command", "owner": rc("storage"), "exposed_on": ri("kv_api"),
             "calls": [ro("seal")], "effects": ["blocking", "allocates", "io"], "reads": [rs("wal_log")], "writes": [rs("wal_log")],
             "pre": ["key non-empty"], "post": ["lsn monotonic"], "errors": { "IoError": "disk full" },
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")],
@@ -609,7 +609,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
         ),
         (
             "Component.uses must reference a component or interface",
-            decode_error::<ComponentUse>(ro("rdb::bgsave")),
+            decode_error::<ComponentUse>(ro("bgsave")),
         ),
         (
             "`purpose` must be non-empty",
@@ -631,7 +631,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
 
     // Steps decode from bare refs, bare prose, and annotated targets alike.
     for step in [
-        ro("storage::scan"),
+        ro("scan"),
         json!("Flush WAL buffer."),
         json!({ "target": rc("card_vault"), "action": "Detokenize PAN." }),
     ] {
@@ -717,13 +717,12 @@ fn ael_pin_json_round_trip() {
     );
 
     let mut pin = Pinfile::new();
-    pin.entities
-        .insert(key(K::Operation, "core::run"), grounding);
+    pin.entities.insert(key(K::Operation, "run"), grounding);
 
     let json = serde_json::to_value(&pin).expect("serialize Pinfile");
-    assert!(json["entities"]["operation.core::run"].is_object());
+    assert!(json["entities"]["operation.run"].is_object());
     assert_eq!(
-        json["entities"]["operation.core::run"]["signatures"]["core::run"],
+        json["entities"]["operation.run"]["signatures"]["core::run"],
         json!({ "file": "src/core.rs", "signature_hash": "0123456789abcdef" }),
         "a signature entry holds no body hash"
     );
@@ -732,17 +731,14 @@ fn ael_pin_json_round_trip() {
 
 #[test]
 fn domain_types_reject_invalid_values() {
-    let bad_op = json!({ "kind": "operation", "id": "bad_ref", "title": "Bad reference", "component": rs("not_a_component") });
+    let bad_op = json!({ "kind": "operation", "id": "bad_ref", "title": "Bad reference", "owner": rs("not_a_component") });
     assert!(Entity::from_raw_map(bad_op.as_object().unwrap().clone()).is_err());
 
     assert!(EntityId::new("").is_err());
 
-    // `kind.id` and `kind:id` both parse, and an id may itself contain `::`.
+    // `kind.id` and `kind:id` both parse. An ID may contain `::`, which old pin files use.
     for (input, want) in [
-        (
-            "operation.payment_intents::confirm",
-            Some(key(K::Operation, "payment_intents::confirm")),
-        ),
+        ("operation.confirm", Some(key(K::Operation, "confirm"))),
         (
             "operation:payment_intents::confirm",
             Some(key(K::Operation, "payment_intents::confirm")),
@@ -1038,23 +1034,19 @@ fn unresolved_refs_and_extra_refs_are_validated() {
 fn hierarchy_helpers_guard_missing_keys_and_prevent_spurious_arch_cascades() {
     let g = Scn::new()
         .cmp("real_cmp")
-        .op("real_cmp::serve", "real_cmp")
-        .state_with(
-            "real_cmp::secret",
-            "real_cmp",
-            json!({ "access": "owner_only" }),
-        )
+        .op("serve", "real_cmp")
+        .state_with("secret", "real_cmp", json!({ "access": "owner_only" }))
         .op_with(
-            "ghost::call",
+            "call",
             "ghost",
-            json!({ "calls": [ro("real_cmp::serve")], "reads": [rs("real_cmp::secret")] }),
+            json!({ "calls": [ro("serve")], "reads": [rs("secret")] }),
         )
         .cmp_with("orphan_child", json!({ "parent": rc("ghost_parent") }))
         .build();
 
     let orphan_child = key(K::Component, "orphan_child");
     let ghost_parent = key(K::Component, "ghost_parent");
-    assert_eq!(g.owning_component(&key(K::Operation, "ghost::call")), None);
+    assert_eq!(g.owning_component(&key(K::Operation, "call")), None);
     assert_eq!(g.component_ancestors(&orphan_child), vec![orphan_child]);
     assert!(g.component_ancestors(&ghost_parent).is_empty());
     assert!(g.component_subtree(&ghost_parent).is_empty());
@@ -1166,19 +1158,15 @@ fn security_taint_cases() {
         .sec_packs()
         .cmp("edge")
         .cmp("vault")
-        .state_with(
-            "vault::raw_secret",
-            "vault",
-            json!({ "access": "shared_read" }),
-        )
+        .state_with("raw_secret", "vault", json!({ "access": "shared_read" }))
         .inv("redact_secrets", "security", &["edge"])
         .op_with(
-            "edge::read_secret",
+            "read_secret",
             "edge",
-            json!({ "reads": [rs("vault::raw_secret")] }),
+            json!({ "reads": [rs("raw_secret")] }),
         )
         .priv_of("edge", Priv::Untrusted)
-        .data_sec(K::State, "vault::raw_secret", Int::Untrusted, Conf::Secret);
+        .data_sec(K::State, "raw_secret", Int::Untrusted, Conf::Secret);
 
     let cases: Vec<(&str, Scn, &[&str], &[&str])> = vec![
         ("pack_disabled_suppresses_taint", pack_gate.clone().without_packs(), &[], &[]),
@@ -1230,8 +1218,8 @@ fn security_taint_cases() {
             &["operation.launder"],
             &["launders untrusted input"],
         ),
-        ("orthogonal_secret_read_by_untrusted_edge", base_orth.clone(), &["operation.edge::read_secret"], &["reads `secret` state"]),
-        ("orthogonal_secret_read_cleared_by_sanitizer", base_orth.sanitizes("edge::read_secret", &["redact_secrets"]), &[], &[]),
+        ("orthogonal_secret_read_by_untrusted_edge", base_orth.clone(), &["operation.read_secret"], &["reads `secret` state"]),
+        ("orthogonal_secret_read_cleared_by_sanitizer", base_orth.sanitizes("read_secret", &["redact_secrets"]), &[], &[]),
         // H9: untrusted-component operations are taint sources.
         (
             "h9_untrusted_component_ops",
@@ -1240,17 +1228,17 @@ fn security_taint_cases() {
                 .cmp_with("edge", json!({ "uses": [rc("priv"), rc("mid")] }))
                 .cmp_with("mid", json!({ "uses": [rc("priv")] }))
                 .cmp("priv")
-                .op("priv::sign", "priv")
-                .op_with("edge::direct_call", "edge", json!({ "calls": [ro("priv::sign")] }))
-                .op("edge::handle", "edge")
-                .op("mid::verify", "mid")
+                .op("sign", "priv")
+                .op_with("direct_call", "edge", json!({ "calls": [ro("sign")] }))
+                .op("handle", "edge")
+                .op("verify", "mid")
                 .inv("verify_edge", "security", &["mid"])
-                .flow("refined_flow", &[step(ro("edge::handle")), step(rc("priv"))])
-                .flow("sanitized_flow", &[step(ro("edge::handle")), step(ro("mid::verify")), step(rc("priv"))])
+                .flow("refined_flow", &[step(ro("handle")), step(rc("priv"))])
+                .flow("sanitized_flow", &[step(ro("handle")), step(ro("verify")), step(rc("priv"))])
                 .priv_of("edge", Priv::Untrusted)
                 .priv_of("priv", Priv::Privileged)
-                .sanitizes("mid::verify", &["verify_edge"]),
-            &["flow.refined_flow", "operation.edge::direct_call"],
+                .sanitizes("verify", &["verify_edge"]),
+            &["flow.refined_flow", "operation.direct_call"],
             &[],
         ),
         // H7: privileged op pulling untrusted input through non-sanitizer callees.
@@ -1261,15 +1249,15 @@ fn security_taint_cases() {
                 .cmp_with("priv", json!({ "uses": [rc("mid")] }))
                 .cmp("mid")
                 .iface("ext_in", "wire")
-                .op_with("mid::fetch_raw", "mid", json!({ "exposed_on": ri("ext_in") }))
-                .op_with("mid::fetch_sanitized", "mid", json!({ "calls": [ro("mid::fetch_raw")] }))
-                .op_with("priv::pull_raw", "priv", json!({ "calls": [ro("mid::fetch_raw")] }))
-                .op_with("priv::pull_clean", "priv", json!({ "calls": [ro("mid::fetch_sanitized")] }))
+                .op_with("fetch_raw", "mid", json!({ "exposed_on": ri("ext_in") }))
+                .op_with("fetch_sanitized", "mid", json!({ "calls": [ro("fetch_raw")] }))
+                .op_with("pull_raw", "priv", json!({ "calls": [ro("fetch_raw")] }))
+                .op_with("pull_clean", "priv", json!({ "calls": [ro("fetch_sanitized")] }))
                 .inv("clean_input", "security", &["mid"])
                 .priv_of("priv", Priv::Privileged)
                 .integrity_of(K::Interface, "ext_in", Int::Untrusted)
-                .sanitizes("mid::fetch_sanitized", &["clean_input"]),
-            &["operation.priv::pull_raw"],
+                .sanitizes("fetch_sanitized", &["clean_input"]),
+            &["operation.pull_raw"],
             &[],
         ),
         // H8: transitive & flow integrity laundering fires on explicit binds only.
@@ -1279,25 +1267,25 @@ fn security_taint_cases() {
                 .sec_packs()
                 .cmp("app")
                 .iface("ext_in", "wire")
-                .state("app::auth_table", "app")
-                .state("app::scratch_log", "app")
+                .state("auth_table", "app")
+                .state("scratch_log", "app")
                 .inv("validate_writes", "safety", &["app"])
-                .op_with("app::write_auth", "app", json!({ "writes": [rs("app::auth_table")] }))
-                .op_with("app::write_scratch", "app", json!({ "writes": [rs("app::scratch_log")] }))
-                .op_with("app::sanitized_write", "app", json!({ "calls": [ro("app::write_auth")] }))
-                .op_with("app::ingest_scratch", "app", json!({ "exposed_on": ri("ext_in"), "writes": [rs("app::scratch_log")], "calls": [ro("app::write_scratch")] }))
-                .op_with("app::ingest_launder_callee", "app", json!({ "exposed_on": ri("ext_in"), "calls": [ro("app::write_auth")] }))
-                .op_with("app::ingest_sanitized_callee", "app", json!({ "exposed_on": ri("ext_in"), "calls": [ro("app::sanitized_write")] }))
-                .op_with("app::ingest_only", "app", json!({ "exposed_on": ri("ext_in") }))
-                .op_with("app::persist_wrapper", "app", json!({ "calls": [ro("app::write_auth")] }))
-                .flow("flow_launder_step", &[step(ro("app::ingest_only")), step(ro("app::persist_wrapper"))])
-                .flow("flow_launder_on_error", &[step_err(ro("app::ingest_only"), ro("app::write_auth"))])
-                .flow("flow_unbound_ok", &[step(ro("app::ingest_only")), step(ro("app::write_scratch"))])
-                .flow("flow_sanitized_ok", &[step(ro("app::ingest_only")), step(ro("app::sanitized_write")), step(ro("app::write_auth"))])
+                .op_with("write_auth", "app", json!({ "writes": [rs("auth_table")] }))
+                .op_with("write_scratch", "app", json!({ "writes": [rs("scratch_log")] }))
+                .op_with("sanitized_write", "app", json!({ "calls": [ro("write_auth")] }))
+                .op_with("ingest_scratch", "app", json!({ "exposed_on": ri("ext_in"), "writes": [rs("scratch_log")], "calls": [ro("write_scratch")] }))
+                .op_with("ingest_launder_callee", "app", json!({ "exposed_on": ri("ext_in"), "calls": [ro("write_auth")] }))
+                .op_with("ingest_sanitized_callee", "app", json!({ "exposed_on": ri("ext_in"), "calls": [ro("sanitized_write")] }))
+                .op_with("ingest_only", "app", json!({ "exposed_on": ri("ext_in") }))
+                .op_with("persist_wrapper", "app", json!({ "calls": [ro("write_auth")] }))
+                .flow("flow_launder_step", &[step(ro("ingest_only")), step(ro("persist_wrapper"))])
+                .flow("flow_launder_on_error", &[step_err(ro("ingest_only"), ro("write_auth"))])
+                .flow("flow_unbound_ok", &[step(ro("ingest_only")), step(ro("write_scratch"))])
+                .flow("flow_sanitized_ok", &[step(ro("ingest_only")), step(ro("sanitized_write")), step(ro("write_auth"))])
                 .integrity_of(K::Interface, "ext_in", Int::Untrusted)
-                .integrity_of(K::State, "app::auth_table", Int::Trusted)
-                .sanitizes("app::sanitized_write", &["validate_writes"]),
-            &["flow.flow_launder_on_error", "flow.flow_launder_step", "operation.app::ingest_launder_callee"],
+                .integrity_of(K::State, "auth_table", Int::Trusted)
+                .sanitizes("sanitized_write", &["validate_writes"]),
+            &["flow.flow_launder_on_error", "flow.flow_launder_step", "operation.ingest_launder_callee"],
             &[],
         ),
         // M5: untrusted secret interface & transitive callee secret exposure.
@@ -1308,20 +1296,20 @@ fn security_taint_cases() {
                 .cmp_with("edge", json!({ "uses": [rc("mid")] }))
                 .cmp("mid")
                 .iface("kms_rpc", "wire")
-                .state("mid::api_keys", "mid")
+                .state("api_keys", "mid")
                 .inv("redact_out", "security", &["mid"])
-                .op_with("edge::direct_kms", "edge", json!({ "exposed_on": ri("kms_rpc") }))
-                .op_with("mid::load_keys", "mid", json!({ "reads": [rs("mid::api_keys")] }))
-                .op_with("mid::call_kms", "mid", json!({ "exposed_on": ri("kms_rpc") }))
-                .op_with("mid::load_redacted", "mid", json!({ "calls": [ro("mid::load_keys")] }))
-                .op_with("edge::leak_state", "edge", json!({ "calls": [ro("mid::load_keys")] }))
-                .op_with("edge::leak_iface", "edge", json!({ "calls": [ro("mid::call_kms")] }))
-                .op_with("edge::safe_call", "edge", json!({ "calls": [ro("mid::load_redacted")] }))
+                .op_with("direct_kms", "edge", json!({ "exposed_on": ri("kms_rpc") }))
+                .op_with("load_keys", "mid", json!({ "reads": [rs("api_keys")] }))
+                .op_with("call_kms", "mid", json!({ "exposed_on": ri("kms_rpc") }))
+                .op_with("load_redacted", "mid", json!({ "calls": [ro("load_keys")] }))
+                .op_with("leak_state", "edge", json!({ "calls": [ro("load_keys")] }))
+                .op_with("leak_iface", "edge", json!({ "calls": [ro("call_kms")] }))
+                .op_with("safe_call", "edge", json!({ "calls": [ro("load_redacted")] }))
                 .priv_of("edge", Priv::Untrusted)
                 .conf_of(K::Interface, "kms_rpc", Conf::Secret)
-                .conf_of(K::State, "mid::api_keys", Conf::Secret)
-                .sanitizes("mid::load_redacted", &["redact_out"]),
-            &["operation.edge::direct_kms", "operation.edge::leak_iface", "operation.edge::leak_state"],
+                .conf_of(K::State, "api_keys", Conf::Secret)
+                .sanitizes("load_redacted", &["redact_out"]),
+            &["operation.direct_kms", "operation.leak_iface", "operation.leak_state"],
             &[],
         ),
         // M6: flow trigger seeds root taint only; subflow invocations start clean.
@@ -1333,15 +1321,15 @@ fn security_taint_cases() {
                 .cmp("priv")
                 .iface("ext_in", "wire")
                 .inv("guard_trigger", "security", &["app"])
-                .op_with("app::on_webhook", "app", json!({ "exposed_on": ri("ext_in") }))
-                .op("app::verify", "app")
-                .op("priv::execute", "priv")
-                .flow_with("triggered_bad", json!({ "trigger": ro("app::on_webhook"), "steps": [step(ro("priv::execute"))] }))
-                .flow_with("triggered_sanitized", json!({ "trigger": ro("app::on_webhook"), "steps": [step(ro("app::verify")), step(ro("priv::execute"))] }))
+                .op_with("on_webhook", "app", json!({ "exposed_on": ri("ext_in") }))
+                .op("verify", "app")
+                .op("execute", "priv")
+                .flow_with("triggered_bad", json!({ "trigger": ro("on_webhook"), "steps": [step(ro("execute"))] }))
+                .flow_with("triggered_sanitized", json!({ "trigger": ro("on_webhook"), "steps": [step(ro("verify")), step(ro("execute"))] }))
                 .flow("clean_caller", &[step(rf("triggered_bad"))])
                 .integrity_of(K::Interface, "ext_in", Int::Untrusted)
                 .priv_of("priv", Priv::Privileged)
-                .sanitizes("app::verify", &["guard_trigger"]),
+                .sanitizes("verify", &["guard_trigger"]),
             &["flow.triggered_bad"],
             &[],
         ),
@@ -1352,7 +1340,7 @@ fn security_taint_cases() {
         assert_eq!(g.entities_with(Rule::SecurityTaint), want, "{name}");
         assert_msgs_contain(&g.msgs_with(Rule::SecurityTaint), needles, name);
         if name == "orthogonal_secret_read_by_untrusted_edge" {
-            let st_key = key(K::State, "vault::raw_secret");
+            let st_key = key(K::State, "raw_secret");
             assert_eq!(g.data_integrity(&st_key), Int::Untrusted);
             assert_eq!(g.data_confidentiality(&st_key), Conf::Secret);
         }
@@ -1454,7 +1442,7 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
     }))
     .unwrap();
     let op_binding: ImplBinding = serde_json::from_value(json!({
-        "target": ro("payments::confirm"),
+        "target": ro("confirm"),
         "code": [
             { "kind": "symbol", "name": "confirm_payment" },
             { "kind": "file", "path": "src/payments/confirm.rs" },
@@ -1473,7 +1461,7 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
 
     let g = Scn::new()
         .cmp("payments")
-        .op("payments::confirm", "payments")
+        .op("confirm", "payments")
         .cmp_with("tanstack_query", json!({ "external": true }))
         .impl_bind(binding)
         .impl_bind(op_binding)
@@ -1511,7 +1499,7 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
             VerifierKind::File
         ]
     );
-    let op_k = key(K::Operation, "payments::confirm");
+    let op_k = key(K::Operation, "confirm");
     assert_eq!(
         g.code_label_refs(&op_k),
         ["l1", "l2"].map(LabelRef::new).iter().collect::<Vec<_>>()
@@ -1532,7 +1520,7 @@ fn code_variants_are_validated_per_target_kind() {
     let g = Scn::new()
         .cmp("core")
         .cmp_with("ext", json!({ "external": true }))
-        .op("core::run", "core")
+        .op("run", "core")
         .impl_bind(ibind(
             K::Component,
             "core",
@@ -1554,7 +1542,7 @@ fn code_variants_are_validated_per_target_kind() {
         ))
         .impl_bind(ibind(
             K::Operation,
-            "core::run",
+            "run",
             &[],
             vec![
                 code_sym("run"),
@@ -1574,7 +1562,7 @@ fn code_variants_are_validated_per_target_kind() {
         BTreeSet::from([
             "component.core".to_string(),
             "component.ext".to_string(),
-            "operation.core::run".to_string()
+            "operation.run".to_string()
         ])
     );
     assert_msgs_contain(
@@ -1601,7 +1589,7 @@ fn code_variants_are_validated_per_target_kind() {
     assert_eq!(g.packages(&ext_k)[0].name, "@ext/lib");
     assert_eq!(g.code_refs(&ext_k).len(), 1);
 
-    let op_k = key(K::Operation, "core::run");
+    let op_k = key(K::Operation, "run");
     assert!(g.owned_globs(&op_k).is_empty());
     assert!(g.packages(&op_k).is_empty());
     assert_eq!(g.code_refs(&op_k).len(), 3);
@@ -1659,10 +1647,10 @@ fn multi_bind_merge_and_scalar_conflict_detection() {
             Scn::new()
                 .sec_packs()
                 .cmp("vault")
-                .state("vault::s", "vault")
-                .data_sec(K::State, "vault::s", Int::Untrusted, Conf::Public)
-                .data_sec(K::State, "vault::s", Int::Validated, Conf::Secret),
-            &["state.vault::s", "state.vault::s"],
+                .state("s", "vault")
+                .data_sec(K::State, "s", Int::Untrusted, Conf::Public)
+                .data_sec(K::State, "s", Int::Validated, Conf::Secret),
+            &["state.s", "state.s"],
             &[
                 "conflicting `security.Label.integrity`",
                 "conflicting `security.Label.confidentiality`",
@@ -1684,7 +1672,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
         .cmp_with("ext_lib", json!({ "external": true }))
         .cmp("core")
         .iface("api", "wire")
-        .op("core::run", "core")
+        .op("run", "core")
         .inv("safe_inv", "security", &[])
         .impl_bind(ibind(
             K::Invariant,
@@ -1702,7 +1690,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
         ))
         .impl_bind(ibind(
             K::Operation,
-            "core::run",
+            "run",
             &["src/core/**"],
             vec![code_sym("core::run")],
             vec![],
@@ -1727,11 +1715,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
 
     assert_eq!(
         g.entities_with(Rule::SpecInvalidBind),
-        vec![
-            "component.ext_lib",
-            "invariant.safe_inv",
-            "operation.core::run"
-        ]
+        vec!["component.ext_lib", "invariant.safe_inv", "operation.run"]
     );
     assert_msgs_contain(
         &g.msgs_with(Rule::SpecInvalidBind),
@@ -1745,7 +1729,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     let (inv_k, ext_k, op_k, core_k, iface_k) = (
         key(K::Invariant, "safe_inv"),
         key(K::Component, "ext_lib"),
-        key(K::Operation, "core::run"),
+        key(K::Operation, "run"),
         key(K::Component, "core"),
         key(K::Interface, "api"),
     );
@@ -1771,14 +1755,14 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     let g_unres = Scn::new()
         .sec_packs()
         .cmp("auth")
-        .op("auth::check", "auth")
-        .sanitizes("auth::check", &["does_not_exist"])
+        .op("check", "auth")
+        .sanitizes("check", &["does_not_exist"])
         .build();
-    let auth_op = key(K::Operation, "auth::check");
+    let auth_op = key(K::Operation, "check");
     let missing_inv = key(K::Invariant, "does_not_exist");
     assert_eq!(
         g_unres.entities_with(Rule::SpecUnresolvedRef),
-        vec!["operation.auth::check"]
+        vec!["operation.check"]
     );
     assert!(!g_unres.has_sanitizes(&auth_op, &missing_inv));
     assert!(g_unres.incoming(&missing_inv).is_empty());
@@ -1789,19 +1773,19 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     let mut g_m8 = Scn::new()
         .sec_packs()
         .cmp("core")
-        .op("core::bad_san", "core")
-        .op("core::ok_san", "core")
+        .op("bad_san", "core")
+        .op("ok_san", "core")
         .inv("eventual_sync", "consistency", &["core"])
         .inv("no_corruption", "safety", &["core"])
-        .sanitizes("core::bad_san", &["eventual_sync"])
-        .sanitizes("core::ok_san", &["no_corruption"])
+        .sanitizes("bad_san", &["eventual_sync"])
+        .sanitizes("ok_san", &["no_corruption"])
         .build();
-    let bad_op = key(K::Operation, "core::bad_san");
-    let ok_op = key(K::Operation, "core::ok_san");
+    let bad_op = key(K::Operation, "bad_san");
+    let ok_op = key(K::Operation, "ok_san");
     let cons_inv = key(K::Invariant, "eventual_sync");
     assert_eq!(
         g_m8.entities_with(Rule::SpecInvalidBind),
-        vec!["operation.core::bad_san"]
+        vec!["operation.bad_san"]
     );
     assert!(g_m8.msgs_with(Rule::SpecInvalidBind)[0].contains("consistency"));
     assert!(!g_m8.security_bindings.contains_key(&bad_op));
@@ -1880,7 +1864,7 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
         .cmp("svc")
         .iface("rpc", "api")
         .state_with(
-            "svc::store",
+            "store",
             "svc",
             json!({ "phases": [{ "name": "draft" }, { "name": "active" }] }),
         );
@@ -1888,34 +1872,30 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
         .clone()
         .priv_of("svc", Priv::Internal)
         .data_sec(K::Interface, "rpc", Int::Trusted, Conf::Internal)
-        .data_sec(K::State, "svc::store", Int::Trusted, Conf::Internal);
+        .data_sec(K::State, "store", Int::Trusted, Conf::Internal);
     let sec_non_defaults = sec_base
         .clone()
         .priv_of("svc", Priv::Privileged)
         .data_sec(K::Interface, "rpc", Int::Untrusted, Conf::Secret)
-        .data_sec(K::State, "svc::store", Int::Validated, Conf::Public);
+        .data_sec(K::State, "store", Int::Validated, Conf::Public);
     let sec_phase_removed = Scn::new()
         .sec_packs()
         .cmp("svc")
         .iface("rpc", "api")
-        .state_with(
-            "svc::store",
-            "svc",
-            json!({ "phases": [{ "name": "active" }] }),
-        )
+        .state_with("store", "svc", json!({ "phases": [{ "name": "active" }] }))
         .priv_of("svc", Priv::Privileged)
         .data_sec(K::Interface, "rpc", Int::Validated, Conf::Internal)
-        .data_sec(K::State, "svc::store", Int::Trusted, Conf::Internal);
+        .data_sec(K::State, "store", Int::Trusted, Conf::Internal);
 
     let five: &[(&str, &str)] = &[
         ("component.svc", "security.privilege"),
         ("interface.rpc", "security.confidentiality"),
         ("interface.rpc", "security.integrity"),
-        ("state.svc::store", "security.confidentiality"),
-        ("state.svc::store", "security.integrity"),
+        ("state.store", "security.confidentiality"),
+        ("state.store", "security.integrity"),
     ];
     let mut six = five.to_vec();
-    six.push(("state.svc::store", "phases"));
+    six.push(("state.store", "phases"));
 
     let (g_base, g_def, g_non) = (
         sec_base.build(),
@@ -1925,7 +1905,7 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
     let g_axes_before = sec_base
         .priv_of("svc", Priv::Untrusted)
         .data_sec(K::Interface, "rpc", Int::Untrusted, Conf::Public)
-        .data_sec(K::State, "svc::store", Int::Validated, Conf::Secret)
+        .data_sec(K::State, "store", Int::Validated, Conf::Secret)
         .build();
     let g_axes_after = sec_phase_removed.build();
 
@@ -2214,16 +2194,12 @@ fn uses_graph(uses: &serde_json::Value) -> Graph {
         vec![
             ent(K::Interface, "jobs", json!({ "mechanism": "api" })),
             ent(K::Component, "store", json!({ "implements": [ri("jobs")] })),
-            ent(
-                K::Operation,
-                "store::put",
-                json!({ "component": rc("store") }),
-            ),
+            ent(K::Operation, "put", json!({ "owner": rc("store") })),
             ent(K::Component, "caller", json!({ "uses": uses })),
             ent(
                 K::Operation,
-                "caller::submit",
-                json!({ "component": rc("caller"), "calls": [ro("store::put")] }),
+                "submit",
+                json!({ "owner": rc("caller"), "calls": [ro("put")] }),
             ),
         ],
         Vec::new(),
@@ -2606,13 +2582,9 @@ fn diff_self_is_empty_and_taint_is_insertion_order_independent() {
         .cmp_with("edge", json!({ "uses": [rc("core")] }))
         .cmp("core")
         .inv("authz", "security", &["edge", "core"])
-        .op_with("edge::recv", "edge", json!({ "calls": [ro("core::exec")] }))
-        .op_with(
-            "core::exec",
-            "core",
-            json!({ "preserves": [rinv("authz")] }),
-        )
-        .flow("req", &[step(ro("edge::recv")), step(ro("core::exec"))])
+        .op_with("recv", "edge", json!({ "calls": [ro("exec")] }))
+        .op_with("exec", "core", json!({ "preserves": [rinv("authz")] }))
+        .flow("req", &[step(ro("recv")), step(ro("exec"))])
         .priv_of("edge", Priv::Untrusted)
         .priv_of("core", Priv::Privileged);
 
@@ -2638,19 +2610,12 @@ fn deprecated_caller_ignores_forbids_and_affects_edges_but_flags_new_callers() {
     let base = Scn::new()
         .cmp_with("gateway", json!({ "uses": [rc("legacy")] }))
         .cmp("legacy")
-        .op_with(
-            "gateway::refund",
-            "gateway",
-            json!({ "calls": [ro("legacy::sign")] }),
-        )
-        .op("legacy::sign", "legacy")
+        .op_with("refund", "gateway", json!({ "calls": [ro("sign")] }))
+        .op("sign", "legacy")
         .build();
 
     let mut chg = make_change("change.retire_legacy");
-    chg.deprecates = vec![
-        key(K::Component, "legacy"),
-        key(K::Operation, "legacy::sign"),
-    ];
+    chg.deprecates = vec![key(K::Component, "legacy"), key(K::Operation, "sign")];
 
     // Adding `forbids` and an affecting `Decision` targeting the deprecated component must not
     // trigger `arch/deprecated-caller`.
@@ -2664,11 +2629,11 @@ fn deprecated_caller_ignores_forbids_and_affects_edges_but_flags_new_callers() {
         )
         .cmp("legacy")
         .op_with(
-            "gateway::refund",
+            "refund",
             "gateway",
-            json!({ "calls": [ro("legacy::sign")] }),
+            json!({ "calls": [ro("sign")] }),
         )
-        .op("legacy::sign", "legacy")
+        .op("sign", "legacy")
         .decision(
             "retire_legacy_dec",
             json!({
@@ -2687,22 +2652,14 @@ fn deprecated_caller_ignores_forbids_and_affects_edges_but_flags_new_callers() {
     let live_new_caller = Scn::new()
         .cmp_with("gateway", json!({ "uses": [rc("legacy")] }))
         .cmp("legacy")
-        .op_with(
-            "gateway::refund",
-            "gateway",
-            json!({ "calls": [ro("legacy::sign")] }),
-        )
-        .op_with(
-            "gateway::retry",
-            "gateway",
-            json!({ "calls": [ro("legacy::sign")] }),
-        )
-        .op("legacy::sign", "legacy")
+        .op_with("refund", "gateway", json!({ "calls": [ro("sign")] }))
+        .op_with("retry", "gateway", json!({ "calls": [ro("sign")] }))
+        .op("sign", "legacy")
         .build();
     let diags = chg.evaluate_deprecations(&live_new_caller, &base);
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].rule, Rule::ArchDeprecatedCaller);
-    assert_eq!(diags[0].entity, Some(key(K::Operation, "gateway::retry")));
+    assert_eq!(diags[0].entity, Some(key(K::Operation, "retry")));
 }
 
 #[test]
@@ -2794,13 +2751,13 @@ fn reworded_state_guarantees_need_review_while_access_and_owner_changes_break() 
         Scn::new()
             .cmp("ledger")
             .cmp("audit")
-            .state("ledger::journal", "ledger")
-            .state_with("ledger::balances", owner, raw)
+            .state("journal", "ledger")
+            .state_with("balances", owner, raw)
             .build()
     };
     let copy = |durability: &str, freshness: &str| {
         json!({
-            "derived_from": rs("ledger::journal"),
+            "derived_from": rs("journal"),
             "guarantees": {
                 "durability": durability, "isolation": "Whole updates.", "freshness": freshness
             }
@@ -2842,12 +2799,12 @@ fn reworded_state_guarantees_need_review_while_access_and_owner_changes_break() 
     let mut moved = copy("Lost on exit.", "Current.");
     moved["access"] = json!("shared_write");
     let diff = base.diff(&graph("audit", moved), &[]);
-    let state = "state.ledger::balances".to_string();
+    let state = "state.balances".to_string();
     assert_eq!(
         breaking_field_set(&diff),
         BTreeSet::from([
             (state.clone(), "access".to_string()),
-            (state, "component".to_string()),
+            (state, "owner".to_string()),
         ])
     );
     assert!(diff.contract_text_changes.is_empty());
@@ -2858,14 +2815,14 @@ fn a_reworded_phase_needs_review_while_only_a_removed_or_renamed_one_breaks() {
     let graph = |phases: Value, to: &str| {
         Scn::new()
             .cmp("ledger")
-            .op("ledger::seal", "ledger")
+            .op("seal", "ledger")
             .state_with(
-                "ledger::log",
+                "log",
                 "ledger",
                 json!({
                     "phases": phases,
                     "transitions": [{
-                        "from": { "name": "open" }, "to": { "name": to }, "via": [ro("ledger::seal")]
+                        "from": { "name": "open" }, "to": { "name": to }, "via": [ro("seal")]
                     }]
                 }),
             )
@@ -2895,7 +2852,7 @@ fn a_reworded_phase_needs_review_while_only_a_removed_or_renamed_one_breaks() {
             .collect();
         (changed, breaking_field_set(&diff), review)
     };
-    let broken = BTreeSet::from([("state.ledger::log".to_string(), "phases".to_string())]);
+    let broken = BTreeSet::from([("state.log".to_string(), "phases".to_string())]);
 
     let reworded = graph(
         json!([
@@ -3102,4 +3059,56 @@ fn pinned_signature_text_round_trips_without_affecting_equality() {
         serde_json::from_str(r#"{"file":"pkg/load.py","signature_hash":"0123456789abcdef"}"#)
             .unwrap();
     assert_eq!(legacy.signature_text, None);
+}
+
+#[test]
+fn moving_an_operation_to_another_component_breaks_its_owner_field() {
+    let owned_by = |owner: &str| {
+        Scn::new()
+            .cmp("wal")
+            .cmp("pager")
+            .op("append", owner)
+            .build()
+    };
+    let diff = owned_by("wal").diff(&owned_by("pager"), &[]);
+    assert_eq!(
+        breaking_field_set(&diff),
+        BTreeSet::from([("operation.append".to_string(), "owner".to_string())])
+    );
+    let [EntityChange::Amended { key: moved, .. }] = diff.changes.as_slice() else {
+        panic!("{:?}", diff.changes)
+    };
+    assert_eq!(moved, &key(K::Operation, "append"));
+}
+
+#[test]
+fn a_waiver_on_a_component_covers_the_operations_it_owns() {
+    let graph = Scn::new()
+        .cmp("store")
+        .cmp("api")
+        .cmp("batch")
+        .op("put", "store")
+        .op_with("serve", "api", json!({ "calls": [ro("put")] }))
+        .op_with("import", "batch", json!({ "calls": [ro("put")] }))
+        .build();
+    let mut change = make_change("change.route_calls");
+    change.waivers = vec![waiver(
+        WaiverRule::Rule(Rule::ArchUndeclaredCall),
+        vec![key(K::Component, "api")],
+    )];
+    let mut findings: Vec<_> = graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::ArchUndeclaredCall)
+        .cloned()
+        .collect();
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    let workspace = Workspace {
+        graph,
+        active_changes: vec![change],
+        ..Workspace::default()
+    };
+    assert_eq!(workspace.apply_waivers(&mut findings).waived.len(), 1);
+    let entities: Vec<_> = findings.iter().filter_map(|d| d.entity.clone()).collect();
+    assert_eq!(entities, [key(K::Operation, "import")]);
 }
