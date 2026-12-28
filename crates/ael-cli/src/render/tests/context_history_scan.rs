@@ -256,7 +256,7 @@ ael.Interface("vault_api") {
 }
 
 ael.State(ref.component("vault"), "keys") {
-    phases = ["active", "rotating", "revoked"]
+    phases = [ael.Phase("active"), ael.Phase("rotating") { statement = "Both keys decrypt." }, ael.Phase("revoked")]
     guarantees = {
         durability = "Survives a restart."
         isolation = "Readers see complete keys."
@@ -315,13 +315,16 @@ security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.in
         .find(|e| e.key == key(EntityKind::State, "vault::keys"))
         .and_then(ael_model::Entity::as_state)
         .expect("state entity");
-    assert_eq!(state.phases, ["active", "rotating", "revoked"]);
+    assert_eq!(
+        state.phases.iter().map(|p| &p.name).collect::<Vec<_>>(),
+        ["active", "rotating", "revoked"]
+    );
     let md = render::context(&env);
     assert_md(
         &md,
         &[
             "- access: owner_only\n  - durability: Survives a restart.\n  - isolation: Readers see complete keys.",
-            "phases: [active, rotating, revoked]",
+            "- phases:\n    - `active`\n    - `rotating` — Both keys decrypt.\n    - `revoked`",
         ],
         &[],
     );
@@ -1371,11 +1374,11 @@ ael.State(ref.component("a"), "session") {
         durability = "None. Lost when the process exits."
         isolation = "A request sees a session completely loaded or not at all."
     }
-    phases = ["cold", "warm"]
+    phases = [ael.Phase("cold"), ael.Phase("warm")]
     transitions = [
         ael.Transition {
-            from = "cold"
-            to = "warm"
+            from = ref.phase("cold")
+            to = ref.phase("warm")
             via = [ref.component("a").operation("warm_up")]
             condition = "First request succeeds."
         }

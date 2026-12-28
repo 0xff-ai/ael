@@ -44,6 +44,7 @@ use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
     reject_if_symlink, write_if_changed,
 };
+use crate::phases::PhaseIndex;
 
 /// Report returned by [`init_workspace_with_ignores`] describing scaffolded files and enabled packs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -389,6 +390,12 @@ impl WorkspaceLayout {
         );
         bundle.check_edge_arguments(
             &edge_arguments,
+            &discovered,
+            &prepared.layout.ael_dir,
+            &mut diagnostics,
+        );
+        bundle.check_phases(
+            &PhaseIndex::from_modules(&live_and_ext.modules),
             &discovered,
             &prepared.layout.ael_dir,
             &mut diagnostics,
@@ -929,6 +936,30 @@ impl LiveEvalBundle {
                 };
                 edge_arguments.check(value, &declaration, diagnostics);
             }
+        }
+    }
+
+    /// Report and remove invalid phases and transitions of every `State`.
+    fn check_phases(
+        &mut self,
+        phases: &PhaseIndex,
+        discovered: &[DiscoveredEntity],
+        ael_dir: &Path,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let unknown_loc = SourceLoc {
+            file: ael_dir.to_path_buf(),
+            line: 1,
+        };
+        for value in &mut self.entities {
+            let Ok(key) = EntityKey::deserialize(&*value) else {
+                continue;
+            };
+            let declared = discovered
+                .iter()
+                .find(|item| item.key == key)
+                .map(|item| &item.loc);
+            phases.check(value, &key, declared, &unknown_loc, diagnostics);
         }
     }
 

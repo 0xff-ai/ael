@@ -29,3 +29,6 @@ tradeoff = lambda slug: str -> ael.TradeoffRef { ael.TradeoffRef { id = slug } }
 
 # Build a typed `AssumptionRef` for `ael.Assumption("<slug>")`.
 assumption = lambda slug: str -> ael.AssumptionRef { ael.AssumptionRef { id = slug } }
+
+# Build a `PhaseRef` for an `ael.Phase("<name>")` of the enclosing `State`. Valid only in `Transition.from` and `Transition.to`.
+phase = lambda name: str -> ael.PhaseRef { ael.PhaseRef { name = name } }

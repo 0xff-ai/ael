@@ -1,4 +1,4 @@
-"""Architecture Facet — Boundaries and state (`Component`, `Extern`, `Interface`, `State`, `Transition`).
+"""Architecture Facet — Boundaries and state (`Component`, `Extern`, `Interface`, `State`, `Phase`, `Transition`).
 
 Models static subsystems, permitted/forbidden dependency boundaries, interfaces, and shared/durable state.
 Attach file globs, symbol anchors, and security tiers separately via `impl.Bind` and `security.Label`.
@@ -87,10 +87,33 @@ schema Interface[slug: str](Entity):
     delivery?: str # Transport or messaging guarantee (e.g. `"at-least-once"`, `"ordered per partition"`).
     preserves?: [InvariantRef] # `Invariant`s guaranteed across every call or message on this interface.
 
+schema Phase[slug: str]:
+    """Named phase of the state machine that a `State` goes through.
+
+    A phase belongs to its `State` and is not an entity: it has no ID of its own. Transitions of the same
+    `State` name it with `ref.phase("<name>")`.
+
+    Examples
+    --------
+    ```kcl
+    ael.Phase("open")
+    ael.Phase("sealed") {statement = "Accepts no more entries."}
+    ```
+    """
+    name: str = slug # Name unique within the `State`.
+    statement?: str # What is allowed or guaranteed while the state is in this phase. Set it when the name does not say so. Must be non-empty when set.
+
+    check:
+        len(statement.strip()) > 0 if not isnullish(statement), "Phase `${name}` has an empty statement: say what being in the phase means, or remove `statement`"
+
+schema PhaseRef:
+    """Ref to a `Phase` of the enclosing `State` (`ref.phase`). It never names an entity, so it is not a `Ref`."""
+    name: str # Name of the `Phase`.
+
 schema Transition:
     """Typed state-machine edge between two declared `State.phases`, triggered by authorized `Operation`s."""
-    from: str # Origin phase name (must appear in `State.phases`).
-    to: str # Destination phase name (must appear in `State.phases`).
+    from: PhaseRef # Origin phase (must be declared in `State.phases`).
+    to: PhaseRef # Destination phase (must be declared in `State.phases`).
     via: [OperationRef] # Non-empty list of `Operation`s authorized to perform this transition.
     condition?: str # Guard predicate or precondition required for the transition.
 
@@ -140,8 +163,8 @@ schema State[comp: ComponentRef, slug: str](Entity):
     access: StateAccess = "owner_only" # Cross-component access policy enforced by `arch/state-access`.
     derived_from?: StateRef # Authoritative upstream `State` this copy, cache, index or projection derives from. Requires `guarantees.freshness`.
     guarantees: _StateGuarantees # What a reader can count on, one sentence or two per field.
-    phases?: [str] # Ordered state-machine phase names (required when `transitions` is declared).
-    transitions?: [Transition] # Legal phase transitions whose endpoints belong to `phases`.
+    phases?: [Phase] # Ordered state-machine phases with unique names (required when `transitions` is declared).
+    transitions?: [Transition] # Legal transitions. Their `from` and `to` name an entry of `phases` with `ref.phase`.
     preserves?: [InvariantRef] # `Invariant`s this state upholds, such as its ordering, its retention, or a guarantee that has its own test.
 
     check:
@@ -150,6 +173,3 @@ schema State[comp: ComponentRef, slug: str](Entity):
         len((guarantees?.freshness or "").strip()) > 0 if derived_from, "State with `derived_from` must answer `guarantees.freshness`: how far behind its source can it be?"
         isnullish(guarantees?.freshness) if not derived_from, "`guarantees.freshness` is only for a copy: set `derived_from` to the source `State`, or remove `freshness`"
         (phases and len(phases) > 0) if transitions, "States declaring transitions must declare phases"
-        all t in transitions {
-            t.from in phases and t.to in phases
-        } if transitions and phases, "All transition endpoints must belong to declared phases"

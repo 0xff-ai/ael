@@ -9,4 +9,5 @@ mod context;
 mod edge_arguments;
 mod fixture_specs;
 mod ontology_parity;
+mod phases;
 mod schema_doc;

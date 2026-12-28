@@ -110,7 +110,7 @@ describe('leadingSpaces', () => {
 describe('structuralBreaks', () => {
   it('breaks long inline Transition structs at semantic field clauses', () => {
     const line =
-      '        ael.Transition { from = "VALID", to = "REQUIRESEEK", via = [ref.component("btree").operation("save_cursors")], condition = "another cursor modifies the tree" }';
+      '        ael.Transition { from = ref.phase("VALID"), to = ref.phase("REQUIRESEEK"), via = [ref.component("btree").operation("save_cursors")], condition = "another cursor modifies the tree" }';
     const [tokens] = tokenizeAel(line);
     const breaks = structuralBreaks(tokens ?? [], line);
     expect([...(breaks?.keys() ?? [])].map((idx) => tokens?.[idx]?.content)).toEqual([

@@ -295,9 +295,9 @@ impl DepthAdvisory {
             let connected: BTreeSet<_> = state
                 .transitions
                 .iter()
-                .flat_map(|transition| [&transition.from, &transition.to])
+                .flat_map(|transition| [&transition.from.name, &transition.to.name])
                 .collect();
-            let phases: BTreeSet<_> = state.phases.iter().collect();
+            let phases: BTreeSet<_> = state.phases.iter().map(|phase| &phase.name).collect();
             advisories.extend(
                 phases
                     .difference(&connected)

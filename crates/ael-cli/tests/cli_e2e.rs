@@ -2357,13 +2357,13 @@ fn vet_reports_non_blocking_phase_advisories() {
 ael.State(ref.component("fixture"), "cold") {
     title = "Fixture", statement = "Cold."
     guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
-    phases = ["idle"]
+    phases = [ael.Phase("idle")]
 }
 ael.State(ref.component("fixture"), "cycle") {
     title = "Fixture", statement = "Cycle."
     guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
-    phases = ["idle", "active", "isolated"]
-    transitions = [ael.Transition { from = "idle", to = "active", via = [ref.component("fixture").operation("tick")] }]
+    phases = [ael.Phase("idle"), ael.Phase("active"), ael.Phase("isolated")]
+    transitions = [ael.Transition { from = ref.phase("idle"), to = ref.phase("active"), via = [ref.component("fixture").operation("tick")] }]
 }
 "#);
     repo.spec("system.k", &spec);
@@ -7075,7 +7075,7 @@ impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
 impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
 ael.Operation(ref.component("a"), "tick") { title = "Tick", statement = "Tick." }
 ael.State(ref.component("a"), "dead_state") {
-    title = "Dead", statement = "Dead.", phases = ["ready", "done"]
+    title = "Dead", statement = "Dead.", phases = [ael.Phase("ready"), ael.Phase("done")]
     guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
 }
 ael.Invariant("no_evidence") { title = "I", statement = "I.", scope = [ref.component("a")] }

@@ -16,7 +16,13 @@ import {
   TRADEOFF_BEAM_FIELDS,
   TradeoffBeam,
 } from '../diagrams';
-import { OPERATION_CONTRACT_FIELDS, OperationContract, type Sections, sections } from '../document';
+import {
+  OPERATION_CONTRACT_FIELDS,
+  OperationContract,
+  PhaseStatements,
+  type Sections,
+  sections,
+} from '../document';
 
 /** A diagram set in the page's flow, one group's distance below what precedes it. */
 function Figure({ children }: { children: React.ReactNode }) {
@@ -59,6 +65,7 @@ function StateFigure({ detail }: { detail: ShowEntityDetail }) {
   return (
     <Figure>
       <StateRail state={detail} header={false} />
+      <PhaseStatements detail={detail} />
     </Figure>
   );
 }

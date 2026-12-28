@@ -12,11 +12,12 @@ import {
   forbidTarget,
   guaranteeAnswers,
   isExplained,
+  Phase,
   StateGuarantees,
   useTarget,
 } from '../ael/schema';
 import { Prose, Ref } from '../atoms';
-import { EffectStamps, MonoList, NamedRows, RefList } from './layout';
+import { EffectStamps, MonoList, NamedRows, PhaseList, RefList } from './layout';
 
 /** A reference anywhere in engine data; extension values may carry extra keys (`subtype`). */
 export const RefValue = z.object({ kind: EntityKindSchema, id: z.string() });
@@ -73,6 +74,10 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
     const guarantees = StateGuarantees.safeParse(value);
     if (!guarantees.success) return undefined;
     return <NamedRows entries={Object.fromEntries(guaranteeAnswers(guarantees.data))} />;
+  },
+  phases: (value) => {
+    const phases = z.array(Phase).safeParse(value);
+    return phases.success ? <PhaseList phases={phases.data} /> : undefined;
   },
   effects: (value) => {
     const effects = EffectSpec.safeParse(value);

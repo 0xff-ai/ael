@@ -11,7 +11,16 @@ import {
   type TradeoffSide,
 } from '../ael/schema';
 import { Note, Ref } from '../atoms';
-import { EffectStamps, Group, MonoList, NamedRows, RefList, Row, Rows, Statements } from './layout';
+import {
+  EffectStamps,
+  Group,
+  NamedRows,
+  PhaseList,
+  RefList,
+  Row,
+  Rows,
+  Statements,
+} from './layout';
 
 /** An operation's contract and, under it, its effects. */
 export function OperationSection({ detail }: { detail: ShowEntityDetail }) {
@@ -137,6 +146,19 @@ export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
   );
 }
 
+/** What the phases mean, for the ones that say it. The state rail draws only their names. */
+export function PhaseStatements({ detail }: { detail: ShowEntityDetail }) {
+  const body = bodyOf(detail.entity.body);
+  if (body.kind !== 'state') return null;
+  const described = (body.spec.phases ?? []).filter((p) => p.statement !== undefined);
+  if (described.length === 0) return null;
+  return (
+    <div className="pt-4">
+      <PhaseList phases={described} />
+    </div>
+  );
+}
+
 export function StateSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
   if (body.kind !== 'state') return null;
@@ -145,7 +167,7 @@ export function StateSection({ detail }: { detail: ShowEntityDetail }) {
     <>
       {phases !== undefined && phases.length > 0 && (
         <Group label="phases">
-          <MonoList items={phases} />
+          <PhaseList phases={phases} />
         </Group>
       )}
       {transitions !== undefined && transitions.length > 0 && (
@@ -162,9 +184,9 @@ export function StateSection({ detail }: { detail: ShowEntityDetail }) {
             </thead>
             <tbody>
               {transitions.map((t) => (
-                <tr key={`${t.from}>${t.to}:${t.via.map((v) => v.id).join()}`}>
-                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.from}</td>
-                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.to}</td>
+                <tr key={`${t.from.name}>${t.to.name}:${t.via.map((v) => v.id).join()}`}>
+                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.from.name}</td>
+                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.to.name}</td>
                   <td className="pr-3 pb-1.5 align-top">
                     <RefList keys={t.via} />
                   </td>

@@ -7,6 +7,7 @@ mod discovery;
 mod edge_args;
 mod isolation;
 mod layout;
+mod phases;
 mod schema_doc;
 mod timeout;
 

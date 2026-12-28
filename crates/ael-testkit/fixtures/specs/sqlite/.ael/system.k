@@ -208,13 +208,19 @@ ael.State(ref.component("pager"), "file_lock") {
         durability = "None. The locks of a process disappear when it exits or crashes, and another process can take them."
         isolation = "Every process sees a lock as soon as it is granted, so no two processes both see themselves as the writer."
     }
-    phases = ["UNLOCKED", "SHARED", "RESERVED", "PENDING", "EXCLUSIVE"]
+    phases = [
+        ael.Phase("UNLOCKED")
+        ael.Phase("SHARED")
+        ael.Phase("RESERVED")
+        ael.Phase("PENDING") {statement = "The writer is ready to commit and waits for readers to drain."}
+        ael.Phase("EXCLUSIVE") {statement = "All readers have drained."}
+    ]
     transitions = [
-        ael.Transition { from = "UNLOCKED", to = "SHARED", via = [ref.component("vdbe").operation("sql_prepare_step")], condition = "begin read" }
-        ael.Transition { from = "SHARED", to = "RESERVED", via = [ref.component("pager").operation("pager_commit")], condition = "begin write" }
-        ael.Transition { from = "RESERVED", to = "PENDING", via = [ref.component("pager").operation("pager_commit")], condition = "ready to commit" }
-        ael.Transition { from = "PENDING", to = "EXCLUSIVE", via = [ref.component("pager").operation("pager_commit")], condition = "readers drained" }
-        ael.Transition { from = "EXCLUSIVE", to = "UNLOCKED", via = [ref.component("pager").operation("pager_commit")], condition = "commit/rollback complete" }
+        ael.Transition { from = ref.phase("UNLOCKED"), to = ref.phase("SHARED"), via = [ref.component("vdbe").operation("sql_prepare_step")], condition = "begin read" }
+        ael.Transition { from = ref.phase("SHARED"), to = ref.phase("RESERVED"), via = [ref.component("pager").operation("pager_commit")], condition = "begin write" }
+        ael.Transition { from = ref.phase("RESERVED"), to = ref.phase("PENDING"), via = [ref.component("pager").operation("pager_commit")], condition = "ready to commit" }
+        ael.Transition { from = ref.phase("PENDING"), to = ref.phase("EXCLUSIVE"), via = [ref.component("pager").operation("pager_commit")], condition = "readers drained" }
+        ael.Transition { from = ref.phase("EXCLUSIVE"), to = ref.phase("UNLOCKED"), via = [ref.component("pager").operation("pager_commit")], condition = "commit/rollback complete" }
     ]
     preserves = [ref.invariant("single_writer_serialization")]
 }
