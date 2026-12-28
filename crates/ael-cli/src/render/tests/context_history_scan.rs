@@ -140,7 +140,7 @@ ael.Component("replication") {
 }
 
 ael.Requirement("pci_isolation") {
-    title = "Fixture", statement = "PCI DSS requires that only card_vault touches raw PANs."
+    title = "Fixture", statement = "PCI DSS auditors can assess card handling without reviewing billing."
 }
 
 ael.Component("card_vault") {

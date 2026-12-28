@@ -43,7 +43,7 @@ ael.Assumption("local") { title = "Local", statement = "Storage is local.", if_b
 ael.Invariant("local_storage") {
     title = "Storage location", statement = "Use local storage."
     description = "Except during migration."
-    scope = [ref.component("storage")]
+    scope = [ref.component("api"), ref.component("storage")]
     holds_in = [Regime {mode = ["sync"]}]
     rationale = "Network partitions interrupt writes."
 }

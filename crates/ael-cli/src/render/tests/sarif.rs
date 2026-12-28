@@ -64,7 +64,8 @@ fn sarif_findings_across_commits() {
     let mut repo = TestRepo::new();
     let spec = kcl(
         r#"ael.Requirement("portable_core") { title="Core", statement="Every host runs the middleware." }
-ael.Component("middleware") { title="Middleware", statement="Portable."
+ael.Component("middleware") {
+    title="Middleware", statement="Portable."
     forbids=[ael.Forbid(ref.component("adapter")) { per=[ref.requirement("portable_core")] }]
     satisfies=[ref.requirement("portable_core")]
 }

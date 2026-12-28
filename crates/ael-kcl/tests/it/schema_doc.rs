@@ -200,7 +200,7 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
     let change = reference.filter("change").unwrap();
     assert!(change.modules[0].schemas.iter().any(|s| s.name == "Waiver"));
     let constructors = reference.filter("ref").unwrap();
-    assert_eq!(module(&constructors, "ael.ref").functions.len(), 9);
+    assert_eq!(module(&constructors, "ael.ref").functions.len(), 8);
     for path in ["arch", "impl"] {
         let result = reference.filter(path).unwrap();
         assert_eq!(result.modules[0].module, format!("ael.{path}"));
