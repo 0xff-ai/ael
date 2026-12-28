@@ -228,7 +228,7 @@ fn advisory_topics_render_in_markdown_and_json() {
     "Write `.ael/` as the system is today. Git keeps the history"
 )]
 #[case("Operation", true, "dense algorithm or numeric kernel")]
-#[case("Flow", false, "Recovery flows must declare recovered targets")]
+#[case("Flow", false, "Flows must declare at least one step")]
 #[case("impl.Bind", true, "An entity has at most one `impl.Bind`")]
 #[case("Component", false, "binds = [impl.Bind {verifiers = [...]}]")]
 #[case(

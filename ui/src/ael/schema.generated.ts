@@ -880,9 +880,6 @@ export const OperationSpec = z.strictObject({
 });
 export type OperationSpec = z.infer<typeof OperationSpec>;
 
-export const FlowMode = z.enum(['pipeline', 'reconcile', 'loop', 'recovery']);
-export type FlowMode = z.infer<typeof FlowMode>;
-
 export const FlowRef = z.strictObject({ id: EntityId, kind: z.literal('flow') });
 export type FlowRef = z.infer<typeof FlowRef>;
 
@@ -894,7 +891,6 @@ export const Step = z.strictObject({
 export type Step = z.infer<typeof Step>;
 
 export const FlowSpec = z.strictObject({
-  mode: FlowMode,
   preserves: z.array(InvariantRef).optional(),
   recovers: z.array(EntityKey).optional(),
   satisfies: z.array(RequirementRef).optional(),

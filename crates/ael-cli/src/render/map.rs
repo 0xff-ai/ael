@@ -156,8 +156,7 @@ mod tests {
             })),
             entity(json!({
                 "kind": "flow",
-                "id": "dispatch",
-                "mode": "pipeline"
+                "id": "dispatch"
             })),
             entity(json!({"kind": "requirement", "id": "routing"})),
             entity(json!({"kind": "decision", "id": "trie"})),
@@ -287,7 +286,7 @@ mod tests {
                 [
                     json!({"kind": "requirement", "id": id}),
                     json!({"kind": "decision", "id": id}),
-                    json!({"kind": "flow", "id": id, "mode": "pipeline"}),
+                    json!({"kind": "flow", "id": id}),
                 ]
             })
             .map(entity)

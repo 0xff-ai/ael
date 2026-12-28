@@ -171,7 +171,7 @@ function stubBody(kind: EntityKind): EntityBody {
     case 'operation':
       return { Operation: { owner: dummyComp } };
     case 'flow':
-      return { Flow: { mode: 'pipeline' } };
+      return { Flow: {} };
     case 'decision':
       return { Decision: {} };
     case 'tradeoff':

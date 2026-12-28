@@ -3,9 +3,6 @@
 Captures boundary entry points and multi-component workflows.
 """
 
-# Execution topology of a `Flow` (`recovery` requires `recovers`).
-type FlowMode = "pipeline" | "reconcile" | "loop" | "recovery"
-
 schema Operation[_id: str](Entity):
     """Coarse boundary entry point or operation family that a `Component` owns.
 
@@ -53,14 +50,12 @@ schema Flow[_id: str](Entity):
     """Multi-component pipeline, reconciliation loop, periodic loop, or crash-recovery path."""
     id = _id
     kind = "flow"
-    mode: FlowMode # Topology (`pipeline`, `reconcile`, `loop`, or `recovery`, which requires `recovers`).
     trigger?: OperationRef | str # Entry `Operation` or external event initiating the flow.
-    watches?: [StateRef] # `State` entities observed to trigger `reconcile` or `loop` iterations.
-    recovers?: [Ref] # Entities restored to a safe state (required when `mode == "recovery"`).
+    watches?: [StateRef] # `State` entities whose changes start this flow.
+    recovers?: [Ref] # Entities that this flow restores to a safe state.
     steps: [Step] # Non-empty ordered steps.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this flow.
     preserves?: [InvariantRef] # `Invariant`s upheld by this flow's ordering or recovery semantics.
 
     check:
         len(steps) > 0, "Flows must declare at least one step"
-        (recovers and len(recovers) > 0) if mode == "recovery", "Recovery flows must declare recovered targets"

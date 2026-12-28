@@ -54,9 +54,6 @@ it('draws the fixtures’ hard instances, under every measurer', () => {
   expect(stateCases.map((c) => c.name)).toEqual(
     expect.arrayContaining(['redis state.rdb_child', 'sqlite state.file_lock']),
   );
-  expect(new Set(flowCases.map((c) => c.spec.mode))).toEqual(
-    new Set(['pipeline', 'loop', 'reconcile', 'recovery']),
-  );
   expect(flowCases.some((c) => stepsOf(c.spec).some((s) => s.on_error !== undefined))).toBe(true);
   expect(beamCases.length).toBeGreaterThan(0);
   expect(blastCases.filter((c) => c.footprint !== undefined).length).toBeGreaterThan(1);

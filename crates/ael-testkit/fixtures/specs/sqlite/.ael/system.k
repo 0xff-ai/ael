@@ -332,7 +332,6 @@ ael.Operation("wal_checkpoint") {
 }
 
 ael.Flow("sql_execution_pipeline") {
-    mode = "pipeline"
     title = "SQL execution pipeline"
     statement = "Compile SQL into VDBE bytecode, step through B-tree pages, and commit atomically via Pager."
     trigger = ref.Operation("sql_prepare_step")
@@ -346,7 +345,6 @@ ael.Flow("sql_execution_pipeline") {
 }
 
 ael.Flow("hot_journal_recovery") {
-    mode = "recovery"
     title = "Hot journal recovery"
     statement = "Crash recovery path replaying an un-deleted rollback journal into db_file under EXCLUSIVE lock."
     trigger = "fault: first reader detects un-deleted rollback journal after crash/power loss"

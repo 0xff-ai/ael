@@ -3,7 +3,6 @@ import type { Graph } from '../ael/graph';
 import { type EntityKey, layerOf } from '../ael/keys';
 import type { FlowSpec } from '../ael/schema';
 import {
-  chevron,
   type Drawing,
   extent,
   flowRow,
@@ -22,7 +21,7 @@ import type { Measure } from './measure';
 
 export const FLOW_WIDTH = 640;
 
-/** The flow fields the flow line draws (`mode` only in its header). */
+/** The flow fields the flow line draws. */
 export const FLOW_LINE_FIELDS = [
   'trigger',
   'watches',
@@ -164,14 +163,6 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
     y += STEP_GAP;
   });
 
-  if (spec.mode === 'loop') {
-    const cy = y + ROW_H / 2;
-    markerYs.push(cy);
-    rects.push({ box: square({ x: LINE_X, y: cy }, MARKER), fill: 'ground', outline: 'rail' });
-    strokes.push(chevron({ x: LINE_X, y: cy - 2 }, 'up'));
-    labels.push(textLabel('repeats', 'note', column, y, measure, { h: ROW_H }));
-    y += ROW_H + STEP_GAP;
-  }
   const first = markerYs[0];
   const last = markerYs.at(-1);
   if (first !== undefined && last !== undefined && last > first) {
