@@ -299,7 +299,6 @@ ael.Operation("pager_commit") {
     statement = "Atomically persist dirty pages via either rollback journal or WAL append."
     reads = [ref.State("page_cache"), ref.State("file_lock")]
     writes = [ref.State("db_file"), ref.State("wal_file"), ref.State("file_lock")]
-    effects = ["blocking", "io"]
     pre = ["connection holds RESERVED/EXCLUSIVE (rollback) or WAL write lock"]
     post = ["dirty pages written, and synced as synchronous requires, before locks are released"]
     errors = {
@@ -322,7 +321,6 @@ ael.Operation("wal_checkpoint") {
     statement = "Copy committed WAL frames back into main db_file up to the oldest active reader mark."
     reads = [ref.State("wal_file")]
     writes = [ref.State("db_file"), ref.State("wal_file")]
-    effects = ["blocking", "io"]
     pre = ["journal_mode == WAL"]
     post = ["committed frames copied and synced into db_file without disturbing active reader snapshots"]
     errors = {

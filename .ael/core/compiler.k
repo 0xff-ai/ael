@@ -20,7 +20,7 @@ ael.Interface("workspace_format") {
                 impl.File("schema/ael/change/change.k")
                 impl.File("schema/packs/security/bind.k")
             ]
-            verifiers = [impl.Symbol("multi_bind_security_pack_effects_and_init_workspace_e2e") {purpose = "Exercises bindings from two packs, verifier references, operation effects and security pack labels."}]
+            verifiers = [impl.Symbol("multi_bind_security_pack_and_init_workspace_e2e") {purpose = "Exercises bindings from two packs, verifier references and security classification."}]
         }
     ]
 }
@@ -44,7 +44,6 @@ ael.Operation("load_workspace") {
     statement = "Discovers authored packages, checks import isolation and lowers valid declarations into a typed workspace with located diagnostics."
     exposed_on = ref.Interface("workspace_format")
     calls = [ref.Operation("build_and_check_graph")]
-    effects = ["io"]
     post = ["Callers inspect compile diagnostics before relying on completeness. Healthy packages remain available for queries."]
     errors = {
         empty = "An initialized directory without authored KCL needs its first declaration."
@@ -109,7 +108,6 @@ ael.Operation("extract_and_index") {
     title = "Index source evidence"
     statement = "Extracts symbol spans, labels and imports and resolves language-specific targets against the selected repository files."
     description = "Ignored tests remain available to verifier lookup. Import resolution can follow re-exports through files outside production coverage."
-    effects = ["io"]
     errors = {ambiguous = "Multiple plausible targets require disambiguation before an anchor can identify one declaration."}
     preserves = [ref.Invariant("language_pack_isolation")]
     binds = [

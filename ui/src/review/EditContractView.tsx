@@ -12,15 +12,7 @@ import type {
 } from '../ael/schema';
 import { Anchor, Prose, RuleMark, Stamp } from '../atoms';
 import { AssumptionRow } from './AssumptionRow';
-import {
-  ContractField,
-  ContractRefs,
-  ContractText,
-  Effects,
-  ForbiddenEffects,
-  ReferenceField,
-  Rules,
-} from './contractParts';
+import { ContractField, ContractRefs, ContractText, ReferenceField, Rules } from './contractParts';
 import { Section } from './parts';
 
 const PIN_STATE: Record<PinState, string> = {
@@ -198,7 +190,6 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
         </Section>
       )}
       <Dependencies contract={contract} />
-      <ForbiddenEffects rules={contract.forbidden_effects} />
       {contract.code_bindings && (
         <Section label="Code bindings">
           <ul className="flex flex-col gap-2">
@@ -450,13 +441,6 @@ function OperationBody({ operation }: { operation: OperationContractDto }) {
       <Prose text={operation.statement} />
       {operation.description && <Prose text={operation.description} />}
       <dl className="flex flex-col gap-1.5">
-        {operation.direct_effects && (
-          <ContractField label="Direct effects">
-            <div className="flex flex-wrap gap-1.5">
-              <Effects values={operation.direct_effects} />
-            </div>
-          </ContractField>
-        )}
         <ReferenceField label="Owner" keys={[`component.${operation.owner}`]} />
         <ReferenceField label="Satisfies" keys={operation.satisfies} />
         <ReferenceField label="Preserves" keys={operation.preserves} />

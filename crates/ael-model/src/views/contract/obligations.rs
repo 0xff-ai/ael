@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     AnchoredSymbolDto, BoundVerifierDto, ContractNoteDto, DecisionRefDto, EditContract,
-    EffectForbidDto, FileBindings, FileKind, ForbidRuleDto, OperationContractDto, OwnerRef,
-    OwnerScope, OwnershipOutcome, ScopedRuleDto, ScopedRules, SymbolOwnerDto, UnverifiedGap,
+    FileBindings, FileKind, ForbidRuleDto, OperationContractDto, OwnerRef, OwnerScope,
+    OwnershipOutcome, ScopedRuleDto, ScopedRules, SymbolOwnerDto, UnverifiedGap,
 };
 use crate::entity::{ComponentForbid, EntityKey, EntityKind};
 use crate::graph::Graph;
@@ -46,7 +46,6 @@ pub struct ContractObligations<'a> {
     pub scope: OwnerScope<'a>,
     pub rules: ScopedRules<'a>,
     pub forbids: Vec<ForbidRuleDto>,
-    pub forbidden_effects: Vec<EffectForbidDto>,
     pub uses: Vec<String>,
     pub dependencies: Vec<DependencyDto>,
     pub operations: BTreeMap<String, OperationContractDto>,
@@ -117,7 +116,6 @@ impl<'a> ContractObligations<'a> {
             dependencies,
             decisions,
             unverified_gaps,
-            forbidden_effects: EffectForbidDto::for_file(graph, &local.entities),
             operations: OperationContractDto::for_entities(graph, local.entities.iter().copied()),
             forbids,
             graph,
@@ -198,7 +196,6 @@ impl<'a> ContractObligations<'a> {
             under_test: frame.under_test,
             notes: frame.notes,
             forbids: self.forbids,
-            forbidden_effects: self.forbidden_effects,
             uses: self.uses,
             dependencies: self.dependencies,
             operations: self.operations,

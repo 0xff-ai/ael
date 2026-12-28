@@ -179,6 +179,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Breaking:** `effects` on operations and flows, `ael.EffectSpec` and the rule
+  `arch/forbidden-effect` are gone. Delete the field, and write an `ael.Invariant`
+  with a test where an operation or flow must not block. `ael check` rejects a
+  leftover `effects` at its line, and JSON reports no longer include `effects`,
+  `forbidden_effects` or `direct_effects`.
 - **Breaking:** `ael.Use` and `consumes` on `ael.Component` are gone, and `uses`
   takes over both. It lists components and interfaces, each with an optional
   `purpose`: `ref.Extern("etcd", purpose = "Stores cluster objects.")` or
@@ -268,8 +273,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ([#210](https://github.com/0xff-ai/ael/issues/210)).
 - `ael check` reports a reference to an entity that does not exist at the line of
   the reference, not at the start of the declaration. Errors in a `change.Change`
-  point to the reference, the waiver or the Change, and an effect that is both
-  declared and forbidden points to its operation or flow, instead of line 1 of the file.
+  point to the reference, the waiver or the Change, instead of line 1 of the file.
 - `ael check` and `ael pin` accept a pin file with entries for a kind of entity
   that AEL no longer has, such as `constraint.wal_only`. `ael check` warns about them and
   `ael pin` removes and lists them. Before, both stopped with an error, and the

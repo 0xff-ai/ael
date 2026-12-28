@@ -1,12 +1,6 @@
 import type { MapPinStatus, MapReport } from '../ael/schema';
 import { Stamp } from '../atoms';
-import {
-  ContractField,
-  ContractRefs,
-  ContractText,
-  ForbiddenEffects,
-  Rules,
-} from './contractParts';
+import { ContractField, ContractRefs, ContractText, Rules } from './contractParts';
 import { Section } from './parts';
 
 const PIN_LABEL: Record<MapPinStatus, string> = {
@@ -44,7 +38,6 @@ export function MapView({ map }: { map: MapReport }) {
           <ContractRefs keys={map.external_components.map(componentKey)} />
         </Section>
       )}
-      <ForbiddenEffects rules={map.forbidden_effects} />
     </section>
   );
 }

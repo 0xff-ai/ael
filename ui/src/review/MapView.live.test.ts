@@ -38,7 +38,6 @@ const baseMap = (): MapReport => ({
     { entity: 'invariant.safe_io', category: 'safety', statement: 'Confine workspace reads.' },
   ],
   local_invariants: 4,
-  forbidden_effects: [{ entity: 'flow.preview', effects: ['unsafe'] }],
 });
 
 const render = (map: MapReport) =>
@@ -58,8 +57,6 @@ it('renders the pin status and the rule statements, without the boundaries the o
   expect(rendered).toContain('present (unverified)');
   expect(rendered).toContain('The model stays pure.');
   expect(rendered).toContain('Confine workspace reads.');
-  expect(rendered).toContain('flow.preview');
-  expect(rendered).toContain('unsafe');
   // Component boundaries are the overview's matrix, not repeated here.
   expect(rendered).not.toContain('crates/ael-cli/**');
   expect(rendered).not.toContain('The command line.');

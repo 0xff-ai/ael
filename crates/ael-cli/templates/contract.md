@@ -73,9 +73,6 @@ No file-local bindings.
   {%- if let Some(purpose) = binding.purpose %}: {{ purpose }}{% endif %}
 {%- endfor %}
 {%- endif %}
-{%- for rule in contract.forbidden_effects %}
-- `{{ rule.entity }}` forbids effects {{ rule.effects|join(", ") }}
-{%- endfor %}
 {{- local_section }}
 {%- if let Some(colocated) = self.colocated_tests() %}
 - co-located, not bound: {{ colocated }}

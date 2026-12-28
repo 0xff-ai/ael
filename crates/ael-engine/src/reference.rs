@@ -355,7 +355,7 @@ const fn category_summary(category: RuleCategory) -> &'static str {
             "Structural, referential, and read-only integrity of `.ael/` specs (non-waivable errors)."
         }
         RuleCategory::Arch => {
-            "Architectural boundary, dependency, state-access, effect, invariant-coverage, and deprecation rules."
+            "Architectural boundary, dependency, state-access, invariant-coverage, and deprecation rules."
         }
         RuleCategory::Security => {
             "Opt-in Security Pack trust-boundary, taint, and secret-isolation rules."

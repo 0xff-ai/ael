@@ -8,7 +8,6 @@ ael.Operation("survey_repository") {
     statement = "Reports build units, static imports, symbol anchors and available Git evidence even before a specification exists."
     exposed_on = ref.Interface("engine_api")
     calls = [ref.Operation("extract_and_index")]
-    effects = ["io"]
     writes = [ref.State("engine_session")]
     satisfies = [ref.Requirement("author_workspace")]
     binds = [
@@ -26,7 +25,6 @@ ael.Operation("vet_boundaries") {
     statement = "Compares draft ownership and dependency claims with indexed files, import routes and cross-component co-change evidence."
     exposed_on = ref.Interface("engine_api")
     description = "A missing specification counts as an empty draft. A one-way edge or co-change is evidence for review and cannot by itself establish a prohibition."
-    effects = ["io"]
     writes = [ref.State("engine_session")]
     errors = {incomplete = "Resolve package errors before interpreting draft ownership."}
     satisfies = [ref.Requirement("author_workspace")]
@@ -46,7 +44,6 @@ ael.Operation("edit_contracts") {
     exposed_on = ref.Interface("engine_api")
     reads = [ref.State("pins")]
     writes = [ref.State("engine_session")]
-    effects = ["io"]
     post = ["A partial corpus is marked as such. Valid paths remain usable even when another item fails."]
     errors = {outside_repo = "A path escaping the root produces a per-item error. Request a contained path instead."}
     satisfies = [ref.Requirement("edit_guidance")]
@@ -83,7 +80,6 @@ ael.Operation("project_context") {
     exposed_on = ref.Interface("engine_api")
     reads = [ref.State("pins")]
     writes = [ref.State("engine_session")]
-    effects = ["io"]
     preserves = [ref.Invariant("context_projection_preserves_roots_and_invariants")]
     satisfies = [ref.Requirement("edit_guidance")]
     binds = [
@@ -101,7 +97,6 @@ ael.Operation("explain_history") {
     statement = "Combines current decisions and assumptions with available Git evidence about introductions, edits and renames."
     exposed_on = ref.Interface("engine_api")
     description = "Uncommitted declarations can have live reasoning and no recorded commits. Ambiguous replacements do not establish a rename."
-    effects = ["io"]
     reads = [ref.State("engine_session")]
     errors = {lookup = "An unknown or ambiguous query fails independently of other batch items. Retry with a canonical key."}
     satisfies = [ref.Requirement("review_changes")]
@@ -125,7 +120,6 @@ ael.Operation("compare_revisions") {
     exposed_on = ref.Interface("engine_api")
     reads = [ref.State("pins")]
     writes = [ref.State("engine_session")]
-    effects = ["io"]
     errors = {invalid_revision = "A missing revision or an uncompilable base prevents a reliable comparison. Repair the input and repeat the diff."}
     satisfies = [ref.Requirement("review_changes")]
     binds = [

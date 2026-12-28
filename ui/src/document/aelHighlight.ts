@@ -42,7 +42,6 @@ const KIND_COLOR: Record<string, string> = {
   Transition: C.behavior,
   Step: C.behavior,
   Regime: C.intent,
-  Effect: C.behavior,
   Decision: C.reasoning,
   Tradeoff: C.reasoning,
   Assumption: C.reasoning,

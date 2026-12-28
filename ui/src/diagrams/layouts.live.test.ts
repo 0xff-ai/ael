@@ -108,8 +108,7 @@ describe('layoutStateRail', () => {
 
 // ---------------------------------------------------------------- FlowLine
 
-// The workspaces declare no on_error step; the flow-on-error scenario adds one. No captured flow
-// declares the effects it has, only ones it forbids; one case turns a forbid into a has.
+// The workspaces declare no on_error step; the flow-on-error scenario adds one.
 const flowCases = [...WORKSPACES, 'scenarios/flow-on-error'].flatMap((ws) => {
   const graph = fixtureGraph(ws);
   const flows = graph.byKind('flow');
@@ -124,15 +123,6 @@ const flowCases = [...WORKSPACES, 'scenarios/flow-on-error'].flatMap((ws) => {
       : [];
   });
 });
-const forbidding = flowCases.find((c) => (c.spec.effects?.forbids ?? []).length > 0);
-if (forbidding !== undefined) {
-  flowCases.push({
-    ...forbidding,
-    name: `${forbidding.name} (forbids as has)`,
-    spec: { ...forbidding.spec, effects: { has: forbidding.spec.effects?.forbids ?? [] } },
-  });
-}
-
 const stepsOf = (spec: FlowSpec) => spec.steps ?? [];
 
 describe('layoutFlowLine', () => {
@@ -152,7 +142,7 @@ describe('layoutFlowLine', () => {
         }
         expect(g.labels).toContain(row.content);
       }
-      // Each on_error branch once, naming its handler; the declared and forbidden effects once.
+      // Each on_error branch once, naming its handler.
       const handlers = steps.flatMap((s) => (s.on_error === undefined ? [] : [s.on_error]));
       const branches = g.labels.filter(
         (l) => l.content.kind === 'text' && l.content.lines.join(' ') === 'On error',
@@ -162,10 +152,6 @@ describe('layoutFlowLine', () => {
         l.content.kind === 'ref' ? [keyOf(l.content.key)] : [],
       );
       for (const h of handlers) expect(handlerRefs).toContain(keyOf(h));
-      const effects = c.spec.effects;
-      expect(
-        g.labels.flatMap((l) => (l.content.kind === 'stamp' ? [l.content.text] : [])).sort(),
-      ).toEqual([...(effects?.has ?? []), ...(effects?.forbids ?? [])].sort());
       // Within the declared width, the steps stacked top to bottom.
       expect(g.width).toBe(FLOW_WIDTH);
       const ys = g.rows.map((r) => r.y);
@@ -242,12 +228,6 @@ const blastCases = WORKSPACES.flatMap((ws) => {
   });
 });
 
-const stamps = (labels: readonly Label[], tone: string) =>
-  tally(
-    labels.flatMap((l) =>
-      l.content.kind === 'stamp' && l.content.tone === tone ? [l.content.text] : [],
-    ),
-  );
 /** `a` without the entities `b` already names, by key. */
 const minus = (a: readonly EntityKey[] = [], b: readonly EntityKey[] = []) =>
   a.filter((x) => !b.some((y) => keyOf(y) === keyOf(x)));
@@ -263,26 +243,19 @@ describe('layoutBlastRadius', () => {
     (c, g) => {
       const s = g.sections;
       const f = c.footprint;
-      const direct = c.spec.effects?.has ?? [];
-      // Every read, write, effect, call and transitive extra shown exactly once.
+      // Every read, write, call and transitive extra shown exactly once.
       expect({
         reads: refs(s.reads),
         writes: refs(s.writes),
         calls: refs(s.calls),
-        direct: stamps(s.effects, 'direct'),
-        forbidden: stamps(s.effects, 'forbidden'),
         viaReads: refs(s.viaReads),
         viaWrites: refs(s.viaWrites),
-        inherited: stamps(s.viaEffects, 'inherited'),
       }).toEqual({
         reads: tally((c.spec.reads ?? []).map(keyOf)),
         writes: tally((c.spec.writes ?? []).map(keyOf)),
         calls: tally(union(c.spec.calls, f?.transitive_calls).map(keyOf)),
-        direct: tally(direct),
-        forbidden: tally(c.spec.effects?.forbids ?? []),
         viaReads: tally(minus(f?.transitive_reads, c.spec.reads).map(keyOf)),
         viaWrites: tally(minus(f?.transitive_writes, c.spec.writes).map(keyOf)),
-        inherited: tally((f?.transitive_effects ?? []).filter((e) => !direct.includes(e))),
       });
       for (const l of Object.values(s).flat()) {
         expect(g.labels.filter((x) => x === l)).toHaveLength(1);

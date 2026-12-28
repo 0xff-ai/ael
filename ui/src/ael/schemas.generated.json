@@ -77,7 +77,6 @@
           "arch/state-access",
           "arch/undeclared-write",
           "security/taint",
-          "arch/forbidden-effect",
           "arch/invariant-coverage",
           "arch/deprecated-caller",
           "bind/unbound-file",
@@ -1204,7 +1203,6 @@
           "arch/state-access",
           "arch/undeclared-write",
           "security/taint",
-          "arch/forbidden-effect",
           "arch/invariant-coverage",
           "arch/deprecated-caller",
           "bind/unbound-file",
@@ -1868,32 +1866,6 @@
         },
         "type": "object"
       },
-      "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
-        "enum": ["blocking", "allocates", "io", "unsafe"],
-        "type": "string"
-      },
-      "EffectSpec": {
-        "additionalProperties": false,
-        "description": "Structured runtime effect declaration specifying asserted (`has`) and forbidden (`forbids`) hazards.\n\nDeserializes from either a bare `[Effect]` list (interpreted as `has`) or `{ has?, forbids? }`.",
-        "properties": {
-          "forbids": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
-          "has": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array",
-            "uniqueItems": true
-          }
-        },
-        "type": "object"
-      },
       "EffectiveForbid": {
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
@@ -2135,9 +2107,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Flow` entity (`schema/ael/behavior.k`).",
         "properties": {
-          "effects": {
-            "$ref": "#/$defs/EffectSpec"
-          },
           "mode": {
             "$ref": "#/$defs/FlowMode"
           },
@@ -2363,13 +2332,6 @@
             "type": "array",
             "uniqueItems": true
           },
-          "direct_effects": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
           "direct_reads": {
             "items": {
               "$ref": "#/$defs/EntityKey"
@@ -2390,13 +2352,6 @@
           "transitive_calls": {
             "items": {
               "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
-          "transitive_effects": {
-            "items": {
-              "$ref": "#/$defs/Effect"
             },
             "type": "array",
             "uniqueItems": true
@@ -2443,9 +2398,6 @@
               "$ref": "#/$defs/OperationRef"
             },
             "type": "array"
-          },
-          "effects": {
-            "$ref": "#/$defs/EffectSpec"
           },
           "errors": {
             "additionalProperties": {
@@ -4659,7 +4611,6 @@
           "arch/state-access",
           "arch/undeclared-write",
           "security/taint",
-          "arch/forbidden-effect",
           "arch/invariant-coverage",
           "arch/deprecated-caller",
           "bind/unbound-file",
@@ -4992,7 +4943,7 @@
           },
           {
             "const": "arch",
-            "description": "Architectural boundary, dependency, state-access, effect, invariant, and deprecation rules.",
+            "description": "Architectural boundary, dependency, state-access, invariant, and deprecation rules.",
             "type": "string"
           },
           {
@@ -5435,12 +5386,6 @@
           "exists": {
             "type": "boolean"
           },
-          "forbidden_effects": {
-            "items": {
-              "$ref": "#/$defs/EffectForbidDto"
-            },
-            "type": "array"
-          },
           "forbids": {
             "items": {
               "$ref": "#/$defs/ForbidRuleDto"
@@ -5587,31 +5532,6 @@
             "type": "object"
           }
         ]
-      },
-      "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
-        "enum": ["blocking", "allocates", "io", "unsafe"],
-        "type": "string"
-      },
-      "EffectForbidDto": {
-        "additionalProperties": false,
-        "description": "Forbidden runtime effects projected onto a file's edit contract.",
-        "properties": {
-          "effects": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array"
-          },
-          "entity": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          }
-        },
-        "required": ["entity", "title", "effects"],
-        "type": "object"
       },
       "EntityId": {
         "description": "Validated non-empty canonical entity ID (`Entity.id`).",
@@ -5771,14 +5691,6 @@
         "properties": {
           "description": {
             "type": ["string", "null"]
-          },
-          "direct_effects": {
-            "description": "Effects declared here. Restrictions inherited from callers apply to the file separately.",
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array",
-            "uniqueItems": true
           },
           "errors": {
             "additionalProperties": {
@@ -7230,11 +7142,6 @@
         "enum": ["complete", "partial"],
         "type": "string"
       },
-      "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
-        "enum": ["blocking", "allocates", "io", "unsafe"],
-        "type": "string"
-      },
       "EntityKind": {
         "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
@@ -7283,23 +7190,6 @@
           }
         },
         "required": ["id", "statement"],
-        "type": "object"
-      },
-      "MapEffectForbid": {
-        "additionalProperties": false,
-        "description": "Effects an operation or flow forbids.",
-        "properties": {
-          "effects": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array"
-          },
-          "entity": {
-            "type": "string"
-          }
-        },
-        "required": ["entity", "effects"],
         "type": "object"
       },
       "MapFacets": {
@@ -7581,12 +7471,6 @@
       },
       "facets": {
         "$ref": "#/$defs/MapFacets"
-      },
-      "forbidden_effects": {
-        "items": {
-          "$ref": "#/$defs/MapEffectForbid"
-        },
-        "type": "array"
       },
       "invariants": {
         "description": "System-wide and cross-cutting invariants: unscoped, spanning multiple components, or scoped\nto a single root component.",
@@ -8480,32 +8364,6 @@
         },
         "type": "object"
       },
-      "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
-        "enum": ["blocking", "allocates", "io", "unsafe"],
-        "type": "string"
-      },
-      "EffectSpec": {
-        "additionalProperties": false,
-        "description": "Structured runtime effect declaration specifying asserted (`has`) and forbidden (`forbids`) hazards.\n\nDeserializes from either a bare `[Effect]` list (interpreted as `has`) or `{ has?, forbids? }`.",
-        "properties": {
-          "forbids": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
-          "has": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array",
-            "uniqueItems": true
-          }
-        },
-        "type": "object"
-      },
       "EffectiveForbid": {
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
@@ -8747,9 +8605,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Flow` entity (`schema/ael/behavior.k`).",
         "properties": {
-          "effects": {
-            "$ref": "#/$defs/EffectSpec"
-          },
           "mode": {
             "$ref": "#/$defs/FlowMode"
           },
@@ -8975,13 +8830,6 @@
             "type": "array",
             "uniqueItems": true
           },
-          "direct_effects": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
           "direct_reads": {
             "items": {
               "$ref": "#/$defs/EntityKey"
@@ -9002,13 +8850,6 @@
           "transitive_calls": {
             "items": {
               "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
-          "transitive_effects": {
-            "items": {
-              "$ref": "#/$defs/Effect"
             },
             "type": "array",
             "uniqueItems": true
@@ -9055,9 +8896,6 @@
               "$ref": "#/$defs/OperationRef"
             },
             "type": "array"
-          },
-          "effects": {
-            "$ref": "#/$defs/EffectSpec"
           },
           "errors": {
             "additionalProperties": {
@@ -10302,7 +10140,6 @@
           "arch/state-access",
           "arch/undeclared-write",
           "security/taint",
-          "arch/forbidden-effect",
           "arch/invariant-coverage",
           "arch/deprecated-caller",
           "bind/unbound-file",
@@ -11932,32 +11769,6 @@
         ],
         "description": "Directed relation label between two entities in the semantic graph."
       },
-      "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
-        "enum": ["blocking", "allocates", "io", "unsafe"],
-        "type": "string"
-      },
-      "EffectSpec": {
-        "additionalProperties": false,
-        "description": "Structured runtime effect declaration specifying asserted (`has`) and forbidden (`forbids`) hazards.\n\nDeserializes from either a bare `[Effect]` list (interpreted as `has`) or `{ has?, forbids? }`.",
-        "properties": {
-          "forbids": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
-          "has": {
-            "items": {
-              "$ref": "#/$defs/Effect"
-            },
-            "type": "array",
-            "uniqueItems": true
-          }
-        },
-        "type": "object"
-      },
       "Entity": {
         "additionalProperties": false,
         "description": "Materialized AEL entity preserving both strongly typed core fields and repo-local\n`.ael/ext/*.k` extension fields.\n\n`key.kind` is guaranteed to equal `body.kind()`.",
@@ -12171,9 +11982,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Flow` entity (`schema/ael/behavior.k`).",
         "properties": {
-          "effects": {
-            "$ref": "#/$defs/EffectSpec"
-          },
           "mode": {
             "$ref": "#/$defs/FlowMode"
           },
@@ -12352,9 +12160,6 @@
               "$ref": "#/$defs/OperationRef"
             },
             "type": "array"
-          },
-          "effects": {
-            "$ref": "#/$defs/EffectSpec"
           },
           "errors": {
             "additionalProperties": {

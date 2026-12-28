@@ -403,7 +403,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         })),
         (K::Operation, "append", json!({
             "subtype": "redis_command", "owner": rc("storage"), "exposed_on": ri("kv_api"),
-            "calls": [ro("seal")], "effects": ["blocking", "allocates", "io"], "reads": [rs("wal_log")], "writes": [rs("wal_log")],
+            "calls": [ro("seal")], "reads": [rs("wal_log")], "writes": [rs("wal_log")],
             "pre": ["key non-empty"], "post": ["lsn monotonic"], "errors": { "IoError": "disk full" },
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")],
             "arity": -3, "flags": ["write", "fast"], "ext_ref": { "id": "fs", "kind": "component" }
@@ -411,7 +411,6 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         (K::Flow, "write_path", json!({
             "mode": "pipeline", "trigger": ro("append"), "watches": [rs("wal_log")], "recovers": [rs("wal_log")],
             "steps": [step_err(ro("append"), ro("seal")), step(rc("storage")), step_text("emit metrics")],
-            "effects": { "forbids": ["unsafe"] },
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),
         (K::Decision, "use_wal", json!({
@@ -451,10 +450,6 @@ fn raw_maps_round_trip_every_kind_and_extension() {
     assert_eq!(op.subtype.as_deref(), Some("redis_command"));
     assert_eq!(op.extra.get("arity"), Some(&json!(-3)));
     assert_eq!(op.extra.get("flags"), Some(&json!(["write", "fast"])));
-    assert_eq!(
-        op.as_operation().unwrap().effects.has,
-        BTreeSet::from([Effect::Blocking, Effect::Allocates, Effect::Io])
-    );
     assert!(op.outgoing_refs().contains(&(
         EdgeRel::Extra("ext_ref".to_string()),
         key(K::Component, "fs")
@@ -469,10 +464,6 @@ fn raw_maps_round_trip_every_kind_and_extension() {
             usize::from(kind == K::Invariant)
         );
     }
-    assert_eq!(
-        samples[&K::Flow].as_flow().unwrap().effects.forbids,
-        BTreeSet::from([Effect::Unsafe])
-    );
 }
 
 fn assert_json_bytes(value: impl serde::Serialize, expected: &str) {
@@ -517,12 +508,7 @@ fn entity_wire_shape_preserves_keys_and_tagged_bodies() {
         );
     }
 
-    // Effects split into `has`/`forbids`, and a step omits the fields it does not set.
-    let operation = wire(&entities[&K::Operation]);
-    assert_eq!(
-        operation["body"]["Operation"]["effects"],
-        json!({ "has": ["blocking", "allocates", "io"] })
-    );
+    // A step omits the fields it does not set.
     let flow = wire(&entities[&K::Flow]);
     assert_eq!(
         flow["body"]["Flow"]["steps"],
@@ -667,11 +653,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
 }
 
 #[test]
-fn null_defaults_for_change_base_and_effect_spec() {
-    let eff: EffectSpec = serde_json::from_value(json!({ "has": null, "forbids": null })).unwrap();
-    assert!(eff.is_empty());
-    assert_eq!(serde_json::to_value(&eff).unwrap(), json!({}));
-
+fn null_defaults_for_change_base() {
     let change: Change = serde_json::from_value(json!({
         "id": "mig-1", "title": "Migration", "statement": null, "rationale": null, "base": null,
         "motivated_by": null, "deprecates": null,
@@ -750,13 +732,6 @@ fn domain_types_reject_invalid_values() {
     ] {
         assert_eq!(EntityKey::from_str(input).ok(), want, "{input}");
     }
-
-    assert!(
-        serde_json::from_value::<EffectSpec>(
-            json!({ "has": ["blocking"], "forbids": ["blocking"] })
-        )
-        .is_err()
-    );
 }
 
 #[test]
@@ -821,11 +796,7 @@ fn transitive_closure_handles_diamonds_and_cycles() {
         .cmp("core")
         .state("s1", "core")
         .state("s2", "core")
-        .op_with(
-            "d",
-            "core",
-            json!({ "writes": [rs("s2")], "effects": ["allocates"] }),
-        )
+        .op_with("d", "core", json!({ "writes": [rs("s2")] }))
         .op_with("b", "core", json!({ "calls": [ro("d")] }))
         .op_with("c", "core", json!({ "calls": [ro("d")] }))
         .op_with(
@@ -842,7 +813,6 @@ fn transitive_closure_handles_diamonds_and_cycles() {
     assert!(!diamond.has_cycle);
     assert_eq!(diamond.direct_reads, BTreeSet::from([key(K::State, "s1")]));
     assert_eq!(diamond.writes, BTreeSet::from([key(K::State, "s2")]));
-    assert_eq!(diamond.effects, BTreeSet::from([Effect::Allocates]));
 
     let mutual = g.transitive_closure_for_op(&key(K::Operation, "m"));
     assert!(mutual.has_cycle);
@@ -915,15 +885,8 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         )
         .cmp("priv")
         .iface("ext_in", "wire")
-        .op_with(
-            "bad",
-            "priv",
-            json!({ "exposed_on": ri("ext_in"), "effects": ["blocking"] }),
-        )
-        .flow_with(
-            "fast_path",
-            json!({ "effects": { "forbids": ["blocking"] }, "steps": [step(ro("bad"))] }),
-        )
+        .op_with("bad", "priv", json!({ "exposed_on": ri("ext_in") }))
+        .flow_with("fast_path", json!({ "steps": [step(ro("bad"))] }))
         .inv("scoped_inv", "security", &["priv"])
         .decision(
             "priv_dec",
@@ -941,7 +904,6 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         BTreeSet::from([
             Rule::ArchForbiddenDep,
             Rule::SecurityTaint,
-            Rule::ArchForbiddenEffect,
             Rule::ArchInvariantCoverage,
             Rule::LintUnverifiedInvariant,
         ])
@@ -1111,7 +1073,7 @@ fn hierarchy_helpers_guard_missing_keys_and_prevent_spurious_arch_cascades() {
 }
 
 #[test]
-fn arch_forbids_effects_and_invariant_coverage_cases() {
+fn arch_forbids_and_invariant_coverage_cases() {
     let g_forbid = Scn::new()
         .cmp_with("parent_a", json!({ "forbids": [rc("parent_b")] }))
         .cmp_with(
@@ -1135,48 +1097,6 @@ fn arch_forbids_effects_and_invariant_coverage_cases() {
         )
         .build();
     assert!(g_inv.entities_with(Rule::ArchInvariantCoverage).is_empty());
-
-    let effect_cases: Vec<(&str, Scn, &[&str], &[&str])> = vec![
-        (
-            "component_step_does_not_inherit_owned_op_effects",
-            Scn::new()
-                .cmp("storage")
-                .op_with("flush", "storage", json!({ "effects": ["blocking"] }))
-                .flow_with("flow_eff", json!({ "effects": { "forbids": ["blocking"] }, "steps": [step(rc("storage"))] })),
-            &[],
-            &[],
-        ),
-        (
-            "flow_on_error_forbidden_effect",
-            Scn::new()
-                .cmp("a")
-                .cmp("b")
-                .op_with("launder", "a", json!({ "effects": ["unsafe"] }))
-                .flow_with("on_err_flow", json!({
-                    "effects": { "forbids": ["unsafe"] },
-                    "steps": [step_err(rc("a"), ro("launder")), step(rc("b")), step_text("prose step")]
-                })),
-            &["flow.on_err_flow"],
-            &["operation.launder"],
-        ),
-        (
-            "op_callee_and_nested_flow_forbidden_effects",
-            Scn::new()
-                .cmp("core")
-                .op_with("disk_sync", "core", json!({ "effects": ["io", "blocking"] }))
-                .op_with("hot_loop", "core", json!({ "calls": [ro("disk_sync")], "effects": { "has": ["allocates"], "forbids": ["blocking", "io"] } }))
-                .flow_with("inner_io", json!({ "effects": ["io"], "steps": [step_text("write bytes")] }))
-                .flow_with("outer_pure", json!({ "effects": { "forbids": ["io"] }, "steps": [step(rf("inner_io"))] })),
-            &["flow.outer_pure", "operation.hot_loop"],
-            &["operation.disk_sync", "flow.inner_io"],
-        ),
-    ];
-
-    for (name, scn, want, needles) in effect_cases {
-        let g = scn.build();
-        assert_eq!(g.entities_with(Rule::ArchForbiddenEffect), want, "{name}");
-        assert_msgs_contain(&g.msgs_with(Rule::ArchForbiddenEffect), needles, name);
-    }
 }
 
 #[test]

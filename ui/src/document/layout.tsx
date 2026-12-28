@@ -2,18 +2,8 @@
 // 120-lane name/text rows. Structure comes from space and type only; nothing is boxed.
 import type { ReactNode } from 'react';
 import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
-import type { EffectSpec, Phase } from '../ael/schema';
-import {
-  CapsLabel,
-  kindLabel,
-  layerText,
-  PAIR,
-  PAIR_LABEL,
-  PAIRS,
-  Prose,
-  Ref,
-  Stamp,
-} from '../atoms';
+import type { Phase } from '../ael/schema';
+import { CapsLabel, kindLabel, layerText, PAIR, PAIR_LABEL, PAIRS, Prose, Ref } from '../atoms';
 
 /** A block under a caps label: 24 above the label, 6 below it. */
 export function Group({ label, children }: { label: string; children: ReactNode }) {
@@ -159,23 +149,5 @@ export function Statements({ items }: { items: readonly string[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Declared effects as direct Stamps, forbidden ones struck. */
-export function EffectStamps({ effects }: { effects: EffectSpec }) {
-  return (
-    <span className="flex flex-wrap gap-x-1.5 gap-y-0.5">
-      {(effects.has ?? []).map((e) => (
-        <Stamp key={`has:${e}`} tone="direct">
-          {e}
-        </Stamp>
-      ))}
-      {(effects.forbids ?? []).map((e) => (
-        <Stamp key={`forbids:${e}`} tone="forbidden">
-          {e}
-        </Stamp>
-      ))}
-    </span>
   );
 }

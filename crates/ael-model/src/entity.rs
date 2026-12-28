@@ -386,7 +386,7 @@ define_entities! {
         accessor: as_operation,
         layer: Behavior,
         fields: [
-            "owner", "exposed_on", "calls", "effects",
+            "owner", "exposed_on", "calls",
             "reads", "writes", "pre", "post", "errors",
             "satisfies", "preserves",
         ],
@@ -401,7 +401,7 @@ define_entities! {
         layer: Behavior,
         fields: [
             "mode", "trigger", "watches", "recovers", "steps",
-            "effects", "satisfies", "preserves",
+            "satisfies", "preserves",
         ],
     },
     Decision {
@@ -1250,9 +1250,6 @@ pub struct OperationSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub calls: Vec<OperationRef>,
-    #[serde(default, skip_serializing_if = "EffectSpec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub effects: EffectSpec,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub reads: Vec<StateRef>,
@@ -1294,9 +1291,6 @@ pub struct FlowSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub steps: Vec<Step>,
-    #[serde(default, skip_serializing_if = "EffectSpec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub effects: EffectSpec,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub satisfies: Vec<RequirementRef>,

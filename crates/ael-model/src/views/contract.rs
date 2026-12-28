@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::reference_ids;
-use crate::entity::{Effect, EntityKey, EntityKind, Regime};
-use crate::graph::{EdgeRel, Graph};
+use crate::entity::{EntityKey, Regime};
+use crate::graph::Graph;
 use crate::views::dependency::DependencyDto;
 use crate::views::history::HistoryAssumption;
 use crate::views::map::CorpusStatus;
@@ -137,8 +137,6 @@ pub struct EditContract {
     pub boundaries_enforced: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forbids: Vec<ForbidRuleDto>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forbidden_effects: Vec<EffectForbidDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -389,63 +387,6 @@ pub struct ForbidRuleDto {
     pub per: Option<String>,
 }
 
-/// Forbidden runtime effects projected onto a file's edit contract.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct EffectForbidDto {
-    pub entity: String,
-    pub title: String,
-    pub effects: Vec<Effect>,
-}
-
-impl EffectForbidDto {
-    /// Include callers whose restrictions extend to a local operation or flow.
-    /// Incoming step edges include error handlers.
-    #[must_use]
-    pub fn for_file(graph: &Graph, local: &BTreeSet<&EntityKey>) -> Vec<Self> {
-        let mut reachable = BTreeSet::new();
-        let mut pending: Vec<_> = local
-            .iter()
-            .copied()
-            .filter(|key| matches!(key.kind, EntityKind::Operation | EntityKind::Flow))
-            .collect();
-        while let Some(key) = pending.pop() {
-            if reachable.insert(key) {
-                pending.extend(
-                    graph
-                        .incoming(key)
-                        .iter()
-                        .filter(|edge| {
-                            matches!(
-                                (&edge.rel, edge.src.kind),
-                                (EdgeRel::Steps, EntityKind::Flow)
-                                    | (EdgeRel::Calls, EntityKind::Operation)
-                            )
-                        })
-                        .map(|edge| &edge.src),
-                );
-            }
-        }
-
-        reachable
-            .into_iter()
-            .filter_map(|key| {
-                let entity = graph.entities.get(key)?;
-                let effects = if let Some(op) = entity.as_operation() {
-                    &op.effects
-                } else {
-                    &entity.as_flow()?.effects
-                };
-                (!effects.forbids.is_empty()).then(|| Self {
-                    entity: key.to_string(),
-                    title: entity.title.clone(),
-                    effects: effects.forbids.iter().copied().collect(),
-                })
-            })
-            .collect()
-    }
-}
-
 /// A whole-file binding has no label and carries no implied signature or line number.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -594,9 +535,6 @@ pub struct OperationContractDto {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rationale: Option<String>,
-    /// Effects declared here. Restrictions inherited from callers apply to the file separately.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub direct_effects: BTreeSet<Effect>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub satisfies: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -628,7 +566,6 @@ impl OperationContractDto {
                         statement: entity.statement.clone(),
                         description: entity.description.clone(),
                         rationale: entity.rationale.clone(),
-                        direct_effects: operation.effects.has.clone(),
                         satisfies: reference_ids(&operation.satisfies),
                         preserves: reference_ids(&operation.preserves),
                         pre: operation.pre.clone(),

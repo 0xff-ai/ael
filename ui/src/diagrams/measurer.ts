@@ -34,11 +34,7 @@ export const boxesOverlap = (a: Box, b: Box): boolean =>
 const labelName = (l: Label): string => {
   const c = l.content;
   const what =
-    c.kind === 'ref' || c.kind === 'plate'
-      ? `${c.key.kind}.${c.key.id}`
-      : c.kind === 'stamp'
-        ? c.text
-        : c.lines.join(' / ');
+    c.kind === 'ref' || c.kind === 'plate' ? `${c.key.kind}.${c.key.id}` : c.lines.join(' / ');
   return `${c.kind} "${what}" @${l.box.x.toFixed(1)},${l.box.y.toFixed(1)} ${l.box.w.toFixed(1)}x${l.box.h}`;
 };
 

@@ -2,7 +2,6 @@
 import type { Graph } from '../ael/graph';
 import { type EntityKey, layerOf } from '../ael/keys';
 import type { FlowSpec } from '../ael/schema';
-import type { StampTone } from '../atoms';
 import {
   chevron,
   type Drawing,
@@ -14,10 +13,8 @@ import {
   REF_H,
   type Rect,
   refWidth,
-  STAMP_H,
   type Stroke,
   square,
-  stampWidth,
   textLabel,
   textWidth,
 } from './geometry';
@@ -31,7 +28,6 @@ export const FLOW_LINE_FIELDS = [
   'watches',
   'recovers',
   'steps',
-  'effects',
   'preserves',
 ] as const satisfies readonly (keyof FlowSpec)[];
 
@@ -186,40 +182,10 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
   }
   y += FOOT_DY - STEP_GAP;
 
-  const foot: {
-    label: string;
-    stamps?: { texts: readonly string[]; tone: StampTone };
-    refs?: readonly EntityKey[];
-  }[] = [];
-  const has = spec.effects?.has ?? [];
-  const forbids = spec.effects?.forbids ?? [];
-  if (has.length > 0) foot.push({ label: 'Effects', stamps: { texts: has, tone: 'direct' } });
-  if (forbids.length > 0)
-    foot.push({ label: 'Forbids', stamps: { texts: forbids, tone: 'forbidden' } });
-  if (spec.preserves !== undefined) foot.push({ label: 'Preserves', refs: spec.preserves });
-  const lane = labelLane(
-    foot.map((f) => f.label),
-    measure,
-  );
-  for (const f of foot) {
-    labels.push(textLabel(f.label, 'caps', 0, y, measure, { h: ROW_H }));
-    if (f.refs !== undefined) {
-      y = refsRow(f.refs, lane, y) + HEAD_GAP;
-      continue;
-    }
-    const { texts, tone } = f.stamps ?? { texts: [], tone: 'direct' };
-    const widths = texts.map((t) => stampWidth(t, measure));
-    const { points, bottom } = flowRow(widths, lane, y, width, GAP, STAMP_H, HEAD_GAP);
-    texts.forEach((text, i) => {
-      const p = points[i];
-      if (p !== undefined) {
-        labels.push({
-          box: { x: p.x, y: p.y, w: widths[i] ?? 0, h: STAMP_H },
-          content: { kind: 'stamp', text, tone },
-        });
-      }
-    });
-    y = bottom + HEAD_GAP;
+  if (spec.preserves !== undefined) {
+    const label = 'Preserves';
+    labels.push(textLabel(label, 'caps', 0, y, measure, { h: ROW_H }));
+    y = refsRow(spec.preserves, labelLane([label], measure), y) + HEAD_GAP;
   }
 
   return { ...extent({ strokes, rects, labels }, width), strokes, rects, labels, rows: out };

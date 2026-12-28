@@ -118,7 +118,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         roots => format!("{} entities", roots.len()),
     };
 
-    // 1. Must not violate: effective forbids (direct + ancestor-inherited), effects.forbids,
+    // 1. Must not violate: effective forbids (direct + ancestor-inherited),
     //    invariants (direct obligations first).
     let mut restrictions = Vec::new();
     for cmp in env
@@ -162,31 +162,6 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                 }
             }
         }
-    }
-
-    let mut emitted_effect_entities: BTreeSet<&EntityKey> = BTreeSet::new();
-    for e in &env.entities {
-        let forbids = e
-            .as_operation()
-            .map(|op| &op.effects.forbids)
-            .or_else(|| e.as_flow().map(|flow| &flow.effects.forbids));
-        if let Some(forbids) = forbids.filter(|effects| !effects.is_empty()) {
-            restrictions.push(format!(
-                "`{}` forbids effects: [{}]",
-                e.key,
-                forbids.iter().join(", ")
-            ));
-            emitted_effect_entities.insert(&e.key);
-        }
-    }
-    for (flow_key, forbids) in env.enforced_flow_forbids() {
-        if emitted_effect_entities.contains(flow_key) || forbids.is_empty() {
-            continue;
-        }
-        restrictions.push(format!(
-            "`{flow_key}` forbids effects: [{}]",
-            forbids.iter().join(", ")
-        ));
     }
 
     // The compact view lists the owner among the direct relations of the root.
@@ -575,33 +550,19 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                 if !fp.transitive_calls.is_empty() {
                     details.push(DetailItem::line(format!(
                         "calls: {}",
-                        format_direct_and_transitive(&fp.calls, &fp.transitive_calls, true)
+                        format_direct_and_transitive(&fp.calls, &fp.transitive_calls)
                     )));
                 }
                 if !fp.transitive_reads.is_empty() {
                     details.push(DetailItem::line(format!(
                         "reads: {}",
-                        format_direct_and_transitive(&fp.direct_reads, &fp.transitive_reads, true)
+                        format_direct_and_transitive(&fp.direct_reads, &fp.transitive_reads)
                     )));
                 }
                 if !fp.transitive_writes.is_empty() {
                     details.push(DetailItem::line(format!(
                         "writes: {}",
-                        format_direct_and_transitive(
-                            &fp.direct_writes,
-                            &fp.transitive_writes,
-                            true
-                        )
-                    )));
-                }
-                if !fp.transitive_effects.is_empty() {
-                    details.push(DetailItem::line(format!(
-                        "effects: {}",
-                        format_direct_and_transitive(
-                            &fp.direct_effects,
-                            &fp.transitive_effects,
-                            false
-                        )
+                        format_direct_and_transitive(&fp.direct_writes, &fp.transitive_writes)
                     )));
                 }
             }
@@ -633,12 +594,6 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
             let mut details = Vec::new();
             if let Some(ael_model::entity::FlowTrigger::Prose(trigger)) = &spec.trigger {
                 details.push(DetailItem::line(format!("trigger: {trigger}")));
-            }
-            if !spec.effects.has.is_empty() {
-                details.push(DetailItem::line(format!(
-                    "effects: {}",
-                    spec.effects.has.iter().join(", ")
-                )));
             }
             let steps: Vec<String> = spec
                 .steps

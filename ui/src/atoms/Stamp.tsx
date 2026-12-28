@@ -8,7 +8,7 @@ const TONE: Record<StampTone, string> = {
   forbidden: 'border-solid border-secondary text-secondary line-through',
 };
 
-/** A boxed mono tag (`IO`, `DIRTY`, `BREAKING`). Text comes from the engine or the spec. */
+/** A boxed mono tag (`PINNED`, `DIRTY`, `BREAKING`). Text comes from the engine or the spec. */
 export function Stamp({ tone, children }: { tone: StampTone; children: ReactNode }) {
   return (
     <span
