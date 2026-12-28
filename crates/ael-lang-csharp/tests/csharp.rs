@@ -1,28 +1,10 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
+use ael_ast::{Registry, SymbolKind::*};
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_csharp::register(&mut b);
-    b.build()
-});
-
-macro_rules! index_with {
-    ($($file:expr => $body:expr),+ $(,)?) => {{
-        let mut index = SymbolIndex::new(&REGISTRY);
-        $(index.insert($file, $body);)+
-        index
-    }};
-}
-
-fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
-    index
-        .file_imports(file)
-        .map(|s| index.resolve_import_targets(s))
-        .collect()
-}
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_csharp::register));
 
 #[test]
 fn csharp_members_and_using_targets() {
@@ -59,15 +41,18 @@ fn csharp_members_and_using_targets() {
     assert!(!resolve("Game.Core.Hidden").is_public());
     assert!(i.resolve("Game.Core.TileMap.hidden").next().is_none());
     assert_eq!(i.resolve("Game.MathOps.Scale").count(), 1);
-    assert_eq!(targets(&i, file), [vec![], vec![file], vec!["Math.cs"]]);
+    assert_eq!(i.imports(file), [vec![], vec![file], vec!["Math.cs"]]);
 }
 
 #[test]
 fn local_imports_with_comments_and_generics() {
-    let mut i = index_with!["Client.cs" => "using A /* note */ . B; using Alias = A.Box<int>;"];
+    let mut i = REGISTRY.test_index(&[(
+        "Client.cs",
+        "using A /* note */ . B; using Alias = A.Box<int>;",
+    )]);
     i.insert("B.cs", "namespace A /* . */ . B { class T {} }");
     i.insert("Box.cs", "namespace A { class Box<T> {} }");
-    assert_eq!(targets(&i, "Client.cs"), [vec!["B.cs"], vec!["Box.cs"]]);
+    assert_eq!(i.imports("Client.cs"), [vec!["B.cs"], vec!["Box.cs"]]);
 }
 
 #[test]
@@ -76,16 +61,19 @@ fn namespace_search() {
         .meta(REGISTRY.language_id("csharp").unwrap())
         .unwrap();
     assert!(!meta.capabilities.symbol_level_imports());
-    let mut i = index_with![
-        "Root.cs" => "namespace B {}",
-        "Client.cs" => "namespace A.Inner { using B; using global::B; }",
-    ];
+    let mut i = REGISTRY.test_index(&[
+        ("Root.cs", "namespace B {}"),
+        (
+            "Client.cs",
+            "namespace A.Inner { using B; using global::B; }",
+        ),
+    ]);
     for (file, src) in [
         ("Near.cs", "namespace A.B {}"),
         ("Inner.cs", "namespace A.Inner.B {}"),
     ] {
         i.insert(file, src);
-        assert_eq!(targets(&i, "Client.cs"), [vec![file], vec!["Root.cs"]]);
+        assert_eq!(i.imports("Client.cs"), [vec![file], vec!["Root.cs"]]);
     }
 }
 

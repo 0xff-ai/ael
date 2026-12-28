@@ -55,7 +55,7 @@ fn external_package_boundaries(
     #[case] declared: &[&str],
     #[case] other: &str,
 ) {
-    let index = index_with![file => source];
+    let index = ael_langs::builtins().test_index(&[(file, source)]);
     let span = index.file_imports(file).next().unwrap();
     let import = &index.resolve_import(span).external[0].import;
     assert_eq!(import.specifier(), specifier);
@@ -91,12 +91,8 @@ fn relative_imports_cannot_leave_the_repository(
     #[case] target: &str,
     #[case] declaration: &str,
 ) {
-    let index = index_with![caller => imports, target => declaration];
-    let targets: Vec<_> = index
-        .file_imports(caller)
-        .map(|span| index.resolve_import_targets(span))
-        .collect();
-    assert_eq!(targets, [vec![], vec![target.to_owned()]]);
+    let index = ael_langs::builtins().test_index(&[(caller, imports), (target, declaration)]);
+    assert_eq!(index.imports(caller), [vec![], vec![target.to_owned()]]);
 }
 
 /// Declarators that share one statement are pinned separately.

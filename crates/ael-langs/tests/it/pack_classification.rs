@@ -244,8 +244,10 @@ fn test_and_irrelevant_files_are_indexed_by_role() {
 
 #[test]
 fn byte_spans_disambiguate_same_line_declarations() {
-    let index =
-        index_with!["src/lib.rs" => "pub fn alpha() -> i32 { 1 } pub fn beta() -> i32 { 2 }\n"];
+    let index = ael_langs::builtins().test_index(&[(
+        "src/lib.rs",
+        "pub fn alpha() -> i32 { 1 } pub fn beta() -> i32 { 2 }\n",
+    )]);
     let spans: Vec<_> = index
         .file("src/lib.rs")
         .iter()
@@ -259,9 +261,14 @@ fn byte_spans_disambiguate_same_line_declarations() {
 
 #[test]
 fn rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites() {
-    let index = index_with![
-        "Cargo.toml" => "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        "src/lib.rs" => r#"
+    let index = ael_langs::builtins().test_index(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "src/lib.rs",
+            r#"
 #[contest]
 pub fn not_a_test() {}
 
@@ -274,13 +281,17 @@ mod tests {
     #[rstest] fn rstest_ok() {}
 }
 "#,
-        "tests/macro_only.rs" => r#"
+        ),
+        (
+            "tests/macro_only.rs",
+            r#"
 macro_rules! rgtest {
     ($name:ident, $body:block) => { #[test] fn $name() $body };
 }
 rgtest!(generated_case, { assert_eq!(1, 1); });
 "#,
-    ];
+        ),
+    ]);
 
     assert!(
         index
