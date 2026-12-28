@@ -142,8 +142,7 @@ fn python_conftest_at_repo_root_is_not_reported_as_unowned() {
         );
     repo.commit("python repo with root conftest");
 
-    let (success, check) = run_json(repo.root(), &["check", "--strict", "--json"]);
-    assert!(success, "ael check failed: {check}");
+    let check: Value = ael!(&repo, "check", "--strict", "--json").ok().json();
     assert!(
         !rules(&check).contains(&UNBOUND_FILE),
         "conftest.py should not trigger bind/unbound-file: {check}"
