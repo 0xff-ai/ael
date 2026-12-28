@@ -107,7 +107,7 @@ fn variadic_guides_and_schema_topics_preserve_modes_and_order() {
     assert_eq!(kinds(&compact), ["schema", "schema", "guide"]);
     let md = compact.render_markdown();
     assert_contains_all(&md, ["Component", "mod.rs"]);
-    assert!(md.contains("impl.Bind") || md.contains("`Bind["));
+    assert!(md.contains("impl.Bind"));
     assert!(!md.contains("**Examples:**"));
     let full = report(&topics, true).render_markdown();
     assert!(full.contains("**Examples:**"));
@@ -131,7 +131,7 @@ fn rule_topics_resolve_categories_slugs_and_errors() {
     assert!(bind.render_markdown().contains("bind/unbound-file"));
     let bind_schema = report(&["Bind"], false);
     assert_eq!(bind_schema.sections[0].kind, "schema");
-    assert!(bind_schema.render_markdown().contains("`Bind["));
+    assert!(bind_schema.render_markdown().contains("`impl.Bind`"));
 
     let err = doc_report(&["does-not-exist".to_owned()], false).expect_err("unknown topic");
     assert!(matches!(err, EngineError::UnknownTopic(_)));
@@ -229,7 +229,8 @@ fn advisory_topics_render_in_markdown_and_json() {
 )]
 #[case("Operation", true, "dense algorithm or numeric kernel")]
 #[case("Flow", false, "A `ComponentRef` step is not looked inside")]
-#[case("impl.Bind", true, "their lists are joined and duplicates are dropped")]
+#[case("impl.Bind", true, "An entity has at most one `impl.Bind`")]
+#[case("Component", false, "binds = [impl.Bind {verifiers = [...]}]")]
 #[case(
     "impl.Bind",
     false,
@@ -248,12 +249,12 @@ fn advisory_topics_render_in_markdown_and_json() {
     false,
     "A path or symlink that leaves the repository is rejected."
 )]
-#[case("security.Label", true, "must have the same value")]
-#[case("security.Label", true, "takes in untrusted data when")]
-#[case("security.Label", false, "Unset means `\"trusted\"`")]
-#[case("security.Label", false, "Unset means `\"internal\"`")]
-#[case("security.Label", false, "is protected from untrusted writes")]
-#[case("security.Label", false, "`preserves` does not")]
+#[case("security.Bind", true, "An entity has at most one `security.Bind`")]
+#[case("security.Bind", true, "takes in untrusted data when")]
+#[case("security.Bind", false, "Unset means `\"trusted\"`")]
+#[case("security.Bind", false, "Unset means `\"internal\"`")]
+#[case("security.Bind", false, "is protected from untrusted writes")]
+#[case("security.Bind", false, "`preserves` does not")]
 fn doc_topics_preserve_semantic_facts(#[case] topic: &str, #[case] full: bool, #[case] fact: &str) {
     assert!(
         markdown(topic, full).contains(fact),

@@ -59,6 +59,17 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** the bindings of an entity move into the entity, as one list `binds`
+  with one `Bind` per pack: `binds = [impl.Bind {code = [impl.Symbol("auth::verify")]}]`.
+  Standalone `impl.Bind(ref.Component("gateway")) {...}` blocks no longer compile,
+  and `security.Bind` in the same list replaces `security.Label`. The fields of both
+  stay the same. Move each block into the entity it names and drop the reference.
+  Join several blocks of one entity into one, because a second `Bind` of a pack is
+  an error. `ael check` rejects a leftover block at its line, and points to the
+  anchor or the `Bind` in every finding about one. A field that the kind of entity
+  cannot have, such as `gaps` on a component, is now `spec/invalid-bind` instead of
+  `spec/schema`. `ael diff` cannot compare against a revision that still uses the
+  old blocks.
 - **Breaking:** an `ael.Operation` or `ael.State` has its own ID and names its
   component in the new required field `owner`:
   `ael.Operation("append") {owner = ref.Component("wal"), ...}` replaces

@@ -4,15 +4,19 @@ use ael_model::{Diagnostic, Graph, Rule, SourceLoc};
 use ael_testkit::{TestRepo, kcl};
 
 const CORE: &str = r#"ael.Component("core") { title = "Core", statement = "Core." }"#;
-const REQUIREMENT: &str =
-    r#"ael.Requirement("safe") { title = "Durability", statement = "Keep records." }"#;
 const GAP: &str = r#"gaps = [impl.Gap { reason = "Recovery pending" }]"#;
 const FILE: &str = r#"verifiers = [impl.File("proof.txt")]"#;
 
+const REQUIREMENT: &str =
+    r#"ael.Requirement("safe") { title = "Durability", statement = "Keep records." }"#;
+
+/// `REQUIREMENT` with `binding` in its `impl.Bind`.
 fn evidence(binding: &str) -> String {
     format!(
-        r#"{REQUIREMENT}
-impl.Bind(ref.Requirement("safe")) {{ {binding} }}"#
+        r#"ael.Requirement("safe") {{
+    title = "Durability", statement = "Keep records."
+    binds = [impl.Bind {{{binding}}}]
+}}"#
     )
 }
 
@@ -24,8 +28,11 @@ fn fixture(path: &str, spec: &str) -> TestRepo {
 
 #[test]
 fn routine_diff_is_silent() {
-    let owns = r#"impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }"#;
-    let mut repo = fixture("owner.k", &format!("{CORE}\n{owns}"));
+    let owner = r#"ael.Component("core") {
+    title = "Core", statement = "Core."
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+}"#;
+    let mut repo = fixture("owner.k", owner);
     repo.write("src/lib.rs", "fn run() {}");
     repo.commit("baseline");
     repo.write("src/lib.rs", r#"fn run() { println!("ok"); }"#)
@@ -105,8 +112,11 @@ fn verification_file_modified() {
 fn promise_and_proof_changes() {
     let spec = r#"ael.Component("core") { title = "Core", statement = "Core." }
 ael.Operation("save") { owner = ref.Component("core"), title = "Save records", statement = "Save.", post = ["Persisted"] }
-ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
-impl.Bind(ref.Requirement("safe")) { verifiers = [impl.Symbol("check_records"), impl.Symbol("check_backup")] }
+ael.Requirement("safe") {
+    title = "Durability"
+    statement = "Keep records."
+    binds = [impl.Bind {verifiers = [impl.Symbol("check_records"), impl.Symbol("check_backup")]}]
+}
 "#;
     let mut repo = fixture("system.k", spec);
     let old = r#"ael.Requirement("old") { title = "Offline mode", statement = "Work offline." }"#;

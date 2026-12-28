@@ -23,20 +23,33 @@ const APP: &str = "src/app/Router.sol";
 fn vault(#[case] gap: &str) -> anyhow::Result<()> {
     let mut r = project("");
     let spec = kcl(r#"
-ael.Component("core") { title="Vault", statement="Vault", forbids=[ref.Component("app"),ref.Extern("forge")] }
-ael.Component("app") { title="App", statement="App", forbids=[ref.Extern("oz")] }
-ael.Extern("oz") { title="Oz", statement="Contracts" }
-ael.Extern("forge") { title="Forge", statement="Test" }
-ael.Operation("deposit") { owner = ref.Component("core"), title="Deposit", statement="Deposit", preserves=[ref.Invariant("owner")] }
-ael.Invariant("owner") { title="Owner", category="safety", statement="Owner only", scope=[ref.Operation("deposit")] }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
-impl.Bind(ref.Component("app")) { code = [impl.Glob("src/app/**")] }
-impl.Bind(ref.Extern("oz")) { code = [impl.Package("@openzeppelin/contracts")] }
-impl.Bind(ref.Extern("forge")) { code = [impl.Package("forge-std")] }
-impl.Bind(ref.Operation("deposit")) {
-    code=[impl.Symbol(name) for name in ["Vault::deposit","Vault.deposit","Vault::onlyOwner","Vault::Deposit"]]
+ael.Component("core") {
+    title="Vault"
+    statement="Vault"
+    forbids=[ref.Component("app"),ref.Extern("forge")]
+    binds = [impl.Bind {code = [impl.Glob("src/core/**")]}]
 }
-impl.Bind(ref.Invariant("owner")) { verifiers=[impl.Symbol("VaultTest::test_Deposit")] }
+ael.Component("app") { title="App", statement="App", forbids=[ref.Extern("oz")], binds = [impl.Bind {code = [impl.Glob("src/app/**")]}] }
+ael.Extern("oz") { title="Oz", statement="Contracts", binds = [impl.Bind {code = [impl.Package("@openzeppelin/contracts")]}] }
+ael.Extern("forge") { title="Forge", statement="Test", binds = [impl.Bind {code = [impl.Package("forge-std")]}] }
+ael.Operation("deposit") {
+    owner = ref.Component("core")
+    title="Deposit"
+    statement="Deposit"
+    preserves=[ref.Invariant("owner")]
+    binds = [
+        impl.Bind {
+            code=[impl.Symbol(name) for name in ["Vault::deposit","Vault.deposit","Vault::onlyOwner","Vault::Deposit"]]
+        }
+    ]
+}
+ael.Invariant("owner") {
+    title="Owner"
+    category="safety"
+    statement="Owner only"
+    scope=[ref.Operation("deposit")]
+    binds = [impl.Bind {verifiers=[impl.Symbol("VaultTest::test_Deposit")]}]
+}
 "#);
     let vault = r#"interface IVault { function deposit(uint256 n) external; }
 contract Vault is IVault {
@@ -213,10 +226,13 @@ fn boundaries(
     let app = "packages/app/contracts/R.sol";
     let caller = if installed { CORE } else { app };
     let mut spec = kcl(r#"
-ael.Component("core") { title="Core", statement="Core" }
-ael.Component("app") { title="App", statement="App", forbids=[ref.Component("core")] + [ref.Extern(n) for n in ["hardhat","npm","sub","alias","forge","solmate","uni"]] }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("packages/core/**")] }
-impl.Bind(ref.Component("app")) { code = [impl.Glob("packages/app/contracts/**"),impl.Glob("src/core/**")] }
+ael.Component("core") { title="Core", statement="Core", binds = [impl.Bind {code = [impl.Glob("packages/core/**")]}] }
+ael.Component("app") {
+    title="App"
+    statement="App"
+    forbids=[ref.Component("core")] + [ref.Extern(n) for n in ["hardhat","npm","sub","alias","forge","solmate","uni"]]
+    binds = [impl.Bind {code = [impl.Glob("packages/app/contracts/**"),impl.Glob("src/core/**")]}]
+}
 "#);
     let deps = "hardhat:hardhat npm:@openzeppelin/contracts sub:openzeppelin-contracts alias:@oz-alias forge:forge-std solmate:solmate-6.0 uni:v3-core";
     for dep in deps.split_whitespace() {
@@ -230,7 +246,7 @@ impl.Bind(ref.Component("app")) { code = [impl.Glob("packages/app/contracts/**")
             _ => format!("impl.Package('{pkg}')"),
         };
         spec += &format!(
-            "\nael.Extern('{id}') {{ title='{id}', statement='External' }}\nimpl.Bind(ref.Extern('{id}')) {{ code=[{names}] }}\n"
+            "\nael.Extern('{id}') {{ title='{id}', statement='External', binds = [impl.Bind {{code=[{names}]}}] }}\n"
         );
     }
 

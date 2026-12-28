@@ -149,12 +149,14 @@ ael.Component("event_loop") {
     forbids = [
         ref.Component("networking", per = ref.Decision("threaded_io_not_execution"))
     ]
+    binds = [impl.Bind {code = [impl.Glob("src/ae*")]}]
 }
 
 ael.Component("networking") {
     title = "Networking & I/O threads"
     statement = "Owns client lifecycle, RESP parsing, reply buffering, and I/O-thread barriers."
     uses = [ref.Component("event_loop", purpose = "Registers read/write callbacks on the reactor.")]
+    binds = [impl.Bind {code = [impl.Glob("src/networking.c"), impl.Glob("src/connection.*")]}]
 }
 
 ael.Decision("threaded_io_not_execution") {
@@ -166,9 +168,6 @@ ael.Decision("threaded_io_not_execution") {
     }
     affects = [ref.Component("event_loop"), ref.Component("networking")]
 }
-
-impl.Bind(ref.Component("event_loop")) { code = [impl.Glob("src/ae*")] }
-impl.Bind(ref.Component("networking")) { code = [impl.Glob("src/networking.c"), impl.Glob("src/connection.*")] }
 ```
 
 An edit in `src/ae.c` pulls in the networking layer:

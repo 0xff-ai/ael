@@ -104,14 +104,29 @@ void call(int flags) {
 }
 `;
 
+/** Appends `line` after the last field of an entity in arch.k. */
+const addField = (lastField: string, line: string): Edit => ({
+  op: 'replace',
+  file: '.ael/arch.k',
+  from: `    ${lastField}\n}\n`,
+  to: `    ${lastField}\n    ${line}\n}\n`,
+});
+
+const addImport = (line: string): Edit => ({
+  op: 'replace',
+  file: '.ael/arch.k',
+  from: 'import ael\n',
+  to: `import ael\n${line}\n`,
+});
+
 /** Gives command_table its source territory, so key_write_cmd's `server::*` anchors resolve. */
 const serverSources: Step[] = [
   { op: 'write', file: 'src/server.c', text: SERVER_C },
-  {
-    op: 'write',
-    file: '.ael/ownership.k',
-    text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.Component("command_table")) {\n    code = [impl.Glob("src/server.c")]\n}\n',
-  },
+  addImport('import ael.impl'),
+  addField(
+    'preserves = [ref.Invariant("deterministic_propagation"), ref.Invariant("single_threaded_keyspace")]',
+    'binds = [impl.Bind {code = [impl.Glob("src/server.c")]}]',
+  ),
 ];
 
 /** networking gains a uses edge to keyspace, which it forbids. */
@@ -370,25 +385,19 @@ change.Change("deprecate_keyspace") {
         from: 'ael = { path = ".gen/ael" }\n',
         to: 'ael = { path = ".gen/ael" }\npacks = { path = ".gen/packs" }\n\n[ael]\npacks = ["security"]\n',
       },
-      {
-        op: 'write',
-        file: '.ael/security.k',
-        text: `import packs.security as security
-import ael.ref
-
-security.Label(ref.Interface("resp3")) {
-    integrity = "untrusted"
-}
-
-security.Label(ref.Component("rdb")) {
-    privilege = "privileged"
-}
-
-security.Label(ref.State("keyspace")) {
-    integrity = "trusted"
-}
-`,
-      },
+      addImport('import packs.security as security'),
+      addField(
+        'compatibility = "Backward-compatible with RESP2 clients by default; HELLO 3 upgrades session."',
+        'binds = [security.Bind {integrity = "untrusted"}]',
+      ),
+      addField(
+        'implements = [ref.Interface("rdb_format")]',
+        'binds = [security.Bind {privilege = "privileged"}]',
+      ),
+      addField(
+        'preserves = [ref.Invariant("no_expired_key_visible")]',
+        'binds = [security.Bind {integrity = "trusted"}]',
+      ),
       check,
     ],
     expect: (o) => wantRules(o, ['security/taint']),
@@ -527,8 +536,8 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'replace',
         file: '.ael/behavior.k',
-        from: '        impl.Symbol("server::processCommand")\n',
-        to: '        impl.Symbol("server::processCommand")\n        impl.Label("propagate")\n',
+        from: '                impl.Symbol("server::processCommand")\n',
+        to: '                impl.Symbol("server::processCommand")\n                impl.Label("propagate")\n',
       },
       check,
     ],
@@ -548,8 +557,8 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'replace',
         file: '.ael/behavior.k',
-        from: '        impl.Symbol("server::processCommand")\n',
-        to: '        impl.Symbol("server::processCommand")\n        impl.Label("propagate")\n',
+        from: '                impl.Symbol("server::processCommand")\n',
+        to: '                impl.Symbol("server::processCommand")\n                impl.Label("propagate")\n',
       },
       { op: 'commit', message: 'add server sources and label propagation' },
       {
@@ -606,11 +615,11 @@ ael.Flow("bgsave_snapshot") {
     name: 'invalid-bind',
     intent: 'the external os_kernel component claims repository files',
     steps: [
-      {
-        op: 'write',
-        file: '.ael/ownership.k',
-        text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.Extern("os_kernel")) {\n    code = [impl.Glob("src/kernel/**")]\n}\n',
-      },
+      addImport('import ael.impl'),
+      addField(
+        'statement = "OS kernel providing epoll/kqueue, copy-on-write fork(), and fsync()."',
+        'binds = [impl.Bind {code = [impl.Glob("src/kernel/**")]}]',
+      ),
       check,
     ],
     expect: (o) => wantRules(o, ['spec/invalid-bind']),

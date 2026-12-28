@@ -71,27 +71,36 @@ schema Gap:
     check:
         len(reason.strip()) > 0, "Gap reason must be non-blank"
 
-schema Bind[ref: ael.Ref]:
-    """Attaches code anchors, verifiers, or declared gaps to an entity.
+schema Bind(ael.Bind):
+    """Attaches code anchors, verifiers, or declared gaps to the entity that lists it in `binds`.
 
-    Multiple `impl.Bind` blocks on the same `ref` merge deterministically; `ael check` resolves the anchors and `ael pin` records them.
-
-    When several blocks target one entity, their lists are joined and duplicates are dropped.
+    `ael check` resolves the anchors and `ael pin` records them. An entity has at most one `impl.Bind`.
 
     Examples
     --------
     ```kcl
-    impl.Bind(ref.Component("storage")) { code = [impl.Glob("crates/storage/src/**")] }
-    impl.Bind(ref.Extern("tanstack_query")) { code = [impl.Package("@tanstack/react-query")] }
-    impl.Bind(ref.Invariant("wal_before_ack")) { verifiers = [impl.Symbol("wal_tests::fsync_before_ack")] }
+    ael.Component("storage") {
+        title = "Storage"
+        statement = "Persists entries in an append-only log."
+        binds = [impl.Bind {code = [impl.Glob("crates/storage/src/**")]}]
+    }
+    ael.Extern("tanstack_query") {
+        title = "TanStack Query"
+        statement = "Caches server responses in the browser."
+        binds = [impl.Bind {code = [impl.Package("@tanstack/react-query")]}]
+    }
+    ael.Invariant("wal_before_ack") {
+        title = "WAL before acknowledgement"
+        statement = "Every acknowledged write is already in the log on disk."
+        scope = [ref.Component("storage")]
+        binds = [impl.Bind {verifiers = [impl.Symbol("wal_tests::fsync_before_ack")]}]
+    }
     ```
     """
-    target: ael.Ref = ref
+    pack: "impl" = "impl" # Fixed. Names the pack in the compiled output.
     code?: [Symbol | Label | File | Glob | Package] # What in the codebase realizes this entity. A `Component` accepts `impl.Glob`, `impl.File`, and `impl.Symbol`; an `Extern` accepts `impl.Package`; `Interface`, `State`, `Operation`, and `Flow` accept `impl.Symbol`, `impl.File`, and `impl.Label`. Component code globs claim repo files; unclaimed files fail `bind/unbound-file`.
     verifiers?: [Symbol | Label | File] # Tests, property tests, benchmarks, or proofs that verify this entity. A symbol resolves in any indexed file, ignored test files included, and a file anchor may name any file in the repository. A label is looked up only in files that are not ignored, and only in those claimed by the components tied to this entity when there are any.
-    gaps?: [Gap] # May coexist with `verifiers` to describe partial coverage.
+    gaps?: [Gap] # Only on a `Requirement`, `Invariant` or `Operation`. May coexist with `verifiers` to describe partial coverage.
 
     check:
-        target.kind in ["requirement", "invariant", "operation"] if gaps != Undefined, "impl.Bind.gaps requires a requirement, invariant or operation"
         (gaps and len(gaps) > 0) or (code and len(code) > 0) or (verifiers and len(verifiers) > 0), "impl.Bind must declare at least one non-empty binding field"
-        target.kind in ["component", "interface", "state", "operation", "flow"] if (code and len(code) > 0), "impl.Bind.code is only valid on architecture or behavior targets"

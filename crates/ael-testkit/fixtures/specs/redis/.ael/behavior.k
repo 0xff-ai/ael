@@ -24,6 +24,14 @@ ext.RedisCommand("key_write_cmd") {
     }
     satisfies = [ref.Requirement("sub_ms_hot_path"), ref.Requirement("atomic_commands")]
     preserves = [ref.Invariant("no_expired_key_visible"), ref.Invariant("deterministic_propagation")]
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("server::call")
+                impl.Symbol("server::processCommand")
+            ]
+        }
+    ]
 }
 
 ext.RedisCommand("exec_cmd") {
@@ -44,6 +52,7 @@ ext.RedisCommand("exec_cmd") {
     }
     satisfies = [ref.Requirement("atomic_commands")]
     preserves = [ref.Invariant("watched_key_aborts_exec"), ref.Invariant("deterministic_propagation")]
+    binds = [impl.Bind {code = [impl.Symbol("multi::execCommand")]}]
 }
 
 ext.RedisCommand("bgsave_cmd") {
@@ -64,6 +73,14 @@ ext.RedisCommand("bgsave_cmd") {
         ForkFailed = "return OS fork error; parent state unchanged"
     }
     satisfies = [ref.Requirement("configurable_durability")]
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("rdb::bgsaveCommand")
+                impl.Symbol("rdb::rdbSaveBackground")
+            ]
+        }
+    ]
 }
 
 ext.RedisCommand("psync_cmd") {
@@ -78,6 +95,14 @@ ext.RedisCommand("psync_cmd") {
     writes = [ref.State("rdb_child")]
     satisfies = [ref.Requirement("async_replication")]
     preserves = [ref.Invariant("deterministic_propagation")]
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("replication::syncCommand")
+                impl.Symbol("replication::masterTryPartialResynchronization")
+            ]
+        }
+    ]
 }
 
 ael.Flow("command_lifecycle") {
@@ -155,28 +180,3 @@ ael.Assumption("everysec_fsync_within_2s") {
 }
 
 # --- Implementation Bindings ---
-
-impl.Bind(ref.Operation("key_write_cmd")) {
-    code = [
-        impl.Symbol("server::call")
-        impl.Symbol("server::processCommand")
-    ]
-}
-
-impl.Bind(ref.Operation("exec_cmd")) {
-    code = [impl.Symbol("multi::execCommand")]
-}
-
-impl.Bind(ref.Operation("bgsave_cmd")) {
-    code = [
-        impl.Symbol("rdb::bgsaveCommand")
-        impl.Symbol("rdb::rdbSaveBackground")
-    ]
-}
-
-impl.Bind(ref.Operation("psync_cmd")) {
-    code = [
-        impl.Symbol("replication::syncCommand")
-        impl.Symbol("replication::masterTryPartialResynchronization")
-    ]
-}

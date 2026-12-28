@@ -30,13 +30,12 @@ ael.Component("caller") {
     title = "Fixture", statement = "Independent caller."
     forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
     satisfies = [ref.Requirement("standalone")]
+    binds = [impl.Bind {code = [impl.Glob("src/caller/**")]}]
 }
-ael.Component("legacy") { title = "Fixture", statement = "Legacy services." }
+ael.Component("legacy") { title = "Fixture", statement = "Legacy services.", binds = [impl.Bind {code = [impl.Glob("src/legacy/**")]}] }
 ael.Requirement("standalone") {
     title = "Fixture", statement = "Use standalone services."
 }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/caller/**")] }
-impl.Bind(ref.Component("legacy")) { code = [impl.Glob("src/legacy/**")] }
 "#,
         );
     repo

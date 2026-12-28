@@ -27,6 +27,11 @@ ael.Invariant("apiserver_only_etcd_writer") {
     title = "kube-apiserver only etcd writer"
     statement = "Only kube-apiserver reads or writes etcd directly; all controllers, schedulers, and kubelets communicate solely through k8s_api."
     scope = [ref.Component("apiserver"), ref.Extern("etcd")]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap { reason = "No test is bound to this claim. The `forbids` entries on etcd catch an import, but a component that dials etcd without its client package would escape." }]
+        }
+    ]
 }
 
 ael.Invariant("level_triggered_reconcilers") {
@@ -41,6 +46,7 @@ ael.Invariant("optimistic_concurrency_rv") {
     title = "Optimistic concurrency RV"
     statement = "Conflicting writes carrying a stale resourceVersion are rejected with 409 Conflict rather than silently overwriting newer state."
     scope = [ref.Component("apiserver"), ref.Operation("resource_crud")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("apply_test::TestOptimisticConcurrencyRV")]}]
 }
 
 ael.Invariant("watch_monotonic_rv") {
@@ -49,6 +55,7 @@ ael.Invariant("watch_monotonic_rv") {
     statement = "Watch streams deliver resource updates in strictly monotonic resourceVersion order with no silent gaps (410 Gone if compacted)."
     scope = [ref.Component("apiserver"), ref.State("informer_cache"), ref.Operation("list_watch")]
     assumes = [ref.Assumption("etcd_quorum_available")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("cacher_test::TestWatchMonotonicRV")]}]
 }
 
 ael.Invariant("pod_sandbox_isolation") {
@@ -56,6 +63,11 @@ ael.Invariant("pod_sandbox_isolation") {
     title = "Pod sandbox isolation"
     statement = "Workloads run inside OS-isolated container sandboxes mediated by CRI; compromised pods cannot access host kubelet credentials."
     scope = [ref.Component("kubelet"), ref.Extern("container_runtime")]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.Symbol("security_context_test::TestPodSandboxIsolation")]
+        }
+    ]
 }
 
 # --- Components, Interfaces & State ---
@@ -64,6 +76,7 @@ ael.Extern("etcd") {
     runtime = "distributed_raft_cluster"
     title = "etcd"
     statement = "External Raft-backed MVCC key-value store serving as the sole durable backing store for cluster objects."
+    binds = [security.Bind {privilege = "privileged"}]
 }
 
 ael.Extern("container_runtime") {
@@ -71,6 +84,7 @@ ael.Extern("container_runtime") {
     title = "Container runtime"
     statement = "External OCI/CRI runtime (e.g. containerd, CRI-O) executing untrusted workload containers."
     implements = [ref.Interface("cri")]
+    binds = [security.Bind {privilege = "untrusted"}]
 }
 
 ael.Component("apiserver") {
@@ -81,6 +95,7 @@ ael.Component("apiserver") {
     implements = [ref.Interface("k8s_api")]
     satisfies = [ref.Requirement("multi_tenant_isolation")]
     preserves = [ref.Invariant("apiserver_only_etcd_writer"), ref.Invariant("optimistic_concurrency_rv"), ref.Invariant("watch_monotonic_rv")]
+    binds = [security.Bind {privilege = "privileged"}]
 }
 
 ael.Component("controller_manager") {
@@ -131,6 +146,7 @@ ael.Component("kubelet") {
     ]
     satisfies = [ref.Requirement("declarative_convergence"), ref.Requirement("pluggable_node_runtime")]
     preserves = [ref.Invariant("level_triggered_reconcilers"), ref.Invariant("pod_sandbox_isolation")]
+    binds = [security.Bind {privilege = "privileged"}]
 }
 
 ael.Interface("k8s_api") {
@@ -245,6 +261,16 @@ ael.Operation("resource_crud") {
         "409" = "stale resourceVersion conflict (caller must re-read and retry)"
     }
     preserves = [ref.Invariant("optimistic_concurrency_rv")]
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("handlers::CreateResource")
+                impl.Symbol("handlers::UpdateResource")
+                impl.Symbol("handlers::PatchResource")
+                impl.Symbol("handlers::DeleteResource")
+            ]
+        }
+    ]
 }
 
 ael.Operation("list_watch") {
@@ -257,6 +283,14 @@ ael.Operation("list_watch") {
         "410" = "requested resourceVersion has been compacted in etcd; client must relist"
     }
     preserves = [ref.Invariant("watch_monotonic_rv")]
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("cacher::Cacher::GetList")
+                impl.Symbol("cacher::Cacher::Watch")
+            ]
+        }
+    ]
 }
 
 ael.Operation("bind_pod") {
@@ -272,6 +306,7 @@ ael.Operation("bind_pod") {
         "409" = "pod already bound or deleted concurrently"
     }
     preserves = [ref.Invariant("optimistic_concurrency_rv")]
+    binds = [impl.Bind {code = [impl.Symbol("scheduler::Scheduler::bind")]}]
 }
 
 ael.Flow("deployment_reconcile") {
@@ -328,56 +363,4 @@ ael.Assumption("controllers_are_idempotent") {
 
 # --- Implementation Bindings ---
 
-impl.Bind(ref.Invariant("apiserver_only_etcd_writer")) {
-    gaps = [impl.Gap { reason = "No test is bound to this claim. The `forbids` entries on etcd catch an import, but a component that dials etcd without its client package would escape." }]
-}
-
-impl.Bind(ref.Invariant("optimistic_concurrency_rv")) {
-    verifiers = [impl.Symbol("apply_test::TestOptimisticConcurrencyRV")]
-}
-
-impl.Bind(ref.Invariant("watch_monotonic_rv")) {
-    verifiers = [impl.Symbol("cacher_test::TestWatchMonotonicRV")]
-}
-
-impl.Bind(ref.Invariant("pod_sandbox_isolation")) {
-    verifiers = [impl.Symbol("security_context_test::TestPodSandboxIsolation")]
-}
-
-impl.Bind(ref.Operation("resource_crud")) {
-    code = [
-        impl.Symbol("handlers::CreateResource")
-        impl.Symbol("handlers::UpdateResource")
-        impl.Symbol("handlers::PatchResource")
-        impl.Symbol("handlers::DeleteResource")
-    ]
-}
-
-impl.Bind(ref.Operation("list_watch")) {
-    code = [
-        impl.Symbol("cacher::Cacher::GetList")
-        impl.Symbol("cacher::Cacher::Watch")
-    ]
-}
-
-impl.Bind(ref.Operation("bind_pod")) {
-    code = [impl.Symbol("scheduler::Scheduler::bind")]
-}
-
 # --- Security Pack Bindings ---
-
-security.Label(ref.Extern("etcd")) {
-    privilege = "privileged"
-}
-
-security.Label(ref.Extern("container_runtime")) {
-    privilege = "untrusted"
-}
-
-security.Label(ref.Component("apiserver")) {
-    privilege = "privileged"
-}
-
-security.Label(ref.Component("kubelet")) {
-    privilege = "privileged"
-}

@@ -171,12 +171,8 @@ Write a limit in the `statement` of the requirement or invariant that promises i
     ael.Requirement("bounded_confirm_latency") {
         title = "Bounded confirm latency"
         statement = "Payment confirmation completes within 400 ms at p99 under peak load."
+        binds = [impl.Bind {verifiers = [impl.Symbol("bench_confirm_p99_peak")]}]
     }
-
-    impl.Bind(ref.Requirement("bounded_confirm_latency")) {
-        verifiers = [impl.Symbol("bench_confirm_p99_peak")]
-    }
-
 - Copy the number from a source such as an SLO, a quota or a benchmark threshold. "Completes quickly" gives a reader nothing to check a change against.
 - Put two limits that can fail separately in two entities, each with its own benchmark.
 - AEL does not run the benchmark or compare its result with the limit. `ael diff` lists a changed limit as a reworded `statement` for review, whether it became looser or tighter.
@@ -188,6 +184,8 @@ Write a limit in the `statement` of the requirement or invariant that promises i
 - **Reviewed.** Ordering, partial failure, retries, idempotency, and every `pre`, `post` and `statement` are prose. Confirm them against the source.
 
 ## Binding claims to code and tests
+
+An entity lists its bindings in `binds`, after its other fields, with at most one `Bind` per pack. `impl.Bind` holds the code anchors, verifiers and gaps. `security.Bind` holds the security classification and needs the `security` pack.
 
 - Anchor each guard, state mutation or synchronization point that an entity names. There is no quota.
 - In `verifiers`, bind the smallest existing test that would fail if the claim broke. Do not bind a whole test directory when one test or one `@ael-label` section does the work.
@@ -244,6 +242,11 @@ ael.Invariant("balanced_double_entry") {
     title = "Balanced double entry"
     statement = "Debits and credits balance in every entry the ledger accepts."
     scope = [ref.Component("ledger"), ref.Component("accounts")]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.Symbol("rejects_unbalanced_entry") {purpose = "Submits unequal totals and asserts that the journal length stays unchanged."}]
+        }
+    ]
 }
 
 ael.Invariant("durable_before_ack") {
@@ -253,6 +256,11 @@ ael.Invariant("durable_before_ack") {
     scope = [ref.Component("ledger")]
     holds_in = [ext.Regime {sync_mode = ["full"]}]
     assumes = [ref.Assumption("fsync_persists_to_media")]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap { reason = "No test holds fsync pending to catch an early acknowledgment." }]
+        }
+    ]
 }
 
 ael.Component("ledger") {
@@ -264,6 +272,7 @@ ael.Component("ledger") {
     uses = [ref.Component("accounts", purpose = "Updates account views after an append.")]
     forbids = [ref.Component("api", per = ref.Decision("transport_independence"))]
     preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
+    binds = [impl.Bind {code = [impl.Glob("src/ledger/**"), impl.Symbol("Ledger")]}]
 }
 
 ael.State("journal") {
@@ -344,6 +353,7 @@ ael.Operation("read_balance") {
     statement = "Serves point-in-time account balances from memory without blocking or disk I/O."
     reads = [ref.State("balance_cache")]
     effects = { forbids = ["blocking", "io"] }
+    binds = [impl.Bind {code = [impl.Symbol("read_balance")]}]
 }
 
 ael.Decision("transport_independence") {
@@ -361,22 +371,6 @@ ael.Decision("append_only_ledger") {
     rationale = "Immutable postings keep audit trails and balance replay deterministic."
     affects = [ref.Component("ledger")]
     rejected_alternatives = { in_place_updates = "Overwriting historical rows breaks audit reconciliation." }
-}
-
-impl.Bind(ref.Component("ledger")) {
-    code = [impl.Glob("src/ledger/**"), impl.Symbol("Ledger")]
-}
-
-impl.Bind(ref.Operation("read_balance")) {
-    code = [impl.Symbol("read_balance")]
-}
-
-impl.Bind(ref.Invariant("balanced_double_entry")) {
-    verifiers = [impl.Symbol("rejects_unbalanced_entry") {purpose = "Submits unequal totals and asserts that the journal length stays unchanged."}]
-}
-
-impl.Bind(ref.Invariant("durable_before_ack")) {
-    gaps = [impl.Gap { reason = "No test holds fsync pending to catch an early acknowledgment." }]
 }
 ```
 

@@ -2313,10 +2313,13 @@ mod tests {
 import ael.impl
 import ael.ref
 
-ael.Component("core") { title = "Core", statement = "Core module." }
-ael.Operation("run") { owner = ref.Component("core"), title = "Run", statement = "Run primary logic." }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("run")) { code = [impl.Symbol("alpha")] }
+ael.Component("core") { title = "Core", statement = "Core module.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("run") {
+    owner = ref.Component("core")
+    title = "Run"
+    statement = "Run primary logic."
+    binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
+}
 "#;
 
     fn cache_repo() -> ael_testkit::TestRepo {

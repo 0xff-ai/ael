@@ -74,6 +74,7 @@ impl Snapshot {
             else {
                 continue;
             };
+            // Older revisions bind an entity in a block of its own: `impl.Bind(<ref>) {...}`.
             let binding = schema == "impl.Bind";
             let class = schema.rsplit('.').next().unwrap();
             if !binding
@@ -94,8 +95,13 @@ impl Snapshot {
             }
             let body = &block[body_start + 1..];
             if binding {
-                self.index_binding(args, kind, body);
+                if let Some(name) = binding_target(args, kind) {
+                    self.index_binding(&name, body);
+                }
             } else if let Some(name) = declaration_id(args) {
+                if let Some(binds) = field_value(body, "binds") {
+                    self.index_binding(&name, binds);
+                }
                 let statement = field_value(body, "statement")
                     .and_then(quoted)
                     .unwrap_or_default()
@@ -117,10 +123,7 @@ impl Snapshot {
         }
     }
 
-    fn index_binding(&mut self, args: &str, kind: EntityKind, body: &str) {
-        let Some(name) = binding_target(args, kind) else {
-            return;
-        };
+    fn index_binding(&mut self, name: &str, body: &str) {
         for field in ["code", "verifiers", "gaps"] {
             let Some((list, _)) = field_value(body, field)
                 .and_then(|value| value.strip_prefix('['))
@@ -131,7 +134,7 @@ impl Snapshot {
             let list = list.trim();
             if !list.is_empty() {
                 self.bindings
-                    .entry(name.clone())
+                    .entry(name.to_owned())
                     .or_default()
                     .insert(format!("{field}:{list}"));
             }

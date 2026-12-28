@@ -12,11 +12,12 @@ fn check(repo: &TestRepo) -> Value {
 const PORTABLE_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
-ael.Operation("tick") { owner = ref.Component("fixture"), title = "Tick", statement = "Run a tick." }
-impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("tick")) {
-    code = [impl.File("src/lib.rs")]
+ael.Component("fixture") { title = "Fixture", statement = "Runs ticks.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("tick") {
+    owner = ref.Component("fixture")
+    title = "Tick"
+    statement = "Run a tick."
+    binds = [impl.Bind {code = [impl.File("src/lib.rs")]}]
 }
 "#;
 
@@ -81,8 +82,8 @@ fn typescript_verifier_requires_registration_in_test_files() {
     for (name, resolved) in [("replacer", 0), ("works", 1)] {
         let proof = format!(r#"verifiers = [impl.Symbol("{name}")]"#);
         let spec = PORTABLE_SYSTEM_K.replace(
-            "    code = [impl.File(\"src/lib.rs\")]",
-            &format!("    {proof}\n    code = [impl.File(\"src/lib.rs\")]"),
+            "code = [impl.File(\"src/lib.rs\")]",
+            &format!("code = [impl.File(\"src/lib.rs\")], {proof}"),
         );
         repo.spec("system.k", &spec);
         repo.commit(name);
@@ -147,11 +148,12 @@ fn code_remedies_leave_binding_changes_for_review() {
 fn routed_import_repairs_match_for_one_or_many_callers() {
     let repo = TestRepo::new();
     let spec = ael_testkit::kcl(
-        r#"ael.Component("legacy") { title = "Legacy", statement = "Legacy services." }
+        r#"ael.Component("legacy") { title = "Legacy", statement = "Legacy services.", binds = [impl.Bind {code = [impl.Glob("legacy/**")]}] }
 ael.Component("caller") {
     title = "Caller", statement = "Independent caller."
     forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
     satisfies = [ref.Requirement("standalone")]
+    binds = [impl.Bind {code = [impl.Glob("caller/**")]}]
 }
 ael.Requirement("standalone") { title = "Standalone", statement = "Use standalone services." }
 ael.Decision("isolation") {
@@ -159,8 +161,6 @@ ael.Decision("isolation") {
     rationale = "Avoid coupling."
     affects = [ref.Requirement("standalone")]
 }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("caller/**")] }
-impl.Bind(ref.Component("legacy")) { code = [impl.Glob("legacy/**")] }
 "#,
     );
     repo.with_kcl_mod("fixture", &[])
@@ -291,18 +291,13 @@ fn check_distinguishes_a_spec_only_workspace_from_deleted_sources() {
 fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
     let repo = portable_repo();
     let spec = PORTABLE_SYSTEM_K.replace(
-        "impl.File(\"src/lib.rs\")",
-        "impl.File(\"src/lib.rs\") {purpose = \"Whole-file tick entrypoint.\"}",
+        r#"code = [impl.File("src/lib.rs")]"#,
+        r#"code = [impl.File("src/lib.rs") {purpose = "Whole-file tick entrypoint."}], verifiers = [impl.File("tests/tick.rs") {purpose = "Exercises tick."}]"#,
     );
     let proof = r#"ael.Invariant("once") {
     category = "safety", title = "Once", statement = "Never duplicate ticks."
     scope = [ref.Component("fixture")]
-}
-impl.Bind(ref.Operation("tick")) {
-    verifiers = [impl.File("tests/tick.rs") {purpose = "Exercises tick."}]
-}
-impl.Bind(ref.Invariant("once")) {
-    verifiers = [impl.File("tests/tick.rs") {purpose = "Checks timing."}]
+    binds = [impl.Bind {verifiers = [impl.File("tests/tick.rs") {purpose = "Checks timing."}]}]
 }"#;
     repo.write("tests/tick.rs", "#[test] fn tick_test() {}")
         .spec("system.k", &format!("{spec}\n{proof}"));
@@ -326,8 +321,8 @@ fn reports_name_the_owner_that_the_id_of_an_operation_does_not() {
 ael.Operation("tock") {
     owner = ref.Component("fixture")
     title = "Tock", statement = "Runs after a tick."
+    binds = [impl.Bind {code = [impl.Symbol("tock")]}]
 }
-impl.Bind(ref.Operation("tock")) { code = [impl.Symbol("tock")] }
 "#;
     repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{tock}"));
 

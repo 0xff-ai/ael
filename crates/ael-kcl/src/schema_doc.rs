@@ -180,8 +180,8 @@ fn build_ontology_reference() -> OntologyReference {
 impl OntologyReference {
     /// Filter this reference by a case-insensitive query matching:
     /// - a schema name (e.g. `"Component"`, `"Bind"`, `"Waiver"`),
-    /// - a qualified `module.Schema` or `module.TypeAlias` name (e.g. `"security.Label"`,
-    ///   `"impl.Bind"`, `"packs.security.Label"`, `"ael.Component"`),
+    /// - a qualified `module.Schema` or `module.TypeAlias` name (e.g. `"security.Bind"`,
+    ///   `"impl.Bind"`, `"packs.security.Bind"`, `"ael.Component"`),
     /// - a type alias name (e.g. `"Privilege"`, `"Mechanism"`), or
     /// - a module/pack name (e.g. `"security"`, `"packs.security"`, `"impl"`, `"change"`,
     ///   `"arch"`, `"ael.arch"`, `"ael"`).
@@ -197,7 +197,7 @@ impl OntologyReference {
         let dotted = query.rsplit_once('.');
 
         // Tier 1: exact case-sensitive item matches (unqualified `Ref`/`Change`, or qualified
-        // `ael.Ref`/`security.Label`/`ref.Component`/`impl.Symbol`) take precedence over
+        // `ael.Ref`/`security.Bind`/`ref.Component`/`impl.Symbol`) take precedence over
         // case-insensitive module collisions (e.g. `ael.Ref` vs module `ael.ref`).
         let mut exact_item_modules = Vec::new();
         for module in &self.modules {
@@ -674,6 +674,15 @@ impl OntologyReference {
                         out,
                         "    # inherits {parent_label}: {}",
                         inherited_items.join(", ")
+                    );
+                }
+                if schema
+                    .inherited_fields
+                    .iter()
+                    .any(|inh| inh.field.name == "binds")
+                {
+                    out.push_str(
+                        "    # binds, last: binds = [impl.Bind {verifiers = [...]}], one `Bind` per pack\n",
                     );
                 }
                 if schema

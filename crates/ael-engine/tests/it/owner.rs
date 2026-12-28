@@ -11,18 +11,17 @@ use ael_testkit::{TestRepo, kcl};
 use crate::{accepted_opts, open_engine};
 
 const SPEC: &str = r#"
-ael.Component("core") { title = "Core", statement = "Runs jobs." }
+ael.Component("core") { title = "Core", statement = "Runs jobs.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
 ael.Operation("run") {
     owner = ref.Component("core")
     title = "Run", statement = "Runs one job."
+    binds = [impl.Bind {code = [impl.Symbol("run")]}]
 }
 ael.Operation("stop") {
     owner = ref.Component("core")
     title = "Stop", statement = "Stops the job."
+    binds = [impl.Bind {code = [impl.Symbol("stop")]}]
 }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("run")) { code = [impl.Symbol("run")] }
-impl.Bind(ref.Operation("stop")) { code = [impl.Symbol("stop")] }
 "#;
 
 const LIB: &str = "pub fn run(x: i32) -> i32 {\n    x\n}\n\npub fn stop() {}\n";
@@ -108,8 +107,8 @@ fn history_of_write(old: &str) -> Vec<(String, ProvenanceEvent)> {
 ael.Operation("write") {
     owner = ref.Component("store")
     title = "Write", statement = "Syncs a record before it returns."
+    binds = [impl.Bind {code = [impl.Symbol("write_record")]}]
 }
-impl.Bind(ref.Operation("write")) { code = [impl.Symbol("write_record")] }
 "#;
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])

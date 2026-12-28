@@ -190,14 +190,28 @@ const QUICK_START_COMMIT: &str =
 const QUICK_START_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("http") { title = "HTTP", statement = "HTTP request handling.", uses = [ref.Component("storage")] }
-ael.Component("storage") { title = "Storage", statement = "Write-ahead log storage.", forbids = [ref.Component("http")] }
-ael.Operation("append") { owner = ref.Component("storage"), title = "Append", statement = "Append an entry to the WAL." }
-impl.Bind(ref.Component("http")) { code = [impl.Glob("src/http/**")] }
-impl.Bind(ref.Component("storage")) { code = [impl.Glob("src/storage/**")] }
-impl.Bind(ref.Operation("append")) {
-    code = [impl.Symbol("append")]
-    verifiers = [impl.File("src/storage/wal.test.ts")]
+ael.Component("http") {
+    title = "HTTP"
+    statement = "HTTP request handling."
+    uses = [ref.Component("storage")]
+    binds = [impl.Bind {code = [impl.Glob("src/http/**")]}]
+}
+ael.Component("storage") {
+    title = "Storage"
+    statement = "Write-ahead log storage."
+    forbids = [ref.Component("http")]
+    binds = [impl.Bind {code = [impl.Glob("src/storage/**")]}]
+}
+ael.Operation("append") {
+    owner = ref.Component("storage")
+    title = "Append"
+    statement = "Append an entry to the WAL."
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("append")]
+            verifiers = [impl.File("src/storage/wal.test.ts")]
+        }
+    ]
 }
 "#;
 
@@ -284,8 +298,12 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
         "src/http/routes.test.ts",
         "test(\"handles a body\", () => {});\n",
     );
-    let binding = r#"impl.Bind(ref.Component("http")) { verifiers = [impl.File("src/http/routes.test.ts")] }"#;
-    repo.spec("system.k", &format!("{QUICK_START_SYSTEM_K}{binding}"));
+    let code = r#"code = [impl.Glob("src/http/**")]"#;
+    let verifiers = r#"verifiers = [impl.File("src/http/routes.test.ts")]"#;
+    repo.spec(
+        "system.k",
+        &QUICK_START_SYSTEM_K.replace(code, &format!("{code}, {verifiers}")),
+    );
     assert!(run(&repo, ALLOW_STRICT_CHECK, 1).contains("pin/needs-update"));
     run(&repo, "ael pin", 0);
     run(&repo, ALLOW_STRICT_CHECK, 0);

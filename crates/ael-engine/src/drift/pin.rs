@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use ael_ast::{LabelSpan, SignatureMode, SymbolIndex, SymbolSpan};
 use ael_model::{
-    CURRENT_PIN_SCHEME, CodeRef, Diagnostic, EdgeRel, Entity, EntityKey, EntityKind,
+    CURRENT_PIN_SCHEME, CodeRef, Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, FileRef,
     GoverningDecision, Pinfile, PinnedEntity, PinnedFile, PinnedLabel, PinnedSignature,
     PinnedSymbol, Rule, SourceLoc, SymbolRef, VerifierRef,
 };
@@ -747,12 +747,7 @@ impl<'a> PinVerifier<'a> {
                 PinnedChangeKind::Label => format!("`@ael-label {key}`"),
                 _ => format!("`{key}`"),
             };
-            let loc = self
-                .bound
-                .graph()
-                .entities
-                .get(entity)
-                .and_then(|e| e.loc.clone());
+            let loc = self.bound.graph().impl_bind_loc(entity);
             self.needs_pin(
                 entity,
                 format!(
@@ -784,7 +779,9 @@ impl<'a> PinVerifier<'a> {
                     format!(
                         "verifier file `{rel_path}` on {entity_key} is not in `{PINS_REL_PATH}`. Run `ael pin`."
                     ),
-                    entity.loc.clone(),
+                    self.bound
+                        .graph()
+                        .verifier_loc(entity_key, &VerifierRef::File(FileRef::new(rel_path))),
                 );
             }
             return;
@@ -888,7 +885,9 @@ impl<'a> PinVerifier<'a> {
                 format!(
                     "verifier symbol `{sym}` on {entity_key} is not in `{PINS_REL_PATH}`. Run `ael pin`."
                 ),
-                entity.loc.clone(),
+                self.bound
+                    .graph()
+                    .verifier_loc(entity_key, &VerifierRef::Symbol(sym.clone())),
             );
             return;
         };
@@ -943,7 +942,7 @@ impl<'a> PinVerifier<'a> {
                         "label `@ael-label {}` on {entity_key} is not in `{PINS_REL_PATH}`. Run `ael pin`.",
                         label.tag
                     ),
-                    entity.loc.clone(),
+                    self.bound.graph().label_loc(entity_key, label),
                 );
                 continue;
             };
@@ -957,7 +956,7 @@ impl<'a> PinVerifier<'a> {
                             "missing scope hashes for label {} in {PINS_REL_PATH}",
                             label.tag
                         ),
-                        entity.loc.clone(),
+                        self.bound.graph().label_loc(entity_key, label),
                     );
                 }
                 LabelPinDiff::Match => {
@@ -1251,8 +1250,8 @@ mod tests {
 ael.Component("api") { title = "API", statement = "Serves requests." }
 ael.Invariant("safe") {
     category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("api")]
+    binds = [impl.Bind {verifiers = [impl.File("proof.txt")]}]
 }
-impl.Bind(ref.Invariant("safe")) { verifiers = [impl.File("proof.txt")] }
 "#),
             )
             .write("proof.txt", "original");

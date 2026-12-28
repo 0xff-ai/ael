@@ -91,11 +91,40 @@ schema Documented:
         len(title) > 0, "title must be non-empty"
         len(statement) > 0, "statement must be non-empty"
 
+schema Bind:
+    """What one pack records about the entity that lists it in `binds`. Write the `Bind` of a pack, such as `impl.Bind`.
+
+    Every pack has a `Bind` that inherits from this schema and sets its own fixed `pack`. An entity has at most one per pack.
+
+    Examples
+    --------
+    ```kcl
+    import ael
+    import ael.impl
+    import ael.ref
+    import packs.security as security
+
+    ael.Operation("verify_jwt") {
+        owner = ref.Component("gateway")
+        title = "Verify JWT"
+        statement = "Rejects a request without a valid token."
+        binds = [
+            impl.Bind {
+                code = [impl.Symbol("auth::verify")]
+                verifiers = [impl.Symbol("auth_tests::rejects_expired")]
+            }
+            security.Bind {sanitizes = [ref.Invariant("auth_required")]}
+        ]
+    }
+    ```
+    """
+
 schema Entity(Documented):
     """Base schema inherited by all 10 core AEL entity kinds (do not instantiate directly)."""
     id: str # Stable canonical `snake_case` identifier, unique within its `kind`.
     kind: EntityKind # Fixed discriminator set automatically by each concrete entity schema.
     subtype?: str # Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.
+    binds?: [Bind] # At most one `Bind` per pack: `impl.Bind` for code anchors, verifiers and gaps, `security.Bind` for security classification. Write it last.
 
     check:
         len(id) > 0, "Entity id must be non-empty"

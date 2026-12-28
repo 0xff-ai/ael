@@ -1446,7 +1446,7 @@ pub struct Gap {
     pub reason: String,
 }
 
-/// Raw `impl.Bind(ref)` overlay record collected from KCL evaluation (`schema/ael/impl/bind.k`).
+/// `impl.Bind` of the entity `target`, split off its `binds` (`schema/ael/impl/bind.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1465,7 +1465,7 @@ pub struct ImplBinding {
     pub loc: Option<SourceLoc>,
 }
 
-/// Deterministic merged implementation binding attached to an entity in [`crate::Graph`].
+/// `impl.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MergedImplBinding {
@@ -1475,7 +1475,7 @@ pub struct MergedImplBinding {
     pub verifiers: Vec<VerifierRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<Gap>,
-    /// Declaration source locations (`file:line`) of `impl.Bind` blocks merged into this binding.
+    /// Location of the `impl.Bind`. Empty when it is unknown, and never more than one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locs: Vec<SourceLoc>,
 }
@@ -1559,7 +1559,7 @@ impl MergedImplBinding {
     }
 }
 
-/// Raw `security.Label(ref)` overlay record collected from KCL evaluation (`schema/packs/security/label.k`).
+/// `security.Bind` of the entity `target`, split off its `binds` (`schema/packs/security/bind.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1578,7 +1578,7 @@ pub struct SecurityBinding {
     pub loc: Option<SourceLoc>,
 }
 
-/// Deterministic merged security binding attached to an entity in [`crate::Graph`].
+/// `security.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MergedSecurityBinding {

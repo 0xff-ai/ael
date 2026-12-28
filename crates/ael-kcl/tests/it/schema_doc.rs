@@ -39,8 +39,13 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         for item in &module.schemas {
             assert_eq!(item.module, module.module);
             assert!(has_doc(item.doc.as_deref()));
-            // `Regime` is empty by design: each repository declares its fields.
-            assert_eq!(item.fields.is_empty(), item.name == "Regime");
+            // `Regime` and `ael.Bind` are empty by design: a repository declares the fields of the
+            // first, and each pack those of its own `Bind`.
+            let empty = matches!(
+                (item.module.as_str(), item.name.as_str()),
+                (_, "Regime") | ("ael.base", "Bind")
+            );
+            assert_eq!(item.fields.is_empty(), empty, "{}", item.name);
             for field in &item.fields {
                 assert!(!field.ty.trim().is_empty() && field.ty != "any");
                 assert!(has_doc(field.doc.as_deref()));
@@ -55,7 +60,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
             &["exec: OperationRef | FlowRef | ComponentRef | ExternRef"][..],
         ),
         ("ael.arch", "State", &["_id: str"]),
-        ("packs.security", "Label", &["ref: ael.Ref"]),
+        ("packs.security", "Bind", &[]),
     ] {
         let item = schema(&reference, module, name);
         assert_eq!(item.args, args, "{name}");
@@ -65,7 +70,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
             assert!(item.examples.as_deref().unwrap().contains(&example));
         }
     }
-    let label = schema(&reference, "packs.security", "Label");
+    let label = schema(&reference, "packs.security", "Bind");
     assert!(has_doc(label.examples.as_deref()));
 
     let component_ref = schema(&reference, "ael.base", "ComponentRef");
@@ -154,6 +159,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
             ("Documented", "description", Optional),
             ("Documented", "rationale", Optional),
             ("Entity", "subtype", Optional),
+            ("Entity", "binds", Optional),
         ]
     );
     assert!(
@@ -253,9 +259,9 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
             "Component",
         ),
         (
-            &["security.Label", "PACKS.SECURITY.label"],
+            &["security.Bind", "PACKS.SECURITY.bind"],
             "packs.security",
-            "Label",
+            "Bind",
         ),
         (&["Change"], "ael.change", "Change"),
         (&["Ref", "ael.Ref"], "ael.base", "Ref"),
@@ -271,7 +277,7 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
     for query in ["security", "packs.security"] {
         let pack = single(query);
         assert_eq!(pack.module, "packs.security");
-        assert!(pack.schemas.iter().any(|s| s.name == "Label"));
+        assert!(pack.schemas.iter().any(|s| s.name == "Bind"));
         assert!(!pack.type_aliases.is_empty());
     }
     let alias = single("Privilege");
@@ -279,7 +285,10 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
     assert_eq!(alias.type_aliases.len(), 1);
     assert_eq!(alias.type_aliases[0].name, "Privilege");
     assert!(alias.schemas.is_empty() && alias.functions.is_empty());
-    assert_eq!(single("Bind").module, "ael.impl");
+    // Each pack has its own `Bind`, on top of the empty one in core.
+    let binds = reference.filter("Bind").unwrap();
+    let modules: Vec<_> = binds.modules.iter().map(|m| m.module.as_str()).collect();
+    assert_eq!(modules, ["ael.base", "ael.impl", "packs.security"]);
     let change = reference.filter("change").unwrap();
     assert!(change.modules[0].schemas.iter().any(|s| s.name == "Waiver"));
     let constructors = reference.filter("ref").unwrap();
@@ -317,10 +326,7 @@ fn render_markdown_is_deterministic_and_free_of_broken_placeholders() {
     for line in first.lines().filter(|line| line.starts_with("| `")) {
         assert!(!line.ends_with("| — |"));
     }
-    let label = reference
-        .filter("security.Label")
-        .unwrap()
-        .render_markdown();
+    let label = reference.filter("security.Bind").unwrap().render_markdown();
     assert!(label.contains("## Module `packs.security`"));
     assert!(label.contains("**Examples:**"));
     assert!(!label.contains("### Type aliases"));

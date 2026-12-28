@@ -163,13 +163,12 @@ fn warm_engine_revalidates_globs_when_a_lean_file_appears() {
         "system.k",
         r#"import ael
 import ael.impl
-import ael.ref
 
 ael.Component("spec_core") {
     title = "Formal specification core"
     statement = "The specification core defines the contracts that guide changes to the runtime."
+    binds = [impl.Bind {code = [impl.Glob("spec/**")]}]
 }
-impl.Bind(ref.Component("spec_core")) { code = [impl.Glob("spec/**")] }
 "#,
     );
     repo.write("cmd/main.go", "package main\n\nfunc main() {}\n");

@@ -1,8 +1,8 @@
 import ael
 import ael.impl
-import ael.ref
 
-ael.Component("a") { title = "A", statement = "Core." }
-impl.Bind(ref.Component("a")) {
-    code = [impl.Symbol("claimed")]
+ael.Component("a") {
+    title = "A"
+    statement = "Core."
+    binds = [impl.Bind {code = [impl.Symbol("claimed")]}]
 }

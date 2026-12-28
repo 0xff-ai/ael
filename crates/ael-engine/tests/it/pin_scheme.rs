@@ -15,20 +15,23 @@ const API: &str = "src/api.rs";
 const SERVICE: &str = "pub trait Service {\n type Item: Send;\n const SIZE: usize = 1;\n fn handle(&self, x: u8) -> u32;\n fn count() -> u32 { 1 }\n}\n";
 const SYMBOL: &str = "impl.Symbol('Service')";
 const MEMBER: &str = "impl.Symbol('Service'),impl.Symbol('Service::handle')";
-const SPLIT: &str = "ael.Operation('call') { owner = ref.Component('api'), title='Call', statement='Handle a request.' }\nimpl.Bind(ref.Operation('call')) { code=[impl.Symbol('Service::handle')] }";
+const SPLIT: &str = "ael.Operation('call') {\n    owner = ref.Component('api')\n    title='Call'\n    statement='Handle a request.'\n    binds = [impl.Bind {code=[impl.Symbol('Service::handle')]}]\n}";
 fn bind(r: &TestRepo, code: &str, extra: &str) {
     let anchor = if code.trim().is_empty() {
         String::new()
     } else {
         format!(
-            r#"ael.Operation("bind_target") {{ owner = ref.Component("api"), title="Bind Target", statement="Anchored code." }}
-impl.Bind(ref.Operation("bind_target")) {{ code = [{code}] }}
+            r#"ael.Operation("bind_target") {{
+    owner = ref.Component("api")
+    title="Bind Target"
+    statement="Anchored code."
+    binds = [impl.Bind {{code = [{code}]}}]
+}}
 "#
         )
     };
     let spec = format!(
-        r#"ael.Component("api") {{ title="API", statement="Service API." }}
-impl.Bind(ref.Component("api")) {{ code = [impl.Glob("src/**")] }}
+        r#"ael.Component("api") {{ title="API", statement="Service API.", binds = [impl.Bind {{code = [impl.Glob("src/**")]}}] }}
 {anchor}
 {extra}"#
     );
@@ -190,8 +193,20 @@ fn historical_scheme(#[case] scheme: u32, #[case] payload: &str) {
     ("src/guard.rs","// @ael-label guard\nfn guard() { changed(); }".into())],&["tests::spec::safe","proof.txt","guard"])]
 fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) {
     let (mut r, mut e) = fixture();
-    r.spec("proof.k",&kcl(r#"ael.Invariant("safe") { category="safety", title="Safe", statement="Safe.", scope=[ref.Component("api")] }
-impl.Bind(ref.Invariant("safe")) { verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt"),impl.Label("guard")] }"#));
+    r.spec(
+        "proof.k",
+        &kcl(r#"ael.Invariant("safe") {
+    category="safety"
+    title="Safe"
+    statement="Safe."
+    scope=[ref.Component("api")]
+    binds = [
+        impl.Bind {
+            verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt"),impl.Label("guard")]
+        }
+    ]
+}"#),
+    );
     r.write("tests/spec.rs", "#[test] fn safe() { assert!(true); }");
     r.write("proof.txt", "proof");
     let guard = "// @ael-label guard\nfn guard() { work(); }";
