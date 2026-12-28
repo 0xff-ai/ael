@@ -77,9 +77,8 @@ ael.Component("apiserver") {
     title = "kube-apiserver"
     statement = "Stateless REST/Watch front door enforcing AuthN, AuthZ (RBAC), admission, schema validation, and etcd persistence."
     runtime = "control_plane_process"
-    uses = [ref.component("etcd")]
+    uses = [ref.component("etcd"), ref.interface("admission_webhook")]
     implements = [ref.interface("k8s_api")]
-    consumes = [ref.interface("admission_webhook")]
     satisfies = [ref.requirement("multi_tenant_isolation")]
     preserves = [ref.invariant("apiserver_only_etcd_writer"), ref.invariant("optimistic_concurrency_rv"), ref.invariant("watch_monotonic_rv")]
 }
@@ -88,9 +87,8 @@ ael.Component("controller_manager") {
     title = "kube-controller-manager"
     statement = "Host binary running built-in control loops over shared informers."
     runtime = "control_plane_process"
-    uses = [ref.component("apiserver")]
+    uses = [ref.component("apiserver"), ref.interface("k8s_api")]
     forbids = [ref.component("etcd")]
-    consumes = [ref.interface("k8s_api")]
 }
 
 ext.Controller("deployment_controller") {
@@ -122,19 +120,15 @@ ael.Component("kubelet") {
     statement = "Per-node agent reconciling assigned Pod specs into running containers via CRI and CNI."
     runtime = "node_agent_process"
     uses = [
-        ael.Use(ref.component("apiserver")) {
-            purpose = "Watches assigned Pod specs and posts Node/Pod status updates."
-            via = [ref.interface("k8s_api")]
-        }
-        ael.Use(ref.component("container_runtime")) {
-            purpose = "Creates sandboxes, pulls images, and runs containers on the node."
-            via = [ref.interface("cri")]
-        }
+        ref.component("apiserver", purpose = "Watches assigned Pod specs and posts Node/Pod status updates.")
+        ref.component("container_runtime", purpose = "Creates sandboxes, pulls images, and runs containers on the node.")
+        ref.interface("k8s_api")
+        ref.interface("cri")
+        ref.interface("cni")
     ]
     forbids = [
         ref.component("etcd", reason = "Only apiserver talks to etcd; kubelet reconciles strictly via k8s_api.")
     ]
-    consumes = [ref.interface("cni")]
     satisfies = [ref.requirement("declarative_convergence"), ref.requirement("pluggable_node_runtime")]
     preserves = [ref.invariant("level_triggered_reconcilers"), ref.invariant("pod_sandbox_isolation")]
 }

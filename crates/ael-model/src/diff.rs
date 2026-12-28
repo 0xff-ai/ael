@@ -906,18 +906,6 @@ impl<'a> GraphDiffer<'a> {
                         ub.purpose.clone().map(Value::String),
                         out,
                     );
-                    self.diff_optional_field(
-                        &format!("uses[{target}].via"),
-                        Self::opt_vec_json(&ua.via),
-                        Self::opt_vec_json(&ub.via),
-                        out,
-                    );
-                    self.diff_optional_field(
-                        &format!("uses[{target}].parts"),
-                        Self::opt_vec_json(&ua.parts),
-                        Self::opt_vec_json(&ub.parts),
-                        out,
-                    );
                 },
                 &mut dep_changes,
             );
@@ -968,12 +956,6 @@ impl<'a> GraphDiffer<'a> {
                 out.insert(format!("guarantees.{field}"), answer.into());
             }
         }
-    }
-
-    fn opt_vec_json<T: Serialize>(items: &[T]) -> Option<Value> {
-        (!items.is_empty())
-            .then(|| serde_json::to_value(items).ok())
-            .flatten()
     }
 
     fn diff_optional_field(

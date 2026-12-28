@@ -7,7 +7,7 @@ use super::{
     EffectForbidDto, FileBindings, FileKind, ForbidRuleDto, OperationContractDto, OwnerRef,
     OwnerScope, OwnershipOutcome, ScopedRuleDto, ScopedRules, SymbolOwnerDto, UnverifiedGap,
 };
-use crate::entity::{ComponentForbid, EntityKey};
+use crate::entity::{ComponentForbid, EntityKey, EntityKind};
 use crate::graph::Graph;
 use crate::views::context::ForbiddenOrigins;
 use crate::views::dependency::DependencyDto;
@@ -92,7 +92,12 @@ impl<'a> ContractObligations<'a> {
             && !dependencies.is_empty()
         {
             let observed = observed_imports();
-            for dep in &mut dependencies {
+            // Imports resolve to components, never to interfaces.
+            for dep in dependencies.iter_mut().filter(|dep| {
+                dep.to
+                    .parse()
+                    .is_ok_and(|key: EntityKey| key.kind == EntityKind::Component)
+            }) {
                 dep.observed_import_lines =
                     Some(observed.get(&dep.to).cloned().unwrap_or_default());
             }

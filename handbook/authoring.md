@@ -77,7 +77,7 @@ Group operations that share preconditions, effects, failure behavior and orderin
 
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
-- Name the interface a dependency crosses in `Use.via` and the target's operations or state it relies on in `Use.parts`. An import alone establishes neither.
+- List in `uses` every component this one calls or imports, and every interface it depends on. Give the reason when the target's name does not: `ref.component("etcd", purpose = "Stores cluster objects.")` or `ref.interface("cni", purpose = "Configures pod networking.")`. `purpose` is valid only in `uses`. An interface there does not permit a call or an import into the component that implements it, so list that component too when the code reaches it directly.
 - Explain a prohibition on its reference. Use `per` when the boundary follows from a recorded requirement, invariant or decision: `ref.component("api", per = ref.decision("log_first"))`. Use `reason` for a local explanation that no entity records: `ref.component("ui", reason = "The store must work without the HTTP layer.")`. Both arguments are valid only in `forbids`. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
 - Read `forbids` as a rule about the running program. An import that is certain to be erased never counts, for files in the repository and for external packages alike: `import type`, `export type` and `import("x").T` in TypeScript, and an import under `if TYPE_CHECKING:` in Python. An inline `import { type T }` counts, because the compiler can keep it as `import {}` and still load the module. Write `import type { T }` if only the type is needed. A spec cannot forbid a type-only import. When a type dependency across a boundary matters, move the shared types to a component of their own that both sides use.
 - Declare `effects = { forbids = ["blocking", "io"] }` alongside positive `effects` when an event-loop, async or real-time hot-path operation must stay free of synchronous I/O or blocking calls.
@@ -248,7 +248,7 @@ ael.Component("ledger") {
     statement = "Validates and appends immutable double-entry postings before updating account views."
     implements = [ref.interface("posting_api")]
     satisfies = [ref.requirement("offline_posting")]
-    uses = [ael.Use(ref.component("accounts")) { parts = [ref.component("accounts").operation("apply_posting")] }]
+    uses = [ref.component("accounts", purpose = "Updates account views after an append.")]
     forbids = [ref.component("api", per = ref.decision("transport_independence"))]
     preserves = [ref.invariant("balanced_double_entry"), ref.invariant("durable_before_ack")]
 }

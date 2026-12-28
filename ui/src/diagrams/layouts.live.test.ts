@@ -322,7 +322,9 @@ const componentSpecs = (ws: string) =>
 
 const expectedMarks = (specs: ReadonlyMap<string, ComponentSpec>) =>
   [...specs].flatMap(([src, spec]) => [
-    ...(spec.uses ?? []).map((d) => `${src} uses ${keyOf(useTarget(d))}`),
+    ...(spec.uses ?? [])
+      .filter((d) => d.kind === 'component')
+      .map((d) => `${src} uses ${keyOf(useTarget(d))}`),
     ...(spec.forbids ?? []).map((d) => `${src} forbids ${keyOf(forbidTarget(d))}`),
     ...(spec.parent === undefined ? [] : [`${keyOf(spec.parent)} contains ${src}`]),
   ]);
@@ -335,7 +337,7 @@ describe('layoutBoundaryMatrix', () => {
       const specs = componentSpecs(c.ws);
       const order = g.rows.map((r) => keyOf(r.key));
       expect([...order].sort()).toEqual([...specs.keys()].sort());
-      // Every uses/forbids/contains relation exactly once, and nothing else.
+      // Every uses/forbids/contains relation between components exactly once, and nothing else.
       expect(g.marks.map((m) => `${order[m.row]} ${m.kind} ${order[m.col]}`).sort()).toEqual(
         expectedMarks(specs).sort(),
       );

@@ -38,7 +38,7 @@ In `.ael/system.k`, declare:
 - `ael.Term`: any overloaded or project-specific word a newcomer would misread.
 - `ael.Component`: one per real architectural boundary—a build unit, package, or distinct runtime/trust layer with its own dependency rules—not individual files, so new files added to an existing package are owned automatically. Bind each with repo-relative `/` `impl.glob` patterns (logical parent components need no globs). Put vendored, generated, and fixture paths in `[ael] ignore` inside `.ael/kcl.mod`, not test directories—ignored paths are excluded from indexing, so tests under them cannot be bound as symbol verifiers.
 - `ael.Extern`: a dependency outside this repository that the spec needs to name, such as a database a component uses or a library only one component may import—not every third-party package. Refer to it with `ref.component("<id>")` and bind its packages with `impl.package`.
-- `uses` for actual cross-component dependencies, and `forbids` only for intentional architectural boundaries backed by docs, history, or a `Decision`. Say why on the reference: `per` when the boundary follows from a recorded requirement, invariant or decision, `reason` for a local explanation. An observed absence of imports is not by itself a rule.
+- `uses` for actual cross-component dependencies and for the interfaces a component depends on, and `forbids` only for intentional architectural boundaries backed by docs, history, or a `Decision`. Say why on the reference: `per` when the boundary follows from a recorded requirement, invariant or decision, `reason` for a local explanation. An observed absence of imports is not by itself a rule.
 
 Without source files, skip globs, `ael vet`, and bindings. Otherwise run `ael vet` until every production file has an owner and every live cross-component dependency is accounted for.
 
@@ -148,7 +148,7 @@ ael.Invariant("log_is_balanced") {
 ael.Component("api") {
     title = "API"
     statement = "Translates external requests into ledger operations."
-    uses = [ael.Use(ref.component("ledger")) {purpose = "Submits postings"}]
+    uses = [ref.component("ledger", purpose = "Submits postings.")]
 }
 
 ael.Component("ledger") {

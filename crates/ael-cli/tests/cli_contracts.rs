@@ -24,7 +24,7 @@ const VIEWS_SPEC: &str = r#"ael.Interface("store") { title = "Store", statement 
 ael.Component("storage") { title = "Storage", statement = "Store records.", implements = [ref.interface("store")] }
 ael.Component("api") {
     title = "API", statement = "Handle requests."
-    uses = [ael.Use(ref.component("storage")) { via = [ref.interface("store")], parts = [ref.component("storage").operation("list")] }]
+    uses = [ref.component("storage"), ref.interface("store")]
 }
 impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage.rs")] }
 impl.Bind(ref.component("api")) { code = [impl.glob("src/api.rs")] }
@@ -57,7 +57,7 @@ ael.Invariant("latency") {
 "#;
 
 const SHARED_FACTS: &str = "Excludes recovery.\nonly when `mode` is `sync`\nassumption.local\nA single writer waits at most 20 ms for a write.";
-const DEPENDENCY_FACTS: &str = "via interface.store\nUse.parts operation.storage::list\nOperation.calls operation.api::handle → operation.storage::persist\nobserved import lines 1";
+const DEPENDENCY_FACTS: &str = "interface.store\nOperation.calls operation.api::handle → operation.storage::persist\nobserved import lines 1";
 
 fn assert_map_report(report: MapReport, pin_status: MapPinStatus) {
     assert_eq!(report.corpus_status, CorpusStatus::Complete);
@@ -300,6 +300,6 @@ fn compact_views_keep_inherited_conditions_and_dependency_origins() {
     assert!(full.contains("Clients time out."));
     for view in [compact, full] {
         assert_contains_all(&view, DEPENDENCY_FACTS);
-        assert!(!view.contains("Use.parts operation.storage::persist"));
+        assert!(!view.contains("operation.storage::list"));
     }
 }

@@ -238,8 +238,7 @@ fn item(contract: &EditContract, file: &str, full: bool, batched: bool) -> Strin
     let mut dependencies = Vec::new();
     let mut plain_dependencies = Vec::new();
     for dep in &contract.dependencies {
-        let plain = dep.usage.via.is_empty()
-            && dep.usage.parts.is_empty()
+        let plain = dep.usage.parts.is_empty()
             && dep
                 .observed_import_lines
                 .as_ref()

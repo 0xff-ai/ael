@@ -1148,7 +1148,7 @@ ael.Component("core") {
 }
 ael.Component("api") {
     title = "API", statement = "Exposes core computations to clients."
-    uses = [ael.Use(ref.component("core")) { purpose = "Delegates computations to the core." }]
+    uses = [ref.component("core", purpose = "Delegates computations to the core.")]
 }
 ael.Invariant("pure_core") {
     category = "safety", title = "Pure core"
@@ -1185,7 +1185,7 @@ fn computes_without_api() {
     // The same spec contradicts itself once `core` also uses the API that it forbids.
     let contradictory = MODEL.replace(
         "    preserves =",
-        "    uses = [ael.Use(ref.component(\"api\")) { purpose = \"Calls the API.\" }]\n    preserves =",
+        "    uses = [ref.component(\"api\", purpose = \"Calls the API.\")]\n    preserves =",
     );
     repo.spec("system.k", &contradictory);
     let report = engine.check(&options).unwrap();

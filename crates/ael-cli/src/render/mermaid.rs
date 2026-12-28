@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use ael_model::{AgentDiagnostic, ComponentSpec, EdgeRel, Entity, EntityKey, Graph, Rule};
-use itertools::Itertools as _;
 
 /// Controls the components and dependency edges in an architecture flowchart.
 #[derive(Debug, Clone, Default)]
@@ -24,28 +23,19 @@ pub fn render_architecture_mermaid(graph: &Graph, opts: &MermaidOptions) -> Stri
 
     let mut edge_count = 0;
     for node in components.values() {
-        let mut uses = BTreeMap::<_, BTreeSet<_>>::new();
-        for entry in &node.spec.uses {
-            let target = entry.key();
-            if components.contains_key(&target) {
-                uses.entry(target)
-                    .or_default()
-                    .extend(entry.via.iter().map(|interface| interface.key().id));
-            }
-        }
-        for (target, interfaces) in uses {
-            let src = &node.id;
-            let dst = &components[&target].id;
-            if interfaces.is_empty() {
+        let targets: BTreeSet<_> = node
+            .spec
+            .uses
+            .iter()
+            .map(ael_model::ComponentUse::key)
+            .collect();
+        for target in targets {
+            if let Some(target) = components.get(&target) {
+                let src = &node.id;
+                let dst = &target.id;
                 writeln!(out, "  cmp_{src} --> cmp_{dst}").unwrap();
-            } else {
-                let label = interfaces
-                    .iter()
-                    .map(|id| escape_label(id.as_str()))
-                    .join(", ");
-                writeln!(out, "  cmp_{src} -->|\"via {label}\"| cmp_{dst}").unwrap();
+                edge_count += 1;
             }
-            edge_count += 1;
         }
     }
 

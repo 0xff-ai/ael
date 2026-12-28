@@ -26,8 +26,12 @@ schema InvariantRef(Ref):
     kind = "invariant"
 
 schema InterfaceRef(Ref):
-    """Ref to `Interface` (`ref.interface`)."""
+    """Ref to `Interface` (`ref.interface`).
+
+    `purpose` describes one `Component.uses` entry. AEL rejects it on a reference in any other field.
+    """
     kind = "interface"
+    purpose?: str # Why the component depends on this interface, in the present tense. Must be non-empty when set.
 
 schema StateRef(Ref):
     """Ref to `State` (`ref.component(...).state(...)`)."""
@@ -56,12 +60,13 @@ schema AssumptionRef(Ref):
 schema ComponentRef(Ref):
     """Ref to `Component` or `Extern` (`ref.component`) with `.operation()` and `.state()` builders.
 
-    `per` and `reason` describe one `Component.forbids` entry. AEL rejects
+    `purpose` describes one `Component.uses` entry, `per` and `reason` one `Component.forbids` entry. AEL rejects
     them on a reference in any other field, and `.operation()` and `.state()` do not carry them over.
     """
     kind = "component"
     per?: RequirementRef | InvariantRef | DecisionRef # Recorded `Requirement`, `Invariant` or `Decision` the prohibition follows from.
     reason?: str # Local explanation of the prohibition, for when no recorded entity states it. Must be non-empty when set.
+    purpose?: str # Why the component depends on this one, in the present tense. Must be non-empty when set.
 
     # Build an `OperationRef` with `id = "<component>::<slug>"`.
     operation: (str) -> OperationRef = lambda slug: str -> OperationRef {

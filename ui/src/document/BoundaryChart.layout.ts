@@ -4,7 +4,7 @@
 // carrying the relation's name, then a bus that ticks off to each target. Every row has a fixed
 // height, so the connectors are drawn from this layout alone, with nothing measured.
 import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
-import { type ComponentSpec, forbidTarget } from '../ael/schema';
+import { type ComponentSpec, forbidTarget, useTarget } from '../ael/schema';
 import type { FieldOf } from './fields';
 
 /** What the chart draws: every component field, so the field table is left empty. */
@@ -15,31 +15,37 @@ export const BOUNDARY_CHART_FIELDS = [
   'uses',
   'forbids',
   'implements',
-  'consumes',
   'satisfies',
   'preserves',
 ] as const satisfies readonly FieldOf<'component'>[];
 
-/** Branches top to bottom: what it reaches (the bans right after the uses), then what it serves. */
+/**
+ * Branches top to bottom: what it reaches (the bans right after the uses), then what it serves.
+ * `uses` reaches components and interfaces, so it takes one branch under each type.
+ */
 export const GROUPS = [
   'uses',
   'forbids',
-  'consumes',
+  'uses_interface',
   'implements',
   'satisfies',
   'preserves',
 ] as const;
 export type BoundaryGroup = (typeof GROUPS)[number];
 
-/** The kind every target of a relation is (the schema admits no other). */
+/** The kind of every target on a branch. */
 export const GROUP_KIND: Record<BoundaryGroup, EntityKind> = {
   uses: 'component',
   forbids: 'component',
-  consumes: 'interface',
+  uses_interface: 'interface',
   implements: 'interface',
   satisfies: 'requirement',
   preserves: 'invariant',
 };
+
+/** The relation a branch shows, as its label reads. */
+export const relationOf = (group: BoundaryGroup): string =>
+  group === 'uses_interface' ? 'uses' : group;
 
 /** Row heights and gaps; the hub's height; the gutter the branches cross. */
 export const CHART = {
@@ -60,11 +66,9 @@ export const CHART = {
  */
 export const GUTTER = { width: 120, curve: 24, label: 62, bus: 100 } as const;
 
-/** What the edge itself says: a use's purpose, interfaces and parts; a ban's reasons. */
+/** What the edge itself says: a use's purpose; a ban's reasons. */
 export interface EdgeNotes {
   purpose?: string;
-  via?: readonly EntityKey[];
-  parts?: readonly EntityKey[];
   reason?: string;
   per?: EntityKey;
 }
@@ -80,9 +84,7 @@ export interface BoundaryEdge {
 export type BoundaryEdges = Record<BoundaryGroup, BoundaryEdge[]>;
 
 const present = (notes: EdgeNotes): EdgeNotes | undefined => {
-  const kept = Object.fromEntries(
-    Object.entries(notes).filter(([, v]) => v !== undefined && (!Array.isArray(v) || v.length > 0)),
-  );
+  const kept = Object.fromEntries(Object.entries(notes).filter(([, v]) => v !== undefined));
   return Object.keys(kept).length === 0 ? undefined : kept;
 };
 
@@ -95,18 +97,18 @@ export function boundaryEdges(spec: ComponentSpec): BoundaryEdges {
   };
   const refs = (group: BoundaryGroup, keys: readonly EntityKey[] | undefined) =>
     once((keys ?? []).map((r) => edge(group, r)));
+  const uses = (group: 'uses' | 'uses_interface') =>
+    once(
+      (spec.uses ?? [])
+        .filter((u) => u.kind === GROUP_KIND[group])
+        .map((u) => edge(group, useTarget(u), { purpose: u.purpose })),
+    );
   return {
     satisfies: refs('satisfies', spec.satisfies),
     preserves: refs('preserves', spec.preserves),
-    consumes: refs('consumes', spec.consumes),
     implements: refs('implements', spec.implements),
-    uses: once(
-      (spec.uses ?? []).map((u) =>
-        'target' in u
-          ? edge('uses', u.target, { purpose: u.purpose, via: u.via, parts: u.parts })
-          : edge('uses', u),
-      ),
-    ),
+    uses: uses('uses'),
+    uses_interface: uses('uses_interface'),
     forbids: once(
       (spec.forbids ?? []).map((f) =>
         edge('forbids', forbidTarget(f), { reason: f.reason, per: f.per }),

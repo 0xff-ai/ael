@@ -49,11 +49,10 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     }
 
     for (module, name, args) in [
-        ("ael.arch", "Use", &["comp: ComponentRef"][..]),
         (
             "ael.behavior",
             "Step",
-            &["exec: OperationRef | FlowRef | ComponentRef"],
+            &["exec: OperationRef | FlowRef | ComponentRef"][..],
         ),
         ("ael.arch", "State", &["comp: ComponentRef", "slug: str"]),
         ("packs.security", "Label", &["ref: ael.Ref"]),
@@ -61,7 +60,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         let item = schema(&reference, module, name);
         assert_eq!(item.args, args, "{name}");
         assert!(!item.checks.is_empty(), "{name}");
-        if matches!(name, "Use" | "Step") {
+        if name == "Step" {
             let example = format!("ael.{name}(");
             assert!(item.examples.as_deref().unwrap().contains(&example));
         }
@@ -344,7 +343,7 @@ fn compact_templates_include_field_comments_and_writing_guidance() {
     assert!(render("Change").contains(guidance));
     assert!(!render("Documented").contains(guidance));
     let component = render("Component");
-    assert!(component.contains("purpose, via, or parts"));
+    assert!(component.contains(r#"`ref.component("x", purpose = "...")`"#));
     assert!(component.contains(r#"`ref.component("x", per = ref.decision("y"))`"#));
     assert!(!component.contains(".strip()"));
 }

@@ -11,7 +11,7 @@ impl RuleRunner<'_> {
             match &entity.body {
                 EntityBody::Component(cmp) => {
                     for entry in &cmp.uses {
-                        let target = entry.target.key();
+                        let target = entry.key();
                         if let Some(origin) = self.graph.forbidden_component_origin(key, &target) {
                             let detail = origin.format_detail(key);
                             self.emit(
@@ -21,23 +21,6 @@ impl RuleRunner<'_> {
                                 ),
                                 entity,
                             );
-                        }
-                        for part in &entry.parts {
-                            let part_key = part.key();
-                            if let Some(target_cmp) = self.graph.owning_component(&part_key)
-                                && target_cmp != target
-                                && let Some(origin) =
-                                    self.graph.forbidden_component_origin(key, &target_cmp)
-                            {
-                                let detail = origin.format_detail(key);
-                                self.emit(
-                                    Rule::ArchForbiddenDep,
-                                    format!(
-                                        "{key} declares `uses` part {part_key} in forbidden component {target_cmp}{detail}"
-                                    ),
-                                    entity,
-                                );
-                            }
                         }
                     }
                 }
