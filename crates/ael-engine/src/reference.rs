@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn depth_advisory_display_takes_its_slug_from_the_table() {
-        let entity: ael_model::EntityKey = "state.fixture::cold".parse().expect("entity key");
+        let entity: ael_model::EntityKey = "state.cold".parse().expect("entity key");
         let advisories = [
             DepthAdvisory::NoTransitions {
                 entity: entity.clone(),

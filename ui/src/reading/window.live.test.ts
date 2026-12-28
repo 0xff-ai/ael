@@ -7,8 +7,8 @@ import { estimateHeight, searchText } from './window';
 
 const redis = fixtureGraph('redis');
 const bgsave = (() => {
-  const d = redis.get('operation.rdb::bgsave_cmd');
-  if (d === undefined) throw new Error('operation.rdb::bgsave_cmd');
+  const d = redis.get('operation.bgsave_cmd');
+  if (d === undefined) throw new Error('operation.bgsave_cmd');
   return d;
 })();
 

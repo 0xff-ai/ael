@@ -720,9 +720,9 @@ fn ael_pin_json_round_trip() {
     pin.entities.insert(key(K::Operation, "run"), grounding);
 
     let json = serde_json::to_value(&pin).expect("serialize Pinfile");
-    assert!(json["entities"]["operation.core::run"].is_object());
+    assert!(json["entities"]["operation.run"].is_object());
     assert_eq!(
-        json["entities"]["operation.core::run"]["signatures"]["core::run"],
+        json["entities"]["operation.run"]["signatures"]["core::run"],
         json!({ "file": "src/core.rs", "signature_hash": "0123456789abcdef" }),
         "a signature entry holds no body hash"
     );
@@ -1562,7 +1562,7 @@ fn code_variants_are_validated_per_target_kind() {
         BTreeSet::from([
             "component.core".to_string(),
             "component.ext".to_string(),
-            "operation.core::run".to_string()
+            "operation.run".to_string()
         ])
     );
     assert_msgs_contain(
@@ -1715,11 +1715,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
 
     assert_eq!(
         g.entities_with(Rule::SpecInvalidBind),
-        vec![
-            "component.ext_lib",
-            "invariant.safe_inv",
-            "operation.core::run"
-        ]
+        vec!["component.ext_lib", "invariant.safe_inv", "operation.run"]
     );
     assert_msgs_contain(
         &g.msgs_with(Rule::SpecInvalidBind),
@@ -1766,7 +1762,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     let missing_inv = key(K::Invariant, "does_not_exist");
     assert_eq!(
         g_unres.entities_with(Rule::SpecUnresolvedRef),
-        vec!["operation.auth::check"]
+        vec!["operation.check"]
     );
     assert!(!g_unres.has_sanitizes(&auth_op, &missing_inv));
     assert!(g_unres.incoming(&missing_inv).is_empty());
@@ -1789,7 +1785,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     let cons_inv = key(K::Invariant, "eventual_sync");
     assert_eq!(
         g_m8.entities_with(Rule::SpecInvalidBind),
-        vec!["operation.core::bad_san"]
+        vec!["operation.bad_san"]
     );
     assert!(g_m8.msgs_with(Rule::SpecInvalidBind)[0].contains("consistency"));
     assert!(!g_m8.security_bindings.contains_key(&bad_op));
@@ -1895,11 +1891,11 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
         ("component.svc", "security.privilege"),
         ("interface.rpc", "security.confidentiality"),
         ("interface.rpc", "security.integrity"),
-        ("state.svc::store", "security.confidentiality"),
-        ("state.svc::store", "security.integrity"),
+        ("state.store", "security.confidentiality"),
+        ("state.store", "security.integrity"),
     ];
     let mut six = five.to_vec();
-    six.push(("state.svc::store", "phases"));
+    six.push(("state.store", "phases"));
 
     let (g_base, g_def, g_non) = (
         sec_base.build(),
@@ -2803,7 +2799,7 @@ fn reworded_state_guarantees_need_review_while_access_and_owner_changes_break() 
     let mut moved = copy("Lost on exit.", "Current.");
     moved["access"] = json!("shared_write");
     let diff = base.diff(&graph("audit", moved), &[]);
-    let state = "state.ledger::balances".to_string();
+    let state = "state.balances".to_string();
     assert_eq!(
         breaking_field_set(&diff),
         BTreeSet::from([
@@ -2856,7 +2852,7 @@ fn a_reworded_phase_needs_review_while_only_a_removed_or_renamed_one_breaks() {
             .collect();
         (changed, breaking_field_set(&diff), review)
     };
-    let broken = BTreeSet::from([("state.ledger::log".to_string(), "phases".to_string())]);
+    let broken = BTreeSet::from([("state.log".to_string(), "phases".to_string())]);
 
     let reworded = graph(
         json!([

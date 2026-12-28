@@ -19,13 +19,13 @@ const system = (ws: string) => project(fixtureGraph(ws), { kind: 'system' });
 describe('flowSteps', () => {
   it('lists a flow’s entity steps in order, skipping prose steps and non-flows', () => {
     expect(flowSteps(fixtureGraph('self'), 'flow.check_pipeline')).toEqual([
-      'operation.ael_kcl::load_workspace',
-      'operation.ael_model::build_and_check_graph',
-      'operation.ael_ast::extract_and_index',
-      'operation.ael_engine::run_check',
+      'operation.load_workspace',
+      'operation.build_and_check_graph',
+      'operation.extract_and_index',
+      'operation.run_check',
     ]);
     expect(flowSteps(fixtureGraph('redis'), 'flow.command_lifecycle')).toEqual([
-      'operation.command_table::key_write_cmd',
+      'operation.key_write_cmd',
     ]);
     expect(flowSteps(fixtureGraph('self'), 'component.ael_engine')).toEqual([]);
   });
@@ -72,7 +72,7 @@ describe('highlightOf', () => {
   });
 
   it('lights an operation as its component, and nothing for an unknown key', () => {
-    const h = highlightOf(fixtureGraph('self'), system('self'), 'operation.ael_engine::run_check');
+    const h = highlightOf(fixtureGraph('self'), system('self'), 'operation.run_check');
     expect(h.keys.has('component.ael_engine')).toBe(true);
     expect(highlightOf(fixtureGraph('self'), system('self'), 'component.nope').keys.size).toBe(0);
   });
@@ -80,9 +80,9 @@ describe('highlightOf', () => {
 
 describe('spotlightOf', () => {
   const p = system('self');
-  const root = 'operation.ael_engine::run_check';
+  const root = 'operation.run_check';
   const sets = {
-    full: [root, 'state.ael_engine::engine_session', 'component.ael_model', 'invariant.x'],
+    full: [root, 'state.engine_session', 'component.ael_model', 'invariant.x'],
     essential: [root],
   };
   const spot = spotlightOf(p, root, { ...sets, scope: 'essential' });
@@ -99,8 +99,8 @@ describe('spotlightOf', () => {
 
   it('keeps a node any of whose entities are in scope', () => {
     const s = spotlightOf(p, 'component.ael_cli', {
-      full: ['component.ael_cli', 'operation.ael_engine::run_check', 'component.ael_engine'],
-      essential: ['component.ael_cli', 'operation.ael_engine::run_check'],
+      full: ['component.ael_cli', 'operation.run_check', 'component.ael_engine'],
+      essential: ['component.ael_cli', 'operation.run_check'],
       scope: 'essential',
     });
     expect(spotClass(s, 'component.ael_engine')).toBe('kept');
@@ -114,11 +114,11 @@ describe('rollMarks', () => {
     const marks = rollMarks(p, {
       on: new Set(['health', 'diff']),
       health: new Map([
-        ['operation.ael_engine::run_check', 2],
+        ['operation.run_check', 2],
         ['component.ael_engine', 1],
       ]),
       diff: new Map([
-        ['operation.ael_engine::run_check', 'added'],
+        ['operation.run_check', 'added'],
         ['component.ael_engine', 'renamed'],
       ]),
     });
@@ -132,8 +132,8 @@ describe('rollMarks', () => {
   it('shows a member’s change on its component, and marks nothing when no mark is on', () => {
     const marks = rollMarks(p, {
       on: new Set(['diff', 'pinned']),
-      diff: new Map([['operation.ael_engine::run_check', 'added']]),
-      pinned: new Map([['operation.ael_engine::run_check', new Set(['signature' as const])]]),
+      diff: new Map([['operation.run_check', 'added']]),
+      pinned: new Map([['operation.run_check', new Set(['signature' as const])]]),
     });
     expect(marks.get('component.ael_engine')).toEqual({
       findings: 0,

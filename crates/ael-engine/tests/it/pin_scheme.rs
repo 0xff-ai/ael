@@ -15,14 +15,14 @@ const API: &str = "src/api.rs";
 const SERVICE: &str = "pub trait Service {\n type Item: Send;\n const SIZE: usize = 1;\n fn handle(&self, x: u8) -> u32;\n fn count() -> u32 { 1 }\n}\n";
 const SYMBOL: &str = "impl.Symbol('Service')";
 const MEMBER: &str = "impl.Symbol('Service'),impl.Symbol('Service::handle')";
-const SPLIT: &str = "ael.Operation(ref.Component('api'),'call') { title='Call', statement='Handle a request.' }\nimpl.Bind(ref.Component('api').operation('call')) { code=[impl.Symbol('Service::handle')] }";
+const SPLIT: &str = "ael.Operation('call') { owner = ref.Component('api'), title='Call', statement='Handle a request.' }\nimpl.Bind(ref.Operation('call')) { code=[impl.Symbol('Service::handle')] }";
 fn bind(r: &TestRepo, code: &str, extra: &str) {
     let anchor = if code.trim().is_empty() {
         String::new()
     } else {
         format!(
-            r#"ael.Operation(ref.Component("api"), "bind_target") {{ title="Bind Target", statement="Anchored code." }}
-impl.Bind(ref.Component("api").operation("bind_target")) {{ code = [{code}] }}
+            r#"ael.Operation("bind_target") {{ owner = ref.Component("api"), title="Bind Target", statement="Anchored code." }}
+impl.Bind(ref.Operation("bind_target")) {{ code = [{code}] }}
 "#
         )
     };
@@ -130,7 +130,7 @@ fn member_span(
 import ael.ref
 change.Change("handle") {
  title="Handle", statement="Migrate the method.", base="HEAD", rationale="Widen the argument."
- waivers=[change.Waiver { rule="drift/signature-changed", scope=[ref.Component("api").operation("call")], reason="Accept the wider argument." }]
+ waivers=[change.Waiver { rule="drift/signature-changed", scope=[ref.Operation("call")], reason="Accept the wider argument." }]
 }"#);
         changed(&mut e, &[1]);
     }

@@ -483,56 +483,56 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "state_removed_field",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", form = \"cache\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
+             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", form = \"cache\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
             "Cannot add member 'form' to schema 'State'",
         ),
         (
             "state_missing_guarantees",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", access = \"owner_only\" }\n",
+             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", access = \"owner_only\" }\n",
             "attribute 'guarantees' of State is required",
         ),
         (
             "state_missing_isolation",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\" } }\n",
+             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\" } }\n",
             "State must answer `guarantees.isolation`",
         ),
         (
             "state_blank_durability",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \" \", isolation = \"Whole.\" } }\n",
+             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \" \", isolation = \"Whole.\" } }\n",
             "State must answer `guarantees.durability`",
         ),
         (
             "state_copy_without_freshness",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", derived_from = ref.Component(\"c\").state(\"copy\"), guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
+             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", derived_from = ref.State(\"copy\"), guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
             "State with `derived_from` must answer `guarantees.freshness`",
         ),
         (
             "state_freshness_without_source",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", freshness = \"Current.\" } }\n",
+             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", freshness = \"Current.\" } }\n",
             "`guarantees.freshness` is only for a copy",
         ),
         (
             "state_unknown_guarantee",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", ordering = \"FIFO.\" } }\n",
+             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", ordering = \"FIFO.\" } }\n",
             "Cannot add member 'ordering' to `guarantees`",
         ),
         (
             "state_guarantees_not_a_block",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = \"Lost.\" }\n",
+             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = \"Lost.\" }\n",
             "expected a `guarantees` block",
         ),
         (
@@ -547,7 +547,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "effect_spec_overlap",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.Operation(ref.Component(\"c\"), \"op1\") { title = \"Fixture\", statement = \"Op1.\", effects = { has = [\"blocking\"], forbids = [\"blocking\"] } }\n",
+             ael.Operation(\"op1\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Op1.\", effects = { has = [\"blocking\"], forbids = [\"blocking\"] } }\n",
             "EffectSpec cannot both declare and forbid the same effect",
         ),
         (
@@ -593,7 +593,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "empty_component_scoped_slug",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.Component(\"c\"), \"\") { title = \"Fixture\", statement = \"Empty slug\", guarantees = { durability = \"None.\", isolation = \"None.\" } }\n",
+             ael.State(\"\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Empty slug\", guarantees = { durability = \"None.\", isolation = \"None.\" } }\n",
             "Entity id must be non-empty",
         ),
         (
@@ -826,8 +826,8 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
         (
             ".ael/ext/worker.k",
             "import ael\n\n\
-             schema WorkerOp[comp: ael.ComponentRef, slug: str](ael.Operation):\n    \
-                 id = \"${comp.id}::${slug}\" if (comp and len(slug) > 0) else \"\"\n    \
+             schema WorkerOp[_id: str](ael.Operation):\n    \
+                 id = _id\n    \
                  subtype = \"worker_op\"\n    \
                  retries: int = 1\n",
         ),
@@ -845,7 +845,8 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
                  satisfies = [ref.Requirement(\"fast\")]\n    \
                  preserves = [ref.Invariant(\"safe\")]\n\
              }\n\n\
-             ext.WorkerOp(ref.Component(\"worker\"), \"dispatch\") {\n    \
+             ext.WorkerOp(\"dispatch\") {\n    \
+                 owner = ref.Component(\"worker\")\n    \
                  title = \"Fixture\", statement = \"Dispatch queued worker task.\"\n    \
                  retries = 3\n\
              }\n\n\
@@ -893,8 +894,8 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
     let dispatch = ws
         .graph
         .entities
-        .get(&EntityKey::new(EntityKind::Operation, "worker::dispatch"))
-        .expect("operation.worker::dispatch");
+        .get(&EntityKey::new(EntityKind::Operation, "dispatch"))
+        .expect("operation.dispatch");
     assert_eq!(dispatch.subtype.as_deref(), Some("worker_op"));
     assert_eq!(dispatch.extra.get("retries"), Some(&serde_json::json!(3)));
     assert!(dispatch.loc.is_some());
@@ -968,7 +969,7 @@ fn ext_and_stdlib_imports_are_permitted() {
         ),
         (
             ".ael/ext/ops.k",
-            "import ael\n\nschema OpExt[comp: ael.ComponentRef, slug: str](ael.Operation):\n    id = \"${comp.id}::${slug}\" if (comp and len(slug) > 0) else \"\"\n    subtype = \"op_ext\"\n",
+            "import ael\n\nschema OpExt[_id: str](ael.Operation):\n    id = _id\n    subtype = \"op_ext\"\n",
         ),
         (
             ".ael/system.k",
@@ -978,7 +979,7 @@ fn ext_and_stdlib_imports_are_permitted() {
             ".ael/sub/nested/core.k",
             "import ael\nimport ael.ref\nimport math\nimport ext\n\n\
              _unused = math.floor(1.5)\n\n\
-             ext.OpExt(ref.Component(\"svc\"), \"run\") {\n    title = \"Fixture\", statement = \"Execute service loop.\"\n}\n",
+             ext.OpExt(\"run\") {\n    owner = ref.Component(\"svc\")\n    title = \"Fixture\", statement = \"Execute service loop.\"\n}\n",
         ),
     ]);
 
@@ -992,7 +993,7 @@ fn ext_and_stdlib_imports_are_permitted() {
     assert!(
         ws.graph
             .entities
-            .contains_key(&EntityKey::new(EntityKind::Operation, "svc::run"))
+            .contains_key(&EntityKey::new(EntityKind::Operation, "run"))
     );
 }
 
@@ -1105,9 +1106,9 @@ fn ref_constructors_and_impl_bind_slots() {
          ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.Component(\"auth\")]\n}\n\
          ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.Requirement(\"req_1\")]\n    preserves = [ref.Invariant(\"inv_1\")]\n}\n\
          ael.Extern(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n}\n\
-         ael.State(ref.Component(\"auth\"), \"tokens\") {\n    title = \"Fixture\", statement = \"Token store.\"\n    guarantees = { durability = \"None.\", isolation = \"None.\" }\n}\n\
-         ael.Operation(ref.Component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.Component(\"auth\").state(\"tokens\")]\n}\n\n\
-         impl.Bind(ref.Component(\"auth\").operation(\"issue\")) {\n    \
+         ael.State(\"tokens\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Token store.\"\n    guarantees = { durability = \"None.\", isolation = \"None.\" }\n}\n\
+         ael.Operation(\"issue\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.State(\"tokens\")]\n}\n\n\
+         impl.Bind(ref.Operation(\"issue\")) {\n    \
              code = [\n        \
                  impl.File(\"src/auth/issue.rs\"),\n        \
                  impl.File(\"src/auth/mod.rs\"),\n        \
@@ -1137,8 +1138,8 @@ fn ref_constructors_and_impl_bind_slots() {
         ws.graph.diagnostics
     );
 
-    let state_key = EntityKey::new(EntityKind::State, "auth::tokens");
-    let op_key = EntityKey::new(EntityKind::Operation, "auth::issue");
+    let state_key = EntityKey::new(EntityKind::State, "tokens");
+    let op_key = EntityKey::new(EntityKind::Operation, "issue");
     let inv_key = EntityKey::new(EntityKind::Invariant, "inv_1");
     let pkg_key = EntityKey::new(EntityKind::Component, "tanstack");
     assert!(ws.graph.entities.contains_key(&state_key));
@@ -1407,7 +1408,7 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
             ".ael/main.k",
             "import ael\nimport ael.ref\n\n\
              ael.Component(\"auth\") { title = \"Fixture\", statement = \"Auth.\" }\n\
-             ael.Operation(ref.Component(slug = \"auth\"), \"login\") { title = \"Fixture\", statement = \"Login.\" }\n",
+             ael.Operation(\"login\") { owner = ref.Component(slug = \"auth\"), title = \"Fixture\", statement = \"Login.\" }\n",
         ),
         (
             ".ael/target/mod.k",
@@ -1424,8 +1425,8 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
     let login = ws
         .graph
         .entities
-        .get(&EntityKey::new(EntityKind::Operation, "auth::login"))
-        .expect("operation.auth::login from main.k");
+        .get(&EntityKey::new(EntityKind::Operation, "login"))
+        .expect("operation.login from main.k");
     assert!(
         login.loc.is_some(),
         "Pass-1 discovery must extract source location for `ref.Component(slug = ...)`"
@@ -1521,7 +1522,8 @@ ael.Component("core") {
     ]
 }
 
-ael.Operation(ref.Component("core"), "apply") {
+ael.Operation("apply") {
+    owner = ref.Component("core")
     title = "Fixture", statement = "Apply domain command."
 }
 
@@ -1532,7 +1534,7 @@ ael.Flow("request_pipeline") {
         ael.Step(ref.Component("edge")) {
             action = "Parses HTTP payload and authenticates caller."
         }
-        ref.Component("core").operation("apply")
+        ref.Operation("apply")
         "Emits structured audit log."
     ]
 }
@@ -2096,7 +2098,7 @@ fn removed_operation_interface_is_reported_at_the_authored_line() {
         "import ael\nimport ael.ref\n\n\
          ael.Interface(\"cli\") { title = \"CLI\", statement = \"Runs commands.\", mechanism = \"api\" }\n\
          ael.Component(\"app\") { title = \"App\", statement = \"Serves commands.\" }\n\
-         ael.Operation(ref.Component(\"app\"), \"run\") {\n    title = \"Run\"\n    \
+         ael.Operation(\"run\") {\n    owner = ref.Component(\"app\")\n    title = \"Run\"\n    \
          statement = \"Runs one command.\"\n    interface = ref.Interface(\"cli\")\n}\n",
     )]);
     let ws = load_workspace(repo.root()).unwrap();

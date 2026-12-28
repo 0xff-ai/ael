@@ -4,7 +4,8 @@ import ael.ref
 
 ael.Component("a") { title = "A", statement = "Reader component." }
 ael.Component("b") { title = "B", statement = "Owner component." }
-ael.State(ref.Component("b"), "store") {
+ael.State("store") {
+    owner = ref.Component("b")
     title = "Store"
     statement = "Private state."
     guarantees = {
@@ -13,8 +14,9 @@ ael.State(ref.Component("b"), "store") {
     }
     access = "owner_only"
 }
-ael.Operation(ref.Component("a"), "read") {
+ael.Operation("read") {
+    owner = ref.Component("a")
     title = "Read"
     statement = "Reads private foreign state."
-    reads = [ref.Component("b").state("store")]
+    reads = [ref.State("store")]
 }

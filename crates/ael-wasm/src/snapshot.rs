@@ -974,9 +974,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
-ael.Operation(ref.Component("queue"), "send") { title = "Send", statement = "Send a job." }
+ael.Operation("send") { owner = ref.Component("queue"), title = "Send", statement = "Send a job." }
 impl.Bind(ref.Component("queue")) { code = [impl.Symbol("Queue")] }
-impl.Bind(ref.Component("queue").operation("send")) {
+impl.Bind(ref.Operation("send")) {
     code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
     verifiers = [impl.Symbol("sends_once")]
 }
@@ -995,7 +995,7 @@ impl.Bind(ref.Component("queue").operation("send")) {
                 r#"{{
   "scheme": {scheme},
   "entities": {{
-    "operation.queue::send": {{
+    "operation.send": {{
       "signatures": {{
         "crate::queue::Queue::send": {{ "file": "src/queue.rs" }},
         "crate::disk::flush": {{ "file": "src/disk.rs" }},
@@ -1027,7 +1027,7 @@ impl.Bind(ref.Component("queue").operation("send")) {
         let source = contract("src/queue.rs");
         assert_eq!(source.anchors.len(), 1);
         assert_eq!(source.anchors[0].symbol, "Queue.send");
-        assert_eq!(source.anchors[0].entities, ["operation.queue::send"]);
+        assert_eq!(source.anchors[0].entities, ["operation.send"]);
         for file in ["src/queue.rs", "tests/queue.rs"] {
             let [verifier] = contract(file).verifiers.as_slice() else {
                 panic!("expected the verifier in {file}");

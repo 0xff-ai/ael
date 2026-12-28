@@ -15,7 +15,7 @@ const detail = (graph: typeof self, key: string) => {
 
 describe('relationGroups', () => {
   it('reads outgoing edges with active verbs and incoming ones with passive phrases', () => {
-    const verbs = relationGroups(detail(redis, 'operation.rdb::bgsave_cmd')).map(
+    const verbs = relationGroups(detail(redis, 'operation.bgsave_cmd')).map(
       (g) => `${g.dir}:${g.verb}:${g.refs.length}`,
     );
     expect(verbs).toContain('out:reads:2');

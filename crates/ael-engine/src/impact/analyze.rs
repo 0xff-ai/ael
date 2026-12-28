@@ -1436,11 +1436,11 @@ mod tests {
             &ael_testkit::kcl(
                 r#"
 ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.Component("core"), "alpha") { title = "Alpha", statement = "Alpha." }
-ael.Operation(ref.Component("core"), "beta") { title = "Beta", statement = "Beta." }
+ael.Operation("alpha") { owner = ref.Component("core"), title = "Alpha", statement = "Alpha." }
+ael.Operation("beta") { owner = ref.Component("core"), title = "Beta", statement = "Beta." }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("core").operation("alpha")) { code = [impl.Label("alpha")] }
-impl.Bind(ref.Component("core").operation("beta")) { code = [impl.Label("beta")] }
+impl.Bind(ref.Operation("alpha")) { code = [impl.Label("alpha")] }
+impl.Bind(ref.Operation("beta")) { code = [impl.Label("beta")] }
 "#,
             ),
         );

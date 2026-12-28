@@ -8,7 +8,7 @@ const PREAMBLE: &str = r#"import ael
 import ael.ref
 
 ael.Component("store") { title = "Store", statement = "Stores entries." }
-ael.Operation(ref.Component("store"), "append") { title = "Append", statement = "Appends an entry." }
+ael.Operation("append") { owner = ref.Component("store"), title = "Append", statement = "Appends an entry." }
 "#;
 
 const KCL_MOD: &str =
@@ -17,7 +17,8 @@ const KCL_MOD: &str =
 /// A state whose phases start at line 6 of the declaration.
 fn state(phases: &str, transitions: &str) -> String {
     format!(
-        r#"ael.State(ref.Component("store"), "log") {{
+        r#"ael.State("log") {{
+    owner = ref.Component("store")
     title = "Log", statement = "Keeps entries in order."
     guarantees = {{ durability = "Survives a crash.", isolation = "Whole entries." }}
     phases = [
@@ -30,9 +31,7 @@ fn state(phases: &str, transitions: &str) -> String {
 }
 
 fn transition(from: &str, to: &str) -> String {
-    format!(
-        "ael.Transition {{ from = {from}, to = {to}, via = [ref.Component(\"store\").operation(\"append\")] }}"
-    )
+    format!("ael.Transition {{ from = {from}, to = {to}, via = [ref.Operation(\"append\")] }}")
 }
 
 /// Compile `PREAMBLE` followed by `spec`. The first line of `spec` is `PREAMBLE` + 1.
@@ -67,7 +66,7 @@ fn phases_are_typed_and_stay_out_of_the_entity_graph() {
         &transition(r#"ref.Phase("open")"#, r#"ref.Phase("sealed")"#),
     ));
     assert_eq!(schema_errors(&workspace), []);
-    let key: EntityKey = "state.store::log".parse().unwrap();
+    let key: EntityKey = "state.log".parse().unwrap();
     let spec = workspace.graph.entities[&key].as_state().unwrap();
     let phases: Vec<_> = spec
         .phases
@@ -89,7 +88,7 @@ fn phases_are_typed_and_stay_out_of_the_entity_graph() {
         .map(|edge| edge.dst.to_string())
         .collect();
     targets.sort();
-    assert_eq!(targets, ["component.store", "operation.store::append"]);
+    assert_eq!(targets, ["component.store", "operation.append"]);
 }
 
 #[test]
@@ -183,26 +182,29 @@ fn errors_in_shared_and_computed_phases_name_the_line_that_wrote_them() {
     ael.Phase("open")
     ael.Phase("open")
 ]
-ael.State(ref.Component("store"), "other") {
+ael.State("other") {
+    owner = ref.Component("store")
     title = "Other", statement = "Declares the phase that the log lacks."
     guarantees = { durability = "None.", isolation = "None." }
     phases = [ael.Phase("gone")]
-    transitions = [ael.Transition { from = ref.Phase("gone"), to = ref.Phase("gone"), via = [ref.Component("store").operation("append")] }]
+    transitions = [ael.Transition { from = ref.Phase("gone"), to = ref.Phase("gone"), via = [ref.Operation("append")] }]
 }
-ael.State(ref.Component("store"), "log") {
+ael.State("log") {
+    owner = ref.Component("store")
     title = "Log", statement = "Keeps entries in order."
     guarantees = { durability = "None.", isolation = "None." }
     phases = _phases
     transitions = [
-        ael.Transition { from = ref.Phase("open"), to = ref.Phase("gone"), via = [ref.Component("store").operation("append")] }
+        ael.Transition { from = ref.Phase("open"), to = ref.Phase("gone"), via = [ref.Operation("append")] }
     ]
 }
-computed = [ael.State(ref.Component("store"), "shard_${n}") {
+computed = [ael.State("shard_${n}") {
+    owner = ref.Component("store")
     title = "Shard", statement = "Keeps a part of the entries."
     guarantees = { durability = "None.", isolation = "None." }
     phases = [ael.Phase("ready")]
     transitions = [
-        ael.Transition { from = ref.Phase("ready"), to = ref.Phase("raedy"), via = [ref.Component("store").operation("append")] }
+        ael.Transition { from = ref.Phase("ready"), to = ref.Phase("raedy"), via = [ref.Operation("append")] }
     ]
 } for n in ["a"]]
 "#;

@@ -31,7 +31,7 @@ describe('explorerTree', () => {
 
   it('opens the path to an entity, and a component itself when it is current', () => {
     const tree = explorerTree(orderDocument(fixtureGraph('self'), 'component'));
-    expect(openFor(tree, 'operation.ael_engine::run_check')).toEqual([
+    expect(openFor(tree, 'operation.run_check')).toEqual([
       'component.core',
       'component.ael_engine',
     ]);
@@ -42,6 +42,6 @@ describe('explorerTree', () => {
     expect(openFor(tree, 'nope.nope')).toEqual([]);
     const byFacet = explorerTree(orderDocument(fixtureGraph('self'), 'layer'));
     // A facet folds; its kind headings do not.
-    expect(openFor(byFacet, 'operation.ael_engine::run_check')).toEqual(['layer.behavior']);
+    expect(openFor(byFacet, 'operation.run_check')).toEqual(['layer.behavior']);
   });
 });

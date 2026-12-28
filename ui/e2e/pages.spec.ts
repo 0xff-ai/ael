@@ -88,7 +88,7 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   await expect(sheet.locator('pre code span[style]').first()).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('redis-persistence.png') });
 
-  await page.goto('./w/redis/e/operation.persistence%3A%3Aaof_flush');
+  await page.goto('./w/redis/e/operation.aof_flush');
   await doc.getByRole('button', { name: /^code/i }).click();
   await doc.getByRole('button', { name: 'Source', exact: true }).first().click();
   await expect(doc.locator('pre code span[style]').first()).toBeVisible();

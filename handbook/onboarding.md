@@ -34,8 +34,8 @@ For a flat package, run `ael scan --group-by file` and partition ownership by re
 A reference is the declaration with `ael` replaced by `ref`: `ael.Decision("log_first")` is `ref.Decision("log_first")`, and `ael.Extern("etcd")` is `ref.Extern("etcd")`. `ael check` rejects `ref.Component` for a target declared with `ael.Extern`, and the reverse. An ID is unique within its kind across the whole spec, so give two components' operations different names, such as `append_entry` and `append_frame`.
 
     import ael.ref
-    ref.Component("c").operation("op")
-    ref.Component("c").state("journal")
+    ref.Operation("op")
+    ref.State("journal")
     ref.Requirement("offline_posting")
     ref.Decision("transport_independence")
 
@@ -82,7 +82,7 @@ Add the three files from `ael doc authoring`. Trace the write through the ledger
 ael vet --component ledger
 ael map
 ael contract --full src/ledger/posting.rs
-ael inspect operation.ledger::post_entry
+ael inspect operation.post_entry
 ```
 
 ## Review and pin

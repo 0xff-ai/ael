@@ -13,9 +13,9 @@ const PORTABLE_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
 ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
-ael.Operation(ref.Component("fixture"), "tick") { title = "Tick", statement = "Run a tick." }
+ael.Operation("tick") { owner = ref.Component("fixture"), title = "Tick", statement = "Run a tick." }
 impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("fixture").operation("tick")) {
+impl.Bind(ref.Operation("tick")) {
     code = [impl.File("src/lib.rs")]
 }
 "#;
@@ -298,7 +298,7 @@ fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
     category = "safety", title = "Once", statement = "Never duplicate ticks."
     scope = [ref.Component("fixture")]
 }
-impl.Bind(ref.Component("fixture").operation("tick")) {
+impl.Bind(ref.Operation("tick")) {
     verifiers = [impl.File("tests/tick.rs") {purpose = "Exercises tick."}]
 }
 impl.Bind(ref.Invariant("once")) {
@@ -306,7 +306,7 @@ impl.Bind(ref.Invariant("once")) {
 }"#;
     repo.write("tests/tick.rs", "#[test] fn tick_test() {}")
         .spec("system.k", &format!("{spec}\n{proof}"));
-    let inspect = run(&repo, &["inspect", "operation.fixture::tick"]);
+    let inspect = run(&repo, &["inspect", "operation.tick"]);
     assert!(inspect.contains("Whole-file tick entrypoint.") && inspect.contains("Exercises tick."));
     let contract = run(&repo, &["contract", "src/lib.rs"]);
     assert_eq!(contract.matches("tests/tick.rs").count(), 1);
@@ -314,7 +314,7 @@ impl.Bind(ref.Invariant("once")) {
         .lines()
         .find(|line| line.contains("tests/tick.rs"))
         .unwrap();
-    assert_contains(test, &["operation.fixture::tick", "invariant.once"]);
+    assert_contains(test, &["operation.tick", "invariant.once"]);
     assert_contains(test, &["Exercises tick.", "Checks timing."]);
 }
 

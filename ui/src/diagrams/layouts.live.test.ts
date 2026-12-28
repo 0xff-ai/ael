@@ -53,7 +53,7 @@ function layouts<C extends { name: string }, G extends Drawing>(
 
 it('draws the fixtures’ hard instances, under every measurer', () => {
   expect(stateCases.map((c) => c.name)).toEqual(
-    expect.arrayContaining(['redis state.rdb::rdb_child', 'sqlite state.pager::file_lock']),
+    expect.arrayContaining(['redis state.rdb_child', 'sqlite state.file_lock']),
   );
   expect(new Set(flowCases.map((c) => c.spec.mode))).toEqual(
     new Set(['pipeline', 'loop', 'reconcile', 'recovery']),

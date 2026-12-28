@@ -538,7 +538,7 @@ describe('Hegel properties: orderDocument', () => {
 });
 
 describe('Hegel properties: moves between subjects', () => {
-  const target = 'state.ael_engine::engine_session';
+  const target = 'state.engine_session';
   /** A control of the map or the check, which no move may carry to another subject. */
   const foreign = [
     'base',

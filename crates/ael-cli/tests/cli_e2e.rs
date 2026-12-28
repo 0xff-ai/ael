@@ -23,7 +23,8 @@ ael.Component("fixture") {
     title = "Fixture", statement = "Portable fixture."
 }
 
-ael.Operation(ref.Component("fixture"), "tick") {
+ael.Operation("tick") {
+    owner = ref.Component("fixture")
     title = "Fixture", statement = "Run fixture tick."
 }
 
@@ -31,7 +32,7 @@ impl.Bind(ref.Component("fixture")) {
     code = [impl.Glob("src/**")]
 }
 
-impl.Bind(ref.Component("fixture").operation("tick")) {
+impl.Bind(ref.Operation("tick")) {
     code = [
         impl.File("src/lib.rs")
         impl.Symbol("tick")
@@ -464,7 +465,7 @@ ael.Component("unrelated") { title = "Fixture", statement = "An unrelated compon
         &["inspect", "--with-check"][..],
         &["inspect", "--mermaid", "--json"],
         &["inspect", "component.unknown", "--mermaid"],
-        &["inspect", "operation.fixture::tick", "--mermaid"],
+        &["inspect", "operation.tick", "--mermaid"],
     ] {
         let out = ael!(root).args(args).exits(2);
         assert!(out.stdout().is_empty(), "{args:?}: {out}");
@@ -653,18 +654,18 @@ fn contracts_pipe_check_diagnostics_and_keep_siblings_of_errors() {
 )]
 #[case::history_json_lines(
     &["history"],
-    "\n{\"entity\":\"component.fixture\"}\n{\"entity\":{\"kind\":\"operation\",\"id\":\"fixture::tick\"}}\n",
+    "\n{\"entity\":\"component.fixture\"}\n{\"entity\":{\"kind\":\"operation\",\"id\":\"tick\"}}\n",
     json!([
         {"/history/entity": {"kind": "component", "id": "fixture"}},
-        {"/history/entity": {"kind": "operation", "id": "fixture::tick"}},
+        {"/history/entity": {"kind": "operation", "id": "tick"}},
     ])
 )]
 #[case::history_json_array(
     &["history", "--stdin-format", "json"],
-    r#"[{"kind":"component","id":"fixture"},{"entity":"operation.fixture::tick"}]"#,
+    r#"[{"kind":"component","id":"fixture"},{"entity":"operation.tick"}]"#,
     json!([
         {"/history/entity": {"kind": "component", "id": "fixture"}},
-        {"/history/entity": {"kind": "operation", "id": "fixture::tick"}},
+        {"/history/entity": {"kind": "operation", "id": "tick"}},
     ])
 )]
 #[case::history_blank_input(&["history"], "\n", json!([]))]
@@ -2026,7 +2027,7 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
 
     let filtered_map = ael!(&live, "map", "tick").ok().into_stdout();
     assert!(
-        filtered_map.contains("(filter: tick)") && filtered_map.contains("operation.fixture::tick"),
+        filtered_map.contains("(filter: tick)") && filtered_map.contains("operation.tick"),
         "expected filtered map to surface matching operation: {filtered_map}"
     );
 }
@@ -2034,12 +2035,12 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
 #[test]
 fn inspect_and_history_take_several_ids() {
     let repo = portable_repo();
-    let ids = ["component.fixture", "operation.fixture::tick"];
+    let ids = ["component.fixture", "operation.tick"];
     let inspect = ael!(&repo, "inspect").args(ids).ok();
     assert!(
         inspect
             .stdout()
-            .starts_with("# Context: component.fixture, operation.fixture::tick\n"),
+            .starts_with("# Context: component.fixture, operation.tick\n"),
         "{inspect}"
     );
     let history = ael!(&repo, "history").args(ids).ok();
@@ -2052,7 +2053,7 @@ fn inspect_and_history_take_several_ids() {
     assert!(
         history
             .stdout()
-            .contains("\n\n---\n\n# History: `operation.fixture::tick`"),
+            .contains("\n\n---\n\n# History: `operation.tick`"),
         "{history}"
     );
 }
@@ -2064,8 +2065,8 @@ fn contract_surfaces_repo_local_extension_fields() {
         "ext/worker.k",
         r#"import ael
 
-schema WorkerOp[comp: ael.ComponentRef, slug: str](ael.Operation):
-    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
+schema WorkerOp[_id: str](ael.Operation):
+    id = _id
     executor: str = "io_threads"
     durability_stage: str = "media"
 "#,
@@ -2089,7 +2090,7 @@ schema WorkerOp[comp: ael.ComponentRef, slug: str](ael.Operation):
     args.push("--json");
     let json: Value = ael!(&repo).args(args).ok().json();
     assert_eq!(
-        json["items"][0]["contract"]["operations"]["operation.fixture::tick"]["extra"],
+        json["items"][0]["contract"]["operations"]["operation.tick"]["extra"],
         json!({"durability_stage": "media", "executor": "io_threads"})
     );
 }
@@ -2179,9 +2180,7 @@ ael.Component("engine") { title = "Engine", statement = "Owns the clock." }
 impl.Bind(ref.Component("engine")) { code = [impl.Glob("engine/**")] }
 "#),
         );
-    let inspected = ael!(&repo, "inspect", "operation.fixture::tick")
-        .ok()
-        .into_stdout();
+    let inspected = ael!(&repo, "inspect", "operation.tick").ok().into_stdout();
     assert!(
         inspected.contains("`engine/clock.rs:1-1` (owned by `component.engine`)"),
         "{inspected}"
@@ -2354,16 +2353,18 @@ fn vet_reports_non_blocking_phase_advisories() {
     let repo = portable_repo();
     let mut spec = PORTABLE_SYSTEM_K.to_owned();
     spec.push_str(r#"
-ael.State(ref.Component("fixture"), "cold") {
+ael.State("cold") {
+    owner = ref.Component("fixture")
     title = "Fixture", statement = "Cold."
     guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
     phases = [ael.Phase("idle")]
 }
-ael.State(ref.Component("fixture"), "cycle") {
+ael.State("cycle") {
+    owner = ref.Component("fixture")
     title = "Fixture", statement = "Cycle."
     guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
     phases = [ael.Phase("idle"), ael.Phase("active"), ael.Phase("isolated")]
-    transitions = [ael.Transition { from = ref.Phase("idle"), to = ref.Phase("active"), via = [ref.Component("fixture").operation("tick")] }]
+    transitions = [ael.Transition { from = ref.Phase("idle"), to = ref.Phase("active"), via = [ref.Operation("tick")] }]
 }
 "#);
     repo.spec("system.k", &spec);
@@ -2377,8 +2378,8 @@ ael.State(ref.Component("fixture"), "cycle") {
     assert_eq!(
         lines,
         [
-            "  [advisory] depth/no-transitions: state.fixture::cold declares phases but has no transitions",
-            "  [advisory] depth/isolated-phase: state.fixture::cycle phase \"isolated\" has no incoming or outgoing transition",
+            "  [advisory] depth/no-transitions: state.cold declares phases but has no transitions",
+            "  [advisory] depth/isolated-phase: state.cycle phase \"isolated\" has no incoming or outgoing transition",
         ]
     );
     let json: Value = ael!(&repo, "vet", "--json").ok().json();
@@ -2478,7 +2479,8 @@ ael.Invariant("tick_sound") {
     statement = "Tick guard holds."
     scope = [ref.Component("fixture")]
 }
-ael.Operation(ref.Component("fixture"), "tick") {
+ael.Operation("tick") {
+    owner = ref.Component("fixture")
     title = "Tick"
     statement = "Advances one step."
     preserves = [ref.Invariant("tick_sound")]
@@ -2486,7 +2488,7 @@ ael.Operation(ref.Component("fixture"), "tick") {
 impl.Bind(ref.Component("fixture")) {
     code = [impl.Glob("src/lib.rs") {purpose = "Entrypoint and tick assertions."}, impl.Symbol("assert_tick") {purpose = "Cross-checks tick state in debug builds."}]
 }
-impl.Bind(ref.Component("fixture").operation("tick")) {
+impl.Bind(ref.Operation("tick")) {
     code = [impl.Symbol("tick") {purpose = "Primary public tick entrypoint."}]
 }
 impl.Bind(ref.Invariant("tick_sound")) {
@@ -3002,7 +3004,7 @@ fn map_inspect_history_and_diff_cli_dispatch() {
     assert_eq!(all_json["view"], "query");
     assert_eq!(all_json["matches"].as_array().map(Vec::len), Some(2));
 
-    let ctx_md = ael!(root, "inspect", "operation.fixture::tick", "--snippets")
+    let ctx_md = ael!(root, "inspect", "operation.tick", "--snippets")
         .ok()
         .into_stdout();
     assert!(ctx_md.contains("component.fixture"), "{ctx_md}");
@@ -3011,7 +3013,7 @@ fn map_inspect_history_and_diff_cli_dispatch() {
     let essential: Value = ael!(
         root,
         "inspect",
-        "operation.fixture::tick",
+        "operation.tick",
         "--snippets",
         "--scope",
         "essential",
@@ -4750,14 +4752,14 @@ ael.Component("fixture") {
     title = "Fixture", statement = "Fixture component."
     preserves = [ref.Invariant("monotonic")]
 }
-ael.Operation(ref.Component("fixture"), "tick") { title = "Fixture", statement = "Advance clock." }
+ael.Operation("tick") { owner = ref.Component("fixture"), title = "Fixture", statement = "Advance clock." }
 ael.Invariant("monotonic") {
     category = "safety"
     title = "Fixture", statement = "Clock strictly advances."
     scope = [ref.Component("fixture")]
 }
 impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("fixture").operation("tick")) {
+impl.Bind(ref.Operation("tick")) {
     code = [impl.Symbol("tick")]
 }
 impl.Bind(ref.Invariant("monotonic")) { verifiers = [impl.File("src/lib.rs")] }
@@ -4925,11 +4927,12 @@ impl.Bind(ref.Component("journal")) { code = [impl.Glob("src/journal/**")] }
 ael.Component("other") { title = "Fixture", statement = "Other." }
 impl.Bind(ref.Component("other")) { code = [impl.Glob("src/other/**")] }
 
-ael.Operation(ref.Component("journal"), "append") {
+ael.Operation("append") {
+    owner = ref.Component("journal")
     title = "Fixture", statement = "Appends a batch."
     effects = ael.EffectSpec { forbids = ["unsafe"] }
 }
-impl.Bind(ref.Component("journal").operation("append")) {
+impl.Bind(ref.Operation("append")) {
     code = [impl.Symbol("journal::writer::append")]
     verifiers = [impl.Symbol("tests::suite::chk_11")]
 }
@@ -4958,7 +4961,7 @@ impl.Bind(ref.Invariant("wal_durable")) {
 ael.Flow("write_path") {
     mode = "pipeline"
     title = "Fixture", statement = "Main write pipeline."
-    steps = [ref.Component("journal").operation("append")]
+    steps = [ref.Operation("append")]
     effects = ael.EffectSpec { forbids = ["io"] }
 }
 "#,
@@ -4966,7 +4969,7 @@ ael.Flow("write_path") {
     repo.commit("init");
 
     let root = repo.root();
-    let inspect_args = ["inspect", "component.journal", "operation.journal::append"];
+    let inspect_args = ["inspect", "component.journal", "operation.append"];
     let local_inspect_md = ael!(root).args(inspect_args).ok().into_stdout();
     let daemon_inspect_md = guard.ael(root).args(inspect_args).ok().into_stdout();
     // Confirm the daemon actually started and served the request (not a silent local fallback).
@@ -4981,7 +4984,7 @@ ael.Flow("write_path") {
         "daemon and local `inspect` Markdown must match byte-for-byte"
     );
     assert!(
-        daemon_inspect_md.contains("`operation.journal::append` forbids effects: [unsafe]"),
+        daemon_inspect_md.contains("`operation.append` forbids effects: [unsafe]"),
         "daemon context must retain operation forbidden effects:\n{daemon_inspect_md}"
     );
     assert!(
@@ -4994,12 +4997,7 @@ ael.Flow("write_path") {
     );
 
     for args in [
-        &[
-            "inspect",
-            "component.journal",
-            "operation.journal::append",
-            "--json",
-        ][..],
+        &["inspect", "component.journal", "operation.append", "--json"][..],
         &["map", "--json", "--pretty"],
         &["map", "append", "--json"],
         &["map", "append"],
@@ -5216,12 +5214,12 @@ import ael.ref
 
 ael.Component("engine") { title = "Fixture", statement = "Core loop engine." }
 impl.Bind(ref.Component("engine")) { code = [impl.Glob("src/engine.rs")] }
-ael.Operation(ref.Component("engine"), "tick") { title = "Fixture", statement = "One tick." }
-impl.Bind(ref.Component("engine").operation("tick")) { code = [impl.Symbol("engine::tick")] }
+ael.Operation("tick") { owner = ref.Component("engine"), title = "Fixture", statement = "One tick." }
+impl.Bind(ref.Operation("tick")) { code = [impl.Symbol("engine::tick")] }
 ael.Invariant("tick_bounded") {
     category = "safety"
     title = "Fixture", statement = "A tick ends in bounded time."
-    scope = [ref.Component("engine").operation("tick")]
+    scope = [ref.Operation("tick")]
 }
 ael.Invariant("engine_single") {
     category = "safety"
@@ -5231,7 +5229,7 @@ ael.Invariant("engine_single") {
 ael.Flow("hot_loop") {
     mode = "loop"
     title = "Fixture", statement = "Latency-critical main tick loop."
-    steps = [ref.Component("engine").operation("tick")]
+    steps = [ref.Operation("tick")]
     effects = ael.EffectSpec { forbids = ["io"] }
 }
 "#,
@@ -5243,7 +5241,7 @@ ael.Flow("hot_loop") {
     let args = [
         "inspect",
         "component.engine",
-        "operation.engine::tick",
+        "operation.tick",
         "--scope",
         "essential",
     ];
@@ -5576,12 +5574,13 @@ fn vet_asks_about_states_that_nothing_reads_writes_or_derives() {
     let repo = portable_repo();
     let extra = r#"
 ael.Component("quiet") { title = "Quiet", statement = "No operations." }
-ael.State(ref.Component("quiet"), "idle") { title = "Idle", statement = "Idle.", guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." } }
-ael.State(ref.Component("fixture"), "free") { title = "Free", statement = "Free.", guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." } }
-ael.State(ref.Component("fixture"), "source") { title = "Source", statement = "Source.", guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." } }
-ael.State(ref.Component("fixture"), "derived") {
+ael.State("idle") { owner = ref.Component("quiet"), title = "Idle", statement = "Idle.", guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." } }
+ael.State("free") { owner = ref.Component("fixture"), title = "Free", statement = "Free.", guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." } }
+ael.State("source") { owner = ref.Component("fixture"), title = "Source", statement = "Source.", guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." } }
+ael.State("derived") {
+    owner = ref.Component("fixture")
     title = "Derived", statement = "Derived."
-    derived_from = ref.Component("fixture").state("source")
+    derived_from = ref.State("source")
     guarantees = {
         durability = "None. Lost when the process exits."
         isolation = "Readers see only complete updates."
@@ -5681,7 +5680,7 @@ ael.Requirement("durable") { title = "Durable", statement = "Durable." }
 ael.Invariant("safe") { title = "Safe", statement = "Safe.", scope = [ref.Component("parent")] }
 impl.Bind(ref.Invariant("safe")) { gaps = [impl.Gap { reason = "Crash" }] }
 impl.Bind(ref.Requirement("durable")) { gaps = [impl.Gap { reason = "Recovery" }] }
-impl.Bind(ref.Component("fixture").operation("tick")) { verifiers = [impl.File("proof.txt")] }
+impl.Bind(ref.Operation("tick")) { verifiers = [impl.File("proof.txt")] }
 "#;
     repo.write("proof.txt", "ok")
         .spec("system.k", &format!("{spec}{extra}"));
@@ -5716,7 +5715,7 @@ fn legacy_lock_fails_closed_across_check_pin_and_doctor() {
         .spec(
             "system.k",
             &format!(
-                "{PORTABLE_SYSTEM_K}\nimpl.Bind(ref.Component(\"fixture\").operation(\"tick\")) {{ verifiers = [impl.Symbol(\"ok\")] }}\n"
+                "{PORTABLE_SYSTEM_K}\nimpl.Bind(ref.Operation(\"tick\")) {{ verifiers = [impl.Symbol(\"ok\")] }}\n"
             ),
         );
     repo.commit("add verifier");
@@ -6179,10 +6178,10 @@ fn scan_cli_flags_stdin_and_daemon_parity() {
                 r#"
 ael.Component("config") { title = "Config", statement = "Config." }
 ael.Component("admin") { title = "Admin", statement = "Admin.", uses = [ref.Component("config")] }
-ael.Operation(ref.Component("config"), "reload") { title = "Reload", statement = "Reload." }
+ael.Operation("reload") { owner = ref.Component("config"), title = "Reload", statement = "Reload." }
 impl.Bind(ref.Component("config")) { code = [impl.Glob("src/config/**")] }
 impl.Bind(ref.Component("admin")) { code = [impl.File("src/admin.rs"), impl.File("src/lib.rs")] }
-impl.Bind(ref.Component("config").operation("reload")) { code = [impl.Symbol("reload")] }
+impl.Bind(ref.Operation("reload")) { code = [impl.Symbol("reload")] }
 "#,
             ),
         );
@@ -6321,11 +6320,13 @@ ael.Component("core") { title = "Core", statement = "Runs core work." }
 ael.Requirement("valid") { title = "Valid", statement = "Inputs stay valid." }
 ael.Invariant("safe") { title = "Safe", statement = "State stays safe.", scope = [ref.Component("core")] }
 ael.Decision("guard") { title = "Guard", statement = "Guard every entry.", rationale = "Safety.", affects = [ref.Component("core")] }
-ael.Operation(ref.Component("core"), "alpha") {
+ael.Operation("alpha") {
+    owner = ref.Component("core")
     title = "Alpha", statement = "First operation."
     satisfies = [ref.Requirement("valid")], preserves = [ref.Invariant("safe")]
 }
-ael.Operation(ref.Component("core"), "beta") {
+ael.Operation("beta") {
+    owner = ref.Component("core")
     title = "Beta", statement = "Second operation."
     satisfies = [ref.Requirement("valid")], preserves = [ref.Invariant("safe")]
 }
@@ -6334,8 +6335,8 @@ impl.Bind(ref.Requirement("valid")) {
     verifiers = [impl.Symbol("check_both")]
     gaps = [impl.Gap { reason = "Empty inputs are untested." }]
 }
-impl.Bind(ref.Component("core").operation("alpha")) { code = [impl.Symbol("alpha")] }
-impl.Bind(ref.Component("core").operation("beta")) { code = [impl.Symbol("beta")] }
+impl.Bind(ref.Operation("alpha")) { code = [impl.Symbol("alpha")] }
+impl.Bind(ref.Operation("beta")) { code = [impl.Symbol("beta")] }
 "#,
             ),
         );
@@ -6392,7 +6393,7 @@ impl.Bind(ref.Component("core").operation("beta")) { code = [impl.Symbol("beta")
     // `inspect FILE#SYMBOL` uses Essential scope by default and expands under `--full`;
     // multi-target inspect promotes shared claims above the per-root sections.
     let compact = ael!(root, "inspect", "src/lib.rs#alpha").ok().into_stdout();
-    assert!(compact.contains("First operation.") && compact.contains("operation.core::alpha"));
+    assert!(compact.contains("First operation.") && compact.contains("operation.alpha"));
     assert!(
         !compact.contains("Inputs stay valid."),
         "single-root inspect should default to Essential scope:\n{compact}"
@@ -6402,15 +6403,10 @@ impl.Bind(ref.Component("core").operation("beta")) { code = [impl.Symbol("beta")
         .into_stdout();
     assert!(full.contains("Inputs stay valid."), "{full}");
     let bare = ael!(root, "inspect", "beta").ok().into_stdout();
-    assert!(bare.contains("Second operation.") && bare.contains("operation.core::beta"));
-    let multi = ael!(
-        root,
-        "inspect",
-        "operation.core::alpha",
-        "operation.core::beta"
-    )
-    .ok()
-    .into_stdout();
+    assert!(bare.contains("Second operation.") && bare.contains("operation.beta"));
+    let multi = ael!(root, "inspect", "operation.alpha", "operation.beta")
+        .ok()
+        .into_stdout();
     for fact in ["Inputs stay valid.", "State stays safe."] {
         assert_eq!(multi.matches(fact).count(), 1, "{multi}");
         assert!(multi.find(fact).unwrap() < multi.find("First operation.").unwrap());
@@ -6485,12 +6481,14 @@ ael.Component("other") { title = "Other", statement = "Other." }
 ael.Requirement("req_handle") { title = "Handle", statement = "Handles requests." }
 ael.Requirement("req_other") { title = "Other", statement = "Other work." }
 ael.Invariant("inv_app") { title = "App inv", statement = "Isolated.", scope = [ref.Component("app")] }
-ael.Operation(ref.Component("app"), "handle") {
+ael.Operation("handle") {
+    owner = ref.Component("app")
     title = "Handle", statement = "Handles one request."
     satisfies = [ref.Requirement("req_handle")]
     preserves = [ref.Invariant("inv_app")]
 }
-ael.Operation(ref.Component("other"), "work") {
+ael.Operation("work") {
+    owner = ref.Component("other")
     title = "Work", statement = "Other work."
     satisfies = [ref.Requirement("req_other")]
 }
@@ -6499,11 +6497,11 @@ impl.Bind(ref.Component("storage")) { code = [impl.File("src/storage.rs")] }
 impl.Bind(ref.Component("util")) { code = [impl.File("src/util.rs")] }
 impl.Bind(ref.Component("other")) { code = [impl.File("src/other.rs")] }
 impl.Bind(ref.Requirement("req_handle")) { verifiers = [impl.Symbol("test_handle")] }
-impl.Bind(ref.Component("app").operation("handle")) {
+impl.Bind(ref.Operation("handle")) {
     code = [impl.Symbol("handle")]
     verifiers = [impl.Symbol("test_handle")]
 }
-impl.Bind(ref.Component("other").operation("work")) { code = [impl.Symbol("work")] }
+impl.Bind(ref.Operation("work")) { code = [impl.Symbol("work")] }
 "#,
         ),
     );
@@ -6810,7 +6808,8 @@ ael.Invariant("inv_core") {
     statement = "Core stays safe."
     scope = [ref.Component("core")]
 }
-ael.Operation(ref.Component("core"), "alpha") {
+ael.Operation("alpha") {
+    owner = ref.Component("core")
     title = "Alpha"
     statement = "Returns one."
     satisfies = [ref.Requirement("req_alpha")]
@@ -6819,7 +6818,7 @@ ael.Operation(ref.Component("core"), "alpha") {
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
 impl.Bind(ref.Requirement("req_alpha")) { verifiers = [impl.Symbol("test_alpha")] }
 impl.Bind(ref.Invariant("inv_core")) { verifiers = [impl.Symbol("test_alpha")] }
-impl.Bind(ref.Component("core").operation("alpha")) {
+impl.Bind(ref.Operation("alpha")) {
     code = [impl.Symbol("alpha")]
     verifiers = [impl.Symbol("test_alpha")]
 }
@@ -6853,7 +6852,7 @@ fn check_review_clean_lifecycle_and_json_schema() {
     let edited = review_run(&repo, &["check", "--review"], 0);
     assert!(edited.len() <= 400, "review exceeded 400 bytes: {edited:?}");
     assert!(edited.starts_with("AEL clean · 1 changed file"), "{edited}");
-    assert!(edited.contains("operation.core::alpha"), "{edited}");
+    assert!(edited.contains("operation.alpha"), "{edited}");
     assert!(
         edited.contains("tests were not executed by AEL"),
         "{edited}"
@@ -6868,7 +6867,7 @@ fn check_review_clean_lifecycle_and_json_schema() {
         "{report:#}"
     );
     assert_eq!(
-        report["review"]["affected_operations"][0]["entity"], "operation.core::alpha",
+        report["review"]["affected_operations"][0]["entity"], "operation.alpha",
         "{report:#}"
     );
     let schema = ael_engine::schema::schema_by_name("CheckReport").expect("CheckReport schema");
@@ -6903,7 +6902,7 @@ fn check_review_clean_lifecycle_and_json_schema() {
     );
     assert!(gapped.starts_with("AEL clean · 1 changed file"), "{gapped}");
     assert!(
-        gapped.contains("Gap: `operation.core::alpha` — Timeout path untested."),
+        gapped.contains("Gap: `operation.alpha` — Timeout path untested."),
         "{gapped}"
     );
     assert!(
@@ -6920,12 +6919,12 @@ ael.Component("core") { title = "Core", statement = "Core module." }
 ael.Requirement("r1") { title = "R1", statement = "Requirement one." }
 ael.Requirement("r2") { title = "R2", statement = "Requirement two." }
 ael.Requirement("r3") { title = "R3", statement = "Requirement three." }
-ael.Operation(ref.Component("core"), "alpha") { title = "Alpha", statement = "Returns one." }
+ael.Operation("alpha") { owner = ref.Component("core"), title = "Alpha", statement = "Returns one." }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
 impl.Bind(ref.Requirement("r1")) { verifiers = [impl.File("tests/suite.rs")] }
 impl.Bind(ref.Requirement("r2")) { verifiers = [impl.File("tests/suite.rs")] }
 impl.Bind(ref.Requirement("r3")) { verifiers = [impl.File("tests/suite.rs")] }
-impl.Bind(ref.Component("core").operation("alpha")) { code = [impl.Symbol("alpha")] }
+impl.Bind(ref.Operation("alpha")) { code = [impl.Symbol("alpha")] }
 "#,
         &[
             ("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n"),
@@ -7016,7 +7015,7 @@ fn vet_defaults_to_actionable_bindings_and_omits_clean_sections() {
             "system.k",
             &format!(
                 r#"{PORTABLE_SYSTEM_K}
-impl.Bind(ref.Component("fixture").operation("tick")) {{
+impl.Bind(ref.Operation("tick")) {{
     verifiers = [impl.File("tests/check.rs"), impl.File("proof.txt")]
 }}"#
             ),
@@ -7067,15 +7066,16 @@ ael.Component("a") { title = "A", statement = "A.", uses = [ref.Component("b")] 
 ael.Component("b") { title = "B", statement = "B.", uses = [ref.Component("a")] }
 impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a/**")] }
 impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b/**")] }
-ael.Operation(ref.Component("a"), "tick") { title = "Tick", statement = "Tick." }
-ael.State(ref.Component("a"), "dead_state") {
+ael.Operation("tick") { owner = ref.Component("a"), title = "Tick", statement = "Tick." }
+ael.State("dead_state") {
+    owner = ref.Component("a")
     title = "Dead", statement = "Dead.", phases = [ael.Phase("ready"), ael.Phase("done")]
     guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
 }
 ael.Invariant("no_evidence") { title = "I", statement = "I.", scope = [ref.Component("a")] }
 ael.Invariant("broken_verifier") { title = "B", statement = "B.", scope = [ref.Component("b")] }
 impl.Bind(ref.Invariant("broken_verifier")) { verifiers = [impl.Symbol("missing")] }
-impl.Bind(ref.Component("a").operation("tick")) { gaps = [impl.Gap { reason = "Crash recovery" }] }
+impl.Bind(ref.Operation("tick")) { gaps = [impl.Gap { reason = "Crash recovery" }] }
 "#,
         );
     let report: ael_engine::VetReport = ael!(&repo, "vet", "--json").ok().json();
@@ -7087,15 +7087,15 @@ impl.Bind(ref.Component("a").operation("tick")) { gaps = [impl.Gap { reason = "C
     let [gap] = report.gaps.items.as_slice() else {
         panic!("{:?}", report.gaps)
     };
-    assert_eq!(gap.entity, "operation.a::tick");
+    assert_eq!(gap.entity, "operation.tick");
     assert_eq!(gap.reason, "Crash recovery");
     use ael_engine::Question::*;
     let expected = [
         NoTransitions {
-            entity: "state.a::dead_state".parse().unwrap(),
+            entity: "state.dead_state".parse().unwrap(),
         },
         UnconnectedState {
-            entity: "state.a::dead_state".parse().unwrap(),
+            entity: "state.dead_state".parse().unwrap(),
         },
         InvariantWithoutEvidence {
             entity: "invariant.no_evidence".parse().unwrap(),

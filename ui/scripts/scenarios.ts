@@ -91,7 +91,7 @@ function wantStatus(report: Json, status: string): string[] {
 const wantRules = (o: Captures, wanted: readonly string[]): string[] =>
   missing('check.diagnostics', rules(o.check), wanted);
 
-const KEY_WRITE_CMD = 'operation.command_table::key_write_cmd';
+const KEY_WRITE_CMD = 'operation.key_write_cmd';
 
 /** Owned by command_table; anchors KEY_WRITE_CMD (`call`, `processCommand`) and holds the `propagate` label. */
 const SERVER_C = `int processCommand(int argc) {
@@ -136,8 +136,8 @@ const SCENARIOS: Scenario[] = [
       {
         op: 'replace',
         file: '.ael/behavior.k',
-        from: 'ext.RedisCommand(ref.Component("rdb"), "bgsave_cmd") {\n',
-        to: 'ext.RedisCommand(ref.Component("rdb"), "bgsave_cmd") {\n    calls = [ref.Component("replication").operation("psync_cmd")]\n',
+        from: 'ext.RedisCommand("bgsave_cmd") {\n    owner = ref.Component("rdb")\n',
+        to: 'ext.RedisCommand("bgsave_cmd") {\n    owner = ref.Component("rdb")\n    calls = [ref.Operation("psync_cmd")]\n',
       },
       check,
     ],
@@ -151,7 +151,8 @@ const SCENARIOS: Scenario[] = [
         op: 'append',
         file: '.ael/arch.k',
         text: `
-ael.State(ref.Component("command_table"), "lazyfree_queue") {
+ael.State("lazyfree_queue") {
+    owner = ref.Component("command_table")
     title = "Lazyfree queue"
     statement = "Objects queued for background freeing."
     guarantees = {
@@ -160,11 +161,12 @@ ael.State(ref.Component("command_table"), "lazyfree_queue") {
     }
 }
 
-ael.Operation(ref.Component("networking"), "client_kill") {
+ael.Operation("client_kill") {
+    owner = ref.Component("networking")
     title = "Client kill"
     statement = "Disconnect a client and hand its buffers to lazy free."
-    reads = [ref.Component("command_table").state("lazyfree_queue")]
-    writes = [ref.Component("command_table").state("lazyfree_queue")]
+    reads = [ref.State("lazyfree_queue")]
+    writes = [ref.State("lazyfree_queue")]
 }
 `,
       },
@@ -382,7 +384,7 @@ security.Label(ref.Component("rdb")) {
     privilege = "privileged"
 }
 
-security.Label(ref.Component("keyspace").state("keyspace")) {
+security.Label(ref.State("keyspace")) {
     integrity = "trusted"
 }
 `,
@@ -462,9 +464,9 @@ ael.Flow("bgsave_snapshot") {
     mode = "pipeline"
     title = "BGSAVE snapshot"
     statement = "Background RDB snapshot: fork a child, serialize the keyspace, swap the file in."
-    trigger = ref.Component("rdb").operation("bgsave_cmd")
+    trigger = ref.Operation("bgsave_cmd")
     steps = [
-        ael.Step(ref.Component("rdb").operation("bgsave_cmd")) { on_error = ref.Flow("server_cron") }
+        ael.Step(ref.Operation("bgsave_cmd")) { on_error = ref.Flow("server_cron") }
         "child serializes the keyspace to a temporary RDB file"
         "atomic rename of the temporary RDB over the previous snapshot"
     ]

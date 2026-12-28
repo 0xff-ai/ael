@@ -157,7 +157,8 @@ ael.Component("core") {
     title = "Fixture", statement = "Core service."
 }
 
-ael.Operation(ref.Component("core"), "run") {
+ael.Operation("run") {
+    owner = ref.Component("core")
     title = "Fixture", statement = "Run primary logic."
 }
 
@@ -165,7 +166,7 @@ impl.Bind(ref.Component("core")) {
     code = [impl.Glob("src/**")]
 }
 
-impl.Bind(ref.Component("core").operation("run")) {
+impl.Bind(ref.Operation("run")) {
     code = [impl.Symbol("alpha")]
 }
 "#,

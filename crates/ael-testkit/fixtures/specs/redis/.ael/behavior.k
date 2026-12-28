@@ -4,15 +4,16 @@ import ael.impl
 import ael.ref
 import ext
 
-ext.RedisCommand(ref.Component("command_table"), "key_write_cmd") {
+ext.RedisCommand("key_write_cmd") {
+    owner = ref.Component("command_table")
     exposed_on = ref.Interface("resp3")
     arity = -2
     flags = ["write"]
     acl = ["@write"]
     title = "Key-writing commands"
     statement = "Standard mutating key commands (SET, HSET, LPUSH, ZADD, DEL, etc.)."
-    reads = [ref.Component("keyspace").state("keyspace"), ref.Component("networking").state("client_conn")]
-    writes = [ref.Component("keyspace").state("keyspace"), ref.Component("aof").state("aof_buf"), ref.Component("replication").state("repl_backlog")]
+    reads = [ref.State("keyspace"), ref.State("client_conn")]
+    writes = [ref.State("keyspace"), ref.State("aof_buf"), ref.State("repl_backlog")]
     effects = ["allocates"]
     pre = ["client authenticated & ACL permits command", "memory within maxmemory or eviction succeeds"]
     post = ["dirty counter incremented", "WATCHed clients flagged CLIENT_DIRTY_CAS", "deterministic mutation propagated to AOF & replicas"]
@@ -25,15 +26,16 @@ ext.RedisCommand(ref.Component("command_table"), "key_write_cmd") {
     preserves = [ref.Invariant("no_expired_key_visible"), ref.Invariant("deterministic_propagation")]
 }
 
-ext.RedisCommand(ref.Component("multi"), "exec_cmd") {
+ext.RedisCommand("exec_cmd") {
+    owner = ref.Component("multi")
     exposed_on = ref.Interface("resp3")
     arity = 1
     flags = ["noscript", "loading", "stale"]
     acl = ["@fast", "@transaction"]
     title = "EXEC"
     statement = "Atomically execute all commands queued in client_conn MULTI state unless WATCHed keys changed."
-    reads = [ref.Component("networking").state("client_conn"), ref.Component("keyspace").state("keyspace")]
-    writes = [ref.Component("networking").state("client_conn"), ref.Component("keyspace").state("keyspace"), ref.Component("aof").state("aof_buf"), ref.Component("replication").state("repl_backlog")]
+    reads = [ref.State("client_conn"), ref.State("keyspace")]
+    writes = [ref.State("client_conn"), ref.State("keyspace"), ref.State("aof_buf"), ref.State("repl_backlog")]
     pre = ["client_conn is in InMulti state"]
     post = ["either all queued commands execute back-to-back without interleaving, or none execute if dirty CAS"]
     errors = {
@@ -44,15 +46,16 @@ ext.RedisCommand(ref.Component("multi"), "exec_cmd") {
     preserves = [ref.Invariant("watched_key_aborts_exec"), ref.Invariant("deterministic_propagation")]
 }
 
-ext.RedisCommand(ref.Component("rdb"), "bgsave_cmd") {
+ext.RedisCommand("bgsave_cmd") {
+    owner = ref.Component("rdb")
     exposed_on = ref.Interface("resp3")
     arity = -1
     flags = ["admin", "noscript", "no_prop_ok"]
     acl = ["@admin", "@slow", "@dangerous"]
     title = "BGSAVE"
     statement = "Fork a COW child process to write a point-in-time RDB snapshot."
-    reads = [ref.Component("keyspace").state("keyspace"), ref.Component("rdb").state("rdb_child")]
-    writes = [ref.Component("rdb").state("rdb_child")]
+    reads = [ref.State("keyspace"), ref.State("rdb_child")]
+    writes = [ref.State("rdb_child")]
     effects = ["io"]
     pre = ["no RDB or AOF child process currently running"]
     post = ["child process serializes frozen keyspace snapshot to temp RDB and atomically renames on exit"]
@@ -63,15 +66,16 @@ ext.RedisCommand(ref.Component("rdb"), "bgsave_cmd") {
     satisfies = [ref.Requirement("configurable_durability")]
 }
 
-ext.RedisCommand(ref.Component("replication"), "psync_cmd") {
+ext.RedisCommand("psync_cmd") {
+    owner = ref.Component("replication")
     exposed_on = ref.Interface("psync2")
     arity = 3
     flags = ["readonly", "admin", "noscript"]
     acl = ["@admin", "@slow", "@dangerous"]
     title = "PSYNC"
     statement = "Negotiate partial resync from repl_backlog or trigger full RDB transfer to a replica."
-    reads = [ref.Component("replication").state("repl_backlog"), ref.Component("keyspace").state("keyspace")]
-    writes = [ref.Component("rdb").state("rdb_child")]
+    reads = [ref.State("repl_backlog"), ref.State("keyspace")]
+    writes = [ref.State("rdb_child")]
     satisfies = [ref.Requirement("async_replication")]
     preserves = [ref.Invariant("deterministic_propagation")]
 }
@@ -80,12 +84,12 @@ ael.Flow("command_lifecycle") {
     mode = "pipeline"
     title = "Command lifecycle"
     statement = "End-to-end main-thread lifecycle of a mutating Redis command from RESP parse to AOF/replica propagation."
-    trigger = ref.Component("command_table").operation("key_write_cmd")
+    trigger = ref.Operation("key_write_cmd")
     effects = { forbids = ["blocking"] }
     steps = [
         "1. networking reads socket & parses RESP frame (main thread or I/O thread)"
         "2. command_table validates ACL, arity, and maxmemory eviction policy"
-        ref.Component("command_table").operation("key_write_cmd")
+        ref.Operation("key_write_cmd")
         "4. keyspace marks dirty & notifies WATCHing clients"
         "5. command_table appends deterministic commands to state.aof_buf & state.repl_backlog"
         "6. beforeSleep flushes state.aof_buf and client reply buffers"
@@ -128,7 +132,7 @@ ael.Decision("fork_cow_snapshots") {
         mvcc_keyspace = "Adds memory and pointer indirection overhead to every single-key hot-path operation."
         stop_the_world_dump = "Freezes command processing for seconds on multi-GB datasets, violating requirement.sub_ms_hot_path."
     }
-    affects = [ref.Component("rdb"), ref.Component("aof"), ref.Component("rdb").operation("bgsave_cmd")]
+    affects = [ref.Component("rdb"), ref.Component("aof"), ref.Operation("bgsave_cmd")]
     assumes = [ref.Assumption("os_cow_fork"), ref.Assumption("cow_memory_headroom")]
 }
 
@@ -152,25 +156,25 @@ ael.Assumption("everysec_fsync_within_2s") {
 
 # --- Implementation Bindings ---
 
-impl.Bind(ref.Component("command_table").operation("key_write_cmd")) {
+impl.Bind(ref.Operation("key_write_cmd")) {
     code = [
         impl.Symbol("server::call")
         impl.Symbol("server::processCommand")
     ]
 }
 
-impl.Bind(ref.Component("multi").operation("exec_cmd")) {
+impl.Bind(ref.Operation("exec_cmd")) {
     code = [impl.Symbol("multi::execCommand")]
 }
 
-impl.Bind(ref.Component("rdb").operation("bgsave_cmd")) {
+impl.Bind(ref.Operation("bgsave_cmd")) {
     code = [
         impl.Symbol("rdb::bgsaveCommand")
         impl.Symbol("rdb::rdbSaveBackground")
     ]
 }
 
-impl.Bind(ref.Component("replication").operation("psync_cmd")) {
+impl.Bind(ref.Operation("psync_cmd")) {
     code = [
         impl.Symbol("replication::syncCommand")
         impl.Symbol("replication::masterTryPartialResynchronization")

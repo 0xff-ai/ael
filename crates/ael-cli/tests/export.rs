@@ -16,9 +16,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("fixture") { title = "Fixture", statement = "Fixture." }
-ael.Operation(ref.Component("fixture"), "tick") { title = "Tick", statement = "Tick." }
+ael.Operation("tick") { owner = ref.Component("fixture"), title = "Tick", statement = "Tick." }
 impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("fixture").operation("tick")) { code = [impl.Symbol("tick")] }
+impl.Bind(ref.Operation("tick")) { code = [impl.Symbol("tick")] }
 "#,
         )
         .write(
@@ -91,7 +91,7 @@ fn export_writes_every_chunk_and_project_text_only_on_request() {
 
     let index = &chunks["w/self/index"];
     let entities = index["entities"].as_object().unwrap();
-    assert!(entities.contains_key("operation.fixture::tick"));
+    assert!(entities.contains_key("operation.tick"));
     for position in entities.values() {
         assert!(chunks.contains_key(&format!("w/self/entity/{position}")));
     }

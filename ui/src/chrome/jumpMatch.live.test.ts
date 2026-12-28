@@ -21,9 +21,9 @@ describe('jumpResults', () => {
   });
 
   it('puts an exact title or id first, whatever the case or separator', () => {
-    expect(labels(self, 'run check')[0]).toBe('operation.ael_engine::run_check');
-    expect(labels(self, 'RUN_CHECK')[0]).toBe('operation.ael_engine::run_check');
-    expect(labels(redis, 'bgsave')[0]).toBe('operation.rdb::bgsave_cmd');
+    expect(labels(self, 'run check')[0]).toBe('operation.run_check');
+    expect(labels(self, 'RUN_CHECK')[0]).toBe('operation.run_check');
+    expect(labels(redis, 'bgsave')[0]).toBe('operation.bgsave_cmd');
   });
 
   it('ranks a title prefix above a match inside a word', () => {

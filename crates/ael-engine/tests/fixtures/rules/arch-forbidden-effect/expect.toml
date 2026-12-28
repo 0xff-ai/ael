@@ -1,2 +1,2 @@
 rule = "arch/forbidden-effect"
-entity = "operation.a::pure"
+entity = "operation.pure"

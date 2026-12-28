@@ -77,7 +77,7 @@ test('jump palette opens entity pages and mobile shell navigates cleanly', async
   await expect(field).toBeFocused();
   await field.pressSequentially('run check');
   await field.press('ControlOrMeta+Enter');
-  await expect(page).toHaveURL(/\/w\/self\/e\/operation\.ael_engine%3A%3Arun_check(\?|$)/);
+  await expect(page).toHaveURL(/\/w\/self\/e\/operation\.run_check(\?|$)/);
   await expect(
     page.getByTestId('document').getByRole('heading', { level: 1, name: 'Run check' }),
   ).toBeVisible();
@@ -99,7 +99,7 @@ test('a state says what its phases mean, under the rail and on each station', as
   const assertNoErrors = trackErrors(page);
   // The rail needs a wide column beside the docked source pane.
   await page.setViewportSize({ width: 1900, height: 900 });
-  await page.goto('/w/stripe/e/state.payment_intents::payment_intent?theme=light');
+  await page.goto('/w/stripe/e/state.payment_intent?theme=light');
   const statement = page.getByText('The acquirer has not answered.', { exact: true });
   await expect(statement).toHaveCount(1);
   await expect(statement).toBeVisible();

@@ -35,7 +35,7 @@ describe('refText', () => {
 });
 
 describe('codeAnchors', () => {
-  const runCheck = { kind: 'operation', id: 'ael_engine::run_check' } as const;
+  const runCheck = { kind: 'operation', id: 'run_check' } as const;
   const code = fixtureGraph('self').get(keyOf(runCheck))?.impl_binding?.code ?? [];
   const symbols = code.filter((ref) => ref.kind === 'symbol').map(refText);
 
@@ -66,7 +66,7 @@ describe('codeAnchors', () => {
 
   it('marks dirty and unresolved anchors', () => {
     const drift = fixture('scenarios/drift/context-operation.key_write_cmd.json', ContextEnvelope);
-    const write = { kind: 'operation', id: 'command_table::key_write_cmd' } as const;
+    const write = { kind: 'operation', id: 'key_write_cmd' } as const;
     const symbol = (name: string): CodeRef => ({ kind: 'symbol', name });
     expect(
       codeAnchors(write, [symbol('server::call'), symbol('server::processCommand')], drift).map(

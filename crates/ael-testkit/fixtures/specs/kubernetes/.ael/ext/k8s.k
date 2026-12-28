@@ -11,9 +11,9 @@ schema Controller[slug: str](ael.Component):
     check:
         len(watches) > 0, "a Kubernetes Controller must watch at least one State"
 
-schema K8sResource[comp: ael.ComponentRef, slug: str](ael.State):
+schema K8sResource[_id: str](ael.State):
     """A versioned Kubernetes API resource stored in etcd with spec/status split."""
-    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
+    id = _id
     subtype: str = "k8s_resource"
     group_version: str
     namespaced: bool = True

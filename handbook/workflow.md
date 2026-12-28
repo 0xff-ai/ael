@@ -32,7 +32,7 @@ Run `ael pin` for intentional changes and review each delta. Here is the excerpt
 
 ```text title="ael pin"
 delta:     1 changed (review each one)
-  - verifier file `src/storage/wal.test.ts` on `operation.storage::append` (updated)
+  - verifier file `src/storage/wal.test.ts` on `operation.append` (updated)
 ```
 
 Open the test diff. In this example the edit emptied the test body. Restore the test and run it before deciding whether the pin file needs to change. Review `.ael/ael.pins` like any other spec edit. `ael diff` marks re-pinned items as requiring review.
@@ -81,7 +81,7 @@ change.Change("retire_legacy_signer") {
     waivers = [
         change.Waiver {
             rule = "arch/forbidden-dep"
-            scope = [ref.Component("gateway").operation("refund")]
+            scope = [ref.Operation("refund")]
             reason = "PR 2 migrates the remaining refund caller."
         }
     ]

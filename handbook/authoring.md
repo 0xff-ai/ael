@@ -121,7 +121,7 @@ When a `State` goes through a lifecycle, declare its phases in order and the tra
 
     phases = [ael.Phase("open"), ael.Phase("sealed") {statement = "Accepts no more entries."}]
     transitions = [
-        ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Component("store").operation("append")]}
+        ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Operation("append")]}
     ]
 
 - Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it. `sealed` leaves open whether reads still work or writes fail, so it needs one. `open` beside it does not.
@@ -266,7 +266,8 @@ ael.Component("ledger") {
     preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
 }
 
-ael.State(ref.Component("ledger"), "journal") {
+ael.State("journal") {
+    owner = ref.Component("ledger")
     access = "owner_only"
     guarantees = {
         durability = "Acknowledged postings survive a process crash. `durable_before_ack` covers power loss."
@@ -280,13 +281,13 @@ ael.State(ref.Component("ledger"), "journal") {
         ael.Transition {
             from = ref.Phase("open")
             to = ref.Phase("flushing")
-            via = [ref.Component("ledger").operation("post_entry")]
+            via = [ref.Operation("post_entry")]
             condition = "batch debits equal credits"
         }
         ael.Transition {
             from = ref.Phase("flushing")
             to = ref.Phase("open")
-            via = [ref.Component("ledger").operation("post_entry")]
+            via = [ref.Operation("post_entry")]
             condition = "append and optional fsync complete"
         }
     ]
@@ -295,9 +296,10 @@ ael.State(ref.Component("ledger"), "journal") {
     preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
 }
 
-ael.State(ref.Component("accounts"), "balance_cache") {
+ael.State("balance_cache") {
+    owner = ref.Component("accounts")
     access = "owner_only"
-    derived_from = ref.Component("ledger").state("journal")
+    derived_from = ref.State("journal")
     guarantees = {
         durability = "None. Rebuilt from the journal on boot."
         isolation = "A reader sees every leg of a posting or none of them."
@@ -307,22 +309,24 @@ ael.State(ref.Component("accounts"), "balance_cache") {
     statement = "The cache holds account balances derived from committed journal entries."
 }
 
-ael.Operation(ref.Component("accounts"), "apply_posting") {
+ael.Operation("apply_posting") {
+    owner = ref.Component("accounts")
     title = "Apply posting"
     statement = "Applies a committed zero-sum ledger entry's leg deltas to the in-memory balance cache."
-    writes = [ref.Component("accounts").state("balance_cache")]
+    writes = [ref.State("balance_cache")]
     pre = ["Entry has already been appended to `journal`."]
     post = ["Cached balances reflect every leg of the committed entry."]
     preserves = [ref.Invariant("balanced_double_entry")]
 }
 
-ael.Operation(ref.Component("ledger"), "post_entry") {
+ael.Operation("post_entry") {
+    owner = ref.Component("ledger")
     exposed_on = ref.Interface("posting_api")
     title = "Post entry"
     statement = "The ledger posts balanced entries and rejects unequal totals before writing."
-    calls = [ref.Component("accounts").operation("apply_posting")]
-    reads = [ref.Component("ledger").state("journal")]
-    writes = [ref.Component("ledger").state("journal")]
+    calls = [ref.Operation("apply_posting")]
+    reads = [ref.State("journal")]
+    writes = [ref.State("journal")]
     effects = ["io"]
     pre = ["Entry contains at least two legs."]
     post = ["Successful confirmation follows publication of the updated balances."]
@@ -333,11 +337,12 @@ ael.Operation(ref.Component("ledger"), "post_entry") {
     preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
 }
 
-ael.Operation(ref.Component("accounts"), "read_balance") {
+ael.Operation("read_balance") {
+    owner = ref.Component("accounts")
     exposed_on = ref.Interface("posting_api")
     title = "Read balance"
     statement = "Serves point-in-time account balances from memory without blocking or disk I/O."
-    reads = [ref.Component("accounts").state("balance_cache")]
+    reads = [ref.State("balance_cache")]
     effects = { forbids = ["blocking", "io"] }
 }
 
@@ -362,7 +367,7 @@ impl.Bind(ref.Component("ledger")) {
     code = [impl.Glob("src/ledger/**"), impl.Symbol("Ledger")]
 }
 
-impl.Bind(ref.Component("accounts").operation("read_balance")) {
+impl.Bind(ref.Operation("read_balance")) {
     code = [impl.Symbol("read_balance")]
 }
 
@@ -379,7 +384,7 @@ An anchor takes one argument: a symbol name, glob pattern, file path, label tag 
 
 Write the short name of a symbol, or `Type::method` for a method. When several declarations share it, `ael check` lists a longer name for each, such as `impl.Symbol("posting::Ledger")`; add those qualifiers only then. Two files that differ only in their extension can leave a declaration without a unique name. Bind such a file with `impl.File`, or mark the code with an `@ael-label` and bind `impl.Label`.
 
-Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.ledger::post_entry` to see which claims are bound to code.
+Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.post_entry` to see which claims are bound to code.
 
 ## Repo-local extensions
 
@@ -407,7 +412,8 @@ Use the new kind in `.ael/api/endpoints.k` alongside the existing `component.api
 import ael.ref
 import ext
 
-ext.Endpoint(ref.Component("api"), "put") {
+ext.Endpoint("put") {
+    owner = ref.Component("api")
     title = "Put"
     statement = "Accepts a client write and identifies retries by their key."
     idempotent = True

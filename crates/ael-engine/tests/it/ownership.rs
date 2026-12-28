@@ -344,7 +344,7 @@ fn operation_on_auth_resolves_symbol_owned_in_gateway_default_file() {
         comp_bind("auth", vec![glob("src/auth/**"), symbol("verify_jwt")]),
         ImplBinding {
             code: vec![symbol("verify_jwt")],
-            ..empty_bind(ael_model::EntityKind::Operation, "auth::verify_jwt")
+            ..empty_bind(ael_model::EntityKind::Operation, "verify_jwt")
         },
     ];
     let graph = graph(entities, binds);
@@ -369,7 +369,7 @@ fn operation_on_auth_resolves_symbol_owned_in_gateway_default_file() {
     ));
     assert!(auth_files.contains("src/auth/login.ts"));
     assert!(auth_files.contains("src/server/middleware.ts"));
-    let op_key = ael_model::EntityKey::new(ael_model::EntityKind::Operation, "auth::verify_jwt");
+    let op_key = ael_model::EntityKey::new(ael_model::EntityKind::Operation, "verify_jwt");
     let (resolution, _) = bound.resolve_symbol_for(&op_key, &SymbolRef::new("verify_jwt"));
     assert!(matches!(resolution, AnchorResolution::Unique(_)));
     let diagnostics = bound.verify_anchors();

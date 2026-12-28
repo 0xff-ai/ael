@@ -447,19 +447,19 @@ import ael.ref
 
 core = ref.Component("core")
 ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(core, "run") { title = "Run", statement = "Run." }
-ael.Operation(core, "stop") { title = "Stop", statement = "Stop." }
+ael.Operation("run") { owner = core, title = "Run", statement = "Run." }
+ael.Operation("stop") { owner = core, title = "Stop", statement = "Stop." }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("run")] }
-impl.Bind(core.operation("stop")) { code = [impl.Symbol("stop")] }
+impl.Bind(ref.Operation("run")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Operation("stop")) { code = [impl.Symbol("stop")] }
 extra = [impl.Bind(core) { code = [impl.File("src/extra.rs")] }]
 "#,
         )
         .unwrap();
         let ws = crate::load_workspace(dir.path()).unwrap();
         let comp: EntityKey = "component.core".parse().unwrap();
-        let run: EntityKey = "operation.core::run".parse().unwrap();
-        let stop: EntityKey = "operation.core::stop".parse().unwrap();
+        let run: EntityKey = "operation.run".parse().unwrap();
+        let stop: EntityKey = "operation.stop".parse().unwrap();
         let comp_lines: Vec<_> = ws.graph.impl_bindings[&comp]
             .locs
             .iter()

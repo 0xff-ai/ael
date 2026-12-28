@@ -27,13 +27,13 @@ ael.Component("core") { title="Vault", statement="Vault", forbids=[ref.Component
 ael.Component("app") { title="App", statement="App", forbids=[ref.Extern("oz")] }
 ael.Extern("oz") { title="Oz", statement="Contracts" }
 ael.Extern("forge") { title="Forge", statement="Test" }
-ael.Operation(ref.Component("core"),"deposit") { title="Deposit", statement="Deposit", preserves=[ref.Invariant("owner")] }
-ael.Invariant("owner") { title="Owner", category="safety", statement="Owner only", scope=[ref.Component("core").operation("deposit")] }
+ael.Operation("deposit") { owner = ref.Component("core"), title="Deposit", statement="Deposit", preserves=[ref.Invariant("owner")] }
+ael.Invariant("owner") { title="Owner", category="safety", statement="Owner only", scope=[ref.Operation("deposit")] }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
 impl.Bind(ref.Component("app")) { code = [impl.Glob("src/app/**")] }
 impl.Bind(ref.Extern("oz")) { code = [impl.Package("@openzeppelin/contracts")] }
 impl.Bind(ref.Extern("forge")) { code = [impl.Package("forge-std")] }
-impl.Bind(ref.Component("core").operation("deposit")) {
+impl.Bind(ref.Operation("deposit")) {
     code=[impl.Symbol(name) for name in ["Vault::deposit","Vault.deposit","Vault::onlyOwner","Vault::Deposit"]]
 }
 impl.Bind(ref.Invariant("owner")) { verifiers=[impl.Symbol("VaultTest::test_Deposit")] }
