@@ -1,4 +1,4 @@
-//! Arguments of `ref.component(...)` and `ref.interface(...)` that describe one `Component.forbids` or
+//! Arguments of `ref.Component(...)`, `ref.Extern(...)` and `ref.Interface(...)` that describe one `Component.forbids` or
 //! `Component.uses` entry.
 
 use ael_kcl::load_workspace;
@@ -10,10 +10,10 @@ import ael.ref
 import ael.impl
 
 ael.Requirement("offline") { title = "Offline", statement = "Commands run without a network." }
-ael.Invariant("layered") { category = "consistency", title = "Layered", statement = "Core never imports edge.", scope = [ref.component("core")] }
+ael.Invariant("layered") { category = "consistency", title = "Layered", statement = "Core never imports edge.", scope = [ref.Component("core")] }
 ael.Decision("log_first") {
     title = "Log first", statement = "Writes reach the log before the API."
-    rationale = "Recovery replays the log.", affects = [ref.component("core")]
+    rationale = "Recovery replays the log.", affects = [ref.Component("core")]
 }
 ael.Component("api") { title = "API", statement = "Serves requests." }
 "#;
@@ -59,13 +59,13 @@ fn forbids_accepts_each_rule_kind_and_both_arguments() {
 ael.Component("cli") { title = "CLI", statement = "Parses arguments." }
 ael.Component("web") { title = "Web", statement = "Serves pages." }
 ael.Component("core") {
-    title = "Core", statement = "Stores entries.", preserves = [ref.invariant("layered")]
-    satisfies = [ref.requirement("offline")]
+    title = "Core", statement = "Stores entries.", preserves = [ref.Invariant("layered")]
+    satisfies = [ref.Requirement("offline")]
     forbids = [
-        ref.component("api", per = ref.decision("log_first"))
-        ref.component("ui", per = ref.invariant("layered"), reason = "Core has no screen.")
-        ref.component("cli", per = ref.requirement("offline"))
-        ref.component("web")
+        ref.Component("api", per = ref.Decision("log_first"))
+        ref.Component("ui", per = ref.Invariant("layered"), reason = "Core has no screen.")
+        ref.Component("cli", per = ref.Requirement("offline"))
+        ref.Component("web")
     ]
 }
 "#,
@@ -116,20 +116,20 @@ ael.Component("core") {
 fn unusable_forbid_forms_fail_at_the_authored_line() {
     for (entry, message) in [
         (
-            r#"ael.Forbid(ref.component("api")) {reason = "Local."}"#,
+            r#"ael.Forbid(ref.Component("api")) {reason = "Local."}"#,
             "attribute 'Forbid' not found in 'module 'ael''",
         ),
         (
-            r#"ref.component("api", per = [ref.decision("log_first")])"#,
+            r#"ref.Component("api", per = [ref.Decision("log_first")])"#,
             "got [DecisionRef]",
         ),
         (
-            r#"ref.component("api", per = ref.component("core"))"#,
+            r#"ref.Component("api", per = ref.Component("core"))"#,
             "got ComponentRef",
         ),
         (
-            r#"ref.component("api", reason = "  ")"#,
-            "`reason` on `ref.component(\"api\")` must be non-empty when set",
+            r#"ref.Component("api", reason = "  ")"#,
+            "`reason` on `ref.Component(\"api\")` must be non-empty when set",
         ),
     ] {
         let (_repo, workspace) = compile(&format!(
@@ -148,15 +148,15 @@ fn unusable_forbid_forms_fail_at_the_authored_line() {
 #[test]
 fn edge_arguments_outside_forbids_fail_at_the_authored_line() {
     let (_repo, workspace) = compile(
-        r#"_shared = ref.component("api", reason = "Shared.")
+        r#"_shared = ref.Component("api", reason = "Shared.")
 _explained = lambda target: str, why: str -> ael.ComponentRef {
-    ref.component(target, reason = why)
+    ref.Component(target, reason = why)
 }
 ael.Component("core") {
-    title = "Core", statement = "Stores entries.", preserves = [ref.invariant("layered")]
-    parent = ref.component("root", per = ref.decision("log_first"))
+    title = "Core", statement = "Stores entries.", preserves = [ref.Invariant("layered")]
+    parent = ref.Component("root", per = ref.Decision("log_first"))
     uses = [
-        ref.component(
+        ref.Component(
             "api"
             reason = "Not here."
         )
@@ -165,19 +165,19 @@ ael.Component("core") {
 }
 ael.Component("root") { title = "Root", statement = "Owns the rest.", uses = [_shared] }
 ael.Component("leaf") { title = "Leaf", statement = "Ends the chain.", uses = [_explained("core", "Through a helper.")] }
-ael.Operation(ref.component("core", reason = "Owner."), "write") { title = "Write", statement = "Appends an entry." }
+ael.Operation(ref.Component("core", reason = "Owner."), "write") { title = "Write", statement = "Appends an entry." }
 ael.Flow("ingest") {
     title = "Ingest", statement = "Moves entries.", mode = "pipeline"
-    steps = [ref.component("core", reason = "Dropped.").operation("write")]
+    steps = [ref.Component("core", reason = "Dropped.").operation("write")]
 }
-impl.Bind(ref.component("api", reason = "Bound.")) {code = [impl.Glob("src/**")]}
+impl.Bind(ref.Component("api", reason = "Bound.")) {code = [impl.Glob("src/**")]}
 "#,
     );
     let mut errors = schema_errors(&workspace);
     errors.sort();
     let not_in = |argument: &str, target: &str, field: &str, owner: &str| {
         format!(
-            "`{argument}` on `ref.component(\"{target}\")` is valid only in `Component.forbids`, not in `{field}` of {owner}"
+            "`{argument}` on `ref.Component(\"{target}\")` is valid only in `Component.forbids`, not in `{field}` of {owner}"
         )
     };
     assert_eq!(
@@ -219,7 +219,7 @@ change.Change("retire_api") {
     title = "Retire API", statement = "Remove the API.", rationale = "Unused."
     waivers = [change.Waiver {
         rule = "arch/forbidden-dep", reason = "Migrating."
-        scope = [ref.component("api", reason = "Not here.")]
+        scope = [ref.Component("api", reason = "Not here.")]
     }]
 }
 "#,
@@ -247,29 +247,29 @@ fn purpose_outside_uses_fails_at_the_authored_line() {
     let (_repo, workspace) = compile(&format!(
         "{INTERFACE}{}",
         r#"_explained = lambda target: str, why: str -> ael.InterfaceRef {
-    ref.interface(target, purpose = why)
+    ref.Interface(target, purpose = why)
 }
 ael.Component("core") {
-    title = "Core", statement = "Stores entries.", preserves = [ref.invariant("layered")]
-    uses = [_explained("sql", "Accepted."), ref.component("leaf", purpose = "Accepted.")]
+    title = "Core", statement = "Stores entries.", preserves = [ref.Invariant("layered")]
+    uses = [_explained("sql", "Accepted."), ref.Component("leaf", purpose = "Accepted.")]
     implements = [
-        ref.interface("sql", purpose = "Not here.")
+        ref.Interface("sql", purpose = "Not here.")
     ]
     forbids = [
-        ref.component("api", purpose = "Not here either.")
+        ref.Component("api", purpose = "Not here either.")
     ]
 }
 ael.Component("leaf") {
     title = "Leaf", statement = "Ends the chain."
     implements = [_explained("sql", "Through a helper.")]
 }
-ael.Operation(ref.component("core"), "write") {
+ael.Operation(ref.Component("core"), "write") {
     title = "Write", statement = "Appends an entry."
-    exposed_on = ref.interface("sql", "By position.")
-    calls = [ref.component("leaf", purpose = "Dropped.").operation("read")]
+    exposed_on = ref.Interface("sql", "By position.")
+    calls = [ref.Component("leaf", purpose = "Dropped.").operation("read")]
 }
-ael.Operation(ref.component("leaf"), "read") { title = "Read", statement = "Reads an entry." }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**") {purpose = "Another argument."}] }
+ael.Operation(ref.Component("leaf"), "read") { title = "Read", statement = "Reads an entry." }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**") {purpose = "Another argument."}] }
 "#
     ));
     let mut errors = schema_errors(&workspace);
@@ -284,20 +284,20 @@ impl.Bind(ref.component("core")) { code = [impl.Glob("src/**") {purpose = "Anoth
         [
             (
                 3,
-                not_in("interface(\"sql\")", "implements", "component.leaf")
+                not_in("Interface(\"sql\")", "implements", "component.leaf")
             ),
             (
                 9,
-                not_in("interface(\"sql\")", "implements", "component.core")
+                not_in("Interface(\"sql\")", "implements", "component.core")
             ),
             (
                 12,
-                not_in("component(\"api\")", "forbids", "component.core")
+                not_in("Component(\"api\")", "forbids", "component.core")
             ),
             (
                 21,
                 not_in(
-                    "interface(\"sql\")",
+                    "Interface(\"sql\")",
                     "exposed_on",
                     "operation.core::write"
                 )
@@ -315,35 +315,35 @@ fn unusable_use_forms_fail_at_the_authored_line() {
     for (field, entry, message) in [
         (
             "uses",
-            r#"ael.Use(ref.component("api")) {purpose = "Calls it."}"#,
+            r#"ael.Use(ref.Component("api")) {purpose = "Calls it."}"#,
             "attribute 'Use' not found in 'module 'ael''",
         ),
         (
             "uses",
-            r#"ref.component("api", purpose = "  ")"#,
-            "`purpose` on `ref.component(\"api\")` must be non-empty when set",
+            r#"ref.Component("api", purpose = "  ")"#,
+            "`purpose` on `ref.Component(\"api\")` must be non-empty when set",
         ),
         (
             "uses",
-            r#"ref.interface("sql", purpose = "")"#,
-            "`purpose` on `ref.interface(\"sql\")` must be non-empty when set",
+            r#"ref.Interface("sql", purpose = "")"#,
+            "`purpose` on `ref.Interface(\"sql\")` must be non-empty when set",
         ),
         (
             "uses",
-            r#"ref.component("api", reason = "Calls it.")"#,
-            "`reason` on `ref.component(\"api\")` is valid only in `Component.forbids`, not in `uses`",
+            r#"ref.Component("api", reason = "Calls it.")"#,
+            "`reason` on `ref.Component(\"api\")` is valid only in `Component.forbids`, not in `uses`",
         ),
         (
             "uses",
-            r#"ref.component("api").operation("serve")"#,
+            r#"ref.Component("api").operation("serve")"#,
             "got [OperationRef]",
         ),
         (
             "uses",
-            r#"ref.component("api").state("sessions")"#,
+            r#"ref.Component("api").state("sessions")"#,
             "got [StateRef]",
         ),
-        ("consumes", r#"ref.interface("sql")"#, "consumes"),
+        ("consumes", r#"ref.Interface("sql")"#, "consumes"),
     ] {
         let (_repo, workspace) = compile(&format!(
             "{INTERFACE}ael.Component(\"core\") {{\n    title = \"Core\", statement = \"Stores entries.\"\n    {field} = [{entry}]\n}}\n"

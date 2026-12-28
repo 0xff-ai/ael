@@ -1226,9 +1226,9 @@ mod tests {
                 &kcl(r#"
 ael.Component("api") { title = "API", statement = "Serves requests." }
 ael.Invariant("safe") {
-    category = "safety", title = "Safe", statement = "Safe.", scope = [ref.component("api")]
+    category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("api")]
 }
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.File("proof.txt")] }
+impl.Bind(ref.Invariant("safe")) { verifiers = [impl.File("proof.txt")] }
 "#),
             )
             .write("proof.txt", "original");

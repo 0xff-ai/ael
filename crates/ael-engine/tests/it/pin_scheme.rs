@@ -15,20 +15,20 @@ const API: &str = "src/api.rs";
 const SERVICE: &str = "pub trait Service {\n type Item: Send;\n const SIZE: usize = 1;\n fn handle(&self, x: u8) -> u32;\n fn count() -> u32 { 1 }\n}\n";
 const SYMBOL: &str = "impl.Symbol('Service')";
 const MEMBER: &str = "impl.Symbol('Service'),impl.Symbol('Service::handle')";
-const SPLIT: &str = "ael.Operation(ref.component('api'),'call') { title='Call', statement='Handle a request.' }\nimpl.Bind(ref.component('api').operation('call')) { code=[impl.Symbol('Service::handle')] }";
+const SPLIT: &str = "ael.Operation(ref.Component('api'),'call') { title='Call', statement='Handle a request.' }\nimpl.Bind(ref.Component('api').operation('call')) { code=[impl.Symbol('Service::handle')] }";
 fn bind(r: &TestRepo, code: &str, extra: &str) {
     let anchor = if code.trim().is_empty() {
         String::new()
     } else {
         format!(
-            r#"ael.Operation(ref.component("api"), "bind_target") {{ title="Bind Target", statement="Anchored code." }}
-impl.Bind(ref.component("api").operation("bind_target")) {{ code = [{code}] }}
+            r#"ael.Operation(ref.Component("api"), "bind_target") {{ title="Bind Target", statement="Anchored code." }}
+impl.Bind(ref.Component("api").operation("bind_target")) {{ code = [{code}] }}
 "#
         )
     };
     let spec = format!(
         r#"ael.Component("api") {{ title="API", statement="Service API." }}
-impl.Bind(ref.component("api")) {{ code = [impl.Glob("src/**")] }}
+impl.Bind(ref.Component("api")) {{ code = [impl.Glob("src/**")] }}
 {anchor}
 {extra}"#
     );
@@ -130,7 +130,7 @@ fn member_span(
 import ael.ref
 change.Change("handle") {
  title="Handle", statement="Migrate the method.", base="HEAD", rationale="Widen the argument."
- waivers=[change.Waiver { rule="drift/signature-changed", scope=[ref.component("api").operation("call")], reason="Accept the wider argument." }]
+ waivers=[change.Waiver { rule="drift/signature-changed", scope=[ref.Component("api").operation("call")], reason="Accept the wider argument." }]
 }"#);
         changed(&mut e, &[1]);
     }
@@ -190,8 +190,8 @@ fn historical_scheme(#[case] scheme: u32, #[case] payload: &str) {
     ("src/guard.rs","// @ael-label guard\nfn guard() { changed(); }".into())],&["tests::spec::safe","proof.txt","guard"])]
 fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) {
     let (mut r, mut e) = fixture();
-    r.spec("proof.k",&kcl(r#"ael.Invariant("safe") { category="safety", title="Safe", statement="Safe.", scope=[ref.component("api")] }
-impl.Bind(ref.invariant("safe")) { verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt"),impl.Label("guard")] }"#));
+    r.spec("proof.k",&kcl(r#"ael.Invariant("safe") { category="safety", title="Safe", statement="Safe.", scope=[ref.Component("api")] }
+impl.Bind(ref.Invariant("safe")) { verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt"),impl.Label("guard")] }"#));
     r.write("tests/spec.rs", "#[test] fn safe() { assert!(true); }");
     r.write("proof.txt", "proof");
     let guard = "// @ael-label guard\nfn guard() { work(); }";

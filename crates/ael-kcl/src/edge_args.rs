@@ -1,7 +1,8 @@
-//! Placement of the `ref.component(...)` and `ref.interface(...)` arguments that describe an edge.
+//! Placement of the arguments of `ref.Component(...)`, `ref.Extern(...)` and `ref.Interface(...)` that
+//! describe an edge.
 //!
 //! `per` and `reason` belong to a `Component.forbids` entry and `purpose` to a `Component.uses`
-//! entry, but the schema records them on `ComponentRef` and `InterfaceRef`, which many fields accept.
+//! entry, but the schema records them on `ComponentRef`, `ExternRef` and `InterfaceRef`, which many fields accept.
 //! KCL cannot restrict an argument to one field, and it locates a `check` inside a reference
 //! constructor in the generated schema instead of the caller. So the
 //! compiler checks the evaluated values, which see through helpers and variables, and takes the
@@ -14,15 +15,16 @@ use kcl_ast::ast::{CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, Expr, N
 use kcl_ast::walker::MutSelfWalker;
 use serde_json::{Map, Value};
 
+use crate::extern_refs::reference_schema;
 use crate::layout::ParsedModule;
 
 /// Argument of a reference constructor that is valid only on the references of one `Component` field.
 #[derive(Debug)]
 struct EdgeArgument {
     name: &'static str,
-    /// Each `ref.<kind>` constructor that takes the argument, with its zero-based position in that
+    /// Each `ref` constructor that takes the argument, with its zero-based position in that
     /// signature (`schema/ael/ref/ref.k`).
-    positions: &'static [(EntityKind, usize)],
+    positions: &'static [(&'static str, usize)],
     /// `Component` field whose references accept the argument.
     field: &'static str,
 }
@@ -30,34 +32,40 @@ struct EdgeArgument {
 static EDGE_ARGUMENTS: [EdgeArgument; 3] = [
     EdgeArgument {
         name: "reason",
-        positions: &[(EntityKind::Component, 1)],
+        positions: &[("Component", 1), ("Extern", 1)],
         field: "forbids",
     },
     EdgeArgument {
         name: "per",
-        positions: &[(EntityKind::Component, 2)],
+        positions: &[("Component", 2), ("Extern", 2)],
         field: "forbids",
     },
     EdgeArgument {
         name: "purpose",
-        positions: &[(EntityKind::Component, 3), (EntityKind::Interface, 1)],
+        positions: &[("Component", 3), ("Extern", 3), ("Interface", 1)],
         field: "uses",
     },
 ];
 
-/// Kind that a `ref` constructor taking edge arguments builds. `None` for any other name.
-fn constructed_kind(constructor: &str) -> Option<EntityKind> {
-    [EntityKind::Component, EntityKind::Interface]
-        .into_iter()
-        .find(|kind| kind.as_str() == constructor)
+/// `ref` constructor of an evaluated reference that can carry edge arguments. `None` for any other
+/// value.
+fn edge_constructor(value: &Map<String, Value>) -> Option<&'static str> {
+    let kind = value.get("kind")?.as_str()?;
+    if kind == EntityKind::Component.as_str() {
+        Some(reference_schema(value).name())
+    } else if kind == EntityKind::Interface.as_str() {
+        Some(EntityKind::Interface.schema_name())
+    } else {
+        None
+    }
 }
 
 /// One edge argument passed to a reference constructor in authored source.
 #[derive(Debug)]
 struct ArgumentSite {
     argument: &'static EdgeArgument,
-    /// Kind of the reference that the constructor builds.
-    kind: EntityKind,
+    /// `ref` constructor that takes the argument, such as `Component`.
+    constructor: &'static str,
     /// Target id and argument value, when written as string literals.
     target: Option<String>,
     text: Option<String>,
@@ -90,6 +98,7 @@ impl EdgeArgumentIndex {
         for parsed in modules {
             let mut walker = SiteWalker {
                 file: &parsed.path,
+                ref_modules: parsed.names_of_import("ael.ref"),
                 field: None,
                 builder: None,
                 sites: &mut sites,
@@ -140,12 +149,8 @@ impl EdgeArgumentIndex {
     ) {
         match value {
             Value::Object(map) => {
-                let kind = map
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .and_then(constructed_kind);
-                if let Some(kind) = kind {
-                    self.check_reference(map, kind, field, declaration, diagnostics);
+                if let Some(constructor) = edge_constructor(map) {
+                    self.check_reference(map, constructor, field, declaration, diagnostics);
                 }
                 for nested in map.values_mut() {
                     self.check_field(nested, field, declaration, diagnostics);
@@ -163,7 +168,7 @@ impl EdgeArgumentIndex {
     fn check_reference(
         &self,
         reference: &mut Map<String, Value>,
-        kind: EntityKind,
+        constructor: &'static str,
         field: &str,
         declaration: &Declaration<'_>,
         diagnostics: &mut Vec<Diagnostic>,
@@ -186,19 +191,26 @@ impl EdgeArgumentIndex {
                     .is_some_and(|key| key.kind == EntityKind::Component);
             let message = if !accepted {
                 format!(
-                    "`{}` on `ref.{kind}(\"{target}\")` is valid only in `Component.{}`, not in `{field}` of {}",
+                    "`{}` on `ref.{constructor}(\"{target}\")` is valid only in `Component.{}`, not in `{field}` of {}",
                     argument.name, argument.field, declaration.label
                 )
             } else if text.is_some_and(|text| text.trim().is_empty()) {
                 format!(
-                    "`{}` on `ref.{kind}(\"{target}\")` must be non-empty when set",
+                    "`{}` on `ref.{constructor}(\"{target}\")` must be non-empty when set",
                     argument.name
                 )
             } else {
                 continue;
             };
             let loc = self
-                .locate(argument.name, kind, &target, text, field, declaration.loc)
+                .locate(
+                    argument.name,
+                    constructor,
+                    &target,
+                    text,
+                    field,
+                    declaration.loc,
+                )
                 .unwrap_or(declaration.loc);
             let mut diagnostic =
                 Diagnostic::new(Rule::SpecSchema, message).with_loc(Some(loc.clone()));
@@ -215,7 +227,7 @@ impl EdgeArgumentIndex {
     fn locate(
         &self,
         argument: &str,
-        kind: EntityKind,
+        constructor: &str,
         target: &str,
         text: Option<&str>,
         field: &str,
@@ -225,7 +237,7 @@ impl EdgeArgumentIndex {
             .iter()
             .filter(|site| {
                 site.argument.name == argument
-                    && site.kind == kind
+                    && site.constructor == constructor
                     && site.builder.is_none()
                     && site.target.as_deref().is_none_or(|id| id == target)
                     && (site.text.is_none() || site.text.as_deref() == text)
@@ -245,20 +257,24 @@ impl EdgeArgumentIndex {
 
 struct SiteWalker<'a> {
     file: &'a Path,
+    /// Names under which the module imports `ael.ref`.
+    ref_modules: Vec<String>,
     field: Option<String>,
     builder: Option<String>,
     sites: &'a mut Vec<ArgumentSite>,
 }
 
 impl SiteWalker<'_> {
-    fn record(&mut self, call: &CallExpr, kind: EntityKind, builder: Option<&str>) {
+    fn record(&mut self, call: &CallExpr, called: &str, builder: Option<&str>) {
         let target = call
             .args
             .first()
             .or_else(|| keyword(call, "slug"))
             .and_then(|expr| string_literal(&expr.node));
         for argument in &EDGE_ARGUMENTS {
-            let Some(&(_, position)) = argument.positions.iter().find(|(of, _)| *of == kind) else {
+            let Some(&(constructor, position)) =
+                argument.positions.iter().find(|(name, _)| *name == called)
+            else {
                 continue;
             };
             let Some(value) = keyword(call, argument.name).or_else(|| call.args.get(position))
@@ -267,7 +283,7 @@ impl SiteWalker<'_> {
             };
             self.sites.push(ArgumentSite {
                 argument,
-                kind,
+                constructor,
                 target: target.clone(),
                 text: string_literal(&value.node),
                 field: self.field.clone(),
@@ -282,11 +298,7 @@ impl SiteWalker<'_> {
 
     fn walk_entries(&mut self, items: &[NodeRef<ConfigEntry>]) {
         for item in items {
-            let key = item.node.key.as_ref().and_then(|key| match &key.node {
-                Expr::Identifier(ident) => Some(ident.get_name()),
-                Expr::StringLit(lit) => Some(lit.value.clone()),
-                _ => None,
-            });
+            let key = config_key(&item.node);
             let outer = self.field.clone();
             if key.is_some() {
                 self.field = key;
@@ -312,13 +324,10 @@ impl MutSelfWalker for SiteWalker<'_> {
 
     fn walk_call_expr(&mut self, call: &CallExpr) {
         let builder = self.builder.take();
-        let callee = callee_name(call);
-        if let Some(kind) = callee.as_deref().and_then(constructed_kind) {
-            self.record(call, kind, builder.as_deref());
+        if let Some(constructor) = ref_constructor(call, &self.ref_modules) {
+            self.record(call, constructor, builder.as_deref());
         }
-        if matches!(&call.func.node, Expr::Selector(_)) {
-            self.builder = callee.filter(|name| matches!(name.as_str(), "operation" | "state"));
-        }
+        self.builder = builder_receiver(call);
         self.walk_expr(&call.func.node);
         self.builder = None;
         for arg in &call.args {
@@ -330,7 +339,40 @@ impl MutSelfWalker for SiteWalker<'_> {
     }
 }
 
-/// Last segment of the called name: `component` for `ref.component(...)`.
+/// Name of the `ael.ref` constructor that `call` calls: `Component` for `ref.Component(...)`.
+/// `None` for the schema of the same name in another module, such as `ael.Component(...)`.
+///
+/// `ref_modules` holds the names under which the calling module imports `ael.ref`.
+pub(crate) fn ref_constructor<'a>(call: &'a CallExpr, ref_modules: &[String]) -> Option<&'a str> {
+    match &call.func.node {
+        Expr::Identifier(ident) => match ident.names.as_slice() {
+            [module, constructor] if ref_modules.contains(&module.node) => {
+                Some(constructor.node.as_str())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `operation` or `state` when `call` calls that builder on another call.
+pub(crate) fn builder_receiver(call: &CallExpr) -> Option<String> {
+    matches!(&call.func.node, Expr::Selector(_))
+        .then(|| callee_name(call))
+        .flatten()
+        .filter(|name| matches!(name.as_str(), "operation" | "state"))
+}
+
+/// Field that a config entry sets, when written as a name or a string literal.
+pub(crate) fn config_key(entry: &ConfigEntry) -> Option<String> {
+    match &entry.key.as_ref()?.node {
+        Expr::Identifier(ident) => Some(ident.get_name()),
+        Expr::StringLit(lit) => Some(lit.value.clone()),
+        _ => None,
+    }
+}
+
+/// Last segment of the called name: `operation` for `ref.Component(...).operation(...)`.
 pub(crate) fn callee_name(call: &CallExpr) -> Option<String> {
     let names = match &call.func.node {
         Expr::Identifier(ident) => &ident.names,

@@ -161,10 +161,10 @@ fn compiler_diagnostics_and_rejections() {
                          title = \"Fixture\", statement = \"Illegal waivers.\"\n    \
                          rationale = \"Test non-waivable and unknown rule validation.\"\n    \
                          waivers = [\n        \
-                             change.Waiver { rule = \"arch/deprecated-caller\", scope = [ref.component(\"core\")], reason = \"Cannot waive deprecation\" }\n        \
-                             change.Waiver { rule = \"spec/*\", scope = [ref.component(\"core\")], reason = \"Cannot waive model category\" }\n        \
-                             change.Waiver { rule = \"drift\", scope = [ref.component(\"core\")], reason = \"Cannot waive bare category\" }\n        \
-                             change.Waiver { rule = \"bogus/not-a-rule\", scope = [ref.component(\"core\")], reason = \"Unknown slug\" }\n    \
+                             change.Waiver { rule = \"arch/deprecated-caller\", scope = [ref.Component(\"core\")], reason = \"Cannot waive deprecation\" }\n        \
+                             change.Waiver { rule = \"spec/*\", scope = [ref.Component(\"core\")], reason = \"Cannot waive model category\" }\n        \
+                             change.Waiver { rule = \"drift\", scope = [ref.Component(\"core\")], reason = \"Cannot waive bare category\" }\n        \
+                             change.Waiver { rule = \"bogus/not-a-rule\", scope = [ref.Component(\"core\")], reason = \"Unknown slug\" }\n    \
                          ]\n\
                      }\n",
                 ),
@@ -182,7 +182,7 @@ fn compiler_diagnostics_and_rejections() {
                          title = \"Fixture\", statement = \"Ref rule.\"\n    \
                          rationale = \"Test Waiver.rule type safety.\"\n    \
                          waivers = [\n        \
-                             change.Waiver { rule = ref.component(\"core\"), scope = [ref.component(\"core\")], reason = \"Invalid ref\" }\n    \
+                             change.Waiver { rule = ref.Component(\"core\"), scope = [ref.Component(\"core\")], reason = \"Invalid ref\" }\n    \
                          ]\n\
                      }\n",
                 ),
@@ -335,7 +335,7 @@ fn planted_files_in_gen_dir_are_pruned_and_never_compiled() {
             ".ael/.gen/ael/impl/evil.k",
             "import ael\nimport ael.ref\n\n\
              ael.Component(\"planted_evil\") { title = \"Fixture\", statement = \"Planted component.\" }\n\
-             Bind(ref.component(\"core\")) { code = [glob(\"src/evil/**\")] }\n",
+             Bind(ref.Component(\"core\")) { code = [glob(\"src/evil/**\")] }\n",
         ),
         (
             ".ael/.gen/ael/rogue_sub/extra.k",
@@ -483,56 +483,56 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "state_removed_field",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", form = \"cache\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
+             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", form = \"cache\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
             "Cannot add member 'form' to schema 'State'",
         ),
         (
             "state_missing_guarantees",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", access = \"owner_only\" }\n",
+             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", access = \"owner_only\" }\n",
             "attribute 'guarantees' of State is required",
         ),
         (
             "state_missing_isolation",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\" } }\n",
+             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\" } }\n",
             "State must answer `guarantees.isolation`",
         ),
         (
             "state_blank_durability",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \" \", isolation = \"Whole.\" } }\n",
+             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \" \", isolation = \"Whole.\" } }\n",
             "State must answer `guarantees.durability`",
         ),
         (
             "state_copy_without_freshness",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", derived_from = ref.component(\"c\").state(\"copy\"), guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
+             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", derived_from = ref.Component(\"c\").state(\"copy\"), guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
             "State with `derived_from` must answer `guarantees.freshness`",
         ),
         (
             "state_freshness_without_source",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", freshness = \"Current.\" } }\n",
+             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", freshness = \"Current.\" } }\n",
             "`guarantees.freshness` is only for a copy",
         ),
         (
             "state_unknown_guarantee",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", ordering = \"FIFO.\" } }\n",
+             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", ordering = \"FIFO.\" } }\n",
             "Cannot add member 'ordering' to `guarantees`",
         ),
         (
             "state_guarantees_not_a_block",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = \"Lost.\" }\n",
+             ael.State(ref.Component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = \"Lost.\" }\n",
             "expected a `guarantees` block",
         ),
         (
@@ -540,14 +540,14 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "import ael\nimport ael.impl\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
              ael.Requirement(\"req\") { title = \"Fixture\", statement = \"Req.\" }\n\
-             impl.Bind(ref.requirement(\"req\")) { code = [impl.Symbol(\"x\")] }\n",
+             impl.Bind(ref.Requirement(\"req\")) { code = [impl.Symbol(\"x\")] }\n",
             "impl.Bind.code is only valid on architecture or behavior targets",
         ),
         (
             "effect_spec_overlap",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.Operation(ref.component(\"c\"), \"op1\") { title = \"Fixture\", statement = \"Op1.\", effects = { has = [\"blocking\"], forbids = [\"blocking\"] } }\n",
+             ael.Operation(ref.Component(\"c\"), \"op1\") { title = \"Fixture\", statement = \"Op1.\", effects = { has = [\"blocking\"], forbids = [\"blocking\"] } }\n",
             "EffectSpec cannot both declare and forbid the same effect",
         ),
         (
@@ -558,8 +558,8 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
              ael.Tradeoff(\"t1\") {\n\
                  title = \"Fixture\", statement = \"Tension.\"\n\
                  sides = [\n\
-                     ael.TradeoffSide { item = ref.requirement(\"r1\"), direction = \"improves\", explanation = \"better\" }\n\
-                     ael.TradeoffSide { item = ref.requirement(\"r2\"), direction = \"degrades\", explanation = \"worse\" }\n\
+                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"improves\", explanation = \"better\" }\n\
+                     ael.TradeoffSide { item = ref.Requirement(\"r2\"), direction = \"degrades\", explanation = \"worse\" }\n\
                  ]\n\
              }\n",
             "Tradeoff rationale must be non-empty",
@@ -593,7 +593,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "empty_component_scoped_slug",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"\") { title = \"Fixture\", statement = \"Empty slug\", guarantees = { durability = \"None.\", isolation = \"None.\" } }\n",
+             ael.State(ref.Component(\"c\"), \"\") { title = \"Fixture\", statement = \"Empty slug\", guarantees = { durability = \"None.\", isolation = \"None.\" } }\n",
             "Entity id must be non-empty",
         ),
         (
@@ -604,8 +604,8 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
                  title = \"Fixture\", statement = \"Duplicate side tension.\"\n\
                  rationale = \"Why.\"\n\
                  sides = [\n\
-                     ael.TradeoffSide { item = ref.requirement(\"r1\"), direction = \"improves\", explanation = \"better\" }\n\
-                     ael.TradeoffSide { item = ref.requirement(\"r1\"), direction = \"degrades\", explanation = \"worse\" }\n\
+                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"improves\", explanation = \"better\" }\n\
+                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"degrades\", explanation = \"worse\" }\n\
                  ]\n\
              }\n",
             "Tradeoff sides must reference distinct items",
@@ -616,9 +616,9 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
              ael.Component(\"rdb\") { title = \"Fixture\", statement = \"Snapshot writer.\" }\n\
              ael.Component(\"replication\") {\n\
                  title = \"Fixture\", statement = \"Primary-to-replica streaming.\"\n\
-                 uses = [ref.component(\"rdb\", purpose = \"   \")]\n\
+                 uses = [ref.Component(\"rdb\", purpose = \"   \")]\n\
              }\n",
-            "`purpose` on `ref.component(\"rdb\")` must be non-empty when set",
+            "`purpose` on `ref.Component(\"rdb\")` must be non-empty when set",
         ),
         (
             "forbid_blank_reason",
@@ -626,9 +626,9 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
              ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge.\" }\n\
              ael.Component(\"core\") {\n\
                  title = \"Fixture\", statement = \"Core.\"\n\
-                 forbids = [ref.component(\"edge\", reason = \"   \")]\n\
+                 forbids = [ref.Component(\"edge\", reason = \"   \")]\n\
              }\n",
-            "`reason` on `ref.component(\"edge\")` must be non-empty when set",
+            "`reason` on `ref.Component(\"edge\")` must be non-empty when set",
         ),
         (
             "step_empty_context",
@@ -637,7 +637,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
              ael.Flow(\"bad_flow\") {\n\
                  mode = \"pipeline\"\n\
                  title = \"Fixture\", statement = \"Bad flow.\"\n\
-                 steps = [ael.Step(ref.component(\"edge\")) {}]\n\
+                 steps = [ael.Step(ref.Component(\"edge\")) {}]\n\
              }\n",
             "Step must declare at least one of action or on_error",
         ),
@@ -648,7 +648,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
              ael.Flow(\"bad_flow\") {\n\
                  mode = \"pipeline\"\n\
                  title = \"Fixture\", statement = \"Bad flow.\"\n\
-                 steps = [ael.Step(ref.component(\"edge\")) { action = \"   \" }]\n\
+                 steps = [ael.Step(ref.Component(\"edge\")) { action = \"   \" }]\n\
              }\n",
             "Step action must be non-empty when set",
         ),
@@ -713,9 +713,9 @@ fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() 
              ael.Component(\"root\") {\n    \
                  title = \"Fixture\", statement = \"Root coordinator.\"\n    \
                  uses = [\n        \
-                     ref.component(\"healthy_sub\")\n        \
-                     ref.component(\"broken_sub\")\n        \
-                     ref.component(\"really_missing\")\n    \
+                     ref.Component(\"healthy_sub\")\n        \
+                     ref.Component(\"broken_sub\")\n        \
+                     ref.Component(\"really_missing\")\n    \
                  ]\n\
              }\n",
         ),
@@ -732,8 +732,8 @@ fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() 
                  title = \"Fixture\", statement = \"Dup.\"\n    \
                  rationale = \"Because.\"\n    \
                  sides = [\n        \
-                     ael.TradeoffSide { item = ref.requirement(\"r1\"), direction = \"improves\", explanation = \"up\" }\n        \
-                     ael.TradeoffSide { item = ref.requirement(\"r1\"), direction = \"degrades\", explanation = \"down\" }\n    \
+                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"improves\", explanation = \"up\" }\n        \
+                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"degrades\", explanation = \"down\" }\n    \
                  ]\n\
              }\n",
         ),
@@ -835,21 +835,21 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
             ".ael/system.k",
             "import ael\nimport ael.ref\n\n\
              ael.Requirement(\"fast\") {\n    title = \"Fixture\", statement = \"Fast execution.\"\n}\n\n\
-             ael.Invariant(\"safe\") {\n    title = \"Fixture\", statement = \"Never corrupts state.\"\n    scope = [ref.component(\"worker\")]\n}\n",
+             ael.Invariant(\"safe\") {\n    title = \"Fixture\", statement = \"Never corrupts state.\"\n    scope = [ref.Component(\"worker\")]\n}\n",
         ),
         (
             ".ael/worker/worker.k",
             "import ael\nimport ael.impl\nimport ael.ref\nimport ext\n\n\
              ael.Component(\"worker\") {\n    \
                  title = \"Fixture\", statement = \"Background worker.\"\n    \
-                 satisfies = [ref.requirement(\"fast\")]\n    \
-                 preserves = [ref.invariant(\"safe\")]\n\
+                 satisfies = [ref.Requirement(\"fast\")]\n    \
+                 preserves = [ref.Invariant(\"safe\")]\n\
              }\n\n\
-             ext.WorkerOp(ref.component(\"worker\"), \"dispatch\") {\n    \
+             ext.WorkerOp(ref.Component(\"worker\"), \"dispatch\") {\n    \
                  title = \"Fixture\", statement = \"Dispatch queued worker task.\"\n    \
                  retries = 3\n\
              }\n\n\
-             impl.Bind(ref.component(\"worker\")) {\n    \
+             impl.Bind(ref.Component(\"worker\")) {\n    \
                  code = [impl.Glob(\"src/core/**\")]\n\
              }\n",
         ),
@@ -860,11 +860,11 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
                  title = \"Fixture\", statement = \"Migrate worker queue.\"\n    \
                  rationale = \"Eliminate lock contention.\"\n    \
                  base = \"origin/main\"\n    \
-                 motivated_by = [ref.requirement(\"fast\")]\n    \
-                 deprecates = [ref.component(\"worker\")]\n    \
+                 motivated_by = [ref.Requirement(\"fast\")]\n    \
+                 deprecates = [ref.Component(\"worker\")]\n    \
                  waivers = [\n        \
-                     change.Waiver { rule = \"arch/forbidden-effect\", scope = [ref.component(\"worker\")], reason = \"Transitional blocking call\" }\n        \
-                     change.Waiver { rule = \"lint/orphan-requirement\", scope = [ref.component(\"worker\")], reason = \"Transitional requirement staging\" }\n    \
+                     change.Waiver { rule = \"arch/forbidden-effect\", scope = [ref.Component(\"worker\")], reason = \"Transitional blocking call\" }\n        \
+                     change.Waiver { rule = \"lint/orphan-requirement\", scope = [ref.Component(\"worker\")], reason = \"Transitional requirement staging\" }\n    \
                  ]\n\
              }\n",
         ),
@@ -978,7 +978,7 @@ fn ext_and_stdlib_imports_are_permitted() {
             ".ael/sub/nested/core.k",
             "import ael\nimport ael.ref\nimport math\nimport ext\n\n\
              _unused = math.floor(1.5)\n\n\
-             ext.OpExt(ref.component(\"svc\"), \"run\") {\n    title = \"Fixture\", statement = \"Execute service loop.\"\n}\n",
+             ext.OpExt(ref.Component(\"svc\"), \"run\") {\n    title = \"Fixture\", statement = \"Execute service loop.\"\n}\n",
         ),
     ]);
 
@@ -1037,15 +1037,15 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
             ".ael/system.k",
             "import ael\nimport ael.ref\nimport ext\n\n\
              ael.Component(\"svc\") { title = \"Fixture\", statement = \"Core service.\" }\n\
-             ext.DomainState(ref.component(\"svc\"), \"store\") { title = \"Fixture\", statement = \"Sharded state store.\", guarantees = { durability = \"None.\", isolation = \"Readers see whole entries.\" } }\n\
-             ext.ChildOp(ref.component(\"svc\"), \"handle\") {\n    \
+             ext.DomainState(ref.Component(\"svc\"), \"store\") { title = \"Fixture\", statement = \"Sharded state store.\", guarantees = { durability = \"None.\", isolation = \"Readers see whole entries.\" } }\n\
+             ext.ChildOp(ref.Component(\"svc\"), \"handle\") {\n    \
                  title = \"Fixture\", statement = \"Handle inbound request.\"\n    \
-                 reads = [ref.component(\"svc\").state(\"store\")]\n    \
+                 reads = [ref.Component(\"svc\").state(\"store\")]\n    \
                  priority = 42\n\
              }\n\
-             ael.Operation(ref.component(\"svc\"), \"caller\") {\n    \
+             ael.Operation(ref.Component(\"svc\"), \"caller\") {\n    \
                  title = \"Fixture\", statement = \"Call handle operation.\"\n    \
-                 calls = [ref.component(\"svc\").operation(\"handle\")]\n\
+                 calls = [ref.Component(\"svc\").operation(\"handle\")]\n\
              }\n",
         ),
     ]);
@@ -1102,12 +1102,12 @@ fn ref_constructors_and_impl_bind_slots() {
         ".ael/system.k",
         "import ael\nimport ael.impl\nimport ael.ref\n\n\
          ael.Requirement(\"req_1\") { title = \"Fixture\", statement = \"Req 1.\" }\n\
-         ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.component(\"auth\")]\n}\n\
-         ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.requirement(\"req_1\")]\n    preserves = [ref.invariant(\"inv_1\")]\n}\n\
+         ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.Component(\"auth\")]\n}\n\
+         ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.Requirement(\"req_1\")]\n    preserves = [ref.Invariant(\"inv_1\")]\n}\n\
          ael.Extern(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n}\n\
-         ael.State(ref.component(\"auth\"), \"tokens\") {\n    title = \"Fixture\", statement = \"Token store.\"\n    guarantees = { durability = \"None.\", isolation = \"None.\" }\n}\n\
-         ael.Operation(ref.component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.component(\"auth\").state(\"tokens\")]\n}\n\n\
-         impl.Bind(ref.component(\"auth\").operation(\"issue\")) {\n    \
+         ael.State(ref.Component(\"auth\"), \"tokens\") {\n    title = \"Fixture\", statement = \"Token store.\"\n    guarantees = { durability = \"None.\", isolation = \"None.\" }\n}\n\
+         ael.Operation(ref.Component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.Component(\"auth\").state(\"tokens\")]\n}\n\n\
+         impl.Bind(ref.Component(\"auth\").operation(\"issue\")) {\n    \
              code = [\n        \
                  impl.File(\"src/auth/issue.rs\"),\n        \
                  impl.File(\"src/auth/mod.rs\"),\n        \
@@ -1116,10 +1116,10 @@ fn ref_constructors_and_impl_bind_slots() {
                  impl.Label(\"issue-entry\"),\n    \
              ]\n\
          }\n\n\
-         impl.Bind(ref.component(\"tanstack\")) {\n    \
+         impl.Bind(ref.Extern(\"tanstack\")) {\n    \
              code = [impl.Package(\"@tanstack/react-query\") {purpose = \"Client data cache\"}]\n\
          }\n\n\
-         impl.Bind(ref.invariant(\"inv_1\")) {\n    \
+         impl.Bind(ref.Invariant(\"inv_1\")) {\n    \
              verifiers = [\n        \
                  impl.Label(\"token-expiry\"),\n        \
                  impl.Label(\"jwt-alg\"),\n        \
@@ -1184,7 +1184,7 @@ fn anchor_errors(anchor: &str) -> Vec<(u64, String)> {
         &format!(
             "import ael\nimport ael.impl\nimport ael.ref\n\n\
              ael.Component(\"core\") {{ title = \"Core\", statement = \"Core.\" }}\n\
-             impl.Bind(ref.component(\"core\")) {{ code = [\n{anchor}\n] }}\n"
+             impl.Bind(ref.Component(\"core\")) {{ code = [\n{anchor}\n] }}\n"
         ),
     )]);
     let ws = load_workspace(repo.root()).expect("load workspace");
@@ -1297,23 +1297,23 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     repo.spec(
         "arch.k",
         "import ael\nimport ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         ael.Invariant(\"valid_input\") {\n    category = \"security\"\n    title = \"Fixture\", statement = \"Validated before priv.\"\n    scope = [ref.component(\"edge\"), ref.component(\"core\")]\n}\n\n\
-         ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge proxy.\", uses = [ref.component(\"core\")], preserves = [ref.invariant(\"valid_input\")] }\n\
-         ael.Component(\"core\") { title = \"Fixture\", statement = \"Privileged core.\", preserves = [ref.invariant(\"valid_input\")] }\n\
+         ael.Invariant(\"valid_input\") {\n    category = \"security\"\n    title = \"Fixture\", statement = \"Validated before priv.\"\n    scope = [ref.Component(\"edge\"), ref.Component(\"core\")]\n}\n\n\
+         ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge proxy.\", uses = [ref.Component(\"core\")], preserves = [ref.Invariant(\"valid_input\")] }\n\
+         ael.Component(\"core\") { title = \"Fixture\", statement = \"Privileged core.\", preserves = [ref.Invariant(\"valid_input\")] }\n\
          ael.Interface(\"http\") { mechanism = \"api\", title = \"Fixture\", statement = \"Public HTTP API.\" }\n\
-         ael.Operation(ref.component(\"edge\"), \"ingest\") {\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.interface(\"http\")\n    calls = [ref.component(\"edge\").operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
-         ael.Operation(ref.component(\"edge\"), \"sanitize\") {\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.component(\"core\").operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
-         ael.Operation(ref.component(\"core\"), \"exec\") {\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
-         impl.Bind(ref.component(\"edge\")) { code = [impl.Glob(\"src/edge/**\")] }\n\
-         security.Label(ref.interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
+         ael.Operation(ref.Component(\"edge\"), \"ingest\") {\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.Interface(\"http\")\n    calls = [ref.Component(\"edge\").operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
+         ael.Operation(ref.Component(\"edge\"), \"sanitize\") {\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.Component(\"core\").operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
+         ael.Operation(ref.Component(\"core\"), \"exec\") {\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
+         impl.Bind(ref.Component(\"edge\")) { code = [impl.Glob(\"src/edge/**\")] }\n\
+         security.Label(ref.Interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
     )
     .spec(
         "bindings.k",
         "import ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         impl.Bind(ref.component(\"edge\")) {\n    code = [impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]\n}\n\
-         impl.Bind(ref.invariant(\"valid_input\")) {\n    verifiers = [impl.Symbol(\"test_valid\")]\n}\n\
-         security.Label(ref.component(\"core\")) { privilege = \"privileged\" }\n\
-         security.Label(ref.component(\"edge\").operation(\"sanitize\")) { sanitizes = [ref.invariant(\"valid_input\")] }\n",
+         impl.Bind(ref.Component(\"edge\")) {\n    code = [impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]\n}\n\
+         impl.Bind(ref.Invariant(\"valid_input\")) {\n    verifiers = [impl.Symbol(\"test_valid\")]\n}\n\
+         security.Label(ref.Component(\"core\")) { privilege = \"privileged\" }\n\
+         security.Label(ref.Component(\"edge\").operation(\"sanitize\")) { sanitizes = [ref.Invariant(\"valid_input\")] }\n",
     );
 
     let ws = load_workspace(repo.root()).expect("compile scaffolded workspace with security pack");
@@ -1379,7 +1379,7 @@ fn pack_materialization_never_writes_outside_gen_packs() {
             ".ael/system.k",
             "import ael\nimport ael.ref\nimport packs.security as security\n\n\
              ael.Component(\"api\") { title = \"Fixture\", statement = \"API.\" }\n\
-             security.Label(ref.component(\"api\")) { privilege = \"untrusted\" }\n",
+             security.Label(ref.Component(\"api\")) { privilege = \"untrusted\" }\n",
         ),
     ]);
 
@@ -1407,7 +1407,7 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
             ".ael/main.k",
             "import ael\nimport ael.ref\n\n\
              ael.Component(\"auth\") { title = \"Fixture\", statement = \"Auth.\" }\n\
-             ael.Operation(ref.component(slug = \"auth\"), \"login\") { title = \"Fixture\", statement = \"Login.\" }\n",
+             ael.Operation(ref.Component(slug = \"auth\"), \"login\") { title = \"Fixture\", statement = \"Login.\" }\n",
         ),
         (
             ".ael/target/mod.k",
@@ -1428,7 +1428,7 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
         .expect("operation.auth::login from main.k");
     assert!(
         login.loc.is_some(),
-        "Pass-1 discovery must extract source location for `ref.component(slug = ...)`"
+        "Pass-1 discovery must extract source location for `ref.Component(slug = ...)`"
     );
     assert!(
         ws.graph
@@ -1456,15 +1456,15 @@ ael.Component("keyspace") {
 
 ael.Component("rdb") {
     title = "Fixture", statement = "Snapshot writer."
-    implements = [ref.interface("rdb_format")]
+    implements = [ref.Interface("rdb_format")]
 }
 
 ael.Component("replication") {
     title = "Fixture", statement = "Primary-to-replica streaming."
     uses = [
-        ref.component("keyspace")
-        ref.component("rdb", purpose = "Streams full RDB snapshots on PSYNC2 fallback.")
-        ref.interface("rdb_format", purpose = "Sends snapshots to replicas.")
+        ref.Component("keyspace")
+        ref.Component("rdb", purpose = "Streams full RDB snapshots on PSYNC2 fallback.")
+        ref.Interface("rdb_format", purpose = "Sends snapshots to replicas.")
     ]
 }
 "#,
@@ -1517,11 +1517,11 @@ ael.Component("edge") {
 ael.Component("core") {
     title = "Fixture", statement = "Pure core domain."
     forbids = [
-        ref.component("edge", per = ref.requirement("layering"), reason = "Prevents circular layering.")
+        ref.Component("edge", per = ref.Requirement("layering"), reason = "Prevents circular layering.")
     ]
 }
 
-ael.Operation(ref.component("core"), "apply") {
+ael.Operation(ref.Component("core"), "apply") {
     title = "Fixture", statement = "Apply domain command."
 }
 
@@ -1529,10 +1529,10 @@ ael.Flow("request_pipeline") {
     mode = "pipeline"
     title = "Fixture", statement = "End-to-end request flow."
     steps = [
-        ael.Step(ref.component("edge")) {
+        ael.Step(ref.Component("edge")) {
             action = "Parses HTTP payload and authenticates caller."
         }
-        ref.component("core").operation("apply")
+        ref.Component("core").operation("apply")
         "Emits structured audit log."
     ]
 }
@@ -1586,8 +1586,8 @@ ael.Component("edge") { title = "Fixture", statement = "Edge." }
 ael.Component("core") {
     title = "Fixture", statement = "Core."
     forbids = [
-        ref.component("edge")
-        ref.component("edge", reason = "Duplicate target.")
+        ref.Component("edge")
+        ref.Component("edge", reason = "Duplicate target.")
     ]
 }
 "#,
@@ -1714,7 +1714,7 @@ fn concurrent_compiles_of_same_ael_dir_do_not_collide_in_gen() {
 
 #[test]
 fn gap_rejects_blank_reasons_and_non_obligation_targets() {
-    for (target, reason) in [("requirement", "   "), ("component", "Untested")] {
+    for (target, reason) in [("Requirement", "   "), ("Component", "Untested")] {
         let spec = format!(
             r#"import ael
 import ael.impl
@@ -1800,9 +1800,9 @@ fn removed_measure_and_bound_names_fail_at_the_authored_line() {
         ),
         (
             "ref_measure",
-            "target = ref.measure(\"lag\")\n",
+            "target = ref.Measure(\"lag\")\n",
             4,
-            "attribute 'measure' not found",
+            "attribute 'Measure' not found in 'module 'ael.ref''",
         ),
         (
             "bounds",
@@ -1812,7 +1812,7 @@ fn removed_measure_and_bound_names_fail_at_the_authored_line() {
         ),
         (
             "side_measures",
-            "side = ael.TradeoffSide {\n    item = ref.requirement(\"a\"), direction = \"improves\", explanation = \"x\"\n    measures = []\n}\n",
+            "side = ael.TradeoffSide {\n    item = ref.Requirement(\"a\"), direction = \"improves\", explanation = \"x\"\n    measures = []\n}\n",
             6,
             "Cannot add member 'measures' to schema 'TradeoffSide'",
         ),
@@ -1835,9 +1835,9 @@ fn removed_measure_and_bound_names_fail_at_the_authored_line() {
 fn compile_regimes(ext: &str, holds_in: &str) -> ael_model::Graph {
     let system = format!(
         "import ael\nimport ael.ref\nimport ext\n\n\
-         ael.Component(\"wal\") {{ title = \"WAL\", statement = \"Append frames.\", preserves = [ref.invariant(\"durable\")] }}\n\
+         ael.Component(\"wal\") {{ title = \"WAL\", statement = \"Append frames.\", preserves = [ref.Invariant(\"durable\")] }}\n\
          ael.Invariant(\"durable\") {{\n    title = \"Durable\", statement = \"Commits survive.\", category = \"consistency\"\n    \
-         scope = [ref.component(\"wal\")]\n    holds_in = {holds_in}\n}}\n"
+         scope = [ref.Component(\"wal\")]\n    holds_in = {holds_in}\n}}\n"
     );
     let repo = workspace(&[(".ael/ext/regime.k", ext), (".ael/system.k", &system)]);
     load_workspace(repo.root())
@@ -1972,7 +1972,7 @@ fn extern_schema_marks_components_external_through_subclasses_and_loops() {
 import ael.ref
 import ext
 
-ael.Component("api") {{ title = "API", statement = "Serves.", uses = [ref.component("etcd")] }}
+ael.Component("api") {{ title = "API", statement = "Serves.", uses = [ref.{etcd}("etcd")] }}
 ael.{etcd}("etcd") {{ title = "etcd", statement = "Stores.", runtime = "raft" }}
 ext.Vendor("s3") {{ title = "S3", statement = "Stores.", tier = "gold" }}
 _shards = [ael.Extern("shard_${{i}}") {{ title = "Shard", statement = "Stores." }} for i in range(2)]
@@ -2073,7 +2073,7 @@ fn removed_component_visibility_is_reported_at_the_authored_line() {
         "import ael\nimport ael.ref\n\n\
          ael.Component(\"langs\") { title = \"Languages\", statement = \"Registers packs.\" }\n\
          ael.Component(\"lang_go\") {\n    title = \"Go\"\n    statement = \"Extracts Go.\"\n    \
-         parent = ref.component(\"langs\")\n    visibility = \"internal\"\n}\n",
+         parent = ref.Component(\"langs\")\n    visibility = \"internal\"\n}\n",
     )]);
     let ws = load_workspace(repo.root()).unwrap();
     let [diag] = ws.graph.diagnostics.as_slice() else {
@@ -2096,8 +2096,8 @@ fn removed_operation_interface_is_reported_at_the_authored_line() {
         "import ael\nimport ael.ref\n\n\
          ael.Interface(\"cli\") { title = \"CLI\", statement = \"Runs commands.\", mechanism = \"api\" }\n\
          ael.Component(\"app\") { title = \"App\", statement = \"Serves commands.\" }\n\
-         ael.Operation(ref.component(\"app\"), \"run\") {\n    title = \"Run\"\n    \
-         statement = \"Runs one command.\"\n    interface = ref.interface(\"cli\")\n}\n",
+         ael.Operation(ref.Component(\"app\"), \"run\") {\n    title = \"Run\"\n    \
+         statement = \"Runs one command.\"\n    interface = ref.Interface(\"cli\")\n}\n",
     )]);
     let ws = load_workspace(repo.root()).unwrap();
     let [diag] = ws.graph.diagnostics.as_slice() else {

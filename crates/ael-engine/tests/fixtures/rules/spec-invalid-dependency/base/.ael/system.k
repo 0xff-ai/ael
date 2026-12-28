@@ -6,5 +6,5 @@ ael.Component("b") { title = "B", statement = "Target component." }
 ael.Component("a") {
     title = "A"
     statement = "Duplicate use edge."
-    uses = [ref.component("b"), ref.component("b")]
+    uses = [ref.Component("b"), ref.Component("b")]
 }

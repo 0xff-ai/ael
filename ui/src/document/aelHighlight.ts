@@ -4,9 +4,10 @@
 //
 // - Entity declarations take their 4-facet layer color (Intent, Architecture, Behavior, Reasoning)
 // - `forbids` takes the coral forbid token
-// - Scaffolding punctuation and `ref.<kind>(` wrappers dim to `tertiary` so nouns and prose lead
+// - Scaffolding punctuation and `ref.<Kind>(` wrappers dim to `tertiary` so nouns and prose lead
 // - Prose strings and entity IDs stay crisp `ink`
 import type { ThemedToken } from '@pierre/highlights/core';
+import { parseKey } from '../ael/keys';
 
 /** FontStyle bitmask matching `@pierre/highlights/core` (`1` = italic, `2` = bold). */
 const ITALIC = 1;
@@ -25,6 +26,7 @@ const C = {
   binding: 'var(--ael-binding)',
 } as const;
 
+/** Colour of `ael.<Kind>`, and of the reference `ref.<Kind>` with its id. */
 const KIND_COLOR: Record<string, string> = {
   System: C.ink,
   Term: C.ink,
@@ -46,18 +48,10 @@ const KIND_COLOR: Record<string, string> = {
   Assumption: C.reasoning,
 };
 
-const REF_KIND_COLOR: Record<string, string> = {
-  requirement: C.intent,
-  invariant: C.intent,
-  component: C.architecture,
-  interface: C.architecture,
+/** Colour of the builders chained to `ref.Component("c")`. */
+const BUILDER_COLOR: Record<string, string> = {
   state: C.architecture,
   operation: C.behavior,
-  flow: C.behavior,
-  phase: C.behavior,
-  decision: C.reasoning,
-  tradeoff: C.reasoning,
-  assumption: C.reasoning,
 };
 
 /** Clickable target inside an AEL `.k` line, keyed by token character offset on that line. */
@@ -75,12 +69,13 @@ export interface AelLineMeta {
 
 const TOP_DECL = /^(?:ael|ext)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)|^impl\.Bind\(/;
 const FORBIDS_FIELD = /^\s*forbids\s*\+?=/;
-// `ref.component("x", reason = "…")` keeps its link: only `)` or the comma before an argument ends an id.
-const REF_CHAIN = /ref(?:\.([a-z_]+)\("([^"]+)"(?:\)|(?=\s*,)))+/g;
-const REF_PART = /\.([a-z_]+)\("([^"]+)"(?:\)|$)/g;
+// `ref.Component("x", reason = "…")` keeps its link: only `)` or the comma before an argument ends an id.
+const REF_CHAIN =
+  /\bref\.[A-Z][A-Za-z]*\("[^"]+"(?:\)|(?=\s*,))(?:\.[a-z]+\("[^"]+"(?:\)|(?=\s*,)))*/g;
+const REF_PART = /\.([A-Za-z]+)\("([^"]+)"(?:\)|$)/g;
 const IMPL_PATH = /\bimpl\.(?:File|Glob)\(\s*"([^"]+)"/g;
 
-/** Extracts clickable `ref.*("id")` and `impl.File`/`impl.Glob` targets plus line metadata. */
+/** Extracts clickable `ref.<Kind>("id")` and `impl.File`/`impl.Glob` targets plus line metadata. */
 export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
   let inDocstring = false;
   let seenBlock = false;
@@ -107,12 +102,14 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
       const parts = [...full.matchAll(REF_PART)];
       const ids: string[] = [];
       for (const part of parts) {
-        const kind = part[1];
+        // An `ael.Extern` is an entity of kind `component`.
+        const kind = part[1] === 'Extern' ? 'component' : part[1]?.toLowerCase();
         const id = part[2];
-        // A phase belongs to its state: it is not an entity and has no page.
-        if (kind === undefined || id === undefined || kind === 'phase') continue;
+        if (kind === undefined || id === undefined) continue;
         ids.push(id);
         const key = `${kind}.${ids.join('::')}`;
+        // `ref.Phase` names a phase of the enclosing state, which is not an entity and has no page.
+        if (parseKey(key) === null) continue;
         const idText = `"${id}"`;
         const partOffset = part.index ?? 0;
         const idOffset = baseOffset + partOffset + part[0].indexOf(idText);
@@ -132,7 +129,7 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
     const blockStart = isDecl && seenBlock;
     if (isDecl) seenBlock = true;
     const opensForbids = forbidsDepth === 0 && FORBIDS_FIELD.test(code);
-    const forbid = opensForbids || (forbidsDepth > 0 && /\bref\.component\(/.test(code));
+    const forbid = opensForbids || (forbidsDepth > 0 && /\bref\.(?:Component|Extern)\(/.test(code));
     if (opensForbids || forbidsDepth > 0)
       forbidsDepth = Math.max(0, forbidsDepth + netBrackets(code));
     return { blockStart, forbid, links };
@@ -226,7 +223,7 @@ function tokenizeCodeSlice(
   push: (content: string, offset: number, color: string, fontStyle?: number) => void,
 ) {
   let i = 0;
-  // When we just tokenized `ref.<kind>` or a chained `.<kind>` before `("id")`,
+  // When we just tokenized `ref.<Kind>` or a chained `.<kind>` before `("id")`,
   // color that quoted reference id in the target kind's 4-facet layer color.
   let pendingRefColor: string | undefined;
   let pendingRefParens = false;
@@ -248,7 +245,7 @@ function tokenizeCodeSlice(
       break;
     }
 
-    // Double-quoted string: layer-colored for `ref.<kind>("id")`, crisp `ink` for prose/ids.
+    // Double-quoted string: layer-colored for `ref.<Kind>("id")`, crisp `ink` for prose/ids.
     if (ch === '"') {
       let j = i + 1;
       while (j < slice.length) {
@@ -301,7 +298,7 @@ function tokenizeCodeSlice(
       continue;
     }
 
-    // Qualified names & identifiers (`ael.Component`, `ref.component`, `impl.Bind`, fields)
+    // Qualified names & identifiers (`ael.Component`, `ref.Component`, `impl.Bind`, fields)
     if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_') {
       pendingRefColor = undefined;
       pendingRefParens = false;
@@ -348,12 +345,12 @@ function tokenizeCodeSlice(
         continue;
       }
 
-      // `ref.<kind>`: dim `ref.`, highlight the `<kind>` class name in its facet colour,
+      // `ref.<Kind>`: dim `ref.`, highlight the `<Kind>` class name in its facet colour,
       // and colour the following quoted id in the same facet colour (bold).
-      const refMatch = /^(ref)(\.)([a-z_]+)/.exec(rest);
+      const refMatch = /^(ref)(\.)([A-Za-z_]+)/.exec(rest);
       if (refMatch !== null) {
         const refKind = refMatch[3] as string;
-        const color = REF_KIND_COLOR[refKind];
+        const color = KIND_COLOR[refKind];
         pendingRefColor = color;
         push('ref', baseOffset + i, C.tertiary);
         push('.', baseOffset + i + 3, C.tertiary);
@@ -392,7 +389,7 @@ function tokenizeCodeSlice(
       const chainMatch = /^\.([a-z_]+)(?=\()/.exec(slice.slice(i));
       if (chainMatch !== null) {
         const refKind = chainMatch[1] as string;
-        const color = REF_KIND_COLOR[refKind];
+        const color = BUILDER_COLOR[refKind];
         pendingRefColor = color;
         push('.', baseOffset + i, C.tertiary);
         push(refKind, baseOffset + i + 1, color ?? C.secondary);
@@ -416,7 +413,7 @@ function tokenizeCodeSlice(
 /**
  * Computes structural soft-break points for long single-line KCL constructs (inline `{ field = … }`
  * structs such as `ael.Transition { … }` and `ael.Step(…) { … }`, long `[ref…(…), ref…(…)]` arrays,
- * and the arguments of one `ref.component(…)`) when soft-wrap is enabled. Preserves 100% verbatim source tokens
+ * and the arguments of one `ref.Component(…)`) when soft-wrap is enabled. Preserves 100% verbatim source tokens
  * and exact 1-based file line numbers while breaking at semantic boundaries instead of mid-word.
  *
  * Returns a map of `tokenIndex -> visualIndentCh` for tokens that should begin on a fresh visual
@@ -519,7 +516,7 @@ export function structuralBreaks(
     }
   }
 
-  // Case 3: One reference with arguments (`ref.component("ui", reason = "...")`).
+  // Case 3: One reference with arguments (`ref.Component("ui", reason = "...")`).
   const openParen = tokens.findIndex((t) => t.content === '(');
   if (openParen !== -1 && tokens.some((t) => t.content === 'ref')) {
     let depth = 0;

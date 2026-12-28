@@ -12,14 +12,14 @@ use kcl_ast::ast::{CallExpr, SchemaExpr};
 use kcl_ast::walker::MutSelfWalker;
 use serde_json::Value;
 
-use crate::edge_args::{callee_name, keyword, string_literal};
+use crate::edge_args::{callee_name, keyword, ref_constructor, string_literal};
 use crate::layout::ParsedModule;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SiteKind {
     /// `ael.Phase("<name>")`
     Declaration,
-    /// `ref.phase("<name>")`
+    /// `ref.Phase("<name>")`
     Reference,
 }
 
@@ -45,6 +45,7 @@ impl PhaseIndex {
         for parsed in modules {
             let mut walker = SiteWalker {
                 file: &parsed.path,
+                ref_modules: parsed.names_of_import("ael.ref"),
                 enclosing: None,
                 sites: &mut sites,
             };
@@ -171,6 +172,8 @@ fn phase_name(value: &Value) -> Option<&str> {
 
 struct SiteWalker<'a> {
     file: &'a Path,
+    /// Names under which the module imports `ael.ref`.
+    ref_modules: Vec<String>,
     enclosing: Option<u64>,
     sites: &'a mut Vec<PhaseSite>,
 }
@@ -227,19 +230,19 @@ impl MutSelfWalker for SiteWalker<'_> {
     }
 
     fn walk_call_expr(&mut self, call: &CallExpr) {
-        match callee_name(call).as_deref() {
-            Some("phase") => {
-                if let Some(arg) = call.args.first().or_else(|| keyword(call, "name")) {
-                    self.record(SiteKind::Reference, string_literal(&arg.node), arg.line);
-                }
-            }
-            // The parser yields a call for a constructor without a config block.
-            Some("Phase") => {
-                if let Some(arg) = call.args.first().or_else(|| keyword(call, "slug")) {
-                    self.record(SiteKind::Declaration, string_literal(&arg.node), arg.line);
-                }
-            }
-            _ => {}
+        // The parser also yields a call for `ael.Phase("<name>")` without a config block, so only the
+        // module tells a reference from a declaration.
+        let kind = if ref_constructor(call, &self.ref_modules) == Some("Phase") {
+            Some(SiteKind::Reference)
+        } else if callee_name(call).as_deref() == Some("Phase") {
+            Some(SiteKind::Declaration)
+        } else {
+            None
+        };
+        if let Some(kind) = kind
+            && let Some(arg) = call.args.first().or_else(|| keyword(call, "slug"))
+        {
+            self.record(kind, string_literal(&arg.node), arg.line);
         }
         self.walk_expr(&call.func.node);
         for arg in &call.args {

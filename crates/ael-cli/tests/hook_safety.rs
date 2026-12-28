@@ -28,15 +28,15 @@ import ael.ref
 
 ael.Component("caller") {
     title = "Fixture", statement = "Independent caller."
-    forbids = [ref.component("legacy", per = ref.requirement("standalone"), reason = "Keep the caller independent.")]
-    satisfies = [ref.requirement("standalone")]
+    forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
+    satisfies = [ref.Requirement("standalone")]
 }
 ael.Component("legacy") { title = "Fixture", statement = "Legacy services." }
 ael.Requirement("standalone") {
     title = "Fixture", statement = "Use standalone services."
 }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("src/caller/**")] }
-impl.Bind(ref.component("legacy")) { code = [impl.Glob("src/legacy/**")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/caller/**")] }
+impl.Bind(ref.Component("legacy")) { code = [impl.Glob("src/legacy/**")] }
 "#,
         );
     repo

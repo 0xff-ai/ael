@@ -6,7 +6,7 @@
 //!   detect `id` collisions, and materialize `.gen/ael` and `.gen/packs`.
 //! - **Pass 2**: Evaluate live entity directories via `kcl-runner` (`ael_live_bundle` collecting
 //!   `ael.Entity.instances(True)`, `impl.Bind.instances(True)`, and enabled pack bindings), report
-//!   `ref.component(...)` arguments outside the field they describe, and decode into typed
+//!   `ref.Component(...)` arguments outside the field they describe, and decode into typed
 //!   [`ael_model`] values.
 //! - **Pass 3**: Separately evaluate `.ael/changes/*.k` (`change.Change.instances(True)`), then
 //!   build [`Graph::build_with_overlays`].
@@ -40,6 +40,7 @@ use crate::discovery::{
     SchemaHierarchy,
 };
 use crate::edge_args::{Declaration, EdgeArgumentIndex};
+use crate::extern_refs::{ExternRefIndex, declared_schemas};
 use crate::isolation::{KCL_STDLIB_PACKAGES, KclImportPath};
 use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
@@ -382,8 +383,15 @@ impl WorkspaceLayout {
         let edge_arguments =
             EdgeArgumentIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
         diagnostics.extend(edge_arguments.dropped_by_builders());
-        bundle.check_edge_arguments(
+        let extern_refs = ExternRefIndex::from_modules(
+            live_and_ext.modules.iter().chain(&changes.modules),
+            &hierarchy,
+            declared_schemas(&bundle.entities),
+        );
+        diagnostics.extend(extern_refs.literal_mismatches());
+        bundle.check_references(
             &edge_arguments,
+            &extern_refs,
             &discovered,
             &prepared.layout.ael_dir,
             &mut diagnostics,
@@ -426,6 +434,7 @@ impl WorkspaceLayout {
             &changes.failed_files,
             &entity_by_loc,
             &edge_arguments,
+            &extern_refs,
             &mut diagnostics,
         )?;
 
@@ -825,6 +834,7 @@ impl PreparedWorkspace {
         failed_change_files: &BTreeSet<PathBuf>,
         entity_by_loc: &BTreeMap<SourceLoc, EntityKey>,
         edge_arguments: &EdgeArgumentIndex,
+        extern_refs: &ExternRefIndex,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Vec<Change>> {
         if self.layout.change_files.is_empty() {
@@ -870,6 +880,7 @@ impl PreparedWorkspace {
                     loc: &file_loc,
                 };
                 edge_arguments.check(&mut val, &declaration, diagnostics);
+                extern_refs.check(&mut val, &declaration, diagnostics);
                 let mut chg: Change = serde_json::from_value(val)
                     .with_context(|| format!("deserializing Change from {}", file.display()))?;
                 chg.source_file = Some(file.clone());
@@ -891,10 +902,12 @@ impl PreparedWorkspace {
 }
 
 impl LiveEvalBundle {
-    /// Report and remove arguments of `ref.component(...)` used outside the field they describe.
-    fn check_edge_arguments(
+    /// Report arguments of references used outside the field they describe, and references whose
+    /// constructor differs from the declaration of their target. Removes what decoding rejects.
+    fn check_references(
         &mut self,
         edge_arguments: &EdgeArgumentIndex,
+        extern_refs: &ExternRefIndex,
         discovered: &[DiscoveredEntity],
         ael_dir: &Path,
         diagnostics: &mut Vec<Diagnostic>,
@@ -917,6 +930,7 @@ impl LiveEvalBundle {
                 loc: entity_locs.get(&key).copied().unwrap_or(&unknown_loc),
             };
             edge_arguments.check(value, &declaration, diagnostics);
+            extern_refs.check(value, &declaration, diagnostics);
         }
         for (label, binds) in [
             (IMPL_BINDS.schema, &mut self.impl_binds),
@@ -929,6 +943,7 @@ impl LiveEvalBundle {
                     loc,
                 };
                 edge_arguments.check(value, &declaration, diagnostics);
+                extern_refs.check(value, &declaration, diagnostics);
             }
         }
     }
@@ -1513,12 +1528,12 @@ mod tests {
             spec.push_str(
                 r#"
 ael.Component("core") { title = "Core", statement = "Runs jobs." }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
 "#,
             );
             if !packs.is_empty() {
                 spec.push_str(
-                    r#"security.Label(ref.component("core")) { privilege = "privileged" }"#,
+                    r#"security.Label(ref.Component("core")) { privilege = "privileged" }"#,
                 );
             }
             fs::write(report.ael_dir.join("system.k"), spec).unwrap();

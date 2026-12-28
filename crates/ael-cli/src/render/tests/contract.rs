@@ -81,9 +81,9 @@ fn contract_of_a_non_code_check_file_lists_its_own_check() {
             "system.k",
             &kcl(r#"
 ael.Component("api") { title = "Fixture", statement = "API." }
-impl.Bind(ref.component("api")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.component("api"), "serve") { title = "Fixture", statement = "Serve." }
-impl.Bind(ref.component("api").operation("serve")) {
+impl.Bind(ref.Component("api")) { code = [impl.Glob("src/**")] }
+ael.Operation(ref.Component("api"), "serve") { title = "Fixture", statement = "Serve." }
+impl.Bind(ref.Component("api").operation("serve")) {
     code = [impl.Symbol("serve")]
     verifiers = [impl.File("proofs/api.tla")]
 }

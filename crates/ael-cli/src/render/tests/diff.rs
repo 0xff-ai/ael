@@ -52,7 +52,7 @@ change.Change("bad_waiver") {
     rationale = "Should be rejected."
     base = "HEAD"
     waivers = [
-        change.Waiver { rule = "drift/verifier-modified", scope = [ref.invariant("checked")], reason = "Not allowed." }
+        change.Waiver { rule = "drift/verifier-modified", scope = [ref.Invariant("checked")], reason = "Not allowed." }
     ]
 }"#;
 const VALID_WAIVER_SPEC: &str = r#"import ael.change
@@ -63,8 +63,8 @@ change.Change("mig_dep") {
     rationale = "Migration in flight."
     base = "HEAD"
     waivers = [
-        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("a")], reason = "Temporary call during split." }
-        change.Waiver { rule = "drift/signature-changed", scope = [ref.component("b")], reason = "Unused placeholder." }
+        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("a")], reason = "Temporary call during split." }
+        change.Waiver { rule = "drift/signature-changed", scope = [ref.Component("b")], reason = "Unused placeholder." }
     ]
 }"#;
 
@@ -104,22 +104,22 @@ fn requirement(text: &str) -> String {
 fn ledger_spec() -> String {
     kcl(
         r#"ael.Component("ledger") { title = "Fixture", statement = "Ledger component." }
-ael.Invariant("wal_before_balance") { category = "safety", title = "Fixture", statement = "WAL must flush before balance update.", scope = [ref.component("ledger")] }
-ael.Operation(ref.component("ledger"), "transfer") { title = "Fixture", statement = "Transfer funds.", preserves = [ref.invariant("wal_before_balance")] }
-impl.Bind(ref.component("ledger")) { code = [impl.Glob("src/ledger/**")] }
-impl.Bind(ref.component("ledger").operation("transfer")) { code = [impl.Symbol("Ledger::transfer_count")] }
-impl.Bind(ref.invariant("wal_before_balance")) { verifiers = [impl.Symbol("test_wal_before_balance"), impl.Label("wal_barrier")] }"#,
+ael.Invariant("wal_before_balance") { category = "safety", title = "Fixture", statement = "WAL must flush before balance update.", scope = [ref.Component("ledger")] }
+ael.Operation(ref.Component("ledger"), "transfer") { title = "Fixture", statement = "Transfer funds.", preserves = [ref.Invariant("wal_before_balance")] }
+impl.Bind(ref.Component("ledger")) { code = [impl.Glob("src/ledger/**")] }
+impl.Bind(ref.Component("ledger").operation("transfer")) { code = [impl.Symbol("Ledger::transfer_count")] }
+impl.Bind(ref.Invariant("wal_before_balance")) { verifiers = [impl.Symbol("test_wal_before_balance"), impl.Label("wal_barrier")] }"#,
     )
 }
 
 fn waiver_fixture_spec() -> String {
     kcl(
-        r#"ael.Component("a") { title = "Fixture", statement = "Component A.", forbids = [ref.component("b")], preserves = [ref.invariant("checked")] }
+        r#"ael.Component("a") { title = "Fixture", statement = "Component A.", forbids = [ref.Component("b")], preserves = [ref.Invariant("checked")] }
 ael.Component("b") { title = "Fixture", statement = "Component B." }
-ael.Invariant("checked") { category = "safety", title = "Fixture", statement = "Checked invariant.", scope = [ref.component("a")] }
-impl.Bind(ref.component("a")) { code = [impl.Glob("src/a.rs")] }
-impl.Bind(ref.component("b")) { code = [impl.Glob("src/b.rs")] }
-impl.Bind(ref.invariant("checked")) { verifiers = [impl.Symbol("test_checked")] }"#,
+ael.Invariant("checked") { category = "safety", title = "Fixture", statement = "Checked invariant.", scope = [ref.Component("a")] }
+impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a.rs")] }
+impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b.rs")] }
+impl.Bind(ref.Invariant("checked")) { verifiers = [impl.Symbol("test_checked")] }"#,
     )
 }
 
@@ -281,7 +281,7 @@ fn diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breakin
             "system.k",
             &kcl(
                 r#"ael.Component("engine") { title = "Engine", statement = "Engine." }
-impl.Bind(ref.component("engine")) { code = [impl.Glob("packages/engine/src/**")] }"#,
+impl.Bind(ref.Component("engine")) { code = [impl.Glob("packages/engine/src/**")] }"#,
             ),
         )
         .write("packages/engine/src/index.ts", "export const x = 1;\n");

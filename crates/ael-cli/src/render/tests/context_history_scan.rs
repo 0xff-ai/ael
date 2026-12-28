@@ -105,32 +105,32 @@ ael.Component("keyspace") { title = "Fixture", statement = "Keyspace." }
 
 ael.Component("rdb") {
     title = "Fixture", statement = "Snapshot writer."
-    implements = [ref.interface("rdb_format")]
-    uses = [ref.component("keyspace", purpose = "Peer-only purpose should stay compact when rdb is not root.")]
+    implements = [ref.Interface("rdb_format")]
+    uses = [ref.Component("keyspace", purpose = "Peer-only purpose should stay compact when rdb is not root.")]
 }
 
-ael.Operation(ref.component("rdb"), "bgsave") {
+ael.Operation(ref.Component("rdb"), "bgsave") {
     title = "Fixture", statement = "Dump RDB snapshot."
-    calls = [ref.component("rdb").operation("internal_flush")]
-    preserves = [ref.invariant("rdb_internal_inv")]
+    calls = [ref.Component("rdb").operation("internal_flush")]
+    preserves = [ref.Invariant("rdb_internal_inv")]
 }
 
-ael.Operation(ref.component("rdb"), "internal_flush") {
+ael.Operation(ref.Component("rdb"), "internal_flush") {
     title = "Fixture", statement = "Internal flush helper."
 }
 
 ael.Invariant("rdb_internal_inv") {
     category = "safety"
     title = "Fixture", statement = "Internal RDB invariant."
-    scope = [ref.component("rdb")]
+    scope = [ref.Component("rdb")]
 }
 
 ael.Component("replication") {
     title = "Fixture", statement = "Primary-to-replica streaming."
     uses = [
-        ref.component("keyspace"),
-        ref.component("rdb", purpose = "Streams full RDB snapshots on PSYNC2 fallback."),
-        ref.interface("rdb_format", purpose = "Encodes the snapshot sent to a replica.")
+        ref.Component("keyspace"),
+        ref.Component("rdb", purpose = "Streams full RDB snapshots on PSYNC2 fallback."),
+        ref.Interface("rdb_format", purpose = "Encodes the snapshot sent to a replica.")
     ]
 }
 
@@ -140,26 +140,26 @@ ael.Requirement("pci_isolation") {
 
 ael.Component("card_vault") {
     title = "Fixture", statement = "PCI enclave detokenizing card numbers."
-    satisfies = [ref.requirement("pci_isolation")]
-    preserves = [ref.invariant("card_vault_inv")]
+    satisfies = [ref.Requirement("pci_isolation")]
+    preserves = [ref.Invariant("card_vault_inv")]
 }
 
 ael.Invariant("card_vault_inv") {
     category = "security"
     title = "Fixture", statement = "PANs never leave the PCI enclave."
-    scope = [ref.component("card_vault")]
+    scope = [ref.Component("card_vault")]
 }
 
 ael.Component("billing") {
     title = "Fixture", statement = "Invoice calculation subsystem."
-    forbids = [ref.component("card_vault", per = ref.requirement("pci_isolation"), reason = "Billing works on opaque tokens only.")]
+    forbids = [ref.Component("card_vault", per = ref.Requirement("pci_isolation"), reason = "Billing works on opaque tokens only.")]
 }
 
 ael.Flow("charge_flow") {
     mode = "pipeline"
     title = "Fixture", statement = "Authorize payment."
     steps = [
-        ael.Step(ref.component("card_vault")) { action = "Detokenizes PAN inside PCI enclave." },
+        ael.Step(ref.Component("card_vault")) { action = "Detokenizes PAN inside PCI enclave." },
         "Persists audit record."
     ]
 }
@@ -247,7 +247,7 @@ fn context_renders_security_bindings_and_state_phases() {
 
 ael.Component("vault") {
     title = "Fixture", statement = "Secret storage boundary."
-    implements = [ref.interface("vault_api")]
+    implements = [ref.Interface("vault_api")]
 }
 
 ael.Interface("vault_api") {
@@ -255,7 +255,7 @@ ael.Interface("vault_api") {
     title = "Fixture", statement = "Authenticated RPC endpoint."
 }
 
-ael.State(ref.component("vault"), "keys") {
+ael.State(ref.Component("vault"), "keys") {
     phases = [ael.Phase("active"), ael.Phase("rotating") { statement = "Both keys decrypt." }, ael.Phase("revoked")]
     guarantees = {
         durability = "Survives a restart."
@@ -267,17 +267,17 @@ ael.State(ref.component("vault"), "keys") {
 ael.Invariant("no_raw_key_leak") {
     category = "security"
     title = "Fixture", statement = "Raw key bytes must never cross unencrypted boundaries."
-    scope = [ref.component("vault")]
+    scope = [ref.Component("vault")]
 }
 
-ael.Operation(ref.component("vault"), "unseal") {
+ael.Operation(ref.Component("vault"), "unseal") {
     title = "Fixture", statement = "Validate caller token and unseal key."
 }
 
-security.Label(ref.component("vault")) { privilege = "privileged" }
-security.Label(ref.interface("vault_api")) { integrity = "untrusted", confidentiality = "internal" }
-security.Label(ref.component("vault").state("keys")) { integrity = "trusted", confidentiality = "secret" }
-security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.invariant("no_raw_key_leak")] }
+security.Label(ref.Component("vault")) { privilege = "privileged" }
+security.Label(ref.Interface("vault_api")) { integrity = "untrusted", confidentiality = "internal" }
+security.Label(ref.Component("vault").state("keys")) { integrity = "trusted", confidentiality = "secret" }
+security.Label(ref.Component("vault").operation("unseal")) { sanitizes = [ref.Invariant("no_raw_key_leak")] }
 "#),
         &[],
         &["security"],
@@ -341,19 +341,19 @@ ael.Component("ledger") {
 ael.Invariant("wal_before_balance") {
     category  = "safety"
     title = "Fixture", statement = "WAL record must flush before balance update."
-    scope     = [ref.component("ledger")]
+    scope     = [ref.Component("ledger")]
 }
 
-ael.Operation(ref.component("ledger"), "transfer") {
+ael.Operation(ref.Component("ledger"), "transfer") {
     title = "Fixture", statement = "Transfer funds between accounts."
-    preserves = [ref.invariant("wal_before_balance")]
+    preserves = [ref.Invariant("wal_before_balance")]
 }
 
-impl.Bind(ref.component("ledger").operation("transfer")) {
+impl.Bind(ref.Component("ledger").operation("transfer")) {
     code = [impl.Symbol("Ledger::transfer")]
 }
 
-impl.Bind(ref.invariant("wal_before_balance")) {
+impl.Bind(ref.Invariant("wal_before_balance")) {
     verifiers = [
         impl.Symbol("test_wal_before_balance"),
         impl.Label("wal_barrier"),
@@ -429,9 +429,9 @@ fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
 
 ael.Component("core") {
     title = "Fixture", statement = "Core engine."
-    preserves = [ref.invariant("no_blocking")]
+    preserves = [ref.Invariant("no_blocking")]
 }
-ops.GuardedOp(ref.component("core"), "hot_path") {
+ops.GuardedOp(ref.Component("core"), "hot_path") {
     title = "Fixture", statement = "Hot request path."
     sla_tier = "tier0"
     effects = { forbids = ["blocking"] }
@@ -439,22 +439,22 @@ ops.GuardedOp(ref.component("core"), "hot_path") {
 ael.Invariant("no_blocking") {
     category = "safety"
     title = "Fixture", statement = "Hot path must never block."
-    scope = [ref.component("core")]
+    scope = [ref.Component("core")]
 }
-impl.Bind(ref.component("core")) {
+impl.Bind(ref.Component("core")) {
     code = [impl.Glob("src/**")] + [impl.Symbol("h${i}") for i in range(1, 8)]
 }
-impl.Bind(ref.component("core").operation("hot_path")) {
+impl.Bind(ref.Component("core").operation("hot_path")) {
     code = [impl.Symbol("hot_fn")]
 }
-impl.Bind(ref.invariant("no_blocking")) {
+impl.Bind(ref.Invariant("no_blocking")) {
     verifiers = [impl.Symbol("test_no_blocking")]
 }
 
 ael.Flow("hot_loop") {
     mode = "loop"
     title = "Fixture", statement = "Latency-critical loop."
-    steps = [ref.component("core").operation("hot_path")]
+    steps = [ref.Component("core").operation("hot_path")]
     effects = ael.EffectSpec { forbids = ["io"] }
 }
 "#),
@@ -522,23 +522,23 @@ fn inspect_renders_inherited_forbids_and_ranks_root_checks_first() {
             r#"{KCL_IMPORTS}
 
 ael.Component("net") {{ title = "Fixture", statement = "Network transport." }}
-impl.Bind(ref.component("net")) {{ code = [impl.Glob("src/net/**")] }}
+impl.Bind(ref.Component("net")) {{ code = [impl.Glob("src/net/**")] }}
 
 ael.Component("storage") {{
     title = "Fixture", statement = "Durable storage parent."
-    forbids = [ref.component("net", reason = "Storage must stay offline.")]
+    forbids = [ref.Component("net", reason = "Storage must stay offline.")]
 }}
 
 ael.Component("writer") {{
-    parent = ref.component("storage")
+    parent = ref.Component("storage")
     title = "Fixture", statement = "WAL writer child component."
-    preserves = [ref.invariant("wal_order")]
+    preserves = [ref.Invariant("wal_order")]
 }}
-ael.Operation(ref.component("writer"), "append") {{
+ael.Operation(ref.Component("writer"), "append") {{
     title = "Fixture", statement = "Appends WAL entries."
-    preserves = [ref.invariant("wal_order")]
+    preserves = [ref.Invariant("wal_order")]
 }}
-impl.Bind(ref.component("writer").operation("append")) {{
+impl.Bind(ref.Component("writer").operation("append")) {{
     code = [impl.Symbol("writer::append")]
     verifiers = [impl.Symbol("tests::writer_tests::zzz_writer_append_durable")]
 }}
@@ -546,9 +546,9 @@ impl.Bind(ref.component("writer").operation("append")) {{
 ael.Invariant("wal_order") {{
     category = "safety"
     title = "Fixture", statement = "WAL appends precede visibility."
-    scope = [ref.component("writer"), ref.component("net")]
+    scope = [ref.Component("writer"), ref.Component("net")]
 }}
-impl.Bind(ref.invariant("wal_order")) {{
+impl.Bind(ref.Invariant("wal_order")) {{
     verifiers = [{extra_verifiers}]
 }}
 "#
@@ -620,8 +620,8 @@ ael.Decision("use_wal") {
     title = "Fixture", statement = "Append-only WAL."
     rationale = "Crash recovery in O(log)."
     rejected_alternatives = {"in_place": "Torn writes on crash."}
-    affects = [ref.component("storage")]
-    assumes = [ref.assumption("disk_sync")]
+    affects = [ref.Component("storage")]
+    assumes = [ref.Assumption("disk_sync")]
 }
 "#,
         ),
@@ -710,7 +710,7 @@ fn history_follows_verifier_bindings_through_multiple_renames() {
                 r#"import ael.impl
 import ael.ref
 
-impl.Bind(ref.component("{name}")) {{
+impl.Bind(ref.Component("{name}")) {{
     verifiers = [impl.File("tests/store.rs")]
 }}
 "#
@@ -734,6 +734,50 @@ impl.Bind(ref.component("{name}")) {{
             ("last", ProvenanceEvent::Renamed),
             ("middle", ProvenanceEvent::Renamed),
             ("first", ProvenanceEvent::Introduced)
+        ]
+    );
+}
+
+#[test]
+fn history_follows_an_operation_across_the_spelling_of_its_references() {
+    let spec = |leaf: &str, statement: &str| {
+        kcl(&format!(
+            r#"
+ael.Component("store") {{ title = "Store", statement = "Persists records." }}
+ael.Operation(ref.Component("store"), "{leaf}") {{ title = "Write", statement = "{statement}" }}
+impl.Bind(ref.Component("store").operation("{leaf}")) {{ code = [impl.Symbol("write_record")] }}
+"#
+        ))
+    };
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]);
+    // Revisions written before `ref.Component` used a lowercase constructor.
+    let lowercase = spec("append", "Adds one entry.").replace("ref.C", "ref.c");
+    assert!(lowercase.contains(").operation(") && !lowercase.contains("ref.C"));
+    repo.spec("system.k", &lowercase);
+    repo.commit("lowercase");
+    // Only the anchor that both revisions bind connects the two names.
+    repo.spec(
+        "system.k",
+        &spec("write", "Syncs a record before it returns."),
+    );
+    repo.commit("rename");
+
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine
+        .history("operation.store::write", DEFAULT_HISTORY_COMMIT_LIMIT)
+        .unwrap();
+    let events: Vec<_> = report
+        .git
+        .commits()
+        .iter()
+        .map(|c| (c.subject.as_str(), c.event))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("rename", ProvenanceEvent::Renamed),
+            ("lowercase", ProvenanceEvent::Introduced)
         ]
     );
 }
@@ -1054,19 +1098,19 @@ ael.Component("core") { title = "Core", statement = "Core component." }
 schema Regime(ael.Regime):
     sync_mode?: ["strict" | "relaxed"]
 
-ael.Operation(ref.component("core"), "leaf") {
+ael.Operation(ref.Component("core"), "leaf") {
     title = "Leaf", statement = "Leaf operation."
     effects = ["blocking"]
 }
-ael.Operation(ref.component("core"), "entry") {
+ael.Operation(ref.Component("core"), "entry") {
     title = "Entry", statement = "Entry operation."
-    calls = [ref.component("core").operation("leaf")]
+    calls = [ref.Component("core").operation("leaf")]
     effects = ["allocates"]
 }
 ael.Invariant("durability") {
     title = "Durability", statement = "Ledger writes must flush before ack."
     category = "safety"
-    scope = [ref.component("core").operation("leaf")]
+    scope = [ref.Component("core").operation("leaf")]
     holds_in = [Regime {sync_mode = ["strict"]}]
 }
 "#),
@@ -1095,7 +1139,7 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
 ael.Component("api") {
     title = "API\nGateway"
     statement = "Handles incoming requests."
-    uses = [ref.component("store")]
+    uses = [ref.Component("store")]
 }
 ael.Component("store") {
     title = "Storage engine."
@@ -1107,17 +1151,17 @@ ael.Interface("wire") {
     mechanism = "wire"
     description = "Length-prefixed frames."
 }
-ael.State(ref.component("store"), "cache") {
+ael.State(ref.Component("store"), "cache") {
     title = "Entry cache"
     statement = "Caches hot records in memory."
-    derived_from = ref.component("store").state("records")
+    derived_from = ref.Component("store").state("records")
     guarantees = {
         durability = "Lost on restart and read from disk again."
         isolation = "Readers see complete records."
         freshness = "Never returns an overwritten record."
     }
 }
-ael.State(ref.component("store"), "records") {
+ael.State(ref.Component("store"), "records") {
     title = "Records"
     statement = "Holds every record on disk."
     guarantees = {
@@ -1125,11 +1169,11 @@ ael.State(ref.component("store"), "records") {
         isolation = "Readers see complete records."
     }
 }
-ael.Operation(ref.component("api"), "fetch") {
+ael.Operation(ref.Component("api"), "fetch") {
     title = "Fetch record"
     statement = "Reads a record through the cache."
-    exposed_on = ref.interface("wire")
-    reads = [ref.component("store").state("cache")]
+    exposed_on = ref.Interface("wire")
+    reads = [ref.Component("store").state("cache")]
     description = "Falls back to disk on a miss."
 }
 ael.Flow("serve_request") {
@@ -1139,7 +1183,7 @@ ael.Flow("serve_request") {
     trigger = "Client connects."
     steps = [
         "Decode request frame."
-        ael.Step(ref.component("api").operation("fetch")) { action = "Resolve record." }
+        ael.Step(ref.Component("api").operation("fetch")) { action = "Resolve record." }
     ]
 }
 ael.Requirement("fast_reads") {
@@ -1154,21 +1198,21 @@ ael.Invariant("bounded_reads") {
     title = "Bounded reads"
     statement = "Reads finish within 50 ms on a cold start."
     category = "budget"
-    scope = [ref.component("api")]
+    scope = [ref.Component("api")]
 }
 ael.Tradeoff("cache_vs_freshness") {
     title = "Cache versus freshness"
     statement = "Cache records in memory at the cost of explicit invalidation."
     rationale = "Hot keys dominate traffic."
-    via = [ref.component("store").state("cache")]
+    via = [ref.Component("store").state("cache")]
     sides = [
         ael.TradeoffSide {
-            item = ref.requirement("fast_reads")
+            item = ref.Requirement("fast_reads")
             direction = "improves"
             explanation = "Avoids disk reads."
         }
         ael.TradeoffSide {
-            item = ref.requirement("fresh_reads")
+            item = ref.Requirement("fresh_reads")
             direction = "degrades"
             explanation = "Requires invalidation on write."
         }
@@ -1363,11 +1407,11 @@ fn inspect_and_history_polish_inverse_relations_transitions_multi_heading_and_se
     let (_repo, mut engine) = engine_with(
         &kcl(r#"
 ael.Component("group") { title = "Group", statement = "Top-level subsystem." }
-ael.Component("a") { title = "A", statement = "Child A.", parent = ref.component("group") }
-ael.Component("b") { title = "B", statement = "Child B.", parent = ref.component("group") }
-ael.Component("c") { title = "C", statement = "Child C.", parent = ref.component("group") }
-ael.Component("d") { title = "D", statement = "Child D.", parent = ref.component("group") }
-ael.State(ref.component("a"), "session") {
+ael.Component("a") { title = "A", statement = "Child A.", parent = ref.Component("group") }
+ael.Component("b") { title = "B", statement = "Child B.", parent = ref.Component("group") }
+ael.Component("c") { title = "C", statement = "Child C.", parent = ref.Component("group") }
+ael.Component("d") { title = "D", statement = "Child D.", parent = ref.Component("group") }
+ael.State(ref.Component("a"), "session") {
     title = "Session"
     statement = "Tracks active session state."
     guarantees = {
@@ -1377,18 +1421,18 @@ ael.State(ref.component("a"), "session") {
     phases = [ael.Phase("cold"), ael.Phase("warm")]
     transitions = [
         ael.Transition {
-            from = ref.phase("cold")
-            to = ref.phase("warm")
-            via = [ref.component("a").operation("warm_up")]
+            from = ref.Phase("cold")
+            to = ref.Phase("warm")
+            via = [ref.Component("a").operation("warm_up")]
             condition = "First request succeeds."
         }
     ]
 }
-ael.Operation(ref.component("a"), "warm_up") {
+ael.Operation(ref.Component("a"), "warm_up") {
     title = "Warm up"
     statement = "Loads session state."
-    reads = [ref.component("a").state("session")]
-    writes = [ref.component("a").state("session")]
+    reads = [ref.Component("a").state("session")]
+    writes = [ref.Component("a").state("session")]
 }
 ael.Requirement("fast") { title = "Fast", statement = "Stay fast." }
 ael.Requirement("fresh") { title = "Fresh", statement = "Stay fresh." }
@@ -1396,22 +1440,22 @@ ael.Decision("dec_one") {
     title = "Decision one"
     statement = "First decision."
     rationale = "First reason."
-    affects = [ref.component("a")]
+    affects = [ref.Component("a")]
 }
 ael.Decision("dec_two") {
     title = "Decision two"
     statement = "Second decision."
     rationale = "Second reason."
-    affects = [ref.component("a")]
+    affects = [ref.Component("a")]
 }
 ael.Tradeoff("speed_vs_freshness") {
     title = "Speed versus freshness"
     statement = "Cache warm sessions at the cost of explicit invalidation."
     rationale = "Cold loads are expensive."
-    via = [ref.component("a").state("session")]
+    via = [ref.Component("a").state("session")]
     sides = [
-        ael.TradeoffSide { item = ref.requirement("fast"), direction = "improves", explanation = "Avoids cold loads." }
-        ael.TradeoffSide { item = ref.requirement("fresh"), direction = "degrades", explanation = "Needs invalidation." }
+        ael.TradeoffSide { item = ref.Requirement("fast"), direction = "improves", explanation = "Avoids cold loads." }
+        ael.TradeoffSide { item = ref.Requirement("fresh"), direction = "degrades", explanation = "Needs invalidation." }
     ]
 }
 "#),

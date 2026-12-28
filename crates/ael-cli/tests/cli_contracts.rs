@@ -10,32 +10,32 @@ use ael_testkit::{TestRepo, ael};
 const TWO_COMPONENT_SPEC: &str = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("api") { title = "API", statement = "Handles incoming requests.", forbids = [ref.component("storage")] }
+ael.Component("api") { title = "API", statement = "Handles incoming requests.", forbids = [ref.Component("storage")] }
 ael.Component("storage") { title = "Storage", statement = "Persists durable records." }
-ael.Invariant("isolated_storage") { title = "Isolated storage", statement = "API never imports storage directly.", scope = [ref.component("api")] }
-ael.Operation(ref.component("api"), "handle") { title = "Handle", statement = "Serve one API request.", preserves = [ref.invariant("isolated_storage")] }
-impl.Bind(ref.component("api")) { code = [impl.Glob("src/api*.rs"), impl.Glob("src/lib.rs")] }
-impl.Bind(ref.component("storage")) { code = [impl.Glob("src/storage*.rs")] }
-impl.Bind(ref.component("api").operation("handle")) { code = [impl.Symbol("handle") {purpose = "Request handler."}] }
-impl.Bind(ref.invariant("isolated_storage")) { verifiers = [impl.File("src/api.rs")] }
+ael.Invariant("isolated_storage") { title = "Isolated storage", statement = "API never imports storage directly.", scope = [ref.Component("api")] }
+ael.Operation(ref.Component("api"), "handle") { title = "Handle", statement = "Serve one API request.", preserves = [ref.Invariant("isolated_storage")] }
+impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api*.rs"), impl.Glob("src/lib.rs")] }
+impl.Bind(ref.Component("storage")) { code = [impl.Glob("src/storage*.rs")] }
+impl.Bind(ref.Component("api").operation("handle")) { code = [impl.Symbol("handle") {purpose = "Request handler."}] }
+impl.Bind(ref.Invariant("isolated_storage")) { verifiers = [impl.File("src/api.rs")] }
 "#;
 
 const VIEWS_SPEC: &str = r#"ael.Interface("store") { title = "Store", statement = "Write records.", mechanism = "api" }
-ael.Component("storage") { title = "Storage", statement = "Store records.", implements = [ref.interface("store")] }
+ael.Component("storage") { title = "Storage", statement = "Store records.", implements = [ref.Interface("store")] }
 ael.Component("api") {
     title = "API", statement = "Handle requests."
-    uses = [ref.component("storage"), ref.interface("store")]
+    uses = [ref.Component("storage"), ref.Interface("store")]
 }
-impl.Bind(ref.component("storage")) { code = [impl.Glob("src/storage.rs")] }
-impl.Bind(ref.component("api")) { code = [impl.Glob("src/api.rs")] }
-ael.Operation(ref.component("storage"), "persist") { title = "Persist", statement = "Write." }
-ael.Operation(ref.component("storage"), "list") { title = "List", statement = "Read." }
-ael.Operation(ref.component("api"), "handle") {
+impl.Bind(ref.Component("storage")) { code = [impl.Glob("src/storage.rs")] }
+impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api.rs")] }
+ael.Operation(ref.Component("storage"), "persist") { title = "Persist", statement = "Write." }
+ael.Operation(ref.Component("storage"), "list") { title = "List", statement = "Read." }
+ael.Operation(ref.Component("api"), "handle") {
     title = "Handle", statement = "Accept requests."
-    calls = [ref.component("storage").operation("persist")], preserves = [ref.invariant("latency")]
+    calls = [ref.Component("storage").operation("persist")], preserves = [ref.Invariant("latency")]
     rationale = "Clients time out."
 }
-impl.Bind(ref.component("api").operation("handle")) { code = [impl.Symbol("handle")] }
+impl.Bind(ref.Component("api").operation("handle")) { code = [impl.Symbol("handle")] }
 schema Regime(ael.Regime):
     mode?: ["sync" | "async"]
 
@@ -43,16 +43,16 @@ ael.Assumption("local") { title = "Local", statement = "Storage is local.", if_b
 ael.Invariant("local_storage") {
     title = "Storage location", statement = "Use local storage."
     description = "Except during migration."
-    scope = [ref.component("api"), ref.component("storage")]
+    scope = [ref.Component("api"), ref.Component("storage")]
     holds_in = [Regime {mode = ["sync"]}]
     rationale = "Network partitions interrupt writes."
 }
 ael.Invariant("latency") {
     title = "Latency", statement = "A single writer waits at most 20 ms for a write."
     description = "Excludes recovery."
-    scope = [ref.component("api"), ref.component("storage")]
+    scope = [ref.Component("api"), ref.Component("storage")]
     holds_in = [Regime {mode = ["sync"]}]
-    assumes = [ref.assumption("local")]
+    assumes = [ref.Assumption("local")]
 }
 "#;
 
@@ -185,7 +185,7 @@ fn diff_json_contract() {
         .lines()
         .filter(|line| {
             !line.starts_with(r#"ael.Component("storage")"#)
-                && !line.starts_with(r#"impl.Bind(ref.component("storage"))"#)
+                && !line.starts_with(r#"impl.Bind(ref.Component("storage"))"#)
         })
         .collect::<Vec<_>>()
         .join("\n");

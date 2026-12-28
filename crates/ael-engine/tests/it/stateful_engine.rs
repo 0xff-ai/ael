@@ -123,12 +123,12 @@ impl SpecState {
             return "import ael\nael.Component(\n".to_owned();
         }
         let forbids = if self.forbid_secret {
-            r#"forbids = [ref.component("secret")]"#
+            r#"forbids = [ref.Component("secret")]"#
         } else {
             ""
         };
         let uses_ghost = if matches!(self.fault, SpecFault::GraphError) {
-            r#"uses = [ref.component("ghost")]"#
+            r#"uses = [ref.Component("ghost")]"#
         } else {
             ""
         };
@@ -148,24 +148,24 @@ ael.Component("secret") {{
     title = "Secret"
     statement = "Restricted internal helpers."
 }}
-ael.Operation(ref.component("api"), "handle") {{
+ael.Operation(ref.Component("api"), "handle") {{
     title = "Handle"
     statement = "Handles a single request."
-    preserves = [ref.invariant("guard")]
+    preserves = [ref.Invariant("guard")]
 }}
 ael.Invariant("guard") {{
     category = "safety"
     title = "Guard"
     statement = "Requests must pass guard check."
-    scope = [ref.component("api")]
+    scope = [ref.Component("api")]
 }}
-impl.Bind(ref.component("api")) {{ code = [impl.Glob("crates/api/**")] }}
-impl.Bind(ref.component("public")) {{ code = [impl.Glob("{public_glob}")] }}
-impl.Bind(ref.component("secret")) {{ code = [impl.Glob("crates/secret/**")] }}
-impl.Bind(ref.component("api").operation("handle")) {{
+impl.Bind(ref.Component("api")) {{ code = [impl.Glob("crates/api/**")] }}
+impl.Bind(ref.Component("public")) {{ code = [impl.Glob("{public_glob}")] }}
+impl.Bind(ref.Component("secret")) {{ code = [impl.Glob("crates/secret/**")] }}
+impl.Bind(ref.Component("api").operation("handle")) {{
     code = [impl.Symbol("handle")]
 }}
-impl.Bind(ref.invariant("guard")) {{
+impl.Bind(ref.Invariant("guard")) {{
     verifiers = [
         impl.Label("guard_gate")
         impl.Symbol("verifies_guard")

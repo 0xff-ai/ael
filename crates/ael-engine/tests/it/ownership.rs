@@ -566,10 +566,10 @@ fn sibling_hint_respects_boundaries_and_literal_directories() {
     let spec = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("core") { title = "Core", statement = "Core.", forbids = [ref.component("cli")] }
+ael.Component("core") { title = "Core", statement = "Core.", forbids = [ref.Component("cli")] }
 ael.Component("cli") { title = "Cli", statement = "Cli." }
-impl.Bind(ref.component("core")) { code = [impl.File("src/[core]/owned.ts")] }
-impl.Bind(ref.component("cli")) { code = [impl.File("src/cli.ts")] }
+impl.Bind(ref.Component("core")) { code = [impl.File("src/[core]/owned.ts")] }
+impl.Bind(ref.Component("cli")) { code = [impl.File("src/cli.ts")] }
 "#;
     let message = || {
         let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
@@ -592,7 +592,7 @@ impl.Bind(ref.component("cli")) { code = [impl.File("src/cli.ts")] }
     repo.spec(
         "system.k",
         &format!(
-            "{spec}\nimpl.Bind(ref.component(\"cli\")) {{ code = [impl.Glob(\"**/special.ts\")] }}"
+            "{spec}\nimpl.Bind(ref.Component(\"cli\")) {{ code = [impl.Glob(\"**/special.ts\")] }}"
         ),
     );
     repo.write("src/special.ts", "export const special = 1;");

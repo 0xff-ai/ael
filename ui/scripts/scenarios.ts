@@ -111,7 +111,7 @@ const serverSources: Step[] = [
   {
     op: 'write',
     file: '.ael/ownership.k',
-    text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("command_table")) {\n    code = [impl.Glob("src/server.c")]\n}\n',
+    text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.Component("command_table")) {\n    code = [impl.Glob("src/server.c")]\n}\n',
   },
 ];
 
@@ -119,8 +119,8 @@ const serverSources: Step[] = [
 const networkingUsesKeyspace: Edit = {
   op: 'replace',
   file: '.ael/arch.k',
-  from: 'uses = [ref.component("command_table")]',
-  to: 'uses = [ref.component("command_table"), ref.component("keyspace")]',
+  from: 'uses = [ref.Component("command_table")]',
+  to: 'uses = [ref.Component("command_table"), ref.Component("keyspace")]',
 };
 
 const SCENARIOS: Scenario[] = [
@@ -137,8 +137,8 @@ const SCENARIOS: Scenario[] = [
       {
         op: 'replace',
         file: '.ael/behavior.k',
-        from: 'ext.RedisCommand(ref.component("rdb"), "bgsave_cmd") {\n',
-        to: 'ext.RedisCommand(ref.component("rdb"), "bgsave_cmd") {\n    calls = [ref.component("replication").operation("psync_cmd")]\n',
+        from: 'ext.RedisCommand(ref.Component("rdb"), "bgsave_cmd") {\n',
+        to: 'ext.RedisCommand(ref.Component("rdb"), "bgsave_cmd") {\n    calls = [ref.Component("replication").operation("psync_cmd")]\n',
       },
       check,
     ],
@@ -152,7 +152,7 @@ const SCENARIOS: Scenario[] = [
         op: 'append',
         file: '.ael/arch.k',
         text: `
-ael.State(ref.component("command_table"), "lazyfree_queue") {
+ael.State(ref.Component("command_table"), "lazyfree_queue") {
     title = "Lazyfree queue"
     statement = "Objects queued for background freeing."
     guarantees = {
@@ -161,11 +161,11 @@ ael.State(ref.component("command_table"), "lazyfree_queue") {
     }
 }
 
-ael.Operation(ref.component("networking"), "client_kill") {
+ael.Operation(ref.Component("networking"), "client_kill") {
     title = "Client kill"
     statement = "Disconnect a client and hand its buffers to lazy free."
-    reads = [ref.component("command_table").state("lazyfree_queue")]
-    writes = [ref.component("command_table").state("lazyfree_queue")]
+    reads = [ref.Component("command_table").state("lazyfree_queue")]
+    writes = [ref.Component("command_table").state("lazyfree_queue")]
 }
 `,
       },
@@ -220,17 +220,17 @@ change.Change("split_io") {
     statement = "Move RDB serialization off the fork path"
     rationale = "Fork latency on large hosts breaks the sub-millisecond hot path"
     base = "main"
-    motivated_by = [ref.assumption("cow_memory_headroom")]
-    deprecates = [ref.component("rdb")]
+    motivated_by = [ref.Assumption("cow_memory_headroom")]
+    deprecates = [ref.Component("rdb")]
     waivers = [
         change.Waiver {
             rule = "arch/forbidden-dep"
-            scope = [ref.component("networking")]
+            scope = [ref.Component("networking")]
             reason = "I/O threads read keyspace directly until the split lands"
         }
         change.Waiver {
             rule = "lint/orphan-requirement"
-            scope = [ref.requirement("sub_ms_hot_path")]
+            scope = [ref.Requirement("sub_ms_hot_path")]
             reason = "Kept while the requirement is re-homed"
         }
     ]
@@ -277,14 +277,14 @@ change.Change("deprecate_keyspace") {
     title = "Deprecate keyspace"
     statement = "Deprecate keyspace while its encoding API is reworked"
     rationale = "New callers would pin the old encoding API"
-    deprecates = [ref.component("keyspace")]
+    deprecates = [ref.Component("keyspace")]
 }
 `,
       },
       {
         op: 'append',
         file: '.ael/arch.k',
-        text: '\nael.Component("cluster_bus") {\n    title = "Cluster bus"\n    statement = "Cluster gossip and slot migration."\n    uses = [ref.component("keyspace")]\n}\n',
+        text: '\nael.Component("cluster_bus") {\n    title = "Cluster bus"\n    statement = "Cluster gossip and slot migration."\n    uses = [ref.Component("keyspace")]\n}\n',
       },
       check,
     ],
@@ -375,15 +375,15 @@ change.Change("deprecate_keyspace") {
         text: `import packs.security as security
 import ael.ref
 
-security.Label(ref.interface("resp3")) {
+security.Label(ref.Interface("resp3")) {
     integrity = "untrusted"
 }
 
-security.Label(ref.component("rdb")) {
+security.Label(ref.Component("rdb")) {
     privilege = "privileged"
 }
 
-security.Label(ref.component("keyspace").state("keyspace")) {
+security.Label(ref.Component("keyspace").state("keyspace")) {
     integrity = "trusted"
 }
 `,
@@ -463,9 +463,9 @@ ael.Flow("bgsave_snapshot") {
     mode = "pipeline"
     title = "BGSAVE snapshot"
     statement = "Background RDB snapshot: fork a child, serialize the keyspace, swap the file in."
-    trigger = ref.component("rdb").operation("bgsave_cmd")
+    trigger = ref.Component("rdb").operation("bgsave_cmd")
     steps = [
-        ael.Step(ref.component("rdb").operation("bgsave_cmd")) { on_error = ref.flow("server_cron") }
+        ael.Step(ref.Component("rdb").operation("bgsave_cmd")) { on_error = ref.Flow("server_cron") }
         "child serializes the keyspace to a temporary RDB file"
         "atomic rename of the temporary RDB over the previous snapshot"
     ]
@@ -608,7 +608,7 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'write',
         file: '.ael/ownership.k',
-        text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("os_kernel")) {\n    code = [impl.Glob("src/kernel/**")]\n}\n',
+        text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.Extern("os_kernel")) {\n    code = [impl.Glob("src/kernel/**")]\n}\n',
       },
       check,
     ],
@@ -628,11 +628,11 @@ change.Change("rework_keyspace") {
     title = "Rework keyspace"
     statement = "Rework keyspace encodings"
     rationale = "Listpack limits block large hashes"
-    deprecates = [ref.component("keyspace")]
+    deprecates = [ref.Component("keyspace")]
     waivers = [
         change.Waiver {
             rule = "arch/deprecated-caller"
-            scope = [ref.component("replication")]
+            scope = [ref.Component("replication")]
             reason = "Replication keeps reading keyspace during the rework"
         }
     ]
