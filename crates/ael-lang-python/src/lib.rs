@@ -34,7 +34,8 @@ fn is_python_test_path(path: &str) -> bool {
         return false;
     }
     let name = norm.rsplit('/').next().unwrap_or(&norm);
-    name.starts_with("test_")
+    name == "conftest.py"
+        || name.starts_with("test_")
         || name.starts_with("bench_")
         || name.ends_with("_test.py")
         || name.ends_with("_bench.py")
