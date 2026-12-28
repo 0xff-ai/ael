@@ -227,7 +227,7 @@ ael.State(ref.component("kubelet"), "node_containers") {
 # --- Operations, Flows & Reasoning ---
 
 ael.Operation(ref.component("apiserver"), "resource_crud") {
-    interface = ref.interface("k8s_api")
+    exposed_on = ref.interface("k8s_api")
     title = "Resource crud"
     statement = "Generic write pipeline shared across all Kubernetes GVR resources."
     reads = [ref.component("apiserver").state("deployments"), ref.component("apiserver").state("pods")]
@@ -243,7 +243,7 @@ ael.Operation(ref.component("apiserver"), "resource_crud") {
 }
 
 ael.Operation(ref.component("apiserver"), "list_watch") {
-    interface = ref.interface("k8s_api")
+    exposed_on = ref.interface("k8s_api")
     title = "List watch"
     statement = "Consistent initial List snapshot followed by monotonic Watch event stream."
     reads = [ref.component("apiserver").state("deployments"), ref.component("apiserver").state("pods")]
@@ -254,7 +254,7 @@ ael.Operation(ref.component("apiserver"), "list_watch") {
 }
 
 ael.Operation(ref.component("scheduler"), "bind_pod") {
-    interface = ref.interface("k8s_api")
+    exposed_on = ref.interface("k8s_api")
     title = "Bind pod"
     statement = "Assign an unscheduled Pod to a chosen Node by writing its binding subresource."
     reads = [ref.component("controller_manager").state("informer_cache")]

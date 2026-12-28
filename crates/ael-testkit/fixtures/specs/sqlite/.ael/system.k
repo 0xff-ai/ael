@@ -224,7 +224,7 @@ ael.State(ref.component("pager"), "file_lock") {
 # --- Operations, Flows & Active Reasoning ---
 
 ael.Operation(ref.component("vdbe"), "sql_prepare_step") {
-    interface = ref.interface("c_api")
+    exposed_on = ref.interface("c_api")
     title = "SQL prepare step"
     statement = "Compile a SQL statement to VDBE bytecode and step through result rows or mutations."
     reads = [ref.component("compiler").state("vdbe_bytecode"), ref.component("pager").state("page_cache"), ref.component("pager").state("db_file"), ref.component("wal").state("wal_file")]

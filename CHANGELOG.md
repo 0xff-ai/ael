@@ -69,6 +69,14 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "What a state guarantees" in `ael doc authoring`. `ael inspect` and
   the Workbench show the answers. `ael diff` lists a reworded answer for review
   and cannot compare against a revision that still uses the removed fields.
+- **Breaking:** `exposed_on` replaces `interface` on `ael.Operation` and names the
+  interface through which callers reach the operation:
+  `exposed_on = ref.interface("command_line")`. Rename the field. Its type and every
+  rule stay the same, and `ael check` rejects a leftover `interface` at its line.
+  JSON reports use `exposed_on` for the field and the relation, and an interface
+  "exposes" its operations in `ael inspect` and the Workbench. `ael diff` cannot
+  compare against a revision that still sets `interface`
+  ([#254](https://github.com/0xff-ai/ael/issues/254)).
 - `ael diff --json` names the edited `field` of each contract text change, and the
   text output shows it.
 - `ael map` lists the ID of every requirement, decision and flow, instead of the

@@ -39,7 +39,7 @@ impl.Bind(ref.invariant("package_isolation")) {
 ael.Operation(ref.component("ael_kcl"), "load_workspace") {
     title = "Compile workspace packages"
     statement = "Discovers authored packages, checks import isolation and lowers valid declarations into a typed workspace with located diagnostics."
-    interface = ref.interface("workspace_format")
+    exposed_on = ref.interface("workspace_format")
     calls = [ref.component("ael_model").operation("build_and_check_graph")]
     effects = ["io"]
     post = ["Callers inspect compile diagnostics before relying on completeness. Healthy packages remain available for queries."]

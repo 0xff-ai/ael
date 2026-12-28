@@ -144,9 +144,9 @@ impl<'a> InvariantScope<'a> {
     ///   subtree;
     /// - a component that implements a scoped interface, or whose subtree owns a scoped state
     ///   or operation;
-    /// - an interface implemented by a component in a scoped subtree, or used by an operation
+    /// - an interface implemented by a component in a scoped subtree, or exposing an operation
     ///   that is a scope target, belongs to a scoped subtree, or reads or writes a scoped state;
-    /// - an operation that reads or writes a scoped state, or whose interface is scoped;
+    /// - an operation that reads or writes a scoped state, or is exposed on a scoped interface;
     /// - a flow with an in-scope operation or component among its expanded steps.
     #[must_use]
     pub(crate) fn contains_enforcer(&self, graph: &Graph, enforcer: &EntityKey) -> bool {
@@ -198,7 +198,7 @@ impl<'a> InvariantScope<'a> {
                     return true;
                 }
                 graph.incoming(enforcer).iter().any(|e| {
-                    e.rel == EdgeRel::Interface
+                    e.rel == EdgeRel::ExposedOn
                         && e.src.kind == EntityKind::Operation
                         && (self.scope_targets.contains(&e.src)
                             || graph
@@ -222,7 +222,7 @@ impl<'a> InvariantScope<'a> {
                     .chain(op.writes.iter())
                     .any(|st| self.scope_targets.contains(&st.key()))
                     || op
-                        .interface
+                        .exposed_on
                         .as_ref()
                         .is_some_and(|iface| self.scope_targets.contains(&iface.key()))
             }

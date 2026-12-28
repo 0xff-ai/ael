@@ -405,7 +405,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "transitions": [{ "from": "open", "to": "sealed", "via": [ro("seal")], "condition": "size >= max" }]
         })),
         (K::Operation, "append", json!({
-            "subtype": "redis_command", "component": rc("storage"), "interface": ri("kv_api"),
+            "subtype": "redis_command", "component": rc("storage"), "exposed_on": ri("kv_api"),
             "calls": [ro("seal")], "effects": ["blocking", "allocates", "io"], "reads": [rs("wal_log")], "writes": [rs("wal_log")],
             "pre": ["key non-empty"], "post": ["lsn monotonic"], "errors": { "IoError": "disk full" },
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")],
@@ -929,7 +929,7 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         .op_with(
             "bad",
             "priv",
-            json!({ "interface": ri("ext_in"), "effects": ["blocking"] }),
+            json!({ "exposed_on": ri("ext_in"), "effects": ["blocking"] }),
         )
         .flow_with(
             "fast_path",
@@ -1145,7 +1145,7 @@ fn security_taint_cases() {
         .cmp("priv")
         .cmp("storage")
         .iface("ext_in", "wire")
-        .op_with("ingest", "storage", json!({ "interface": ri("ext_in") }))
+        .op_with("ingest", "storage", json!({ "exposed_on": ri("ext_in") }))
         .op("clean", "storage")
         .op("sanitize", "mid")
         .op("priv_op", "priv")
@@ -1164,7 +1164,7 @@ fn security_taint_cases() {
         .sec_packs()
         .cmp("priv")
         .iface("ext_in", "wire")
-        .op_with("sink", "priv", json!({ "interface": ri("ext_in") }))
+        .op_with("sink", "priv", json!({ "exposed_on": ri("ext_in") }))
         .priv_of("priv", Priv::Privileged)
         .integrity_of(K::Interface, "ext_in", Int::Untrusted);
 
@@ -1230,7 +1230,7 @@ fn security_taint_cases() {
                 .cmp("a")
                 .iface("http_in", "wire")
                 .state("clean_db", "a")
-                .op_with("launder", "a", json!({ "interface": ri("http_in"), "writes": [rs("clean_db")] }))
+                .op_with("launder", "a", json!({ "exposed_on": ri("http_in"), "writes": [rs("clean_db")] }))
                 .integrity_of(K::Interface, "http_in", Int::Untrusted)
                 .integrity_of(K::State, "clean_db", Int::Validated),
             &["operation.launder"],
@@ -1267,7 +1267,7 @@ fn security_taint_cases() {
                 .cmp_with("priv", json!({ "uses": [rc("mid")] }))
                 .cmp("mid")
                 .iface("ext_in", "wire")
-                .op_with("mid::fetch_raw", "mid", json!({ "interface": ri("ext_in") }))
+                .op_with("mid::fetch_raw", "mid", json!({ "exposed_on": ri("ext_in") }))
                 .op_with("mid::fetch_sanitized", "mid", json!({ "calls": [ro("mid::fetch_raw")] }))
                 .op_with("priv::pull_raw", "priv", json!({ "calls": [ro("mid::fetch_raw")] }))
                 .op_with("priv::pull_clean", "priv", json!({ "calls": [ro("mid::fetch_sanitized")] }))
@@ -1291,10 +1291,10 @@ fn security_taint_cases() {
                 .op_with("app::write_auth", "app", json!({ "writes": [rs("app::auth_table")] }))
                 .op_with("app::write_scratch", "app", json!({ "writes": [rs("app::scratch_log")] }))
                 .op_with("app::sanitized_write", "app", json!({ "calls": [ro("app::write_auth")] }))
-                .op_with("app::ingest_scratch", "app", json!({ "interface": ri("ext_in"), "writes": [rs("app::scratch_log")], "calls": [ro("app::write_scratch")] }))
-                .op_with("app::ingest_launder_callee", "app", json!({ "interface": ri("ext_in"), "calls": [ro("app::write_auth")] }))
-                .op_with("app::ingest_sanitized_callee", "app", json!({ "interface": ri("ext_in"), "calls": [ro("app::sanitized_write")] }))
-                .op_with("app::ingest_only", "app", json!({ "interface": ri("ext_in") }))
+                .op_with("app::ingest_scratch", "app", json!({ "exposed_on": ri("ext_in"), "writes": [rs("app::scratch_log")], "calls": [ro("app::write_scratch")] }))
+                .op_with("app::ingest_launder_callee", "app", json!({ "exposed_on": ri("ext_in"), "calls": [ro("app::write_auth")] }))
+                .op_with("app::ingest_sanitized_callee", "app", json!({ "exposed_on": ri("ext_in"), "calls": [ro("app::sanitized_write")] }))
+                .op_with("app::ingest_only", "app", json!({ "exposed_on": ri("ext_in") }))
                 .op_with("app::persist_wrapper", "app", json!({ "calls": [ro("app::write_auth")] }))
                 .flow("flow_launder_step", &[step(ro("app::ingest_only")), step(ro("app::persist_wrapper"))])
                 .flow("flow_launder_on_error", &[step_err(ro("app::ingest_only"), ro("app::write_auth"))])
@@ -1316,9 +1316,9 @@ fn security_taint_cases() {
                 .iface("kms_rpc", "wire")
                 .state("mid::api_keys", "mid")
                 .inv("redact_out", "security", &["mid"])
-                .op_with("edge::direct_kms", "edge", json!({ "interface": ri("kms_rpc") }))
+                .op_with("edge::direct_kms", "edge", json!({ "exposed_on": ri("kms_rpc") }))
                 .op_with("mid::load_keys", "mid", json!({ "reads": [rs("mid::api_keys")] }))
-                .op_with("mid::call_kms", "mid", json!({ "interface": ri("kms_rpc") }))
+                .op_with("mid::call_kms", "mid", json!({ "exposed_on": ri("kms_rpc") }))
                 .op_with("mid::load_redacted", "mid", json!({ "calls": [ro("mid::load_keys")] }))
                 .op_with("edge::leak_state", "edge", json!({ "calls": [ro("mid::load_keys")] }))
                 .op_with("edge::leak_iface", "edge", json!({ "calls": [ro("mid::call_kms")] }))
@@ -1339,7 +1339,7 @@ fn security_taint_cases() {
                 .cmp("priv")
                 .iface("ext_in", "wire")
                 .inv("guard_trigger", "security", &["app"])
-                .op_with("app::on_webhook", "app", json!({ "interface": ri("ext_in") }))
+                .op_with("app::on_webhook", "app", json!({ "exposed_on": ri("ext_in") }))
                 .op("app::verify", "app")
                 .op("priv::execute", "priv")
                 .flow_with("triggered_bad", json!({ "trigger": ro("app::on_webhook"), "steps": [step(ro("priv::execute"))] }))
@@ -2021,6 +2021,26 @@ fn diff_breaks_only_when_a_guarantee_covers_less(
         "holds_in".to_string(),
     );
     assert_eq!(breaking_field_set(&diff).contains(&field), breaking);
+}
+
+#[test]
+fn diff_breaks_when_an_operation_is_exposed_on_another_interface() {
+    let graph = |interface: &str| {
+        Scn::new()
+            .cmp("core")
+            .iface("cli", "api")
+            .iface("http", "api")
+            .op_with("run", "core", json!({ "exposed_on": ri(interface) }))
+            .build()
+    };
+    let diff = graph("cli").diff(&graph("http"), &[]);
+    assert_eq!(
+        breaking_field_set(&diff),
+        BTreeSet::from([(
+            key(K::Operation, "run").to_string(),
+            "exposed_on".to_string()
+        )])
+    );
 }
 
 #[test]

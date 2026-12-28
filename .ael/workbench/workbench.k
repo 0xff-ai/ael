@@ -28,7 +28,7 @@ impl.Bind(ref.invariant("honest_snapshot")) {
 ael.Operation(ref.component("ael_wasm"), "compile_bundle") {
     title = "Compile a Workbench bundle"
     statement = "Projects the typed workspace into reports, per-entity context and file snapshots using only the supplied spec and revision metadata."
-    interface = ref.interface("workbench_reports")
+    exposed_on = ref.interface("workbench_reports")
     calls = [ref.component("ael_kcl").operation("load_workspace")]
     errors = {load_failed = "An absent or unreadable workspace prevents bundle creation. Inspect graph diagnostics for recoverable package errors."}
     preserves = [ref.invariant("honest_snapshot")]

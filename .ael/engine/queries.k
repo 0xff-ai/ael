@@ -5,7 +5,7 @@ import ael.ref
 ael.Operation(ref.component("ael_engine"), "survey_repository") {
     title = "Survey repository boundaries"
     statement = "Reports build units, static imports, symbol anchors and available Git evidence even before a specification exists."
-    interface = ref.interface("engine_api")
+    exposed_on = ref.interface("engine_api")
     calls = [ref.component("ael_ast").operation("extract_and_index")]
     effects = ["io"]
     writes = [ref.component("ael_engine").state("engine_session")]
@@ -21,7 +21,7 @@ impl.Bind(ref.component("ael_engine").operation("survey_repository")) {
 ael.Operation(ref.component("ael_engine"), "vet_boundaries") {
     title = "Compare ownership with imports"
     statement = "Compares draft ownership and dependency claims with indexed files, import routes and cross-component co-change evidence."
-    interface = ref.interface("engine_api")
+    exposed_on = ref.interface("engine_api")
     description = "A missing specification counts as an empty draft. A one-way edge or co-change is evidence for review and cannot by itself establish a prohibition."
     effects = ["io"]
     writes = [ref.component("ael_engine").state("engine_session")]
@@ -38,7 +38,7 @@ impl.Bind(ref.component("ael_engine").operation("vet_boundaries")) {
 ael.Operation(ref.component("ael_engine"), "edit_contracts") {
     title = "Project edit contracts"
     statement = "Projects owners, inherited rules, decisions and relevant verifiers for existing and prospective repository paths."
-    interface = ref.interface("engine_api")
+    exposed_on = ref.interface("engine_api")
     reads = [ref.component("ael_engine").state("pins")]
     writes = [ref.component("ael_engine").state("engine_session")]
     effects = ["io"]
@@ -72,7 +72,7 @@ impl.Bind(ref.invariant("context_projection_preserves_roots_and_invariants")) {
 ael.Operation(ref.component("ael_engine"), "project_context") {
     title = "Project agent context"
     statement = "Expands requested entities into scoped obligations, operation footprints and optional source snippets for coding agents."
-    interface = ref.interface("engine_api")
+    exposed_on = ref.interface("engine_api")
     reads = [ref.component("ael_engine").state("pins")]
     writes = [ref.component("ael_engine").state("engine_session")]
     effects = ["io"]
@@ -89,7 +89,7 @@ impl.Bind(ref.component("ael_engine").operation("project_context")) {
 ael.Operation(ref.component("ael_engine"), "explain_history") {
     title = "Explain an entity's history"
     statement = "Combines current decisions and assumptions with available Git evidence about introductions, edits and renames."
-    interface = ref.interface("engine_api")
+    exposed_on = ref.interface("engine_api")
     description = "Uncommitted declarations can have live reasoning and no recorded commits. Ambiguous replacements do not establish a rename."
     effects = ["io"]
     reads = [ref.component("ael_engine").state("engine_session")]
@@ -110,7 +110,7 @@ impl.Bind(ref.component("ael_engine").operation("explain_history")) {
 ael.Operation(ref.component("ael_engine"), "compare_revisions") {
     title = "Compare contracts and evidence"
     statement = "Compares a base with a revision or worktree and separates blocking drift from repinned changes requiring review."
-    interface = ref.interface("engine_api")
+    exposed_on = ref.interface("engine_api")
     reads = [ref.component("ael_engine").state("pins")]
     writes = [ref.component("ael_engine").state("engine_session")]
     effects = ["io"]
