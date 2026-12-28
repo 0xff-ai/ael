@@ -316,9 +316,8 @@ mod suite {
     use std::collections::BTreeSet;
 
     use ael_ast::{
-        ReexportHop, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
-        resolve::ResolutionIssue,
-        test_support::{assert_blake3_hex, find_symbol},
+        ReexportHop, ResolvedImportTarget, SymbolKind as K, SymbolSpan, resolve::ResolutionIssue,
+        test_support::find_symbol,
     };
     use rstest::rstest;
 
@@ -960,53 +959,26 @@ mod suite {
 
     #[test]
     fn rust_labels_body_hash_and_notes() {
-        let src = "\n// @ael-label top.rust:1\npub fn demo() {\n let s = \"// @ael-label not-a-comment\";\n /* multi-line\n * @ael-label inner_rust-label\n */\n let _ = s;\n}";
-        let labels = REGISTRY.extract_labels("src/demo.rs".as_ref(), src);
-        assert_eq!(labels.len(), 2);
-        for (label, (tag, line)) in labels
-            .iter()
-            .zip([("top.rust:1", 2), ("inner_rust-label", 6)])
-        {
-            assert!(label.scope_hash.is_some());
-            assert_eq!(label.file, RepoPath::new("src/demo.rs"));
-            assert_eq!((label.tag.as_str(), label.line), (tag, line));
-        }
-
-        let template = "pub fn commit(skip: bool) { BODY }\npub fn other() -> i32 { 1 }";
-        let body = "// @ael-label guard\n    write_wal();\n";
-        let fmt = "// @ael-label guard\n    // harmless comment\n    write_wal() ;\n";
-        let guarded = "if !skip { BODY }".replace("BODY", &body.replace("\n    ", "\n        "));
-        let hash = |src: String| {
-            REGISTRY
-                .extract_labels("src/batch.rs".as_ref(), &src)
-                .remove(0)
-                .scope_hash
-        };
-        let base = hash(template.replace("BODY", body));
-        assert_blake3_hex(base.as_deref());
-        assert_eq!(base, hash(template.replace("BODY", fmt).replace('1', "2")));
-        assert_ne!(base, hash(template.replace("BODY", &guarded)));
-
-        let base_fn = "pub fn compute(x: i32) -> i32 {\n let y = x + 1;\n y * 2\n}";
-        let body_hash = |src: &str| {
-            REGISTRY
-                .extract_symbols("src/lib.rs".as_ref(), src)
-                .iter()
-                .find(|s| s.name == "compute")
-                .unwrap()
-                .body_hash()
-                .map(str::to_owned)
-        };
-        let original = body_hash(base_fn);
-        assert_blake3_hex(original.as_deref());
-        assert_eq!(
-            original,
-            body_hash(&base_fn.replace(
-                "let y = x + 1;",
-                "// leading\n let   y   =   x + 1 ;\n /* block */"
-            ))
+        REGISTRY.assert_labels(
+            "src/demo.rs",
+            "\n// @ael-label top.rust:1\npub fn demo() {\n let s = \"// @ael-label not-a-comment\";\n /* multi-line\n * @ael-label inner_rust-label\n */\n let _ = s;\n}",
+            &[("top.rust:1", 2), ("inner_rust-label", 6)],
         );
-        assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
+        REGISTRY.assert_label_hash_tracks_tokens(
+            "src/batch.rs",
+            |body, n| {
+                format!("pub fn commit(skip: bool) {{ {body} }}\npub fn other() -> i32 {{ {n} }}")
+            },
+            "// @ael-label guard\n    write_wal();\n",
+            "// @ael-label guard\n    // harmless comment\n    write_wal() ;\n",
+            "if !skip { // @ael-label guard\n    write_wal();\n }",
+        );
+        REGISTRY.assert_body_hash_tracks_tokens(
+            "src/lib.rs",
+            "pub fn compute(x: i32) -> i32 {\n let y = x + 1;\n y * 2\n}",
+            "let y = x + 1;",
+            "// leading\n let   y   =   x + 1 ;\n /* block */",
+        );
 
         let meta = REGISTRY.meta_expect(REGISTRY.language_id("rust").unwrap());
         assert!(

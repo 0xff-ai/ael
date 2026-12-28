@@ -1196,42 +1196,17 @@ mod suite {
 
     #[test]
     fn ts_labels_and_body_hash_track_tokens() {
-        let labels = REGISTRY.extract_labels(
-            "src/app.ts".as_ref(),
+        REGISTRY.assert_labels(
+            "src/app.ts",
             "// @ael-label ts.boundary\nconst s = '// @ael-label fake';\n",
+            &[("ts.boundary", 1)],
         );
-        assert_eq!(labels.len(), 1);
-        assert_eq!(
-            (
-                labels[0].file.as_str(),
-                labels[0].tag.as_str(),
-                labels[0].line
-            ),
-            ("src/app.ts", "ts.boundary", 1)
+        REGISTRY.assert_body_hash_tracks_tokens(
+            "src/lib.ts",
+            "export function compute(x: number): number {\n const y = x + 1;\n return y * 2;\n}",
+            "const y = x + 1;",
+            "// note\n const   y = x + 1 ;\n /* block */",
         );
-        assert!(labels[0].scope_hash.is_some());
-
-        let template =
-            "export function compute(x: number): number {\n const y = x + 1;\n return y * 2;\n}";
-        let hash = |src: &str| {
-            REGISTRY
-                .extract_symbols("src/lib.ts".as_ref(), src)
-                .iter()
-                .find(|s| s.name == "compute")
-                .unwrap()
-                .body_hash()
-                .map(str::to_owned)
-        };
-        let original = hash(template);
-        assert_blake3_hex(original.as_deref());
-        assert_eq!(
-            original,
-            hash(&template.replace(
-                "const y = x + 1;",
-                "// note\n const   y = x + 1 ;\n /* block */"
-            ))
-        );
-        assert_ne!(original, hash(&template.replace("x + 1", "x + 2")));
     }
 
     #[test]

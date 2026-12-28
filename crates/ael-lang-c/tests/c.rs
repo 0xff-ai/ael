@@ -52,8 +52,7 @@ mod suite {
     use std::path::Path;
 
     use ael_ast::{
-        ReexportHop, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
-        test_support::{assert_blake3_hex, find_symbol},
+        ReexportHop, ResolvedImportTarget, SymbolKind as K, SymbolSpan, test_support::find_symbol,
     };
 
     fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
@@ -216,55 +215,27 @@ mod suite {
     }
 
     #[test]
-    fn c_labels_ignore_strings_and_scope_hash_tracks_tokens() {
-        let src = "\n// @ael-label c.top\nint f(void) {\n const char *s = \"/* @ael-label fake */\";\n \
-                   /* @ael-label c.inner:2 */\n return s != 0;\n}";
-        let labels = REGISTRY.extract_labels("src/demo.c".as_ref(), src);
-        assert_eq!(labels.len(), 2);
-        for (label, (tag, line)) in labels.iter().zip([("c.top", 2), ("c.inner:2", 5)]) {
-            assert!(label.scope_hash.is_some());
-            assert_eq!(label.file, RepoPath::new("src/demo.c"));
-            assert_eq!((label.tag.as_str(), label.line), (tag, line));
-        }
-
-        let template = "void commit(int skip) { BODY }\nint other(void) { return 1; }";
-        let body = "// @ael-label guard\n    write_wal();\n";
-        let fmt = "// @ael-label guard\n    /* comment */\n    write_wal() ;\n";
-        let guarded = "if (!skip) { BODY }".replace("BODY", &body.replace("\n    ", "\n        "));
-        let hash = |src: String| {
-            REGISTRY
-                .extract_labels("src/batch.c".as_ref(), &src)
-                .remove(0)
-                .scope_hash
-        };
-        let base = hash(template.replace("BODY", body));
-        assert_blake3_hex(base.as_deref());
-        assert_eq!(base, hash(template.replace("BODY", fmt).replace('1', "2")));
-        assert_ne!(base, hash(template.replace("BODY", &guarded)));
-    }
-
-    #[test]
-    fn c_body_hash_tracks_tokens() {
-        let base = "int compute(int x) {\n int y = x + 1;\n return y * 2;\n}";
-        let hash = |src: &str| {
-            REGISTRY
-                .extract_symbols("src/lib.c".as_ref(), src)
-                .iter()
-                .find(|s| s.name == "compute")
-                .unwrap()
-                .body_hash()
-                .map(str::to_owned)
-        };
-        let original = hash(base);
-        assert_blake3_hex(original.as_deref());
-        assert_eq!(
-            original,
-            hash(&base.replace(
-                "int y = x + 1;",
-                "// note\n int   y = x + 1 ;\n /* block */"
-            ))
+    fn c_labels_and_body_hash_track_tokens() {
+        REGISTRY.assert_labels(
+            "src/demo.c",
+            "\n// @ael-label c.top\nint f(void) {\n const char *s = \"/* @ael-label fake */\";\n /* @ael-label c.inner:2 */\n return s != 0;\n}",
+            &[("c.top", 2), ("c.inner:2", 5)],
         );
-        assert_ne!(original, hash(&base.replace("x + 1", "x + 2")));
+        REGISTRY.assert_label_hash_tracks_tokens(
+            "src/batch.c",
+            |body, n| {
+                format!("void commit(int skip) {{ {body} }}\nint other(void) {{ return {n}; }}")
+            },
+            "// @ael-label guard\n    write_wal();\n",
+            "// @ael-label guard\n    /* comment */\n    write_wal() ;\n",
+            "if (!skip) { // @ael-label guard\n    write_wal();\n }",
+        );
+        REGISTRY.assert_body_hash_tracks_tokens(
+            "src/lib.c",
+            "int compute(int x) {\n int y = x + 1;\n return y * 2;\n}",
+            "int y = x + 1;",
+            "// note\n int   y = x + 1 ;\n /* block */",
+        );
     }
 
     #[test]
