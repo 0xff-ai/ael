@@ -132,9 +132,18 @@ fn claude_hook_succeeds_on_an_empty_model(#[case] event: &str) {
 
 #[test]
 fn check_guidance_depends_on_whether_init_has_run() {
+    // `.ael/` without `kcl.mod` is not initialized.
+    let partial = Fixture::new(BaseModel::Absent);
+    partial.repo.spec(".gitignore", ".gen/\n");
+    let partial = partial.ael(&["check"]).exits(1);
     let (absent, empty) = run_both(|_| vec!["check".into()], false);
-    let (absent, empty) = (absent.stderr(), empty.stderr());
-    assert!(absent.contains("ael setup"), "{absent}");
+    for uninitialized in [partial, absent] {
+        assert!(
+            uninitialized.stderr().contains("ael setup"),
+            "{uninitialized}"
+        );
+    }
+    let empty = empty.stderr();
     assert!(empty.contains("ael skill show init"), "{empty}");
     assert!(empty.contains(".ael/system.k"), "{empty}");
     assert!(!empty.contains("initialize `.ael/`"), "{empty}");
@@ -166,12 +175,4 @@ fn diff_requires_a_spec_on_at_least_one_side() {
     for out in [absent, empty] {
         assert_eq!(out.code(), 1, "{out}");
     }
-}
-
-#[test]
-fn an_uninitialized_directory_still_needs_setup() {
-    let fixture = Fixture::new(BaseModel::Absent);
-    fixture.repo.spec(".gitignore", ".gen/\n");
-    let out = fixture.ael(&["check"]).exits(1);
-    assert!(out.stderr().contains("ael setup"), "{out}");
 }

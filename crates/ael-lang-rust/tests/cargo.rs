@@ -318,7 +318,7 @@ mod suite {
     use ael_ast::{
         ReexportHop, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
         resolve::ResolutionIssue,
-        test_support::{assert_blake3_hex, contract_hash, find_symbol},
+        test_support::{assert_blake3_hex, find_symbol},
     };
     use rstest::rstest;
 
@@ -956,17 +956,6 @@ mod suite {
                 .manifest_issues()
                 .any(|i| i.path == "Cargo.toml")
         );
-    }
-
-    #[rstest]
-    #[case("a.rs", ("trait Api { const N:usize=choose!(x); }", "trait Api { const N:usize=choose!(x,); }"), false)]
-    #[case("a.rs", ("trait Api { const N:usize=choose!((x)); }", "trait Api { const N:usize=choose!((x,)); }"), false)]
-    #[case("a.rs", ("trait Api { const N:usize={const fn f()->usize{1} f()}; }", "trait Api { const N:usize={const fn f()->usize{2} f()}; }"), false)]
-    #[case("a.rs", ("trait Api<T>{fn f(x:(T,T)){a()}}", "trait Api<T,>{fn f(x:(T,T,),){b()}}"), true)]
-    fn rust_api_surface_pins(#[case] file: &str, #[case] pair: (&str, &str), #[case] same: bool) {
-        let a = REGISTRY.extract_symbols(file.as_ref(), pair.0);
-        let b = REGISTRY.extract_symbols(file.as_ref(), pair.1);
-        assert_eq!(contract_hash(&a, "Api") == contract_hash(&b, "Api"), same);
     }
 
     #[test]

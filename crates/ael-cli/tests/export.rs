@@ -52,6 +52,7 @@ fn records(text: &str) -> BTreeMap<String, Value> {
 #[test]
 fn export_writes_every_chunk_and_project_text_only_on_request() {
     let repo = fixture();
+    repo.branch("private-branch-name");
     let out = tempfile::tempdir().unwrap();
     let spec_only = out.path().join("nested/spec.jsonl");
     let with_source = out.path().join("source.jsonl");
@@ -64,6 +65,7 @@ fn export_writes_every_chunk_and_project_text_only_on_request() {
 
     let text = std::fs::read_to_string(&spec_only).unwrap();
     assert!(!text.contains(SECRET));
+    assert!(!text.contains("private-branch-name"));
     assert!(!text.contains(repo.root().to_str().unwrap()));
     let chunks = records(&text);
     for name in [
@@ -151,37 +153,23 @@ fn export_site_reads_its_own_data_and_replaces_only_an_earlier_export() {
 }
 
 #[test]
-fn export_takes_a_data_file_only_with_the_flag() {
+fn refused_export_writes_nothing() {
     let repo = fixture();
     let out = tempfile::tempdir().unwrap();
     let file = out.path().join("out.jsonl");
-    let result = export(repo.root(), &[file.to_str().unwrap()]).exits(2);
-    assert!(result.stderr().contains("--data-only"), "{result}");
-    assert!(!file.exists());
-}
+    let path = file.to_str().unwrap();
 
-#[test]
-fn export_refuses_a_spec_that_does_not_compile() {
-    let repo = fixture();
-    repo.spec(
-        "broken.k",
-        "import ael\nael.Component(\"x\") { nope = 1 }\n",
+    let without_flag = export(repo.root(), &[path]).exits(2);
+    assert!(
+        without_flag.stderr().contains("--data-only"),
+        "{without_flag}"
     );
-    let out = tempfile::tempdir().unwrap();
-    let file = out.path().join("out.jsonl");
-    export(repo.root(), &[file.to_str().unwrap(), "--data-only"]).exits(1);
     assert!(!file.exists());
-}
 
-#[test]
-fn export_leaves_out_local_branch_names() {
-    let repo = fixture();
-    repo.branch("private-branch-name");
-    let out = tempfile::tempdir().unwrap();
-    let file = out.path().join("out.jsonl");
-    export(repo.root(), &[file.to_str().unwrap(), "--data-only"]).ok();
-    let text = std::fs::read_to_string(&file).unwrap();
-    assert!(!text.contains("private-branch-name"));
+    let invalid = "import ael\nael.Component(\"x\") { nope = 1 }\n";
+    repo.spec("broken.k", invalid);
+    export(repo.root(), &[path, "--data-only"]).exits(1);
+    assert!(!file.exists());
 }
 
 #[test]

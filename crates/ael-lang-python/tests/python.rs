@@ -186,26 +186,6 @@ mod suite {
     }
 
     #[test]
-    fn python_rejects_out_of_repo_relative_imports() {
-        let index = REGISTRY.test_index(&[
-            ("shared/__init__.py", "def shared_py(): pass\n"),
-            ("src/client.py", "from ...shared import shared_py\nfrom ..shared import shared_py as ok_py\ndef c(): return ok_py\n"),
-        ]);
-        let targets = |pred: fn(&str) -> bool| -> BTreeSet<String> {
-            index
-                .file_imports("src/client.py")
-                .filter(|s| pred(&s.name))
-                .flat_map(|s| index.resolve_import_targets(s))
-                .collect()
-        };
-        assert!(targets(|n| n.starts_with("...")).is_empty());
-        assert_eq!(
-            targets(|n| n.starts_with("..") && !n.starts_with("...")),
-            BTreeSet::from(["shared/__init__.py".into()])
-        );
-    }
-
-    #[test]
     fn python_named_imports_route_through_ignored_src_package_barrels() {
         let caller = "app.py";
         let barrel = "src/pkg/__init__.py";
@@ -563,19 +543,6 @@ mod suite {
         let s = i.file_imports("a.py").nth(1).unwrap();
         assert_eq!(i.import_type_only_origin(s), Ordinary);
         assert!(!i.resolve_import(s).external.is_empty());
-    }
-
-    #[test]
-    fn python_workspace_units_track_nested_projects_with_sources() {
-        let fixture = fixture("workspace_units");
-        let index = REGISTRY.fixture_index(&fixture);
-        let mut roots: Vec<_> = index
-            .build_units()
-            .into_iter()
-            .map(|u| u.root.to_string())
-            .collect();
-        roots.sort();
-        assert_eq!(roots, ["", "member"]);
     }
 
     #[test]

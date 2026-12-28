@@ -284,49 +284,33 @@ mod tests {
     }
 
     #[test]
-    fn map_component_statement_is_one_line() {
+    fn map_normalizes_statements_and_omits_empty_fields() {
         let mut ws = hono_workspace();
-        let component = entity(json!({
-            "kind": "component",
-            "id": "multi",
-            "parent": component_ref("hono"),
-            "statement": "First line.\n  Second | line."
-        }));
-        ws.graph.entities.insert(component.key.clone(), component);
+        for component in [
+            json!({"kind": "component", "id": "unbound", "parent": component_ref("hono")}),
+            json!({
+                "kind": "component",
+                "id": "multi",
+                "parent": component_ref("hono"),
+                "statement": "First line.\n  Second | line."
+            }),
+        ] {
+            let component = entity(component);
+            ws.graph.entities.insert(component.key.clone(), component);
+        }
         let map = MapReport::from_workspace(&ws, MapPinStatus::Missing);
-        let multi = map.components.iter().find(|c| c.id == "multi").unwrap();
-        assert_eq!(multi.statement, "First line. Second | line.");
         assert!(super::map(&map).contains("First line. Second \\| line."));
-    }
-
-    #[test]
-    fn map_wire_omits_redundant_system_scope_and_empty_fields() {
-        let mut ws = hono_workspace();
-        let component =
-            entity(json!({"kind": "component", "id": "unbound", "parent": component_ref("hono")}));
-        ws.graph.entities.insert(component.key.clone(), component);
-        let map = MapReport::from_workspace(&ws, MapPinStatus::Missing);
         let wire = serde_json::to_value(map).unwrap();
-        let unbound = wire["components"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|component| component["id"] == "unbound")
-            .unwrap();
-        assert_eq!(
-            unbound,
-            &json!({"id": "unbound", "parent": "hono", "statement": ""})
-        );
+        let components = wire["components"].as_array().unwrap();
+        for expected in [
+            json!({"id": "unbound", "parent": "hono", "statement": ""}),
+            json!({"id": "multi", "parent": "hono", "statement": "First line. Second | line."}),
+        ] {
+            assert!(components.contains(&expected), "{expected} in {wire}");
+        }
         let invariants = wire["invariants"].as_array().unwrap();
         assert_eq!(invariants.len(), 2);
         assert!(invariants.iter().all(|rule| rule.get("scope").is_none()));
-    }
-
-    #[test]
-    fn map_reports_pin_presence() {
-        let map = MapReport::from_workspace(&Workspace::default(), MapPinStatus::Present);
-        assert!(super::map(&map).contains("pins: present |"));
-        assert_eq!(serde_json::to_value(&map).unwrap()["pin_status"], "present");
     }
 
     #[test]
@@ -343,11 +327,11 @@ mod tests {
     }
 
     #[test]
-    fn map_ends_with_what_an_agent_runs_next() {
-        let markdown = super::map(&MapReport::from_workspace(
-            &hono_workspace(),
-            MapPinStatus::Present,
-        ));
+    fn map_reports_pin_presence_and_ends_with_what_an_agent_runs_next() {
+        let map = MapReport::from_workspace(&hono_workspace(), MapPinStatus::Present);
+        assert_eq!(serde_json::to_value(&map).unwrap()["pin_status"], "present");
+        let markdown = super::map(&map);
+        assert!(markdown.contains("pins: present |"), "{markdown}");
         let tail = markdown.trim_end().lines().last().unwrap();
         for command in [
             "`ael contract <file>`",

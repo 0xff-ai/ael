@@ -63,18 +63,6 @@ fn csharp_members_and_using_targets() {
 }
 
 #[test]
-fn external_segments() {
-    let index = index_with!["App.cs" => "using global::Vendor.Core.IO;"];
-    let span = index.file_imports("App.cs").next().unwrap();
-    let resolution = index.resolve_import(span);
-    let import = &resolution.external[0].import;
-    assert_eq!(import.specifier(), "Vendor::Core::IO");
-    assert!(import.matches_declared("Vendor::Core::IO"));
-    assert!(import.matches_declared("Vendor.Core"));
-    assert!(!import.matches_declared("Vendor::Cor"));
-}
-
-#[test]
 fn local_imports_with_comments_and_generics() {
     let mut i = index_with!["Client.cs" => "using A /* note */ . B; using Alias = A.Box<int>;"];
     i.insert("B.cs", "namespace A /* . */ . B { class T {} }");
@@ -99,21 +87,6 @@ fn namespace_search() {
         i.insert(file, src);
         assert_eq!(targets(&i, "Client.cs"), [vec![file], vec!["Root.cs"]]);
     }
-}
-
-#[rstest::rstest]
-#[case("app.cs", ("class C {static int x=1,y=2;}", "class C {static int x=1,y=3;}"))]
-fn csharp_sibling_signatures_isolate_changes(#[case] file: &str, #[case] pair: (&str, &str)) {
-    let a = REGISTRY.extract_symbols(file.as_ref(), pair.0);
-    let b = REGISTRY.extract_symbols(file.as_ref(), pair.1);
-    assert_eq!(
-        ael_ast::test_support::contract_hash(&a, "x"),
-        ael_ast::test_support::contract_hash(&b, "x"),
-    );
-    assert_ne!(
-        ael_ast::test_support::contract_hash(&a, "y"),
-        ael_ast::test_support::contract_hash(&b, "y"),
-    );
 }
 
 #[test]

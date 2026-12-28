@@ -3,6 +3,7 @@
 use ael_engine::{CheckOptions, Engine};
 use ael_model::Rule;
 use ael_testkit::TestRepo;
+use rstest::rstest;
 
 use crate::{fixture_non_git_repo, open_engine};
 
@@ -28,174 +29,81 @@ fn check_forbidden(repo: &TestRepo) -> Vec<(String, u64, String)> {
     hits
 }
 
-fn assert_only_source(hits: &[(String, u64, String)], expected: &str, target: &str) {
-    assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].0, expected, "{hits:?}");
+const CONSERVATIVE: &str = "mixed-file conservative attribution";
+
+/// Each fixture has one forbidden import, attributed precisely to one importer and one target.
+#[rstest]
+// An incoming named import reaches the component that owns the symbol, not every file owner.
+#[case::incoming_ts_auth("incoming_named_ts_auth", "caller", "auth")]
+#[case::incoming_ts_gateway("incoming_named_ts_gateway", "caller", "gateway")]
+#[case::incoming_rust_auth("incoming_named_rust_auth", "caller", "auth")]
+#[case::incoming_rust_gateway("incoming_named_rust_gateway", "caller", "gateway")]
+#[case::incoming_python_auth("incoming_named_python_auth", "caller", "auth")]
+#[case::incoming_python_gateway("incoming_named_python_gateway", "caller", "gateway")]
+// An outgoing named import belongs to the component whose symbol uses it.
+#[case::outgoing_ts_auth("outgoing_named_ts_auth", "auth", "secret")]
+#[case::outgoing_ts_gateway("outgoing_named_ts_gateway", "gateway", "secret")]
+#[case::outgoing_rust_auth("outgoing_named_rust_auth", "auth", "secret")]
+#[case::outgoing_rust_gateway("outgoing_named_rust_gateway", "gateway", "secret")]
+#[case::outgoing_go_auth("outgoing_named_go_auth", "auth", "secret")]
+#[case::outgoing_go_gateway("outgoing_named_go_gateway", "gateway", "secret")]
+#[case::outgoing_python_auth("outgoing_named_python_auth", "auth", "secret")]
+#[case::outgoing_python_gateway("outgoing_named_python_gateway", "gateway", "secret")]
+// An import used only in a private helper belongs to the helper's caller, not the file's owner.
+#[case::helper_closure_ts("outgoing_helper_ts", "auth", "secret")]
+#[case::helper_closure_rust("outgoing_helper_rust", "auth", "secret")]
+// An import inside a Rust `mod` or a Python function belongs to that symbol.
+#[case::nested_scope_rust("outgoing_scoped_rust", "auth", "secret")]
+#[case::nested_scope_python("outgoing_scoped_python", "auth", "secret")]
+// Calls inside quote-bounded expressions and template literals count as uses.
+#[case::quote_bounded_ts("outgoing_quote_bounded_ts", "auth", "secret")]
+#[case::template_ts("outgoing_template_ts", "auth", "secret")]
+fn precise_imports_have_one_owner(
+    #[case] fixture: &str,
+    #[case] importer: &str,
+    #[case] target: &str,
+) {
+    let repo = fixture_non_git_repo(&format!("mixed_file_imports/{fixture}"));
+    let hits = check_forbidden(&repo);
+    let [(entity, _, message)] = hits.as_slice() else {
+        panic!("{hits:?}");
+    };
+    assert_eq!(*entity, format!("component.{importer}"));
     assert!(
-        hits[0].2.contains(&format!("(component.{target})")),
-        "{hits:?}"
+        message.contains(&format!("(component.{target})")),
+        "{message}"
     );
+    assert!(!message.contains(CONSERVATIVE), "{message}");
 }
 
-#[test]
-fn incoming_named_imports_prefer_symbol_owners_ts_rust_python() {
-    // TypeScript
-    let repo = fixture_non_git_repo("mixed_file_imports/incoming_named_ts_auth");
+/// Each fixture reports its import once for each `(importer, target)` pair of owners.
+#[rstest]
+// A wildcard or package import reaches every owner of the destination file.
+#[case::incoming_wildcard_rust("incoming_wildcard_rust", [("caller", "auth"), ("caller", "gateway")], false)]
+#[case::incoming_package_go("incoming_go_package", [("caller", "auth"), ("caller", "gateway")], false)]
+// An import with no named use falls back to every owner of the importing file.
+#[case::side_effect_ts("outgoing_fallback_ts", [("auth", "secret"), ("gateway", "secret")], true)]
+#[case::wildcard_rust("outgoing_fallback_rust", [("auth", "secret"), ("gateway", "secret")], true)]
+// Tied globs without symbol claims are not a mixed file.
+#[case::tied_globs("tied_globs", [("a", "secret"), ("b", "secret")], false)]
+fn ambiguous_imports_reach_every_owner(
+    #[case] fixture: &str,
+    #[case] owners: [(&str, &str); 2],
+    #[case] conservative: bool,
+) {
+    let repo = fixture_non_git_repo(&format!("mixed_file_imports/{fixture}"));
     let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.caller", "auth");
-    let repo = fixture_non_git_repo("mixed_file_imports/incoming_named_ts_gateway");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.caller", "gateway");
-
-    // Rust
-    let repo = fixture_non_git_repo("mixed_file_imports/incoming_named_rust_auth");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.caller", "auth");
-    let repo = fixture_non_git_repo("mixed_file_imports/incoming_named_rust_gateway");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.caller", "gateway");
-
-    // Python
-    let repo = fixture_non_git_repo("mixed_file_imports/incoming_named_python_auth");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.caller", "auth");
-    let repo = fixture_non_git_repo("mixed_file_imports/incoming_named_python_gateway");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.caller", "gateway");
-}
-
-#[test]
-fn incoming_wildcard_and_module_imports_union_file_owners() {
-    // Rust wildcard import.
-    let repo = fixture_non_git_repo("mixed_file_imports/incoming_wildcard_rust");
-    let hits = check_forbidden(&repo);
-    assert_eq!(hits.len(), 2, "{hits:?}");
-    assert!(hits.iter().all(|hit| hit.0 == "component.caller"));
-    assert!(hits.iter().any(|hit| hit.2.contains("(component.auth)")));
-    assert!(hits.iter().any(|hit| hit.2.contains("(component.gateway)")));
-
-    // Go package import resolves to the union of the destination file's owners.
-    let repo = fixture_non_git_repo("mixed_file_imports/incoming_go_package");
-    let hits = check_forbidden(&repo);
-    assert_eq!(hits.len(), 2, "{hits:?}");
-    assert!(hits.iter().any(|hit| hit.2.contains("(component.auth)")));
-    assert!(hits.iter().any(|hit| hit.2.contains("(component.gateway)")));
-}
-
-#[test]
-fn outgoing_named_imports_isolate_ts_rust_go_python() {
-    // TypeScript
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_ts_auth");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_ts_gateway");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.gateway", "secret");
-
-    // Rust
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_rust_auth");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_rust_gateway");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.gateway", "secret");
-
-    // Go
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_go_auth");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_go_gateway");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.gateway", "secret");
-
-    // Python
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_python_auth");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_python_gateway");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.gateway", "secret");
-}
-
-#[test]
-fn outgoing_named_imports_follow_local_helper_closure_rust_and_ts() {
-    // TypeScript helper closure: top-level import used only in private helper called by auth's
-    // `verify_jwt` still attributes to auth rather than the helper's default file owner.
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_helper_ts");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-
-    // Rust helper closure.
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_helper_rust");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-}
-
-#[test]
-fn outgoing_scoped_imports_attribute_to_enclosing_symbol_rust_and_python() {
-    // Rust nested `mod` scope: the import is owned by the module symbol, not file defaults.
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_scoped_rust");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-
-    // Python function-local `import` attributes to the enclosing function.
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_scoped_python");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-}
-
-#[test]
-fn outgoing_conservative_fallback_marks_mixed_file_attribution() {
-    // TypeScript side-effect import falls back to every owner in the mixed file.
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_fallback_ts");
-    let hits = check_forbidden(&repo);
-    assert_eq!(hits.len(), 2, "{hits:?}");
-    assert!(hits.iter().any(|hit| hit.0 == "component.auth"));
-    assert!(hits.iter().any(|hit| hit.0 == "component.gateway"));
-    assert!(
-        hits.iter()
-            .all(|hit| hit.2.contains("mixed-file conservative attribution")),
-        "{hits:?}"
-    );
-
-    // Rust wildcard import uses the same conservative mixed-file fallback.
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_fallback_rust");
-    let hits = check_forbidden(&repo);
-    assert_eq!(hits.len(), 2, "{hits:?}");
-    assert!(
-        hits.iter()
-            .all(|hit| hit.2.contains("mixed-file conservative attribution")),
-        "{hits:?}"
-    );
-}
-
-#[test]
-fn outgoing_mixed_attribution_sees_calls_inside_quote_bounded_expressions_and_templates() {
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_quote_bounded_ts");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-    assert!(
-        !hits[0].2.contains("mixed-file conservative attribution"),
-        "{hits:?}"
-    );
-
-    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_template_ts");
-    let hits = check_forbidden(&repo);
-    assert_only_source(&hits, "component.auth", "secret");
-    assert!(
-        !hits[0].2.contains("mixed-file conservative attribution"),
-        "{hits:?}"
-    );
-}
-
-#[test]
-fn tied_glob_owners_without_symbol_claims_skip_mixed_attribution_label() {
-    let repo = fixture_non_git_repo("mixed_file_imports/tied_globs");
-    let hits = check_forbidden(&repo);
-    assert_eq!(hits.len(), 2, "{hits:?}");
-    assert!(
-        hits.iter()
-            .all(|hit| !hit.2.contains("mixed-file conservative attribution")),
-        "{hits:?}"
-    );
+    assert_eq!(hits.len(), owners.len(), "{hits:?}");
+    for (importer, target) in owners {
+        assert!(
+            hits.iter().any(
+                |(entity, _, message)| *entity == format!("component.{importer}")
+                    && message.contains(&format!("(component.{target})"))
+            ),
+            "{importer} -> {target}: {hits:?}"
+        );
+    }
+    for (_, _, message) in &hits {
+        assert_eq!(message.contains(CONSERVATIVE), conservative, "{message}");
+    }
 }
