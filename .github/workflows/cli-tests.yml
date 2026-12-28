@@ -40,6 +40,7 @@ jobs:
     name: ${{ matrix.target }}
     needs: workbench
     runs-on: ${{ fromJSON('{"aarch64-apple-darwin":"macos-15","x86_64-apple-darwin":"macos-15-intel","x86_64-pc-windows-msvc":"windows-2025"}')[matrix.target] }}
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
