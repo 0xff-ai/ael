@@ -115,7 +115,8 @@ export function MonoList({ items }: { items: readonly (string | number)[] }) {
 /**
  * `name -> text` records (errors, rejected): the name in t-mono in a lane at least 120
  * wide. A longer identifier widens the lane for every row rather than breaking mid-word, so the
- * texts stay aligned. Under 480 wide each name sits over its text.
+ * texts stay aligned. Under 480 wide each name sits over its text. Takes the full width, because
+ * a size container has no intrinsic width and would collapse in a shrink-to-fit parent (`Row`).
  */
 export function NamedRows({
   entries,
@@ -126,7 +127,7 @@ export function NamedRows({
   struck?: boolean;
 }) {
   return (
-    <div className={PAIRS}>
+    <div className={`${PAIRS} w-full`}>
       <dl className="flex flex-col gap-y-1.5 @min-[480px]:grid @min-[480px]:grid-cols-[minmax(120px,max-content)_1fr] @min-[480px]:gap-x-3">
         {Object.entries(entries).map(([name, text]) => (
           <div key={name} className="flex flex-col @min-[480px]:contents">

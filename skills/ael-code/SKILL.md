@@ -19,7 +19,7 @@ If `.ael/` is missing or has no `.k` spec yet, report the absence. Follow `ael s
 
    Read active `Change` files in `.ael/changes/*.k` (and check `ael history <id>`). A `Waiver` relaxes only its named rule within its scope. `deprecates` blocks new callers. Proposals and pending tasks grant no authority to break active commitments.
 
-4. Read code and test assertions on both sides of each boundary. What promise could a local edit silently break? After a timeout, can the caller safely retry? Does it change what survives a failure, what a concurrent reader sees or how old a copy can be? Compare that with the `guarantees` of each state you touch. Trace failure paths even when signatures stay unchanged. Unchecked commitments still apply.
+4. Read code and test assertions on both sides of each boundary. What promise could a local edit silently break? After a timeout, can the caller safely retry? Does it change what survives a failure, what a concurrent reader sees or how old a copy can be? Compare that with the `guarantees` that `ael inspect <id>` prints for each state you touch. Trace failure paths even when signatures stay unchanged. Unchecked commitments still apply.
 
 ## Implement
 

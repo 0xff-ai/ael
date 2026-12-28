@@ -66,9 +66,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   replaces `form`, `persistence`, `concurrency`, `consistency` and `invalidation`,
   which no longer compile. Move a mechanism worth keeping to `description`, and
   write ordering or retention as an `Invariant` that the state `preserves`. See
-  "What a state guarantees" in `ael doc authoring`. `ael inspect`, `ael context`
-  and the Workbench show the answers. `ael diff` lists a reworded answer for
-  review and cannot compare against a revision that still uses the removed fields.
+  "What a state guarantees" in `ael doc authoring`. `ael inspect` and
+  the Workbench show the answers. `ael diff` lists a reworded answer for review
+  and cannot compare against a revision that still uses the removed fields.
 - `ael diff --json` names the edited `field` of each contract text change, and the
   text output shows it.
 - `ael map` lists the ID of every requirement, decision and flow, instead of the

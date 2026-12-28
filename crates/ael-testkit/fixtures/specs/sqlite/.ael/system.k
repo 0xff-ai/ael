@@ -197,7 +197,7 @@ ael.State(ref.component("wal"), "wal_file") {
     title = "WAL file"
     statement = "Append-only WAL frame file (-wal) + shared-memory hash index (-shm) mapping page -> latest frame."
     guarantees = {
-        durability = "Committed transactions survive a process crash. With `synchronous` at FULL or EXTRA they also survive power loss."
+        durability = "Committed transactions survive a process crash. `wal_commit_durable` covers power loss."
         isolation = "A reader sees the commits that existed when its read began, and nothing later."
     }
     preserves = [ref.invariant("wal_snapshot_isolation"), ref.invariant("atomic_commit_on_power_loss"), ref.invariant("wal_commit_durable")]
