@@ -208,7 +208,7 @@ pub struct Workspace {
 
 impl Workspace {
     /// Assemble a compiled [`Workspace`] and run canonical workspace-level static validation
-    /// (`Change` reference/waiver validation and change-aware `lint/challenged-assumption`).
+    /// (`Change` reference/waiver validation).
     #[must_use]
     pub fn new(context: WorkspaceContext, graph: Graph, active_changes: Vec<Change>) -> Self {
         let mut ws = Self {
@@ -221,12 +221,11 @@ impl Workspace {
         ws
     }
 
-    /// Append workspace-level static diagnostics (`Change` reference/waiver validation and
-    /// change-aware `lint/challenged-assumption` tracking) to `self.graph.diagnostics`.
+    /// Append workspace-level static diagnostics (`Change` reference/waiver validation) to
+    /// `self.graph.diagnostics`.
     pub fn validate_static(&mut self) {
-        let mut extra = self.validate_changes();
-        extra.extend(self.evaluate_challenged_assumptions());
-        self.graph.diagnostics.extend(extra);
+        let diagnostics = self.validate_changes();
+        self.graph.diagnostics.extend(diagnostics);
     }
 
     /// True when the workspace declares at least one entity or Context declaration (`ael.System`

@@ -432,7 +432,7 @@ define_entities! {
         spec: AssumptionSpec,
         accessor: as_assumption,
         layer: Reasoning,
-        fields: ["if_broken", "status"],
+        fields: ["if_broken"],
     },
 }
 
@@ -1336,9 +1336,6 @@ pub struct AssumptionSpec {
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub if_broken: String,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub status: AssumptionStatus,
 }
 
 /// A declared limit of the evidence for an obligation.

@@ -179,6 +179,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Breaking:** `status` on `ael.Assumption`, `AssumptionStatus` and the rule
+  `lint/challenged-assumption` are gone. Delete the field, and list the assumption
+  in `motivated_by` of a `Change`.
 - **Breaking:** `delivery` on `ael.Interface` is gone. Delete it and write an
   `ael.Invariant` that the interface lists in `preserves`.
 - **Breaking:** `runtime` on `ael.Component` and `ael.Extern` is gone. Delete

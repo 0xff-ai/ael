@@ -109,7 +109,7 @@ No matching component.
 
 **Assumptions**
 {%- for assumption in contract.assumptions %}
-- `{{ assumption.key }}` ({{ assumption.status }}): {{ assumption.statement }} If broken: {{ assumption.if_broken }}
+- `{{ assumption.key }}`: {{ assumption.statement }} If broken: {{ assumption.if_broken }}
 {%- endfor %}
 {%- endif %}
 {%- if (full || contract.target_symbol.is_none()) && !contract.also_in_scope.is_empty() %}

@@ -1,5 +1,4 @@
-//! Graph-level lint rules: `lint/orphan-requirement` and `lint/unverified-invariant`
-//! (`lint/challenged-assumption` is evaluated at `Workspace` level against `active_changes`).
+//! Graph-level lint rules: `lint/orphan-requirement` and `lint/unverified-invariant`.
 
 use crate::entity::{EntityBody, InvariantCategory};
 use crate::graph::EdgeRel;

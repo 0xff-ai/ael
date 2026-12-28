@@ -42,7 +42,7 @@ A reference is the declaration with `ael` replaced by `ref`: `ael.Decision("log_
 ## Record dependency debt
 
 - **Active migration.** Declare the intended prohibition in `forbids`. In `.ael/changes/<id>.k`, use `Change.waivers` to cover the existing violation. Name the rule, the narrowest responsible scope and the work that removes the waiver. See `ael doc workflow`.
-- **Tolerated coupling.** List the actual dependency in `uses` with a `purpose`, and document the tradeoff. If evidence calls a premise into question, mark the `Assumption` with `status = "challenged"` and reference it in an active `Change.motivated_by`. A challenged assumption grants no waiver.
+- **Tolerated coupling.** List the actual dependency in `uses` with a `purpose`, and document the tradeoff. If evidence calls a premise into question, reference the `Assumption` in an active `Change.motivated_by`.
 
 ## Follow the costly changes
 

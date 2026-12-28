@@ -35,7 +35,7 @@ schema Change[_id: str](ael.Documented):
     """
     id: str = "change.${_id}" if _id else ""
     base: str = "main" # Git baseline revision for `deprecates` ratchets (`arch/deprecated-caller`).
-    motivated_by: [ael.Ref] = [] # Entities driving this system change (e.g. challenged `AssumptionRef`s, `Requirement`s, `Decision`s).
+    motivated_by: [ael.Ref] = [] # Entities driving this system change (e.g. `AssumptionRef`s, `Requirement`s, `Decision`s).
     deprecates?: [ael.Ref] # Entities being phased out; new callers introduced after `base` fail `arch/deprecated-caller`.
     waivers?: [Waiver] # Scoped rule exemptions active only while this `Change` file exists.
 

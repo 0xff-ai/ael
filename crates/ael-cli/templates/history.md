@@ -62,7 +62,7 @@ _No live governing `Decision` entities._
 
 ## Linked assumptions
 {% for asm in report.assumptions %}
-- `{{ asm.key }}` [{{ asm.status }}]: {{ asm.statement }} _(if broken: {{ asm.if_broken }})_
+- `{{ asm.key }}`: {{ asm.statement }} _(if broken: {{ asm.if_broken }})_
 {%- endfor %}
 {%- endif %}
 {%- if !active_changes.is_empty() %}
