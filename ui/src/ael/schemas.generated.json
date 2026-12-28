@@ -2452,7 +2452,7 @@
             },
             "type": "object"
           },
-          "interface": {
+          "exposed_on": {
             "additionalProperties": false,
             "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
             "properties": {
@@ -9037,7 +9037,7 @@
             },
             "type": "object"
           },
-          "interface": {
+          "exposed_on": {
             "additionalProperties": false,
             "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
             "properties": {
@@ -11847,7 +11847,7 @@
               "derived_from",
               "transitions",
               "component",
-              "interface",
+              "exposed_on",
               "calls",
               "reads",
               "writes",
@@ -12302,7 +12302,7 @@
             },
             "type": "object"
           },
-          "interface": {
+          "exposed_on": {
             "additionalProperties": false,
             "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
             "properties": {

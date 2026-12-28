@@ -27,7 +27,7 @@ const PHRASE: Record<CoreEdgeRel, string> = {
   derived_from: 'derived into',
   transitions: 'drives',
   component: 'hosts',
-  interface: 'served by',
+  exposed_on: 'exposes',
   calls: 'called by',
   reads: 'read by',
   writes: 'written by',

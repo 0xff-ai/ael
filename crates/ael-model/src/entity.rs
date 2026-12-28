@@ -376,7 +376,7 @@ define_entities! {
         accessor: as_operation,
         layer: Behavior,
         fields: [
-            "component", "interface", "calls", "effects",
+            "component", "exposed_on", "calls", "effects",
             "reads", "writes", "pre", "post", "errors",
             "satisfies", "preserves",
         ],
@@ -1350,7 +1350,7 @@ pub struct OperationSpec {
     pub component: ComponentRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
-    pub interface: Option<InterfaceRef>,
+    pub exposed_on: Option<InterfaceRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub calls: Vec<OperationRef>,
@@ -1915,8 +1915,8 @@ impl Entity {
             }
             EntityBody::Operation(o) => {
                 refs.push((EdgeRel::Component, o.component.key()));
-                if let Some(iface) = &o.interface {
-                    refs.push((EdgeRel::Interface, iface.key()));
+                if let Some(iface) = &o.exposed_on {
+                    refs.push((EdgeRel::ExposedOn, iface.key()));
                 }
                 push_typed(&mut refs, EdgeRel::Calls, &o.calls);
                 push_typed(&mut refs, EdgeRel::Reads, &o.reads);

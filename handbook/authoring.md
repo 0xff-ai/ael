@@ -301,7 +301,7 @@ ael.Operation(ref.component("accounts"), "apply_posting") {
 }
 
 ael.Operation(ref.component("ledger"), "post_entry") {
-    interface = ref.interface("posting_api")
+    exposed_on = ref.interface("posting_api")
     title = "Post entry"
     statement = "The ledger posts balanced entries and rejects unequal totals before writing."
     calls = [ref.component("accounts").operation("apply_posting")]
@@ -318,7 +318,7 @@ ael.Operation(ref.component("ledger"), "post_entry") {
 }
 
 ael.Operation(ref.component("accounts"), "read_balance") {
-    interface = ref.interface("posting_api")
+    exposed_on = ref.interface("posting_api")
     title = "Read balance"
     statement = "Serves point-in-time account balances from memory without blocking or disk I/O."
     reads = [ref.component("accounts").state("balance_cache")]

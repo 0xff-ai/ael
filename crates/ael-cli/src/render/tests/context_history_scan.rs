@@ -1128,7 +1128,7 @@ ael.State(ref.component("store"), "records") {
 ael.Operation(ref.component("api"), "fetch") {
     title = "Fetch record"
     statement = "Reads a record through the cache."
-    interface = ref.interface("wire")
+    exposed_on = ref.interface("wire")
     reads = [ref.component("store").state("cache")]
     description = "Falls back to disk on a miss."
 }
