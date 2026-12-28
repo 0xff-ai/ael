@@ -70,6 +70,12 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cannot have, such as `gaps` on a component, is now `spec/invalid-bind` instead of
   `spec/schema`. `ael diff` cannot compare against a revision that still uses the
   old blocks.
+- **Breaking:** `triggered_by` on `ael.Flow` replaces `trigger` and `watches`. It
+  lists the operations, states and externs that start the flow, each with an
+  optional `condition`:
+  `triggered_by = [ref.State("wal", condition = "It exceeds 1,000 frames.")]`. It
+  accepts no text: describe a timer or a person in `statement`. JSON reports use
+  `triggered_by` for the field and for the relation.
 - **Breaking:** every entry of `Flow.steps` is an `ael.Step`. It has `run`, the operation,
   flow, component or extern that the step runs, `action`, a description, or both:
   `ael.Step {run = ref.Operation("append"), action = "Adds the entry."}` replaces

@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::entity::{
-    Confidentiality, DataIntegrity, Entity, EntityBody, EntityKey, FlowSpec, FlowTrigger,
-    InvariantCategory, OnErrorTarget, OperationSpec, Privilege, Step, StepTarget, TypedRef,
+    Confidentiality, DataIntegrity, Entity, EntityBody, EntityKey, FlowSpec, InvariantCategory,
+    OnErrorTarget, OperationSpec, Privilege, Step, StepTarget, TriggerSource, TypedRef,
 };
 use crate::graph::Graph;
 use crate::rule::Rule;
@@ -243,11 +243,13 @@ impl<'a> TaintSolver<'a> {
     }
 
     fn flow_root_taint(&self, flow: &FlowSpec) -> Taint {
-        match &flow.trigger {
-            Some(FlowTrigger::Operation(op_ref)) if self.op_introduces_taint(&op_ref.key()) => {
-                Taint::Tainted
-            }
-            _ => Taint::Clean,
+        let tainted = flow.triggered_by.iter().any(|trigger| {
+            matches!(&trigger.source, TriggerSource::Operation(op) if self.op_introduces_taint(&op.key()))
+        });
+        if tainted {
+            Taint::Tainted
+        } else {
+            Taint::Clean
         }
     }
 
@@ -728,7 +730,7 @@ impl RuleRunner<'_> {
             return;
         }
 
-        // Clause 2 & 3a (Flow.trigger + Flow.steps): two-phase iterative fixed-point analysis over
+        // Clause 2 & 3a (Flow.triggered_by + Flow.steps): two-phase iterative fixed-point analysis over
         // `(Flow, incoming_taint)` states, supporting sequential step propagation, isolated `on_error`
         // recovery branches, and cycle-safe recursive subflows without exponential blowup.
         let flow_roots: Vec<(&EntityKey, &Entity, FlowState)> = flow_entities

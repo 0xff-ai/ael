@@ -399,7 +399,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "arity": -3, "flags": ["write", "fast"], "ext_ref": { "id": "fs", "kind": "component" }
         })),
         (K::Flow, "write_path", json!({
-            "trigger": ro("append"), "watches": [rs("wal_log")], "recovers": [rs("wal_log")],
+            "triggered_by": [ro("append"), rs("wal_log")], "recovers": [rs("wal_log")],
             "steps": [step_err(ro("append"), ro("seal")), step(rc("storage")), step_text("emit metrics")],
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),
@@ -1287,8 +1287,8 @@ fn security_taint_cases() {
                 .op_with("on_webhook", "app", json!({ "exposed_on": ri("ext_in") }))
                 .op("verify", "app")
                 .op("execute", "priv")
-                .flow_with("triggered_bad", json!({ "trigger": ro("on_webhook"), "steps": [step(ro("execute"))] }))
-                .flow_with("triggered_sanitized", json!({ "trigger": ro("on_webhook"), "steps": [step(ro("verify")), step(ro("execute"))] }))
+                .flow_with("triggered_bad", json!({ "triggered_by": [ro("on_webhook")], "steps": [step(ro("execute"))] }))
+                .flow_with("triggered_sanitized", json!({ "triggered_by": [ro("on_webhook")], "steps": [step(ro("verify")), step(ro("execute"))] }))
                 .flow("clean_caller", &[step(rf("triggered_bad"))])
                 .integrity_of(K::Interface, "ext_in", Int::Untrusted)
                 .priv_of("priv", Priv::Privileged)

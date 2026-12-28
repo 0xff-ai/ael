@@ -461,7 +461,7 @@ change.Change("deprecate_keyspace") {
 ael.Flow("bgsave_snapshot") {
     title = "BGSAVE snapshot"
     statement = "Background RDB snapshot: fork a child, serialize the keyspace, swap the file in."
-    trigger = ref.Operation("bgsave_cmd")
+    triggered_by = [ref.Operation("bgsave_cmd")]
     steps = [
         ael.Step { run = ref.Operation("bgsave_cmd"), on_error = ref.Flow("server_cron") }
         ael.Step {action = "child serializes the keyspace to a temporary RDB file"}

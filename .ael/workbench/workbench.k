@@ -98,8 +98,8 @@ ael.Operation("navigate") {
 
 ael.Flow("browser_compilation") {
     title = "Browse a GitHub revision"
-    trigger = "A reader opens a GitHub workspace in a static deployment."
     statement = "A commit-specific workspace becomes navigable after the browser obtains and validates a spec-only bundle."
+    description = "It starts when a reader opens a GitHub workspace in a static deployment."
     steps = [
         ael.Step {action = "Resolve the requested ref to a commit and construct the workspace ID."}
         ael.Step {run = ref.Operation("load_github_workspace"), action = "Reuse the workspace promise or fetch the specification for a cache miss."}

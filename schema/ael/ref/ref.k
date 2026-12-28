@@ -16,19 +16,19 @@ Component = lambda id: str, reason: str = Undefined, per: ael.RequirementRef | a
     ael.ComponentRef { id = id, reason = reason, per = per, purpose = purpose }
 }
 
-# Build a typed `ExternRef` for `ael.Extern("<id>")`. Takes the same `per`, `reason` and `purpose` as `ref.Component`, in the same fields.
-Extern = lambda id: str, reason: str = Undefined, per: ael.RequirementRef | ael.InvariantRef | ael.DecisionRef = Undefined, purpose: str = Undefined -> ael.ExternRef {
-    ael.ExternRef { id = id, reason = reason, per = per, purpose = purpose }
+# Build a typed `ExternRef` for `ael.Extern("<id>")`. Takes the same `per`, `reason` and `purpose` as `ref.Component`, in the same fields. In `Flow.triggered_by` only, say when it starts the flow with `condition`.
+Extern = lambda id: str, reason: str = Undefined, per: ael.RequirementRef | ael.InvariantRef | ael.DecisionRef = Undefined, purpose: str = Undefined, condition: str = Undefined -> ael.ExternRef {
+    ael.ExternRef { id = id, reason = reason, per = per, purpose = purpose, condition = condition }
 }
 
 # Build a typed `InterfaceRef` for `ael.Interface("<id>")`. In `Component.uses` only, say why the component depends on it with `purpose`.
 Interface = lambda id: str, purpose: str = Undefined -> ael.InterfaceRef { ael.InterfaceRef { id = id, purpose = purpose } }
 
-# Build a typed `StateRef` for `ael.State("<id>")`.
-State = lambda id: str -> ael.StateRef { ael.StateRef { id = id } }
+# Build a typed `StateRef` for `ael.State("<id>")`. In `Flow.triggered_by` only, say when a change starts the flow with `condition`.
+State = lambda id: str, condition: str = Undefined -> ael.StateRef { ael.StateRef { id = id, condition = condition } }
 
-# Build a typed `OperationRef` for `ael.Operation("<id>")`.
-Operation = lambda id: str -> ael.OperationRef { ael.OperationRef { id = id } }
+# Build a typed `OperationRef` for `ael.Operation("<id>")`. In `Flow.triggered_by` only, say when it starts the flow with `condition`.
+Operation = lambda id: str, condition: str = Undefined -> ael.OperationRef { ael.OperationRef { id = id, condition = condition } }
 
 # Build a typed `FlowRef` for `ael.Flow("<id>")`.
 Flow = lambda id: str -> ael.FlowRef { ael.FlowRef { id = id } }

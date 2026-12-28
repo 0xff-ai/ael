@@ -47,7 +47,7 @@ export const sections: Sections = {
     render: (detail) => createElement(OperationContract, { detail }),
   },
   flow: {
-    owns: ['trigger', 'watches', 'recovers', 'steps'],
+    owns: ['triggered_by', 'recovers', 'steps'],
     render: (detail) => createElement(FlowSection, { detail }),
   },
   state: {

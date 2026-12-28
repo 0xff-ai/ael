@@ -39,14 +39,6 @@ pub enum ModelParseError {
     DecodeSpec { entity: String, detail: String },
 }
 
-/// Wire shape for union fields accepting either a typed reference or a string.
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(crate) enum RefOrStr {
-    Ref(EntityKey),
-    Str(String),
-}
-
 /// Validated non-empty canonical entity ID (`Entity.id`).
 #[derive(
     Debug,
@@ -400,7 +392,7 @@ define_entities! {
         accessor: as_flow,
         layer: Behavior,
         fields: [
-            "trigger", "watches", "recovers", "steps",
+            "triggered_by", "recovers", "steps",
             "satisfies", "preserves",
         ],
     },
@@ -866,30 +858,62 @@ impl OnErrorTarget {
     }
 }
 
-/// Optional trigger for a `Flow` (`OperationRef | str`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum FlowTrigger {
-    Operation(OperationRef),
-    Prose(String),
+define_ref_union! {
+    /// What a [`FlowTrigger`] names (`OperationRef | StateRef | ExternRef`).
+    pub enum TriggerSource ("Flow.triggered_by must reference an operation, state or extern") {
+        Operation(OperationRef),
+        State(StateRef),
+        Component(ComponentRef),
+    }
 }
 
-impl<'de> Deserialize<'de> for FlowTrigger {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match RefOrStr::deserialize(deserializer)? {
-            RefOrStr::Str(s) => Ok(Self::Prose(s)),
-            RefOrStr::Ref(key) => {
-                if key.kind != EntityKind::Operation {
-                    return Err(de::Error::custom(format!(
-                        "Flow.trigger Ref must have kind `operation`; got `{}`",
-                        key.kind
-                    )));
-                }
-                Ok(Self::Operation(OperationRef::from_id(key.id)))
-            }
-        }
-    }
+/// `Flow.triggered_by` entry: an operation that runs, a state that changes or an extern that acts,
+/// with the condition under which it starts the flow (`schema/ael/base.k`).
+///
+/// An unset `condition` is absent from the wire form, so an entry without one serializes as a plain
+/// reference. Decoding rejects a blank `condition`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(with = "FlowTriggerWire"))]
+pub struct FlowTrigger {
+    #[serde(flatten)]
+    pub source: TriggerSource,
+    #[serde(
+        default,
+        deserialize_with = "non_blank_condition",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub condition: Option<String>,
+}
+
+/// JSON Schema of [`FlowTrigger`], with one alternative per source kind, as in
+/// [`ComponentUseWire`].
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "only its JSON Schema is used")]
+enum FlowTriggerWire {
+    Operation {
+        #[serde(flatten)]
+        source: OperationRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        condition: Option<String>,
+    },
+    State {
+        #[serde(flatten)]
+        source: StateRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        condition: Option<String>,
+    },
+    Component {
+        #[serde(flatten)]
+        source: ComponentRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        condition: Option<String>,
+    },
 }
 
 /// One entry of `Flow.steps`: something the flow runs, a description of what happens, or both.
@@ -1116,6 +1140,12 @@ fn non_blank_purpose<'de, D: Deserializer<'de>>(
     non_blank(deserializer, "purpose")
 }
 
+fn non_blank_condition<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    non_blank(deserializer, "condition")
+}
+
 fn non_blank<'de, D: Deserializer<'de>>(
     deserializer: D,
     argument: &str,
@@ -1272,12 +1302,9 @@ pub struct OperationSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FlowSpec {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub trigger: Option<FlowTrigger>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub watches: Vec<StateRef>,
+    pub triggered_by: Vec<FlowTrigger>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub recovers: Vec<EntityKey>,
@@ -1787,10 +1814,9 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Preserves, &o.preserves);
             }
             EntityBody::Flow(f) => {
-                if let Some(FlowTrigger::Operation(op)) = &f.trigger {
-                    refs.push((EdgeRel::Trigger, op.key()));
+                for trigger in &f.triggered_by {
+                    refs.push((EdgeRel::TriggeredBy, trigger.source.key()));
                 }
-                push_typed(&mut refs, EdgeRel::Watches, &f.watches);
                 push_keys(&mut refs, EdgeRel::Recovers, &f.recovers);
                 for step in &f.steps {
                     if let Some(target) = &step.run {

@@ -80,7 +80,9 @@ fn compact_and_full_schema_and_rule_docs_differ_as_documented() {
     let (schema, schema_full) = (markdown("schema", false), markdown("schema", true));
     assert!(schema.len() < schema_full.len());
     for kind in ["Operation", "State"] {
-        assert!(schema.contains(&format!("ref.{kind}(id: str) -> ael.{kind}Ref")));
+        assert!(schema.contains(&format!(
+            "ref.{kind}(id: str, condition: str = Undefined) -> ael.{kind}Ref"
+        )));
     }
     assert_contains_all(&schema, ["Component"]);
     assert!(!schema.contains("| Field | Type | Required |"));

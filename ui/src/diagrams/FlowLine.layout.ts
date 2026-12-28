@@ -1,7 +1,7 @@
 // Flow line: a flow's steps as rows on one vertical line, in declared order.
 import type { Graph } from '../ael/graph';
 import { type EntityKey, layerOf } from '../ael/keys';
-import type { FlowSpec } from '../ael/schema';
+import { type FlowSpec, triggerSource } from '../ael/schema';
 import {
   type Drawing,
   extent,
@@ -23,13 +23,14 @@ export const FLOW_WIDTH = 640;
 
 /** The flow fields the flow line draws. */
 export const FLOW_LINE_FIELDS = [
-  'trigger',
-  'watches',
+  'triggered_by',
   'recovers',
   'steps',
   'preserves',
 ] as const satisfies readonly (keyof FlowSpec)[];
 
+const TRIGGERED_BY = 'Triggered by';
+const RECOVERS = 'Recovers';
 const ROW_H = 20;
 const MARKER = 14;
 const BRANCH_MARKER = 10;
@@ -72,17 +73,16 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
   const width = FLOW_WIDTH;
   const steps = spec.steps ?? [];
 
-  const head: { label: string; value: EntityKey | string | readonly EntityKey[] }[] = [];
-  if (spec.trigger !== undefined) head.push({ label: 'Trigger', value: spec.trigger });
-  if (spec.watches !== undefined) head.push({ label: 'Watches', value: spec.watches });
-  if (spec.recovers !== undefined) head.push({ label: 'Recovers', value: spec.recovers });
+  const triggers = spec.triggered_by ?? [];
+  const recovers = spec.recovers ?? [];
 
   // One text column for header values and step content, so both start on the same x.
   const column = Math.ceil(
     Math.max(
       MIN_COLUMN,
       NUMBER_X + textWidth(number(Math.max(0, steps.length - 1)), 'mono-s', measure) + LANE_PAD,
-      ...head.map((h) => textWidth(h.label, 'caps', measure) + LANE_PAD),
+      ...(triggers.length > 0 ? [textWidth(TRIGGERED_BY, 'caps', measure) + LANE_PAD] : []),
+      ...(recovers.length > 0 ? [textWidth(RECOVERS, 'caps', measure) + LANE_PAD] : []),
     ),
   );
 
@@ -105,18 +105,23 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
   };
 
   let y = 0;
-  for (const h of head) {
-    labels.push(textLabel(h.label, 'caps', 0, y, measure, { h: ROW_H }));
-    const v = h.value;
-    if (typeof v === 'string') {
-      const p = paragraph(v, 'body', column, y, width - column, measure);
-      labels.push(p);
-      y = p.box.y + p.box.h + HEAD_GAP;
-    } else {
-      y = refsRow(Array.isArray(v) ? v : [v], column, y) + HEAD_GAP;
+  if (triggers.length > 0) {
+    labels.push(textLabel(TRIGGERED_BY, 'caps', 0, y, measure, { h: ROW_H }));
+    for (const trigger of triggers) {
+      const { condition } = trigger;
+      y = refsRow([triggerSource(trigger)], column, y) + HEAD_GAP;
+      if (condition !== undefined) {
+        const p = paragraph(condition, 'body', column, y, width - column, measure);
+        labels.push(p);
+        y = p.box.y + p.box.h + HEAD_GAP;
+      }
     }
   }
-  if (head.length > 0) y += STEP_GAP - HEAD_GAP;
+  if (recovers.length > 0) {
+    labels.push(textLabel(RECOVERS, 'caps', 0, y, measure, { h: ROW_H }));
+    y = refsRow(recovers, column, y) + HEAD_GAP;
+  }
+  if (y > 0) y += STEP_GAP - HEAD_GAP;
 
   const out: FlowRow[] = [];
   const markerYs: number[] = [];

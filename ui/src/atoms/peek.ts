@@ -3,7 +3,7 @@
 import type { Graph } from '../ael/graph';
 import { type EntityKey, keyOf } from '../ael/keys';
 import { regimeText } from '../ael/regime';
-import { bodyOf, type ShowEntityDetail } from '../ael/schema';
+import { bodyOf, type ShowEntityDetail, triggerSource } from '../ael/schema';
 import { titleOf } from '../ael/title';
 
 interface PeekFact {
@@ -55,7 +55,7 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
           ...fact('writes', body.spec.writes),
         ];
       case 'flow':
-        return [...fact('trigger', body.spec.trigger), ...fact('watches', body.spec.watches)];
+        return fact('triggered_by', body.spec.triggered_by?.map(triggerSource));
       case 'decision':
         return [...fact('affects', body.spec.affects), ...fact('assumes', body.spec.assumes)];
       case 'tradeoff':

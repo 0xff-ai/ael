@@ -34,12 +34,20 @@ schema InterfaceRef(Ref):
     purpose?: str # Why the component depends on this interface, in the present tense. Must be non-empty when set.
 
 schema StateRef(Ref):
-    """Ref to `State` (`ref.State`)."""
+    """Ref to `State` (`ref.State`).
+
+    `condition` describes one `Flow.triggered_by` entry. AEL rejects it on a reference in any other field.
+    """
     kind = "state"
+    condition?: str # When a change of this state starts the flow, in the present tense. Must be non-empty when set.
 
 schema OperationRef(Ref):
-    """Ref to `Operation` (`ref.Operation`)."""
+    """Ref to `Operation` (`ref.Operation`).
+
+    `condition` describes one `Flow.triggered_by` entry. AEL rejects it on a reference in any other field.
+    """
     kind = "operation"
+    condition?: str # When this operation starts the flow, in the present tense. Must be non-empty when set.
 
 schema FlowRef(Ref):
     """Ref to `Flow` (`ref.Flow`)."""
@@ -71,14 +79,15 @@ schema ComponentRef(Ref):
 schema ExternRef(Ref):
     """Ref to `Extern` (`ref.Extern`).
 
-    `purpose`, `per` and `reason` mean the same as on a `ComponentRef` and are valid in the same fields. An `Extern`
-    owns no operations or states.
+    `purpose`, `per` and `reason` mean the same as on a `ComponentRef` and are valid in the same fields. `condition`
+    describes one `Flow.triggered_by` entry. An `Extern` owns no operations or states.
     """
     kind = "component"
     external: True = True # Tells this reference from a `ComponentRef`. AEL compares it with the declaration, then drops it.
     per?: RequirementRef | InvariantRef | DecisionRef # Recorded `Requirement`, `Invariant` or `Decision` the prohibition follows from.
     reason?: str # Local explanation of the prohibition, for when no recorded entity states it. Must be non-empty when set.
     purpose?: str # Why the component depends on this one, in the present tense. Must be non-empty when set.
+    condition?: str # What it does to start the flow, in the present tense. Must be non-empty when set.
 
 schema Documented:
     """Shared prose fields for `System`, `Entity`, and `Change`."""

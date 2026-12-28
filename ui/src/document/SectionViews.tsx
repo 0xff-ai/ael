@@ -5,6 +5,7 @@
 import { keyOf } from '../ael/keys';
 import { bodyOf, type FlowStep, type ShowEntityDetail, type TradeoffSide } from '../ael/schema';
 import { Note, Ref } from '../atoms';
+import { FieldValue } from './FieldValue';
 import { Group, NamedRows, PhaseList, RefList, Row, Rows, Statements } from './layout';
 
 /** Preconditions, postconditions and errors: what the operation promises. */
@@ -67,30 +68,19 @@ function Step({ step, n }: { step: FlowStep; n: string }) {
 export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
   if (body.kind !== 'flow') return null;
-  const { trigger, watches, recovers, steps } = body.spec;
-  const hasHead =
-    trigger !== undefined || (watches?.length ?? 0) > 0 || (recovers?.length ?? 0) > 0;
+  const { triggered_by: triggers = [], recovers = [], steps } = body.spec;
   return (
     <>
-      {hasHead && (
+      {(triggers.length > 0 || recovers.length > 0) && (
         // Continues the field table above it, so only the row gap.
         <div className="pt-1.5">
           <Rows>
-            {trigger !== undefined && (
-              <Row label="trigger">
-                {typeof trigger === 'string' ? (
-                  <span className="t-body">{trigger}</span>
-                ) : (
-                  <Ref entityKey={trigger} />
-                )}
+            {triggers.length > 0 && (
+              <Row label="triggered by">
+                <FieldValue field="triggered_by" value={triggers} />
               </Row>
             )}
-            {watches !== undefined && watches.length > 0 && (
-              <Row label="watches">
-                <RefList keys={watches} />
-              </Row>
-            )}
-            {recovers !== undefined && recovers.length > 0 && (
+            {recovers.length > 0 && (
               <Row label="recovers">
                 <RefList keys={recovers} />
               </Row>
