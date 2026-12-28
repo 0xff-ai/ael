@@ -22,19 +22,29 @@ fn sources(root: &Path, expected: &str) {
 #[test]
 fn inventory() {
     let main = TestRepo::new();
-    main.write(".gitignore", "i/\n*.gen.rs\n")
+    main.write(".gitignore", "i/\n*.gen.rs\n/.venv/\n")
         .write(".git/info/exclude", "local.rs");
     files(&main, "u.rs i/x.rs");
     sources(main.root(), "u.rs");
-    files(&main, "a/m.rs a/t.ts a2/n.rs b/o.rs vendor/s/f.rs d.rs");
+    files(
+        &main,
+        "a/m.rs a/t.ts a2/n.rs b/o.rs vendor/s/f.rs .venv/s/p.py d.rs",
+    );
     main.git(&["add", "-f", "."]);
     main.git(&["commit", "-m", "tracked"]);
     let r = TestRepo::non_git();
     main.git(&["worktree", "add", "--detach", r.root().to_str().unwrap()]);
     r.remove("d.rs").write("a/.gitignore", "sub/\n");
-    let excluded = "local.rs i/z.rs vendor/b.rs .ael/kcl.mod";
+    let excluded = concat!(
+        "local.rs i/z.rs vendor/b.rs .ael/kcl.mod ",
+        ".venv/lib/p.py venv/lib/q.py a/.venv/lib/r.py a/venv/lib/s.py ",
+        "__pycache__/m.pyc a/__pycache__/n.py",
+    );
     files(&r, excluded);
-    files(&r, "new/g.rs target/t.rs .pi/extensions/ael.ts README.md");
+    files(
+        &r,
+        "new/g.rs venv.py target/t.rs .pi/extensions/ael.ts README.md",
+    );
     files(&r, "a/h.rs a/x.gen.rs a/sub/i.rs a/target/j.rs");
     let assets = "spec/Foo.lean kernels/k.cu ci/build.yml";
     files(&r, assets);
@@ -43,7 +53,7 @@ fn inventory() {
     assert!(excluded.split_whitespace().all(|p| !list.contains(p)));
     assert!(list.any_match("spec/**") && !list.any_match("missing/**"));
     assert!(list.with_prefix("spec/").eq(["spec/Foo.lean"]));
-    let expected = "a/h.rs a/m.rs a/t.ts a2/n.rs b/o.rs i/x.rs new/g.rs u.rs";
+    let expected = "a/h.rs a/m.rs a/t.ts a2/n.rs b/o.rs i/x.rs new/g.rs u.rs venv.py";
     sources(r.root(), expected);
     sources(&r.path("a"), "h.rs m.rs t.ts");
     sources(&r.path("vendor/s"), "f.rs");
@@ -123,8 +133,16 @@ fn revisions() -> anyhow::Result<()> {
     let err = rev(root, "--exec=evil").unwrap_err();
     assert!(err.to_string().contains("invalid Git revision"));
     let out = TestRepo::non_git();
-    files(&out, "a.rs target/b.rs node_modules/c.ts notes.txt");
-    sources(out.root(), "a.rs");
+    files(
+        &out,
+        "a.rs venv.py target/b.rs node_modules/c.ts .venv/lib/d.py venv/lib/e.py a/.venv/lib/f.py __pycache__/g.pyc notes.txt",
+    );
+    sources(out.root(), "a.rs venv.py");
+    assert!(
+        !GitRepo::new(out.root())
+            .repo_files()?
+            .contains("__pycache__/g.pyc")
+    );
     assert!(rev(out.root(), "HEAD").is_err());
     r.git(&["clone", "--bare", ".", "bare.git"]);
     assert_eq!(rev(&r.path("bare.git"), "HEAD")?.resolve("new").count(), 1);

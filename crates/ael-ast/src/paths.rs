@@ -11,7 +11,17 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 /// Kept global (including common ecosystem build/vendor folders) so directory walking prunes large
 /// trees even when the corresponding language pack is disabled. `.pi` holds pi agent configuration,
 /// such as the AEL pi extension from `@0xff-ai/pi-ael`.
-pub const EXCLUDED_DIRS: [&str; 6] = [".ael", ".git", ".pi", "target", "node_modules", "vendor"];
+pub const EXCLUDED_DIRS: &[&str] = &[
+    ".ael",
+    ".git",
+    ".pi",
+    "target",
+    "node_modules",
+    "vendor",
+    ".venv",
+    "venv",
+    "__pycache__",
+];
 
 /// Normalize a repo-relative path to forward slashes without leading `./` or `/`.
 pub fn normalize_repo_path(raw: &str) -> Cow<'_, str> {
@@ -299,5 +309,11 @@ mod tests {
         let patterns = ["src/*", "src/**", "src/routes/**", "src/routes/[[]id[]]/**"];
         let scores = patterns.map(glob_specificity);
         assert!(scores.is_sorted_by(|left, right| left < right));
+
+        for dir in EXCLUDED_DIRS {
+            assert!(!in_repo_scope(&format!("{dir}/file.py")), "{dir}");
+            assert!(!in_repo_scope(&format!("nested/{dir}/file.py")), "{dir}");
+        }
+        assert!(in_repo_scope("src/venv.py"));
     }
 }

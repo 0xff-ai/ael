@@ -133,7 +133,7 @@ pub fn manifest() -> ManifestReference {
             &[PackId::Security],
             &["fixtures/**".to_owned(), "generated/**".to_owned()],
         ),
-        excluded_dirs: &EXCLUDED_DIRS,
+        excluded_dirs: EXCLUDED_DIRS,
         auto_ignore_dirs: crate::ignore::AUTO_IGNORE_DIRS,
         languages: ael_langs::builtins()
             .languages()
