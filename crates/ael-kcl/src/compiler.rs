@@ -942,8 +942,8 @@ impl LiveEvalBundle {
 
 /// Reject a component-owned entity whose `component` is not the one its id names.
 ///
-/// This cannot be a schema `check`. When an `ext` schema inherits a check that reads `component`,
-/// KCL drops the attribute from the instance.
+/// This cannot be a schema `check`. When an `ext` schema inherits a check that reads `component` and
+/// does not restate the attribute, `instances()` returns the entity without it.
 fn misowned_entity(
     entity: &Entity,
     entity_by_loc: &BTreeMap<SourceLoc, EntityKey>,
