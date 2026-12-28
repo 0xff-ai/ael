@@ -1219,7 +1219,7 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
 ]);
 export type DepthAdvisory = z.infer<typeof DepthAdvisory>;
 
-export const DepthAdvisoryDoc = z.strictObject({ slug: z.string(), statement: z.string() });
+export const DepthAdvisoryDoc = z.strictObject({ id: z.string(), statement: z.string() });
 export type DepthAdvisoryDoc = z.infer<typeof DepthAdvisoryDoc>;
 
 export const ImportEdgeChangeKind = z.enum(['added', 'removed']);
@@ -1656,8 +1656,8 @@ export const RuleDoc = z.strictObject({
   category: RuleCategory,
   escalate_hint: z.string(),
   fix_in_code: z.string(),
+  id: z.string(),
   severity: Severity,
-  slug: z.string(),
   statement: z.string(),
   waivable: z.boolean(),
 });

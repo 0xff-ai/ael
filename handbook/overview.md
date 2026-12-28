@@ -36,7 +36,7 @@ Require Code Owner review for changes to `/.ael/` and the CI gate. Human reviewe
 ├── system.k           # optional Context (ael.System, ael.Term) and cross-subsystem claims
 ├── <subsystem>/*.k    # local entities and bindings
 ├── ext/*.k            # repo-local schema extensions
-├── changes/<slug>.k   # one active migration
+├── changes/<id>.k   # one active migration
 ├── ael.pins           # written by ael pin
 └── .gen/              # generated schemas, excluded from commits
 ```

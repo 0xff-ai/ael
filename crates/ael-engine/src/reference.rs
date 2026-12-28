@@ -177,7 +177,7 @@ fn ensure_trailing_newline(text: &str) -> String {
 /// Live metadata for a single AEL rule extracted from [`Rule::ALL`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RuleDoc {
-    pub slug: String,
+    pub id: String,
     pub category: RuleCategory,
     pub severity: Severity,
     pub waivable: bool,
@@ -198,17 +198,17 @@ pub struct RulesReference {
 /// One `ael vet` advisory, from [`DepthAdvisory::TABLE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DepthAdvisoryDoc {
-    pub slug: String,
+    pub id: String,
     pub statement: String,
 }
 
 /// Load the live AEL rule registry from [`Rule::ALL`], optionally filtered by an
 /// exact [`RuleCategory`] name (case-insensitive, e.g. `"security"`, `"arch"`) or an exact
-/// [`Rule`] slug (case-insensitive, e.g. `"security/taint"`, `"arch/forbidden-dep"`).
+/// [`Rule`] ID (case-insensitive, e.g. `"security/taint"`, `"arch/forbidden-dep"`).
 ///
 /// # Errors
 /// Returns [`EngineError::InvalidInput`] if `filter` is non-empty and matches neither a known
-/// category nor a known rule slug.
+/// category nor a known rule ID.
 pub fn rules_reference(filter: Option<&str>) -> EngineResult<RulesReference> {
     let Some(query) = filter.map(str::trim).filter(|q| !q.is_empty()) else {
         return Ok(RulesReference {
@@ -239,7 +239,7 @@ pub fn rules_reference(filter: Option<&str>) -> EngineResult<RulesReference> {
 
     let categories = RuleCategory::VARIANTS.iter().map(AsRef::as_ref).join(", ");
     Err(EngineError::InvalidInput(format!(
-        "unknown rule or category `{query}` (available categories: {categories}; example rule slug: `security/taint`)"
+        "unknown rule or category `{query}` (available categories: {categories}; example rule ID: `security/taint`)"
     )))
 }
 
@@ -249,7 +249,7 @@ impl RulesReference {
     pub fn render_compact_table(&self) -> String {
         let mut out = String::from("# AEL rules index\n\n");
         out.push_str(
-            "Use `ael doc <category|rule-slug>` (or `ael doc rules --full`) for fix and escalation guidance.\n\n",
+            "Use `ael doc <category|rule-id>` (or `ael doc rules --full`) for fix and escalation guidance.\n\n",
         );
         out.push_str("| Rule | Category | Severity | Waivable | Statement |\n");
         out.push_str("| --- | --- | --- | --- | --- |\n");
@@ -264,7 +264,7 @@ impl RulesReference {
             let _ = writeln!(
                 out,
                 "| `{}` | `{}` | `{severity}` | {waivable} | {statement} |",
-                rule.slug,
+                rule.id,
                 rule.category.as_ref()
             );
         }
@@ -299,7 +299,7 @@ impl RulesReference {
                 };
                 let waivable = if rule.waivable { "yes" } else { "no" };
 
-                let _ = writeln!(out, "\n### `{}`\n", rule.slug);
+                let _ = writeln!(out, "\n### `{}`\n", rule.id);
                 let _ = writeln!(out, "{}\n", rule.statement);
                 let _ = writeln!(out, "- **Default severity:** `{severity}`");
                 let _ = writeln!(out, "- **Waivable:** {waivable}");
@@ -312,7 +312,7 @@ impl RulesReference {
         out
     }
 
-    /// Append the `ael vet` advisories as a list. Rule slugs stay the only first-column
+    /// Append the `ael vet` advisories as a list. Rule IDs stay the only first-column
     /// table cells, because `ui/src/ael/schema.live.test.ts` reads them from there.
     fn render_advisories(&self, out: &mut String) {
         if self.advisories.is_empty() {
@@ -321,7 +321,7 @@ impl RulesReference {
         out.push_str("\n## Modeling advisories\n\n");
         out.push_str("`ael vet` reports these advisories. They do not affect its exit status.\n\n");
         for advisory in &self.advisories {
-            let _ = writeln!(out, "- `{}`: {}", advisory.slug, advisory.statement);
+            let _ = writeln!(out, "- `{}`: {}", advisory.id, advisory.statement);
         }
     }
 }
@@ -329,8 +329,8 @@ impl RulesReference {
 fn depth_advisory_docs() -> Vec<DepthAdvisoryDoc> {
     DepthAdvisory::TABLE
         .iter()
-        .map(|&(slug, statement)| DepthAdvisoryDoc {
-            slug: slug.to_owned(),
+        .map(|&(id, statement)| DepthAdvisoryDoc {
+            id: id.to_owned(),
             statement: statement.to_owned(),
         })
         .collect()
@@ -339,7 +339,7 @@ fn depth_advisory_docs() -> Vec<DepthAdvisoryDoc> {
 fn rule_to_doc(rule: Rule) -> RuleDoc {
     let (fix_in_code, escalate_hint) = rule.guidance();
     RuleDoc {
-        slug: rule.as_str().to_owned(),
+        id: rule.as_str().to_owned(),
         category: rule.category(),
         severity: rule.default_severity(),
         waivable: rule.is_waivable(),
@@ -394,9 +394,9 @@ mod tests {
                 .all(|r| r.category == RuleCategory::Security)
         );
 
-        let single = rules_reference(Some("arch/forbidden-dep")).expect("exact rule slug filter");
+        let single = rules_reference(Some("arch/forbidden-dep")).expect("exact rule ID filter");
         assert_eq!(single.rules.len(), 1);
-        assert_eq!(single.rules[0].slug, "arch/forbidden-dep");
+        assert_eq!(single.rules[0].id, "arch/forbidden-dep");
 
         let md = single.render_markdown();
         assert!(md.contains("arch/forbidden-dep"));
@@ -443,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn depth_advisory_display_takes_its_slug_from_the_table() {
+    fn depth_advisory_display_takes_its_id_from_the_table() {
         let entity: ael_model::EntityKey = "state.cold".parse().expect("entity key");
         let advisories = [
             DepthAdvisory::NoTransitions {
@@ -458,10 +458,10 @@ mod tests {
                 glob: "src/**".to_owned(),
             },
         ];
-        for (advisory, (slug, _)) in advisories.iter().zip(DepthAdvisory::TABLE) {
-            assert_eq!(advisory.slug(), slug);
+        for (advisory, (id, _)) in advisories.iter().zip(DepthAdvisory::TABLE) {
+            assert_eq!(advisory.id(), id);
             assert!(
-                advisory.to_string().starts_with(&format!("{slug}: ")),
+                advisory.to_string().starts_with(&format!("{id}: ")),
                 "{advisory}"
             );
         }

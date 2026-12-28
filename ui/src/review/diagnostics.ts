@@ -42,7 +42,7 @@ interface GroupedDiagnostics {
   waived: WaivedDiagnostic[];
 }
 
-/** A rule slug's category is its prefix (`arch/forbidden-dep` -> `arch`). */
+/** A rule ID's category is its prefix (`arch/forbidden-dep` -> `arch`). */
 const categoryOf = (rule: Rule): RuleCategory => RuleCategory.parse(rule.split('/')[0]);
 
 const same = <T>(values: T[]): boolean =>

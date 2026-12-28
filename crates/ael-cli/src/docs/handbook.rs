@@ -4,7 +4,7 @@ use crate::render::code_list;
 use ael_model::{RuleCategory, VariantArray as _};
 
 struct Chapter {
-    slug: &'static str,
+    id: &'static str,
     summary: &'static str,
     markdown: &'static str,
 }
@@ -20,29 +20,29 @@ impl Chapter {
 
 const CHAPTERS: &[Chapter] = &[
     Chapter {
-        slug: "overview",
+        id: "overview",
         summary: "Typed specs, bindings, and the limits of verification",
         markdown: include_str!("../../../../handbook/overview.md"),
     },
     Chapter {
-        slug: "onboarding",
+        id: "onboarding",
         summary: "Map an existing codebase and check the design against the code",
         markdown: include_str!("../../../../handbook/onboarding.md"),
     },
     Chapter {
-        slug: "authoring",
+        id: "authoring",
         summary: "Choose modeling depth, write a spec, and extend the schema",
         markdown: include_str!("../../../../handbook/authoring.md"),
     },
     Chapter {
-        slug: "workflow",
+        id: "workflow",
         summary: "Review changes, update the pins, set up CI, and plan migrations",
         markdown: include_str!("../../../../handbook/workflow.md"),
     },
 ];
 
-pub(super) fn chapter(slug: &str) -> Option<&'static str> {
-    CHAPTERS.iter().find(|c| c.slug == slug).map(|c| c.markdown)
+pub(super) fn chapter(id: &str) -> Option<&'static str> {
+    CHAPTERS.iter().find(|c| c.id == id).map(|c| c.markdown)
 }
 
 pub(super) fn index() -> String {
@@ -51,7 +51,7 @@ pub(super) fn index() -> String {
         writeln!(
             out,
             "- `{}` — **{}**. {}",
-            chapter.slug,
+            chapter.id,
             chapter.title(),
             chapter.summary
         )

@@ -267,7 +267,7 @@ impl MutSelfWalker for SiteWalker<'_> {
         if let Some(schema) =
             ref_constructor(call, &self.ref_modules).and_then(DependencySchema::from_constructor)
         {
-            let target = call.args.first().or_else(|| keyword(call, "slug"));
+            let target = call.args.first().or_else(|| keyword(call, "id"));
             self.sites.push(ReferenceSite {
                 schema,
                 target: target.and_then(|expr| string_literal(&expr.node)),

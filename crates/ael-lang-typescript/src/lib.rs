@@ -401,13 +401,13 @@ impl<'a> TsExtractor<'a> {
         if !ts_member_chain(call_fn, self.src).is_some_and(|chain| is_ts_test_callee(&chain)) {
             return;
         }
-        let leaf = slugify_ts_test_name(strip_quotes(test_name.text(self.src)));
+        let leaf = normalize_ts_test_name(strip_quotes(test_name.text(self.src)));
         if leaf.is_empty() {
             return;
         }
 
         // Collect enclosing `describe("...")` and `@effect/vitest` `layer(...)("...")` blocks
-        // so nested suites get unique qualified test slugs.
+        // so nested suites get unique qualified test names.
         let mut suites = Vec::new();
         for anc in call.ancestors() {
             if anc.kind() == "call_expression"
@@ -420,9 +420,9 @@ impl<'a> TsExtractor<'a> {
                     .filter(|n| n.kind() == "string")
                     .map(|n| n.text(self.src))
             {
-                let slug = slugify_ts_test_name(strip_quotes(first_str));
-                if !slug.is_empty() {
-                    suites.push(slug);
+                let name = normalize_ts_test_name(strip_quotes(first_str));
+                if !name.is_empty() {
+                    suites.push(name);
                 }
             }
         }
@@ -1914,7 +1914,7 @@ fn is_ts_suite_callee(func: Node<'_>, src: &str) -> bool {
     false
 }
 
-fn slugify_ts_test_name(raw: &str) -> String {
+fn normalize_ts_test_name(raw: &str) -> String {
     raw.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()

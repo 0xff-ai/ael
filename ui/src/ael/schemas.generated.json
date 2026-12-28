@@ -2,7 +2,7 @@
   "AgentDiagnostic": {
     "$defs": {
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -406,7 +406,7 @@
         "type": "object"
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -887,7 +887,7 @@
       },
       "Change": {
         "additionalProperties": false,
-        "description": "Active multi-PR migration envelope loaded from `.ael/changes/<slug>.k`.",
+        "description": "Active multi-PR migration envelope loaded from `.ael/changes/<id>.k`.",
         "properties": {
           "base": {
             "default": "main",
@@ -1068,7 +1068,7 @@
         "type": "object"
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -1336,7 +1336,7 @@
         "type": "object"
       },
       "WaiverRule": {
-        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
+        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] ID.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
         "type": "string"
       }
     },
@@ -2076,7 +2076,7 @@
         ]
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -3136,7 +3136,7 @@
         "type": "object"
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -4172,7 +4172,7 @@
       },
       "Change": {
         "additionalProperties": false,
-        "description": "Active multi-PR migration envelope loaded from `.ael/changes/<slug>.k`.",
+        "description": "Active multi-PR migration envelope loaded from `.ael/changes/<id>.k`.",
         "properties": {
           "base": {
             "default": "main",
@@ -4481,7 +4481,7 @@
         ]
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -4822,7 +4822,7 @@
         "type": "object"
       },
       "WaiverRule": {
-        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
+        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] ID.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
         "type": "string"
       },
       "WaiverTerms": {
@@ -4955,14 +4955,14 @@
         "additionalProperties": false,
         "description": "One `ael vet` advisory, from [`DepthAdvisory::TABLE`].",
         "properties": {
-          "slug": {
+          "id": {
             "type": "string"
           },
           "statement": {
             "type": "string"
           }
         },
-        "required": ["slug", "statement"],
+        "required": ["id", "statement"],
         "type": "object"
       },
       "DocSection": {
@@ -5061,11 +5061,11 @@
           "fix_in_code": {
             "type": "string"
           },
+          "id": {
+            "type": "string"
+          },
           "severity": {
             "$ref": "#/$defs/Severity"
-          },
-          "slug": {
-            "type": "string"
           },
           "statement": {
             "description": "One sentence saying what the rule checks and when it fires.",
@@ -5076,7 +5076,7 @@
           }
         },
         "required": [
-          "slug",
+          "id",
           "category",
           "severity",
           "waivable",
@@ -5625,7 +5625,7 @@
         "type": "object"
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -6271,7 +6271,7 @@
         "type": "string"
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -6805,7 +6805,7 @@
         "type": "string"
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -8701,7 +8701,7 @@
         ]
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -9723,7 +9723,7 @@
       },
       "Change": {
         "additionalProperties": false,
-        "description": "Active multi-PR migration envelope loaded from `.ael/changes/<slug>.k`.",
+        "description": "Active multi-PR migration envelope loaded from `.ael/changes/<id>.k`.",
         "properties": {
           "base": {
             "default": "main",
@@ -10137,7 +10137,7 @@
         ]
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -10478,7 +10478,7 @@
         "type": "object"
       },
       "WaiverRule": {
-        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
+        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] ID.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
         "type": "string"
       },
       "WaiverTerms": {
@@ -12138,7 +12138,7 @@
         ]
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {
@@ -13275,7 +13275,7 @@
         "type": "string"
       },
       "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "description": "Validated non-empty canonical entity ID (`Entity.id`).",
         "type": "string"
       },
       "EntityKey": {

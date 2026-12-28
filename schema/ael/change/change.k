@@ -5,8 +5,8 @@ Author `Change` files only under `.ael/changes/*.k` (`import ael.change`); delet
 import ael
 
 schema Waiver:
-    """Scoped, self-expiring exemption for one explicit waivable rule slug inside an active `Change`."""
-    rule: str # Single explicit waivable rule slug (e.g. `"arch/forbidden-dep"`; run `ael doc rules`).
+    """Scoped, self-expiring exemption for one explicit waivable rule ID inside an active `Change`."""
+    rule: str # Single explicit waivable rule ID (e.g. `"arch/forbidden-dep"`; run `ael doc rules`).
     scope: [ael.Ref] # Non-empty list of exempted entities (a `ComponentRef` covers its owned sub-entities).
     reason: str # Non-empty explanation of why the temporary violation is acceptable and what removes it.
 
@@ -15,7 +15,7 @@ schema Waiver:
         len(scope) > 0, "Waiver scope must be non-empty"
         len(reason) > 0, "Waiver reason must be non-empty"
 
-schema Change[slug: str](ael.Documented):
+schema Change[_id: str](ael.Documented):
     """Active multi-PR system change under `.ael/changes/*.k` coordinating `deprecates` ratchets and `waivers`.
 
     Adding this file requires accepting the spec edit. Waivers cannot bypass `spec/*` or the
@@ -33,12 +33,12 @@ schema Change[slug: str](ael.Documented):
     }
     ```
     """
-    id: str = "change.${slug}" if slug else ""
+    id: str = "change.${_id}" if _id else ""
     base: str = "main" # Git baseline revision for `deprecates` ratchets (`arch/deprecated-caller`).
     motivated_by: [ael.Ref] = [] # Entities driving this system change (e.g. challenged `AssumptionRef`s, `Requirement`s, `Decision`s).
     deprecates?: [ael.Ref] # Entities being phased out; new callers introduced after `base` fail `arch/deprecated-caller`.
     waivers?: [Waiver] # Scoped rule exemptions active only while this `Change` file exists.
 
     check:
-        len(slug) > 0, "Change slug must be non-empty"
+        len(_id) > 0, "Change ID must be non-empty"
         rationale and len(rationale) > 0, "Change rationale must be non-empty"

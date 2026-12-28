@@ -17,8 +17,8 @@ ael.Requirement("durable") { title = "Durable", statement = "Writes survive a cr
 
 const VENDOR: &str = r#"import ael
 
-schema Vendor[slug: str](ael.Extern):
-    id = slug
+schema Vendor[_id: str](ael.Extern):
+    id = _id
     replaced_by?: ael.Ref
 "#;
 
@@ -74,7 +74,7 @@ fn extern_references_carry_edge_arguments_and_compile_to_component_references() 
         r#"ael.Component("api") {
     title = "API", statement = "Serves requests."
     uses = [ref.Extern("etcd", purpose = "Stores cluster objects."), ref.Extern("s3")]
-    forbids = [ref.Component("wal", reason = "Local."), ref.Extern(slug = "kafka", per = ref.Requirement("durable"))]
+    forbids = [ref.Component("wal", reason = "Local."), ref.Extern(id = "kafka", per = ref.Requirement("durable"))]
 }
 ael.Extern("kafka") { title = "Kafka", statement = "Streams events." }
 ext.Vendor("gcs") { title = "GCS", statement = "Stores blobs.", replaced_by = ref.Extern("s3") }

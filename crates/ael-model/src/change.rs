@@ -43,7 +43,7 @@ pub struct ChangeReport {
 }
 
 impl Change {
-    /// Validate this [`Change`]'s entity references and ensure every waiver names a valid waivable rule slug.
+    /// Validate this [`Change`]'s entity references and ensure every waiver names a valid waivable rule ID.
     #[must_use]
     pub fn validate_against(&self, graph: &Graph) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
@@ -168,7 +168,7 @@ impl Change {
 }
 
 impl Workspace {
-    /// Validate active [`Change`] references and ensure every waiver names a valid waivable rule slug.
+    /// Validate active [`Change`] references and ensure every waiver names a valid waivable rule ID.
     #[must_use]
     pub fn validate_changes(&self) -> Vec<Diagnostic> {
         self.active_changes

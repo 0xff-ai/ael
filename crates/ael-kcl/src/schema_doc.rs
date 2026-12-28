@@ -1182,7 +1182,7 @@ fn populate_inherited_fields(modules: &mut [ModuleDoc]) {
             }
 
             // Resolve inherited types and fill missing docs on auto-populated fields
-            // (`kind = "..."`, `id = slug`, `component = comp`, `target = ...`) from parent docs
+            // (`kind = "..."`, `id = _id`, `component = comp`, `target = ...`) from parent docs
             // or concise defaults so rendered tables stay complete without repeating boilerplate.
             for field in &mut schema.fields {
                 if field.ty.is_empty() {
