@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use ael_ast::resolve::FileFlags;
 use ael_ast::{ImportMention, Registry, RegistryBuilder, SymbolIndex, TypeOnlyOrigin};
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -100,7 +99,7 @@ fn ts_regression_semicolonless_generic_overloads_followed_by_exports() {
         &ael_ast::RepoPath::new("src/overloads.ts"),
         src.as_bytes(),
     );
-    assert!(!parsed.flags.contains(FileFlags::RECOVERED_SYNTAX_ERROR));
+    assert!(parsed.parse_recovery.is_none());
     let spans = REGISTRY.extract_symbols("src/overloads.ts".as_ref(), src);
     for (name, line) in [("AfterOverloads", 5), ("afterFn", 6)] {
         let matches: Vec<_> = spans.iter().filter(|s| s.qualified == name).collect();
@@ -144,7 +143,7 @@ fn ts_regression_raw_ampersand_in_jsx_text_parses_with_accurate_spans() {
         src.as_bytes(),
     );
     assert!(
-        !parsed.flags.contains(FileFlags::RECOVERED_SYNTAX_ERROR),
+        parsed.parse_recovery.is_none(),
         "expected clean parse for raw `&` in JSX text"
     );
     let spans = REGISTRY.extract_symbols("src/Prefs.tsx".as_ref(), src);
@@ -944,6 +943,9 @@ mod suite {
             extensions: &["py"],
             exact_filenames: &[],
             dir_entry_suffixes: &[],
+            models: &[],
+            suggests_ignores: false,
+            watches_all_files: false,
             accepts_dot_anchor_separator: false,
             accepts_source_roots: false,
             collapse_build_variants: false,

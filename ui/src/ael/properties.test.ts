@@ -1,5 +1,6 @@
 import * as hegel from '@hegeldev/hegel';
 import * as gs from '@hegeldev/hegel/generators';
+import type { UseNavigateResult } from '@tanstack/react-router';
 import { defaultParseSearch, defaultStringifySearch } from '@tanstack/react-router';
 import { describe, expect, it } from 'vitest';
 import { entitiesOf, orderDocument, type Section, sectionPath } from '../reading/order';
@@ -17,14 +18,17 @@ import type { Edge, EntityBody, ShowEntityDetail } from './schema';
 import {
   atDocument,
   atMap,
+  atPlace,
   atSpec,
   carried,
   DENSITIES,
   MARKS,
   marksOf,
+  navigateToEntity,
   ORDERS,
   OVERLAYS,
   overlaysOf,
+  placeForView,
   type ShellSearch,
   shellSearch,
   THEMES,
@@ -592,5 +596,74 @@ describe('Hegel properties: moves between subjects', () => {
       expect(onMap).toMatchObject({ scope: target, overlays: 'trust', open: 'all' });
       expect(atSpec(reading, target).view).toBe('spec');
       expect(atSpec(reading, target).at).toBe(target);
+      expect(atPlace(reading, 'map', target)).toEqual(atMap(reading, target));
+      expect(atPlace(reading, 'document', target)).toEqual(atDocument(reading, target));
+      expect(atPlace(reading, 'spec', target)).toEqual(atSpec(reading, target));
     }, HEGEL_SETTINGS));
+
+  it('maps built-in views to places and routes entity navigation in-place or to the entity page', () => {
+    expect(placeForView('graph')).toBe('map');
+    expect(placeForView('read')).toBe('document');
+    expect(placeForView('spec')).toBe('spec');
+    expect(placeForView('overview')).toBeUndefined();
+    expect(placeForView(undefined)).toBeUndefined();
+
+    const calls: unknown[] = [];
+    const record = ((opts: unknown) => {
+      calls.push(opts);
+      return Promise.resolve();
+    }) as unknown as UseNavigateResult<string>;
+    const base: ShellSearch = { theme: 'dark', marks: 'health', view: 'graph', open: 'all' };
+
+    navigateToEntity(record, {
+      ws: 'self',
+      key: target,
+      place: 'map',
+      parse: () => base,
+    });
+    const inPlace = calls[0] as {
+      to: string;
+      params: Record<string, string>;
+      resetScroll?: boolean;
+      search: (prev: unknown) => ShellSearch;
+    };
+    expect(inPlace.to).toBe('/w/$ws');
+    expect(inPlace.params).toEqual({ ws: 'self' });
+    expect(inPlace.resetScroll).toBe(false);
+    expect(inPlace.search(base)).toEqual(atMap(base, target));
+
+    navigateToEntity(record, {
+      ws: 'self',
+      key: target,
+      place: undefined,
+      parse: () => base,
+    });
+    const toPage = calls[1] as {
+      to: string;
+      params: Record<string, string>;
+      resetScroll?: boolean;
+      search: (prev: unknown) => ShellSearch;
+    };
+    expect(toPage.to).toBe('/w/$ws/e/$key');
+    expect(toPage.params).toEqual({ ws: 'self', key: target });
+    expect('resetScroll' in toPage).toBe(false);
+    expect(toPage.search(base)).toEqual(carried(base));
+
+    navigateToEntity(record, {
+      ws: 'self',
+      key: target,
+      place: 'document',
+      parse: () => base,
+      atCustomPlace: (s, k) => ({ ...carried(s), view: 'custom', at: k }),
+    });
+    const custom = calls[2] as {
+      to: string;
+      params: Record<string, string>;
+      resetScroll?: boolean;
+      search: (prev: unknown) => ShellSearch;
+    };
+    expect(custom.to).toBe('/w/$ws');
+    expect(custom.resetScroll).toBe(false);
+    expect(custom.search(base)).toEqual({ ...carried(base), view: 'custom', at: target });
+  });
 });

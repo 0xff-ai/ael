@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::Write;
 #[cfg(unix)]
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -9,10 +9,6 @@ use ael_engine::{Engine, SpecDir};
 use anyhow::{Context, Result};
 #[cfg(unix)]
 use rustix::fs::{Access, access};
-#[cfg(unix)]
-use rustix::io::Errno;
-#[cfg(unix)]
-use rustix::process::{Pid, test_kill_process};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -505,19 +501,6 @@ fn daemon_check(root: &Path, use_daemon: bool) -> Check {
 }
 
 fn daemon_alive(info: &crate::daemon::protocol::DaemonInfo) -> bool {
-    #[cfg(unix)]
-    {
-        if info
-            .socket
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.file_type().is_socket())
-            && let Some(pid) = i32::try_from(info.pid).ok().and_then(Pid::from_raw)
-        {
-            return matches!(test_kill_process(pid), Ok(()) | Err(Errno::PERM));
-        }
-        false
-    }
-    #[cfg(windows)]
     crate::daemon::block_on(crate::daemon::client::DaemonClient::new(info.socket.clone()).health())
         .is_ok_and(|status| status.pid == info.pid)
 }

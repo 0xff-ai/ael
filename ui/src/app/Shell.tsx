@@ -30,19 +30,19 @@ import {
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import {
-  atDocument,
-  atMap,
-  atSpec,
   carried,
   type Mark,
   marksOf,
+  navigateToEntity,
+  type Place,
+  placeForView,
   type ShellSearch,
   shellSearch,
   withMark,
 } from '../ael/search';
 import { WorkspaceScope } from '../atoms';
 import { CompileErrorsBanner } from '../chrome/CompileErrorsBanner';
-import { Explorer, type Place, type Subject } from '../chrome/Explorer';
+import { Explorer, type Subject } from '../chrome/Explorer';
 import { Jump } from '../chrome/Jump';
 import { PERSPECTIVES, Perspectives } from '../chrome/Perspectives';
 import { Sheet } from '../chrome/Sheet';
@@ -195,7 +195,9 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const specView = subject.kind === 'system' && subject.view === 'spec';
   const specOpen = !single && !specView && subject.kind !== 'file' && search.spec !== false;
   /** Where the Explorer, the sidemap and Jump take the reader. */
-  const place: Place = mapView ? 'map' : specView ? 'spec' : 'document';
+  const place: Place =
+    (subject.kind === 'system' ? placeForView(subject.view) : undefined) ??
+    (mapView ? 'map' : 'document');
   // The entity the reader is at: the page's, else the one the document, map, or `.ael` view is at.
   const current =
     pageKey ??
@@ -208,19 +210,15 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   /** Takes the reader to `key` where they are looking (see `place`). */
   const show = useCallback(
     (key: string) =>
-      void navigate({
-        to: '/w/$ws',
-        params: { ws },
-        search: (prev) => {
-          const parsed = shellSearch.parse(prev);
-          if (activePerspective !== undefined) {
-            return atPerspective(parsed, activePerspective, key, mapView);
-          }
-          if (place === 'map') return atMap(parsed, key);
-          if (place === 'spec') return atSpec(parsed, key);
-          return atDocument(parsed, key);
-        },
-        resetScroll: false,
+      navigateToEntity(navigate, {
+        ws,
+        key,
+        place,
+        parse: (prev) => shellSearch.parse(prev),
+        atCustomPlace:
+          activePerspective === undefined
+            ? undefined
+            : (parsed, k) => atPerspective(parsed, activePerspective, k, mapView),
       }),
     [navigate, ws, place, activePerspective, mapView],
   );

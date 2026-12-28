@@ -4,28 +4,16 @@ use ael_ast::SymbolKind;
 use ael_engine::{
     AnchorResolution, CheckOptions, CheckReport, ContextOptions, DEFAULT_HISTORY_COMMIT_LIMIT,
     DiffTarget, Engine, EngineConfig, EngineError, GitRepo, GitRev, KnownFindings, ShowQuery,
-    SpecDir, SpecPath,
+    SpecDir,
 };
 use ael_model::{AgentDiagnostic, EntityKind, Rule, Severity, SymbolRef};
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, kcl, kcl_change};
 use rstest::rstest;
 
 use crate::{
     accepted_opts, assert_diag, assert_no_rule, frozen_head_opts, strict_opts,
     write_minimal_workspace,
 };
-
-const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
-
-/// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
-fn kcl(body: &str) -> String {
-    format!("{KCL_IMPORTS}\n\n{body}")
-}
-
-/// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
-fn kcl_change(body: &str) -> String {
-    format!("import ael.change\nimport ael.ref\n\n{body}")
-}
 
 /// A Git repo with an `.ael/kcl.mod` package `package`, `system.k` set to `body` verbatim, and
 /// `files` written on top of it.
@@ -405,29 +393,7 @@ fn an_implicit_base_is_absent_before_the_first_commit_or_outside_git() {
 
 #[test]
 fn spec_fs_containment_and_spec_mutations() {
-    // 1. Path validation table.
-    for invalid in [
-        "",
-        "/etc/passwd.k",
-        "../escape.k",
-        "sub/../../escape.k",
-        ".gen/refs.k",
-        ".git/config.k",
-        "notes.txt",
-        ".notes",
-        "dir/",
-    ] {
-        assert!(
-            SpecPath::parse(invalid).is_err(),
-            "expected err for {invalid:?}"
-        );
-    }
-    assert_eq!(
-        SpecPath::parse("./system/core.k").unwrap().segments(),
-        &["system", "core.k"]
-    );
-
-    // 2. Structured EngineError variants & codes (`MissingSpec` on empty dir).
+    // 1. Structured EngineError variants & codes (`MissingSpec` on empty dir).
     let empty = TestRepo::non_git();
     let mut empty_engine = Engine::new(EngineConfig::new(empty.root())).unwrap();
     let missing_err = empty_engine.map().unwrap_err();
@@ -437,26 +403,22 @@ fn spec_fs_containment_and_spec_mutations() {
     let repo = TestRepo::non_git();
     write_minimal_workspace(&repo);
 
-    // 5. Symlink escape containment on Unix.
+    // 2. Symlink escape containment on Unix for pinfile reads and atomic writes.
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
 
         let outside = TestRepo::non_git();
-        outside.write("victim.k", "secret");
-        symlink(outside.path("victim.k"), repo.path(".ael/escape.k")).unwrap();
-        symlink(outside.root(), repo.path(".ael/escape_dir")).unwrap();
+        outside.write("victim.json", "secret");
+        symlink(outside.path("victim.json"), repo.path(".ael/ael.pins")).unwrap();
 
         let spec_dir = SpecDir::new(repo.root());
-        for rel in ["escape.k", "escape_dir/victim.k"] {
-            let p = SpecPath::parse(rel).unwrap();
-            assert!(spec_dir.write_k(&p, "pwned").is_err(), "{rel}");
-            assert!(spec_dir.delete_k(&p).is_err(), "{rel}");
-            assert_eq!(
-                fs::read_to_string(outside.path("victim.k")).unwrap(),
-                "secret"
-            );
-        }
+        assert!(spec_dir.read_pins().is_err());
+        assert!(spec_dir.write_pins(&ael_model::Pinfile::new()).is_err());
+        assert_eq!(
+            fs::read_to_string(outside.path("victim.json")).unwrap(),
+            "secret"
+        );
     }
 }
 
@@ -1148,24 +1110,23 @@ fn spec_dir_rejects_symlinked_ael_dir_and_fifo_target() {
     use std::os::unix::fs::symlink;
     use std::process::Command;
 
-    // 1. Symlinked `.ael/` directory must be refused by write_k and delete_k.
+    // 1. Symlinked `.ael/` directory must be refused by read_pins and write_pins.
     let linked = TestRepo::non_git();
     let outside = TestRepo::non_git();
-    outside.write("system.k", "import ael\n");
+    outside.write("ael.pins", "{\"scheme\":2,\"entities\":{}}\n");
     symlink(outside.root(), linked.path(".ael")).unwrap();
-    let p = SpecPath::parse("system.k").unwrap();
     let sd = SpecDir::new(linked.root());
-    assert!(sd.write_k(&p, "# pwned\n").is_err());
-    assert!(sd.delete_k(&p).is_err());
+    assert!(sd.read_pins().is_err());
+    assert!(sd.write_pins(&ael_model::Pinfile::new()).is_err());
     assert_eq!(
-        fs::read_to_string(outside.path("system.k")).unwrap(),
-        "import ael\n"
+        fs::read_to_string(outside.path("ael.pins")).unwrap(),
+        "{\"scheme\":2,\"entities\":{}}\n"
     );
 
     // 2. Non-regular FIFO target inside real `.ael/` must be refused without hanging.
     let repo = TestRepo::non_git();
     write_minimal_workspace(&repo);
-    let fifo = repo.path(".ael/pipe.k");
+    let fifo = repo.path(".ael/ael.pins");
     assert!(
         Command::new("mkfifo")
             .arg(&fifo)
@@ -1173,10 +1134,9 @@ fn spec_dir_rejects_symlinked_ael_dir_and_fifo_target() {
             .unwrap()
             .success()
     );
-    let pipe_path = SpecPath::parse("pipe.k").unwrap();
     let real_sd = SpecDir::new(repo.root());
-    assert!(real_sd.write_k(&pipe_path, "# nope\n").is_err());
-    assert!(real_sd.delete_k(&pipe_path).is_err());
+    assert!(real_sd.read_pins().is_err());
+    assert!(real_sd.write_pins(&ael_model::Pinfile::new()).is_err());
     assert!(fifo.symlink_metadata().is_ok());
 }
 
@@ -1732,6 +1692,115 @@ change.Change("migration") {
         &engine.check(&opts).unwrap(),
         Rule::ArchDeprecatedCaller
     ));
+}
+
+#[test]
+fn incremental_check_evaluates_file_verifiers_and_head_relative_change_bases_in_memory() {
+    const SYSTEM_WITH_CALLER: &str = r#"
+ael.Component("legacy") { title = "Fixture", statement = "Legacy API.", external = True }
+ael.Component("core") {
+    title = "Fixture", statement = "Core."
+    preserves = [ref.invariant("proof_intact"), ref.invariant("missing_doc")]
+    uses = [ref.component("legacy")]
+}
+ael.Invariant("proof_intact") {
+    category = "safety", title = "Proof", statement = "Proof file stays pinned."
+    scope = [ref.component("core")]
+}
+ael.Invariant("missing_doc") {
+    category = "safety", title = "Missing", statement = "Pre-existing missing verifier."
+    scope = [ref.component("core")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.invariant("proof_intact")) { verifiers = [impl.file("proofs/invariant.txt")] }
+"#;
+    const CHANGE_AT_HEAD: &str = r#"
+change.Change("deprecate_legacy") {
+    title = "Fixture", statement = "Freeze legacy callers.", rationale = "No new callers."
+    base = "HEAD"
+    deprecates = [ref.component("legacy")]
+}
+"#;
+
+    let mut repo = TestRepo::new();
+    // Seed `.ael/ael.pins` with `"verified v1\n"`, then tamper `proofs/invariant.txt` and add a
+    // missing file verifier before committing `baseline`.
+    repo.with_kcl_mod("repo", &[])
+        .spec("system.k", &kcl(SYSTEM_WITH_CALLER))
+        .write("src/lib.rs", "pub fn core_fn() {}\n")
+        .write("proofs/invariant.txt", "verified v1\n");
+    engine(&repo).pin().unwrap();
+
+    let baseline_spec = kcl(&format!(
+        "{SYSTEM_WITH_CALLER}\nimpl.Bind(ref.invariant(\"missing_doc\")) {{ verifiers = [impl.file(\"proofs/absent.txt\")] }}\n"
+    ));
+    repo.spec("system.k", &baseline_spec)
+        .spec("changes/deprecate.k", &kcl_change(CHANGE_AT_HEAD))
+        .write("proofs/invariant.txt", "tampered in baseline\n");
+    // At `baseline` (Commit 1), `Change.base = "HEAD"` resolves to Commit 1 itself (which already
+    // has `uses = [legacy]`), so `ArchDeprecatedCaller` does NOT fire — only the modified and
+    // missing `VerifierRef::File` bindings do.
+    let baseline =
+        GitRev::parse(repo.commit("baseline with known file-verifier findings")).unwrap();
+
+    // 1. Advance live `HEAD` with a pure code commit: `code_boundaries` and `drift_and_pins` run,
+    //    and `--incremental --base <baseline>` evaluates `VerifierRef::File` blobs in-memory from
+    //    `baseline`'s Git tree, suppressing both pre-existing file-verifier errors while surfacing
+    //    a newly introduced unowned file.
+    repo.write("src/extra.rs", "pub fn extra() {}\n");
+    repo.commit("code commit advancing live HEAD");
+    repo.write("unowned.rs", "pub fn stray() {}\n");
+
+    let mut eng = engine(&repo);
+    let full = CheckOptions {
+        base: Some(baseline),
+        allow_spec_edit: true,
+        ..CheckOptions::default()
+    };
+    let inc = CheckOptions {
+        incremental: true,
+        ..full.clone()
+    };
+
+    let full_report = eng.check(&full).unwrap();
+    assert!(
+        has_rule(&full_report, Rule::DriftVerifierModified),
+        "{full_report:?}"
+    );
+    assert!(
+        has_rule(&full_report, Rule::BindMissingVerifier),
+        "{full_report:?}"
+    );
+    assert!(
+        has_rule(&full_report, Rule::BindUnboundFile),
+        "{full_report:?}"
+    );
+
+    let inc_report = eng.check(&inc).unwrap();
+    assert_eq!(inc_report.diagnostics().len(), 1, "{inc_report:?}");
+    assert_eq!(inc_report.diagnostics()[0].rule, Rule::BindUnboundFile);
+    assert_eq!(
+        inc_report.known,
+        Some(KnownFindings {
+            errors: 2,
+            warnings: 0,
+            spec_errors: 0,
+        })
+    );
+
+    // 2. Commit 3 drops `uses = [legacy]` at live `HEAD`, and the uncommitted worktree re-adds it.
+    //    Live `Change.base = "HEAD"` resolves to Commit 3 and flags `ArchDeprecatedCaller`, while
+    //    `check_baseline` resolves `Change.base = "HEAD"` relative to `baseline` (Commit 1) so it
+    //    never falsely suppresses `ArchDeprecatedCaller` as pre-existing.
+    repo.remove("unowned.rs");
+    let without_caller = baseline_spec.replace("uses = [ref.component(\"legacy\")]", "");
+    repo.spec("system.k", &without_caller);
+    repo.commit("remove legacy caller at live HEAD");
+    repo.spec("system.k", &baseline_spec);
+
+    let caller_inc = eng.check(&inc).unwrap();
+    assert_eq!(caller_inc.diagnostics().len(), 1, "{caller_inc:?}");
+    assert_eq!(caller_inc.diagnostics()[0].rule, Rule::ArchDeprecatedCaller);
 }
 
 #[test]

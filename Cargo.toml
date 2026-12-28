@@ -54,7 +54,6 @@ anyhow = "1"
 askama = { version = "0.16", default-features = false, features = ["derive", "std"] }
 axum = "0.8"
 blake3 = "1.8"
-cargo_toml = "=1.0.1"
 cap-fs-ext = "4"
 cap-std = "4.0.3"
 camino = { version = "1", features = ["serde1"] }
@@ -86,7 +85,6 @@ oxc_resolver = "11.25"
 parking_lot = "0.12"
 petgraph = { version = "0.8", default-features = false, features = ["std", "graphmap"] }
 rayon = "1"
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 rstest = "0.29"
 rustc-hash = "2"
 rustix = { version = "1.1", features = ["fs", "process"] }

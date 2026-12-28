@@ -1,14 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, matchesGlob, sep } from 'node:path';
-import { LEGACY_LIVE_TESTS, LIVE_TESTS, UNIT_TEST_CONFIG, WASI_TESTS } from './vitestProjects.ts';
+import { LIVE_TESTS, UNIT_TEST_CONFIG, WASI_TESTS } from './vitestProjects.ts';
 
 const tests = readdirSync('src', { recursive: true, encoding: 'utf8' })
   .filter((file) => /\.test\.tsx?$/.test(file))
   .map((file) => `src/${file.split(sep).join('/')}`);
-
-for (const file of LEGACY_LIVE_TESTS) {
-  if (!tests.includes(file)) throw new Error(`Stale LEGACY_LIVE_TESTS entry: ${file}`);
-}
 
 const visited = new Set<string>();
 function checkImports(file: string, chain: string[]) {

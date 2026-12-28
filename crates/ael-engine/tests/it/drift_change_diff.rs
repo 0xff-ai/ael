@@ -3,16 +3,15 @@ use std::fs;
 use std::path::Path;
 
 use ael_engine::{
-    AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, CodeDriftComparer,
-    CompatClass, DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo,
-    GitRev, ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus,
-    SpecDir,
+    AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, CompatClass,
+    DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo, GitRev,
+    ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus, SpecDir,
 };
 use ael_model::{
     AgentDiagnostic, Diagnostic, Entity, EntityKey, EntityKind, FileRef, Graph, ImplBinding,
     LabelRef, Rule, Severity, SourceLoc, SymbolRef, VerifierRef,
 };
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, kcl};
 use rstest::rstest;
 use serde_json::{Value, json};
 
@@ -20,13 +19,6 @@ use crate::{
     accepted_opts, accepted_strict_opts, assert_diag, assert_no_rule, bind_code, bind_symbols,
     empty_bind, entity, frozen_head_opts, graph, strict_opts,
 };
-
-const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
-
-/// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
-fn kcl(body: &str) -> String {
-    format!("{KCL_IMPORTS}\n\n{body}")
-}
 
 /// A Git repo with an `.ael/kcl.mod` package and the standard `system.k` spec.
 fn kcl_repo(body: &str) -> TestRepo {
@@ -196,13 +188,6 @@ fn workspace_drift(repo: &TestRepo, graph: &Graph) -> Vec<Diagnostic> {
     let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let head = GitRev::head();
     BoundWorkspace::new(repo.root(), graph, &index).verify_code(&DriftBase::new(&head), &ignore)
-}
-
-/// Syntax-only drift between the working tree and `HEAD`, as `ael diff` sees it.
-fn worktree_drift(repo: &TestRepo, graph: &Graph) -> Vec<Diagnostic> {
-    let head = GitRev::head();
-    let worktree = DiffTarget::Worktree;
-    CodeDriftComparer::check_drift(repo.root(), graph, &[], &head, &worktree).unwrap()
 }
 
 /// Every diagnostic of `rule`, so assertions cannot silently pick another one.
@@ -967,7 +952,21 @@ const NO_GATE: &str = "pub fn guard_a(ok: bool) -> i32 {\n    if ok { 1 } else {
 
 #[test]
 fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
-    let mut repo = TestRepo::new();
+    let mut repo = kcl_repo(
+        r#"
+ael.Component("core") { title = "Fixture", statement = "Core." }
+ael.Operation(ref.component("core"), "guard_a") { title = "Fixture", statement = "Guard." }
+ael.Flow("guarded_flow") {
+    mode = "pipeline", title = "Fixture", statement = "Guarded."
+    steps = [ref.component("core").operation("guard_a")]
+}
+ael.Invariant("gate_inv") {
+    title = "Fixture", statement = "Gate.", scope = [ref.flow("guarded_flow")]
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.invariant("gate_inv")) { verifiers = [impl.label("safety_gate")] }
+"#,
+    );
     repo.write("src/lib.rs", TWO_GATES);
     repo.commit("two safety_gate labels");
 
@@ -991,7 +990,8 @@ fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
     assert!(bound.verify_anchors().is_empty());
 
     // Dropping one label keeps the verifier resolving while changing what it protects; dropping
-    // both removes it. `verify_code` and `check_drift` see each deletion differently.
+    // both removes it. `verify_code` and `Engine::diff` see each deletion differently.
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     for (src, rule, needle) in [
         (ONE_GATE, Rule::DriftLabelModified, "fewer occurrences"),
         (NO_GATE, Rule::BindMissingVerifier, "removed"),
@@ -1004,7 +1004,10 @@ fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
         let diags = check.verify_code(&base, &ignore);
         assert_diag(&diags, rule, None, "", "label deletion");
 
-        let drift = worktree_drift(&repo, &graph);
+        let drift = engine
+            .diff(&head, &DiffTarget::Worktree)
+            .unwrap()
+            .drift_findings;
         let label = only_owned(&drift, Rule::DriftLabelModified);
         assert_eq!(label.entity.as_ref(), Some(&gate));
         assert!(label.message.contains(needle), "{}", label.message);
@@ -1684,7 +1687,6 @@ impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
     fixture.write("private/policy.json", "{}\n");
     fixture.write("src/caller.ts", "import '../private/policy.json';\n");
     let head = DiffTarget::Revision(fixture.commit("import asset"));
-    let workspace = ael_kcl::load_workspace(fixture.repo.root()).unwrap();
 
     // Both the live tree and a checkout without the imported asset must resolve the commit.
     for live_file_exists in [true, false] {
@@ -1701,20 +1703,6 @@ impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
             assert_eq!(hit.entity, Some(comp_key("caller")));
             assert!(hit.message.contains("policy.json"), "{}", hit.message);
         }
-        let drift = CodeDriftComparer::check_drift(
-            fixture.repo.root(),
-            &workspace.graph,
-            &[],
-            &base,
-            &head,
-        );
-        assert_diag(
-            &drift.unwrap(),
-            Rule::ArchForbiddenDep,
-            None,
-            "policy",
-            "asset",
-        );
     }
 }
 

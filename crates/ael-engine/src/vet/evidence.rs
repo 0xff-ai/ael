@@ -5,9 +5,7 @@ use std::path::Path;
 
 use ael_ast::normalize_repo_path;
 use ael_model::views::contract::UnverifiedGap;
-use ael_model::{
-    ConfigGateSpec, EdgeRel, EntityKey, EntityKind, Graph, ParsedBound, Rule, VerifierRef,
-};
+use ael_model::{ConfigGateSpec, EdgeRel, EntityKey, EntityKind, Graph, ParsedBound, VerifierRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -143,12 +141,7 @@ impl Review {
                 DepthAdvisory::CatchallComponent { .. } => continue,
             });
         }
-        let unresolved: BTreeSet<_> = bound
-            .verify_anchors_expecting_source(true)
-            .into_iter()
-            .filter(|finding| finding.rule == Rule::BindMissingVerifier)
-            .filter_map(|finding| finding.entity)
-            .collect();
+        let unresolved = bound.unresolved_verifier_entities();
         let mut files = BTreeMap::<String, (Vec<FileClaim>, bool)>::new();
         for &key in &subjects {
             match key.kind {

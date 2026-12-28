@@ -140,6 +140,8 @@ fn cache_preserves_syntax_and_schema_diagnostics() {
     for source in [
         "import ael\nael.Component(\n",
         "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = 42 }\n",
+        "import ael\nael.Component(\"core\") { title = \"\", statement = \"Empty title.\" }\n",
+        "import ael.nonexistent\nx = nonexistent.Foo\n",
     ] {
         let repo = fixture();
         let cache = TempDir::new().unwrap();
@@ -147,6 +149,14 @@ fn cache_preserves_syntax_and_schema_diagnostics() {
         let fresh = run(repo.path(), cache.path(), true);
         let parsed: Value = serde_json::from_slice(&fresh).unwrap();
         assert_eq!(parsed["graph"]["diagnostics"][0]["rule"], "spec/schema");
+        let repo_canon = repo.path().canonicalize().unwrap();
+        let message = parsed["graph"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap();
+        assert!(
+            !message.contains(repo_canon.to_str().unwrap()),
+            "diagnostic message leaked host root: {message}"
+        );
         assert_eq!(run(repo.path(), cache.path(), false), fresh);
         assert_eq!(entries(cache.path()).len(), 1);
         let other = fixture();
@@ -327,5 +337,29 @@ fn cache_uses_the_temp_directory_without_a_home() {
     assert!(
         !repo.path().join(".ael/.gen/_collect.k").exists(),
         "expected a cache hit"
+    );
+}
+
+#[test]
+fn cache_bypasses_ambient_builtin_shadowed_by_subsystem_dir() {
+    let repo = fixture();
+    let cache = TempDir::new().unwrap();
+    let datetime_dir = repo.path().join(".ael/datetime");
+    fs::create_dir(&datetime_dir).unwrap();
+    fs::write(
+        datetime_dir.join("now.k"),
+        "import datetime\nimport ael\n_stamp = datetime.now()\nael.Component(\"clock\") { title = \"Clock\", statement = _stamp }\n",
+    )
+    .unwrap();
+    let _ = run(repo.path(), cache.path(), false);
+    let cache_dir = cache.path().join("ael/kcl");
+    let count = if cache_dir.exists() {
+        fs::read_dir(&cache_dir).unwrap().count()
+    } else {
+        0
+    };
+    assert_eq!(
+        count, 0,
+        "ambient builtin `datetime` shadowed by local dir must bypass portable cache"
     );
 }

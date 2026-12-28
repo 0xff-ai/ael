@@ -13,7 +13,7 @@ import { Link } from '@tanstack/react-router';
 import { lazy, type ReactNode, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Graph } from '../ael/graph';
 import { DIFF_LETTER, type MarkData, marksOn } from '../ael/marks';
-import { atDocument, atMap, atSpec, shellSearch } from '../ael/search';
+import { atPlace, type Place, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { Glide, HazardSwatch, KindIcon, useScope } from '../atoms';
 import { ORDER_LABEL, ORDER_SHORT, ORDERS, type Order, orderDocument } from '../reading/order';
@@ -32,9 +32,6 @@ export type Subject =
   | { kind: 'file'; path: string }
   | { kind: 'change' }
   | { kind: 'check' };
-
-/** Where a row takes the reader: the System Map's selection, the `.ael` source, or the document's passage. */
-export type Place = 'map' | 'document' | 'spec';
 
 // ---------------------------------------------------------------- the Explorer panel
 
@@ -303,12 +300,7 @@ function EntityRows({
         <Link
           to="/w/$ws"
           params={{ ws }}
-          search={(prev) => {
-            const parsed = shellSearch.parse(prev);
-            if (ctx.place === 'map') return atMap(parsed, key);
-            if (ctx.place === 'spec') return atSpec(parsed, key);
-            return atDocument(parsed, key);
-          }}
+          search={(prev) => atPlace(shellSearch.parse(prev), ctx.place, key)}
           resetScroll={false}
           onClick={() => ctx.onFollow?.()}
           data-nav-key={key}

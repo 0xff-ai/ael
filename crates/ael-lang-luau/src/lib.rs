@@ -1,7 +1,7 @@
 //! Luau declarations and literal module requests.
 
 use ael_ast::RepoPath;
-use ael_ast::core::{self, LanguageMeta, ModelViews};
+use ael_ast::core::{self, LanguageMeta, ModelStore};
 use ael_ast::resolve::{ResolutionOutcome, Role};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -39,6 +39,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "luau",
     extensions: &["luau", "lua"],
     dir_entry_suffixes: &["/init.luau", "/init.lua"],
+    models: &[],
+    suggests_ignores: false,
+    watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
     label_comment_forms: &["-- @ael-label <tag>"],
@@ -345,7 +348,7 @@ impl core::Language for LuauLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
         let p = path.as_str();
         if is_luau_test_path(p) {
             Role::Test

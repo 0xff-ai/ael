@@ -7,7 +7,7 @@ use std::str::FromStr;
 use ael_ast::{SymbolSpan, normalize_repo_path};
 use ael_model::views::ContextScope;
 use ael_model::views::context::ContextNeighborhood;
-use ael_model::{Effect, Entity, EntityKey, EntityKind, Graph, OpTransitiveClosure};
+use ael_model::{Effect, EntityKey, EntityKind, Graph, OpTransitiveClosure};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::context::{ContextBuilder, ContextEnvelope};
@@ -96,12 +96,7 @@ impl ContextBuilder<'_> {
             ContextScope::Full
         });
         let mut neighborhood = ContextNeighborhood::new(graph, root_keys.clone());
-        let inner = neighborhood.project(
-            graph,
-            &graph.forbidden_component_origins(),
-            scope,
-            Entity::clone,
-        );
+        let inner = neighborhood.project(graph, &graph.forbidden_component_origins(), scope);
         let full_neighbor_count = neighborhood
             .keys(ContextScope::Full)
             .filter(|key| !root_keys.contains(key) && graph.entities.contains_key(*key))

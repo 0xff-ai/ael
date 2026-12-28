@@ -1,7 +1,7 @@
 //! C# namespace, type and member declarations and explicit using directives.
 
 use ael_ast::RepoPath;
-use ael_ast::core::{self, LanguageMeta, ModelViews};
+use ael_ast::core::{self, LanguageMeta, ModelStore};
 use ael_ast::resolve::{ResolutionOutcome, Role};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -40,6 +40,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "csharp",
     extensions: &["cs"],
     dir_entry_suffixes: &[],
+    models: &[],
+    suggests_ignores: false,
+    watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
     label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
@@ -87,13 +90,13 @@ impl CSharpCxExt for core::ResolveCx<'_, CSharpLang> {
             .as_deref()
             .unwrap_or_default();
         while !namespace.is_empty() {
-            let files = self.state.resolve(&qualify(namespace, path));
+            let files = self.state.resolve(self, &qualify(namespace, path));
             if !files.is_empty() {
                 return files;
             }
             namespace = namespace.rsplit_once("::").map_or("", |(outer, _)| outer);
         }
-        self.state.resolve(&path.to_owned())
+        self.state.resolve(self, &path.to_owned())
     }
 }
 
@@ -367,7 +370,7 @@ impl core::Language for CSharpLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
         let p = path.as_str();
         if is_csharp_test_path(p) {
             Role::Test
@@ -406,13 +409,5 @@ impl core::Language for CSharpLang {
                 .all(|part| parts.next() == Some(part))
         });
         ImportResolution::files_or_external(files.iter().cloned(), external).into()
-    }
-
-    fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Role, data: &Self::FileData) {
-        state.insert(file, data.clone());
-    }
-
-    fn remove(&self, state: &mut Self::State, file: &RepoPath, _: Role, _: &Self::FileData) {
-        state.remove(file);
     }
 }

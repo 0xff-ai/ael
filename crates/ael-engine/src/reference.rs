@@ -315,7 +315,7 @@ impl RulesReference {
     }
 
     /// Append the `ael vet` advisories as a list. Rule slugs stay the only first-column
-    /// table cells, because `ui/src/ael/schema.test.ts` reads them from there.
+    /// table cells, because `ui/src/ael/schema.live.test.ts` reads them from there.
     fn render_advisories(&self, out: &mut String) {
         if self.advisories.is_empty() {
             return;

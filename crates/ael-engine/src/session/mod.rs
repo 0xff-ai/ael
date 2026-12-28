@@ -10,14 +10,6 @@ mod cache;
 mod reports;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::ffi::OsStr;
-use std::fs;
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt as _;
-#[cfg(unix)]
-use std::os::unix::fs::{PermissionsExt as _, symlink};
-#[cfg(windows)]
-use std::os::windows::fs::symlink_file as symlink;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -28,9 +20,7 @@ use ael_model::{
     AgentDiagnostic, CheckPhases, Diagnostic, EntityKey, PhaseState, Pinfile, Rule, Severity,
     Workspace,
 };
-use anyhow::{Context as _, anyhow, ensure};
-use gix::objs::tree::EntryKind;
-use tempfile::TempDir;
+use anyhow::anyhow;
 
 use crate::bound::BoundWorkspace;
 use crate::change;
@@ -77,9 +67,24 @@ enum BaseResolution {
 
 type ChangeBaseResolutions = BTreeMap<GitRev, BaseResolution>;
 
-/// Inputs specific to evaluating the exported Git tree for an incremental check.
-struct BaselineInputs<'a> {
-    change_bases: &'a mut ChangeBaseResolutions,
+fn resolve_rev_at_baseline(
+    git: &GitRepo<'_>,
+    pinned_oid: &str,
+    rev: &GitRev,
+) -> anyhow::Result<String> {
+    let raw = rev.as_str();
+    let effective = if raw == "HEAD" || raw == "@" {
+        return Ok(pinned_oid.to_owned());
+    } else if let Some(suffix) = raw
+        .strip_prefix("HEAD")
+        .filter(|s| s.starts_with(['~', '^', ':', '@']))
+        .or_else(|| raw.strip_prefix('@').filter(|s| s.starts_with(['~', '^'])))
+    {
+        GitRev::parse(format!("{pinned_oid}{suffix}"))?
+    } else {
+        rev.clone()
+    };
+    git.resolve_rev(&effective)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,21 +98,22 @@ struct CheckBaselineKey {
 struct CheckBaseline {
     key: CheckBaselineKey,
     change_bases: ChangeBaseResolutions,
-    git_metadata: Option<Arc<TempDir>>,
     diagnostics: Vec<AgentDiagnostic>,
 }
 
 impl CheckBaseline {
-    fn is_current(&self) -> bool {
-        self.git_metadata.as_ref().is_none_or(|metadata| {
-            let git = GitRepo::new(metadata.path());
-            self.change_bases
-                .iter()
-                .all(|(rev, res)| match (git.resolve_rev(rev).ok(), res) {
-                    (Some(live), BaseResolution::Resolved(cached)) => &live == cached,
-                    (None, BaseResolution::Failed(_)) => true,
-                    _ => false,
-                })
+    fn is_current(&self, repo_root: &Path) -> bool {
+        if self.change_bases.is_empty() {
+            return true;
+        }
+        let git = GitRepo::new(repo_root);
+        let pinned_oid = self.key.base.as_str();
+        self.change_bases.iter().all(|(rev, res)| {
+            match (resolve_rev_at_baseline(&git, pinned_oid, rev).ok(), res) {
+                (Some(live), BaseResolution::Resolved(cached)) => &live == cached,
+                (None, BaseResolution::Failed(_)) => true,
+                _ => false,
+            }
         })
     }
 }
@@ -131,16 +137,58 @@ pub struct Engine {
     check_baselines: VecDeque<CheckBaseline>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SpecLoadPolicy {
+    /// Fail on invalid `.ael/` or invalid `kcl.mod`; missing/empty `.ael/` uses `kcl.mod` (or defaults).
+    FailOnSpecError { use_manifest_when_empty: bool },
+    /// Validate `kcl.mod` and keep working when `.ael/` is absent or `.k` files fail (`scan`).
+    BestEffortWithManifest,
+    /// Never fail on `.ael/`, `kcl.mod`, or index config errors; record `degraded_notes` (`diff --impact`).
+    GracefulDegrade,
+}
+
+pub(super) struct SpecLoadState {
+    pub(super) has_authored_spec: bool,
+    pub(super) spec_loaded: bool,
+    pub(super) spec_reloaded: bool,
+    pub(super) source_reloaded: bool,
+    pub(super) config: IndexConfig,
+    pub(super) degraded_notes: Vec<String>,
+    pub(super) load_errors: Vec<String>,
+}
+
 impl Engine {
     fn bound_live(&self) -> BoundWorkspace<'_> {
         let ws = self.live.workspace().expect("workspace loaded");
         let index = self.live.index().expect("live index loaded");
-        BoundWorkspace::for_worktree(
-            &self.config.repo_root,
-            &ws.graph,
-            index,
-            self.live.snapshot(),
-        )
+        let config = self.live.index_config().expect("live index config loaded");
+        let bound = match self.live.ownership() {
+            Some(ownership) => BoundWorkspace::for_check(
+                &self.config.repo_root,
+                &ws.graph,
+                index,
+                ownership,
+                self.live.snapshot(),
+            ),
+            None => BoundWorkspace::for_worktree(
+                &self.config.repo_root,
+                &ws.graph,
+                index,
+                self.live.snapshot(),
+            ),
+        };
+        bound.with_path_ignore(&config.exclude)
+    }
+
+    fn load_strict(&mut self) -> EngineResult<()> {
+        self.live
+            .ensure_loaded(&self.config.repo_root, &self.ael_dir)
+            .map(|_| ())
+    }
+
+    fn load_best_effort(&mut self, policy: SpecLoadPolicy) -> EngineResult<SpecLoadState> {
+        self.live
+            .load_best_effort(&self.config.repo_root, &self.ael_dir, policy)
     }
 
     /// Construct a new lazily-loaded [`Engine`] for `config`.
@@ -228,23 +276,12 @@ impl Engine {
     /// # Errors
     /// Returns an error if compilation, input discovery or source reads fail.
     pub fn refresh_if_stale(&mut self) -> EngineResult<RefreshStatus> {
-        let spec_reloaded = match self
-            .live
-            .refresh_spec(&self.config.repo_root, &self.ael_dir)
-        {
-            Ok(reloaded) => reloaded,
-            Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => false,
-            Err(err) => return Err(err),
-        };
-        let config = self
-            .live
-            .workspace_config()
-            .cloned()
-            .unwrap_or_else(|| ael_langs::builtins().default_config());
-        let source_reloaded = self.live.refresh_index(&self.config.repo_root, &config)?;
+        let state = self.load_best_effort(SpecLoadPolicy::FailOnSpecError {
+            use_manifest_when_empty: false,
+        })?;
         Ok(RefreshStatus {
-            spec_reloaded,
-            source_reloaded,
+            spec_reloaded: state.spec_reloaded,
+            source_reloaded: state.source_reloaded,
         })
     }
 
@@ -273,7 +310,7 @@ impl Engine {
             } else {
                 None
             };
-        self.run_check(opts, &base, pinned_base.as_ref(), None, true)
+        self.run_check(opts, &base, pinned_base.as_ref())
     }
 
     fn run_check(
@@ -281,8 +318,6 @@ impl Engine {
         opts: &CheckOptions,
         base: &GitRev,
         pinned_base: Option<&GitRev>,
-        baseline: Option<BaselineInputs<'_>>,
-        allow_cache: bool,
     ) -> EngineResult<CheckReport> {
         let (prv_diags, sources) = self.check_preflight(opts, base, pinned_base)?;
         let meta =
@@ -296,13 +331,13 @@ impl Engine {
                         return Err(err);
                     }
                     let mut report = readonly_blocked_report(opts.strict, &prv_diags);
-                    if allow_cache && opts.review {
+                    if opts.review {
                         report.review = Some(crate::review::readonly_check_review());
                     }
                     return Ok(report);
                 }
             };
-        let cache_key = if allow_cache && prv_diags.is_empty() && !meta.has_active_changes {
+        let cache_key = if prv_diags.is_empty() && !meta.has_active_changes {
             pins_digest(&self.config.repo_root).map(|pins_digest| CheckCacheKey {
                 spec_fingerprint: meta.spec_fingerprint,
                 index_generation: meta.index_generation,
@@ -322,34 +357,60 @@ impl Engine {
         {
             return Ok(report);
         }
-        let inputs = self.live.check_inputs();
-        let mut report = Self::evaluate_check_loaded(
+        let CheckInputs {
+            snapshot,
+            workspace,
+            index,
+            config,
+            ownership,
+            clean_sources,
+        } = self.live.check_inputs();
+        let bound = BoundWorkspace::for_check(
+            &self.config.repo_root,
+            &workspace.graph,
+            index,
+            ownership,
+            snapshot,
+        )
+        .with_path_ignore(&config.exclude);
+        let pins = SpecDir::new(&self.config.repo_root).read_pins();
+        let (mut report, changed_files) = Self::evaluate_check_bound(
             &self.config.repo_root,
             &mut self.git_cache,
             CheckEvalContext {
                 opts,
                 base,
                 pinned_base,
-                baseline,
+                baseline_change_bases: None,
                 prv_diags,
+                pins,
+                clean_sources: Some(clean_sources),
             },
-            inputs,
+            workspace,
+            config,
+            &bound,
         )?;
-        if allow_cache && opts.incremental {
-            let baseline = self.check_baseline(opts, pinned_base, &report)?;
+        if opts.incremental {
+            let baseline = Self::check_baseline(
+                &self.config.repo_root,
+                &mut self.git_cache,
+                &mut self.check_baselines,
+                opts,
+                pinned_base,
+                &report,
+            )?;
             report.retain_new_diagnostics(&baseline);
         }
-        if allow_cache && opts.review {
+        if opts.review {
             let review = if report.is_readonly_spec_violation() {
                 crate::review::readonly_check_review()
             } else {
-                let bound = (self.live.workspace().is_some() && self.live.index().is_some())
-                    .then(|| self.bound_live());
                 crate::review::build_check_review(
                     &report,
                     &self.config.repo_root,
                     pinned_base,
-                    bound.as_ref(),
+                    Some(&bound),
+                    changed_files,
                 )
             };
             report.review = Some(review);
@@ -392,9 +453,11 @@ impl Engine {
         }
     }
 
-    /// Diagnostics the pinned base has, evaluated with the same options and cached per base.
+    /// Diagnostics the pinned base has, evaluated in-memory via `GitRevCache` and cached per base.
     fn check_baseline(
-        &mut self,
+        repo_root: &Path,
+        git_cache: &mut GitRevCache,
+        check_baselines: &mut VecDeque<CheckBaseline>,
         opts: &CheckOptions,
         pinned: Option<&GitRev>,
         report: &CheckReport,
@@ -411,88 +474,122 @@ impl Engine {
             strict: opts.strict,
             allow_spec_edit: opts.allow_spec_edit,
         };
-        if let Some(cached) = self.check_baselines.iter().find(|cached| cached.key == key)
-            && cached.is_current()
+        if let Some(cached) = check_baselines.iter().find(|cached| cached.key == key)
+            && cached.is_current(repo_root)
         {
             return Ok(cached.diagnostics.clone());
         }
-        let (snapshot, subdirectory) =
-            snapshot_check_base(self.repo_root(), pinned).map_err(EngineError::Git)?;
-        let baseline_root = snapshot.path().join(subdirectory);
-        let mut change_bases = BTreeMap::new();
-        let diagnostics = if baseline_root.is_dir() {
-            let mut baseline = Self::new(EngineConfig::new(baseline_root))?;
-            let inputs = BaselineInputs {
-                change_bases: &mut change_bases,
-            };
-            match baseline.evaluate_check(opts, pinned, Some(pinned), Some(inputs)) {
-                Ok(base_report) => base_report.into_diagnostics(),
-                Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => Vec::new(),
-                Err(err) => return Err(err),
-            }
-        } else {
-            Vec::new()
-        };
 
-        // Preserve the pinned HEAD and shared refs for revalidation, releasing the exported tree.
-        let git_metadata = if change_bases.is_empty() {
-            None
-        } else {
-            let metadata = TempDir::new()
-                .context("creating base Git metadata directory")
-                .map_err(EngineError::Io)?;
-            fs::rename(snapshot.path().join(".git"), metadata.path().join(".git"))
-                .context("retaining base Git metadata")
-                .map_err(EngineError::Io)?;
-            Some(Arc::new(metadata))
-        };
-        self.check_baselines.retain(|cached| cached.key != key);
-        if self.check_baselines.len() == MAX_CHECK_BASELINES {
-            self.check_baselines.pop_back();
+        let mut change_bases = BTreeMap::new();
+        let diagnostics = Self::evaluate_revision_baseline(
+            repo_root,
+            git_cache,
+            opts,
+            pinned,
+            &mut change_bases,
+        )?;
+
+        check_baselines.retain(|cached| cached.key != key);
+        if check_baselines.len() == MAX_CHECK_BASELINES {
+            check_baselines.pop_back();
         }
-        self.check_baselines.push_front(CheckBaseline {
+        check_baselines.push_front(CheckBaseline {
             key,
             change_bases,
-            git_metadata,
             diagnostics: diagnostics.clone(),
         });
         Ok(diagnostics)
     }
 
-    fn evaluate_check(
-        &mut self,
+    fn evaluate_revision_baseline(
+        repo_root: &Path,
+        git_cache: &mut GitRevCache,
         opts: &CheckOptions,
-        base: &GitRev,
-        pinned_base: Option<&GitRev>,
-        baseline: Option<BaselineInputs<'_>>,
-    ) -> EngineResult<CheckReport> {
-        self.run_check(opts, base, pinned_base, baseline, false)
+        pinned: &GitRev,
+        change_bases: &mut ChangeBaseResolutions,
+    ) -> EngineResult<Vec<AgentDiagnostic>> {
+        let git = GitRepo::new(repo_root);
+        let repo = git.open_repo().map_err(EngineError::Git)?;
+        let root_tree = resolve_commit_tree(&repo, pinned.as_str()).map_err(EngineError::Git)?;
+        let Some(ael_tree) = git
+            .ael_tree_in(&repo, &root_tree)
+            .map_err(EngineError::Git)?
+        else {
+            return Ok(Vec::new());
+        };
+        if !GitRepo::ael_tree_has_authored_spec(&ael_tree).map_err(EngineError::Git)? {
+            return Ok(Vec::new());
+        }
+
+        git_cache
+            .ensure_workspace(repo_root, pinned.as_str())
+            .map_err(
+                |err| match err.downcast::<crate::git::RevisionCompileError>() {
+                    Ok(compile) => EngineError::Compile(compile.0),
+                    Err(err) if err.downcast_ref::<ael_kcl::KclError>().is_some() => {
+                        EngineError::Compile(err)
+                    }
+                    Err(err) => EngineError::Git(err),
+                },
+            )?;
+        let ws = git_cache
+            .workspace(pinned.as_str())
+            .expect("baseline workspace loaded")
+            .clone();
+        let config = build_head_index_config(&ws)?;
+        git_cache
+            .ensure_index(repo_root, pinned.as_str(), &config)
+            .map_err(EngineError::Git)?;
+        let index = git_cache
+            .index_arc(pinned.as_str(), &config)
+            .expect("baseline index loaded");
+        let repo_files = git_cache
+            .repo_files(pinned.as_str(), &config)
+            .expect("baseline repo files loaded")
+            .clone();
+        let snapshot = git
+            .revision_check_snapshot(&repo, &root_tree, repo_files, &ws.graph, &index)
+            .map_err(EngineError::Git)?;
+        let pins = GitRepo::read_check_pins_in_tree(&ael_tree);
+        let bound = BoundWorkspace::for_revision_check(&ws.graph, &index, snapshot);
+
+        let (base_report, _) = Self::evaluate_check_bound(
+            repo_root,
+            git_cache,
+            CheckEvalContext {
+                opts,
+                base: pinned,
+                pinned_base: Some(pinned),
+                baseline_change_bases: Some(change_bases),
+                prv_diags: Vec::new(),
+                pins,
+                clean_sources: None,
+            },
+            &ws,
+            &config,
+            &bound,
+        )?;
+        Ok(base_report.into_diagnostics())
     }
 
-    fn evaluate_check_loaded(
+    fn evaluate_check_bound(
         repo_root: &Path,
         git_cache: &mut GitRevCache,
         ctx: CheckEvalContext<'_>,
-        inputs: CheckInputs<'_>,
-    ) -> EngineResult<CheckReport> {
+        ws: &Workspace,
+        config: &IndexConfig,
+        bound: &BoundWorkspace<'_>,
+    ) -> EngineResult<(CheckReport, Option<Vec<String>>)> {
         let CheckEvalContext {
             opts,
             base,
             pinned_base,
-            mut baseline,
+            mut baseline_change_bases,
             prv_diags,
+            pins,
+            clean_sources,
         } = ctx;
         let git = GitRepo::new(repo_root);
-        // Borrow live caches immutably while mutably accessing `git_cache` — zero full clones.
-        let CheckInputs {
-            snapshot,
-            workspace: ws,
-            index,
-            config,
-            ownership,
-            clean_sources,
-        } = inputs;
-        let bound = BoundWorkspace::for_check(repo_root, &ws.graph, index, ownership, snapshot);
         let coverage = bound.coverage();
         let (resolved_verifiers, total_verifiers) = bound.verifier_counts();
 
@@ -500,15 +597,17 @@ impl Engine {
         let mut root_warnings = Vec::new();
 
         let mut change_report = change::evaluate_changes_with_base_loader(ws, &mut diags, |rev| {
-            let workspace = if let Some(inputs) = baseline.as_mut()
+            let workspace = if let Some(change_bases) = baseline_change_bases.as_deref_mut()
+                && let Some(pinned) = pinned_base
                 && gix::ObjectId::from_hex(rev.as_str().as_bytes()).is_err()
             {
-                let res = inputs.change_bases.entry(rev.clone()).or_insert_with(|| {
-                    match git.resolve_rev(rev) {
-                        Ok(oid) => BaseResolution::Resolved(oid),
-                        Err(err) => BaseResolution::Failed(format!("{err:#}")),
-                    }
-                });
+                let res =
+                    change_bases.entry(rev.clone()).or_insert_with(
+                        || match resolve_rev_at_baseline(&git, pinned.as_str(), rev) {
+                            Ok(oid) => BaseResolution::Resolved(oid),
+                            Err(err) => BaseResolution::Failed(format!("{err:#}")),
+                        },
+                    );
                 match res {
                     BaseResolution::Resolved(oid) => {
                         git_cache
@@ -539,8 +638,11 @@ impl Engine {
             drift_and_pins: PhaseState::Blocked,
         };
         let mut forbidden_imports = None;
+        let mut changed_files = None;
         if !diags.iter().any(|d| d.severity == Severity::Error) {
-            let cached_base = if let Some(pinned) = pinned_base {
+            let cached_base = if baseline_change_bases.is_some() {
+                Some(bound.index())
+            } else if let Some(pinned) = pinned_base {
                 git_cache
                     .ensure_index(repo_root, pinned.as_str(), config)
                     .map_err(EngineError::Git)?;
@@ -553,14 +655,14 @@ impl Engine {
                 display_rev: base,
                 cached_index: cached_base,
             };
-            let pins = SpecDir::new(repo_root).read_pins();
             let code_outcome = bound.verify_code_detailed(
                 &base,
                 &config.exclude,
                 pins,
                 resolved_verifiers == total_verifiers,
-                Some(clean_sources),
+                clean_sources,
             );
+            changed_files = code_outcome.changed_files;
             let mut code_diags = code_outcome.diagnostics;
             let assets_checked = bound.check_unowned_tracked_assets(
                 &config.track_assets,
@@ -648,25 +750,29 @@ impl Engine {
         }));
         let coverage_label = bound.coverage_label();
 
-        Ok(CheckReport {
-            strict: opts.strict,
-            outcome: CheckOutcome::Evaluated(Box::new(EvaluatedCheck {
-                phases,
-                incremental_base: opts.incremental.then(|| {
-                    pinned_base.map_or_else(|| "none".to_owned(), |oid| format!("{base} ({oid})"))
-                }),
-                entities: ws.graph.entities.len(),
-                active_changes: ws.active_changes.clone(),
-                change_report,
-                diagnostics: agent_diags,
-                coverage,
-                coverage_label,
-                resolved_verifiers,
-                total_verifiers,
-            })),
-            known: None,
-            review: None,
-        })
+        Ok((
+            CheckReport {
+                strict: opts.strict,
+                outcome: CheckOutcome::Evaluated(Box::new(EvaluatedCheck {
+                    phases,
+                    incremental_base: opts.incremental.then(|| {
+                        pinned_base
+                            .map_or_else(|| "none".to_owned(), |oid| format!("{base} ({oid})"))
+                    }),
+                    entities: ws.graph.entities.len(),
+                    active_changes: ws.active_changes.clone(),
+                    change_report,
+                    diagnostics: agent_diags,
+                    coverage,
+                    coverage_label,
+                    resolved_verifiers,
+                    total_verifiers,
+                })),
+                known: None,
+                review: None,
+            },
+            changed_files,
+        ))
     }
 
     /// List every entity, or the entities of one kind.
@@ -781,8 +887,7 @@ impl Engine {
             crate::map::CorpusStatus,
         ) -> crate::contract::EditContractBatch,
     ) -> EngineResult<crate::contract::EditContractBatch> {
-        self.live
-            .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
+        self.load_strict()?;
         let ws = self.live.workspace().unwrap();
         let bound = self.bound_live();
         let pin = SpecDir::new(&self.config.repo_root)
@@ -854,12 +959,9 @@ impl Engine {
         snippets: Option<SnippetOptions>,
         scope: Option<ContextScope>,
     ) -> EngineResult<ContextEnvelope> {
-        self.live
-            .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
+        self.load_strict()?;
         let ws = self.live.workspace().unwrap();
-        let bound = self
-            .bound_live()
-            .with_path_ignore(&self.live.workspace_config().unwrap().exclude);
+        let bound = self.bound_live();
         let pin = SpecDir::new(&self.config.repo_root)
             .read_pins()
             .map_err(|e| EngineError::InvalidInput(format!("{e:#}")))?;
@@ -1005,13 +1107,22 @@ impl Engine {
             None => self.live.index().expect("live index loaded"),
         };
 
-        let before_bound = git
-            .bind_revision(&ws_a.graph, before_index, &pinned_base)
-            .map_err(EngineError::Git)?;
+        let before_files = self
+            .git_cache
+            .repo_files(&base_oid, &base_config)
+            .expect("base repo files loaded")
+            .clone();
+        let before_bound =
+            BoundWorkspace::for_revision_snapshot(&ws_a.graph, before_index, before_files);
         let after_bound = match &pinned_head {
-            DiffTarget::Revision(rev) => git
-                .bind_revision(&ws_b.graph, after_index, rev)
-                .map_err(EngineError::Git)?,
+            DiffTarget::Revision(rev) => {
+                let after_files = self
+                    .git_cache
+                    .repo_files(rev.as_str(), &head_config)
+                    .expect("head repo files loaded")
+                    .clone();
+                BoundWorkspace::for_revision_snapshot(&ws_b.graph, after_index, after_files)
+            }
             DiffTarget::Worktree => BoundWorkspace::for_worktree(
                 &self.config.repo_root,
                 &ws_b.graph,
@@ -1186,24 +1297,36 @@ impl Engine {
                     )
                     .0
                 };
-                let index = match self.git_cache.ensure_index(&repo_root, oid, &config) {
-                    Ok(()) => self
-                        .git_cache
-                        .index_arc(oid, &config)
-                        .expect("revision index just cached"),
-                    Err(err) => {
-                        let message = format!("{err:#}");
-                        degraded_notes.push(format!("{label} source index failed: {message}"));
-                        load_errors.push(message);
-                        let fallback = ael_langs::builtins().default_config();
-                        self.git_cache
-                            .ensure_index(&repo_root, oid, &fallback)
-                            .map_err(EngineError::Git)?;
-                        self.git_cache
-                            .index_arc(oid, &fallback)
-                            .expect("fallback revision index just cached")
-                    }
-                };
+                let (index, repo_files) =
+                    match self.git_cache.ensure_index(&repo_root, oid, &config) {
+                        Ok(()) => (
+                            self.git_cache
+                                .index_arc(oid, &config)
+                                .expect("revision index just cached"),
+                            self.git_cache
+                                .repo_files(oid, &config)
+                                .expect("revision files just cached")
+                                .clone(),
+                        ),
+                        Err(err) => {
+                            let message = format!("{err:#}");
+                            degraded_notes.push(format!("{label} source index failed: {message}"));
+                            load_errors.push(message);
+                            let fallback = ael_langs::builtins().default_config();
+                            self.git_cache
+                                .ensure_index(&repo_root, oid, &fallback)
+                                .map_err(EngineError::Git)?;
+                            (
+                                self.git_cache
+                                    .index_arc(oid, &fallback)
+                                    .expect("fallback revision index just cached"),
+                                self.git_cache
+                                    .repo_files(oid, &fallback)
+                                    .expect("fallback revision files just cached")
+                                    .clone(),
+                            )
+                        }
+                    };
                 let pin = match ael_tree
                     .as_ref()
                     .map(|tree| GitRepo::read_pins_in_tree(tree, oid))
@@ -1215,7 +1338,6 @@ impl Engine {
                         None
                     }
                 };
-                let repo_files = git.tree_repo_files(repo, tree).map_err(EngineError::Git)?;
                 let mut compile_errors = workspace.compile_error_messages();
                 compile_errors.extend(load_errors);
                 Ok(LoadedImpactSide {
@@ -1229,31 +1351,12 @@ impl Engine {
                 })
             }
             ImpactSideTarget::HeadWorktree => {
-                let has_spec = self.ael_dir.is_dir()
-                    && ael_kcl::has_authored_files(&self.ael_dir).map_err(EngineError::Compile)?;
-                let mut load_errors = Vec::new();
-                let workspace = if has_spec {
-                    match self.live.refresh_spec(&repo_root, &self.ael_dir) {
-                        Ok(_) => self.live.workspace().cloned().unwrap_or_default(),
-                        Err(err)
-                            if matches!(
-                                err.code(),
-                                crate::error::ErrorCode::MissingSpec
-                                    | crate::error::ErrorCode::CompileError
-                            ) =>
-                        {
-                            let message = format!("{err:#}");
-                            degraded_notes.push(format!("head workspace load failed: {message}"));
-                            load_errors.push(message);
-                            Workspace::default()
-                        }
-                        Err(err) => return Err(err),
-                    }
-                } else if self.ael_dir.join("kcl.mod").is_file() {
-                    crate::features::manifest_settings(&self.ael_dir).unwrap_or_else(|err| {
-                        degraded_notes.push(format!("head manifest settings unreadable: {err:#}"));
-                        Workspace::default()
-                    })
+                let mut state = self.load_best_effort(SpecLoadPolicy::GracefulDegrade)?;
+                degraded_notes.append(&mut state.degraded_notes);
+                let workspace = if state.spec_loaded {
+                    self.live.workspace().cloned().unwrap_or_default()
+                } else if !state.has_authored_spec && self.ael_dir.join("kcl.mod").is_file() {
+                    crate::features::manifest_settings(&self.ael_dir).unwrap_or_default()
                 } else {
                     Workspace::default()
                 };
@@ -1264,22 +1367,14 @@ impl Engine {
                         None
                     }
                 };
-                let config = head_index_config_or_fallback(&workspace, has_spec, degraded_notes);
-                if let Err(err) = self.live.ensure_index(&repo_root, &config) {
-                    let message = format!("{err:#}");
-                    degraded_notes.push(format!("head worktree index failed: {message}"));
-                    load_errors.push(message);
-                    self.live
-                        .ensure_index(&repo_root, &ael_langs::builtins().default_config())?;
-                }
                 let index = self.live.index_arc();
                 let snapshot = self.live.snapshot();
                 let mut compile_errors = workspace.compile_error_messages();
-                compile_errors.extend(load_errors);
+                compile_errors.extend(state.load_errors);
                 Ok(LoadedImpactSide {
                     workspace,
-                    has_spec,
-                    config,
+                    has_spec: state.has_authored_spec,
+                    config: state.config,
                     index,
                     pin,
                     compile_errors,
@@ -1357,31 +1452,35 @@ impl Engine {
     /// Returns [`EngineError::Compile`] for invalid specs or [`EngineError::InvalidInput`]
     /// for unknown components or sections. A missing spec is treated as an empty draft.
     pub fn vet(&mut self, opts: &VetOptions) -> EngineResult<VetReport> {
-        let has_k_files = self.ael_dir.is_dir()
-            && ael_kcl::has_authored_files(&self.ael_dir).map_err(EngineError::Compile)?;
-        let config = manifest_index_config(&self.ael_dir)?;
-        if has_k_files {
-            let (ws, _, _) = self
+        let state = self.load_best_effort(SpecLoadPolicy::FailOnSpecError {
+            use_manifest_when_empty: true,
+        })?;
+        if state.spec_loaded
+            && let Some(summary) = self
                 .live
-                .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
-            if let Some(summary) = ws.compile_error_summary() {
-                return Err(EngineError::Compile(anyhow!(summary)));
-            }
-        } else {
-            self.live.ensure_index(&self.config.repo_root, &config)?;
+                .workspace()
+                .and_then(Workspace::compile_error_summary)
+        {
+            return Err(EngineError::Compile(anyhow!(summary)));
         }
+        let config = state.config;
         let all_files = self.git_behavior_files(&config.exclude);
         let git = self.cached_git_behavior(&all_files, opts.git_window);
         let index = self.live.index().expect("live index loaded");
         let ignored_files = self.live.ignored_source_count();
-        if !has_k_files {
+        if !state.spec_loaded {
             let graph = ael_model::Graph::default();
-            let bound = BoundWorkspace::try_new(&self.config.repo_root, &graph, index)?;
+            let bound = BoundWorkspace::for_worktree(
+                &self.config.repo_root,
+                &graph,
+                index,
+                self.live.snapshot(),
+            );
             let assets = bound.tracked_asset_files(&config.track_assets, &config.exclude)?;
             return VetReport::build_empty_with_assets(index, assets, ignored_files, &git, opts);
         }
         let ws = self.live.workspace().expect("workspace loaded");
-        let bound = self.bound_live().with_path_ignore(&config.exclude);
+        let bound = self.bound_live();
         VetReport::build(
             ws,
             &bound,
@@ -1464,17 +1563,13 @@ impl Engine {
     }
 
     fn load_scan_index(&mut self) -> EngineResult<(IndexConfig, bool)> {
-        let config = manifest_index_config(&self.ael_dir)?;
-        let loaded = self.ael_dir.is_dir()
-            && ael_kcl::has_authored_files(&self.ael_dir).unwrap_or(false)
+        let state = self.load_best_effort(SpecLoadPolicy::BestEffortWithManifest)?;
+        let clean = state.spec_loaded
             && self
                 .live
-                .ensure_loaded(&self.config.repo_root, &self.ael_dir)
-                .is_ok_and(|(ws, _, _)| ws.compile_error_summary().is_none());
-        if !loaded {
-            self.live.ensure_index(&self.config.repo_root, &config)?;
-        }
-        Ok((config, loaded))
+                .workspace()
+                .is_some_and(|ws| ws.compile_error_summary().is_none());
+        Ok((state.config, clean))
     }
 
     fn with_scan_inputs<R>(
@@ -1521,30 +1616,6 @@ impl Engine {
         self.with_scan_inputs(0, |root, index, _, _, bound, config| {
             crate::refs::build_refs_report(root, index, bound, &config.exclude, opts)
         })
-    }
-
-    /// Render paste-ready anchors for a repository path.
-    ///
-    /// Compatibility wrapper around [`Self::scan_anchors_report`] for the bound engine API.
-    ///
-    /// # Errors
-    /// Returns an error if the path is outside the workspace, does not exist, or if
-    /// `.ael/kcl.mod` cannot be parsed.
-    pub fn scan_anchors(
-        &mut self,
-        path: &str,
-        name: Option<&str>,
-        include_internal: bool,
-        git_window: usize,
-    ) -> EngineResult<String> {
-        let _ = git_window;
-        let report = self.scan_anchors_report(&crate::anchor_recipe::AnchorScanOptions {
-            path: Some(path.to_owned()),
-            match_name: name.map(str::to_owned),
-            internal: include_internal,
-            ..Default::default()
-        })?;
-        Ok(crate::anchor_recipe::render_anchor_scan_markdown(&report))
     }
 
     /// Resolve matching declarations, labels and file anchors.
@@ -1647,8 +1718,7 @@ impl Engine {
             PinMode::Preview => "preview",
             PinMode::Write | PinMode::Migrate => "update",
         };
-        self.live
-            .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
+        self.load_strict()?;
         let ws = self.live.workspace().unwrap();
         if let Some(msg) = ws.compile_error_summary() {
             return Err(EngineError::Compile(anyhow!(
@@ -1754,8 +1824,7 @@ impl Engine {
     /// Returns an error if `.ael/` is missing or fails to compile, or if `.ael/ael.pins` cannot
     /// be read or parsed.
     pub fn pins_are_current(&mut self) -> EngineResult<bool> {
-        self.live
-            .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
+        self.load_strict()?;
         let ws = self.live.workspace().unwrap();
         if let Some(msg) = ws.compile_error_summary() {
             return Err(EngineError::Compile(anyhow!(
@@ -1787,10 +1856,6 @@ impl Engine {
 
     /// Resolve and confine `file` to a regular, non-hidden file inside this workspace root
     /// (allowing `.ael/`).
-    ///
-    /// # Errors
-    /// Returns [`EngineError::InvalidInput`] for empty/NUL paths, escapes (including symlinks),
-    /// hidden paths outside `.ael/`, or non-regular files; [`EngineError::FileNotFound`] if missing.
     pub fn confine_workspace_file(&self, file: &str) -> EngineResult<ael_ast::RepoPath> {
         let path = RepoPath::parse_normalized(file)
             .map_err(|_| EngineError::InvalidInput("file escapes the workspace".into()))?;
@@ -1892,8 +1957,10 @@ struct CheckEvalContext<'a> {
     opts: &'a CheckOptions,
     base: &'a GitRev,
     pinned_base: Option<&'a GitRev>,
-    baseline: Option<BaselineInputs<'a>>,
+    baseline_change_bases: Option<&'a mut ChangeBaseResolutions>,
     prv_diags: Vec<Diagnostic>,
+    pins: anyhow::Result<Option<Pinfile>>,
+    clean_sources: Option<&'a mut crate::bound::CleanSources>,
 }
 
 fn readonly_blocked_report(strict: bool, diags: &[Diagnostic]) -> CheckReport {
@@ -2078,83 +2145,6 @@ fn revision_lookup_error(err: anyhow::Error) -> EngineError {
     } else {
         EngineError::Git(err)
     }
-}
-
-fn snapshot_check_base(root: &Path, pinned: &GitRev) -> anyhow::Result<(TempDir, String)> {
-    let git = GitRepo::new(root);
-    let repo = git.open_repo()?;
-    let tree = resolve_commit_tree(&repo, pinned.as_str())?;
-    let snapshot = TempDir::new().context("creating trusted-base check directory")?;
-    let worktree = snapshot.path().canonicalize()?;
-    let checkout = gix::init(&worktree)?;
-    let git_dir = checkout.git_dir();
-    // Keep HEAD and the worktree private while allowing change declarations to resolve
-    // the original repository's other refs. Evaluation only reads Git metadata.
-    fs::write(
-        git_dir.join("commondir"),
-        repo.common_dir().as_os_str().as_encoded_bytes(),
-    )?;
-    fs::write(git_dir.join("HEAD"), format!("{pinned}\n"))?;
-    let mut index = repo.index_from_tree(&tree.id)?;
-    index.set_path(git_dir.join("index"));
-    index.write(Default::default(), Default::default())?;
-
-    let mut links = Vec::new();
-    for entry in tree.traverse().breadthfirst.files()? {
-        let kind = entry.mode.kind();
-        if !matches!(
-            kind,
-            EntryKind::Blob | EntryKind::BlobExecutable | EntryKind::Link
-        ) {
-            continue;
-        }
-        let path = entry.filepath.as_slice();
-        ensure!(
-            path.split(|byte| *byte == b'/').all(|part| {
-                !part.is_empty()
-                    && (!cfg!(windows) || !part.iter().any(|b| matches!(b, b'\\' | b':')))
-                    && part != b"."
-                    && part != b".."
-                    && !part.eq_ignore_ascii_case(b".git")
-            }),
-            "unsafe path in trusted-base Git tree: {}",
-            entry.filepath
-        );
-        let dest = worktree.join(git_os_str(path)?);
-        fs::create_dir_all(dest.parent().expect("Git tree entry has a parent"))?;
-        let blob = repo.find_blob(entry.oid)?;
-        if kind == EntryKind::Link {
-            links.push((dest, blob.detach().data));
-        } else {
-            fs::write(&dest, &blob.data)?;
-            #[cfg(unix)]
-            if kind == EntryKind::BlobExecutable {
-                fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
-            }
-        }
-    }
-
-    for (link, target) in &links {
-        symlink(git_os_str(target)?, link)?;
-    }
-    for (link, _) in links {
-        // Keep external or dangling tracked links observable without exposing their targets.
-        if !link
-            .canonicalize()
-            .is_ok_and(|target| target.starts_with(&worktree) && !target.starts_with(git_dir))
-        {
-            fs::remove_file(&link)?;
-            symlink(git_dir.join("unavailable-snapshot-target"), link)?;
-        }
-    }
-    Ok((snapshot, git.repo_prefix(&repo).unwrap_or_default()))
-}
-
-fn git_os_str(bytes: &[u8]) -> anyhow::Result<&OsStr> {
-    #[cfg(unix)]
-    return Ok(OsStr::from_bytes(bytes));
-    #[cfg(windows)]
-    Ok(OsStr::new(std::str::from_utf8(bytes)?))
 }
 
 fn stale_pins(items: impl IntoIterator<Item = String>) -> EngineError {

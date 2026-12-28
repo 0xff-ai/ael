@@ -38,6 +38,7 @@ pub struct ManifestFacts {
 impl ManifestFacts {
     /// Discover build units and `CODEOWNERS` rules under `repo_root`.
     #[must_use]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn discover(repo_root: &Path) -> Self {
         let (index, _) = ael_langs::builtins().manifests_only(repo_root);
         Self::from_index(repo_root, &index)

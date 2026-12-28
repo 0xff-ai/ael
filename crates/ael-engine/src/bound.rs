@@ -5,18 +5,19 @@ use crate::error::{EngineError, EngineResult};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport, TypeOnlyOrigin};
 use ael_ast::{
-    CompiledGlobSet, IgnoreFilter, ImportFlags, RepoFiles, ResolvedImportTarget, SymbolIndex,
-    SymbolSpan, glob_specificity, normalize_repo_path,
+    ByteSpan, CompiledGlobSet, IgnoreFilter, ImportFlags, LabelSpan, RepoFiles, RepoPath,
+    ResolvedImportTarget, SymbolIndex, SymbolSpan, glob_specificity, normalize_repo_path,
 };
+#[cfg(any(test, feature = "testkit"))]
+use ael_model::EdgeRel;
 use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
-use ael_model::{
-    CodeRef, EdgeRel, Entity, EntityKey, EntityKind, Graph, LabelRef, SymbolRef, VerifierRef,
-};
+use ael_model::{CodeRef, Entity, EntityKey, EntityKind, Graph, Pinfile, SymbolRef, VerifierRef};
 
+use crate::anchor_recipe::{AnchorBindingKind, BoundByEntry};
 use crate::drift::CoverageSummary;
 use crate::git::{GitRepo, SourceSnapshot};
 use crate::spec_fs::SpecDir;
@@ -56,6 +57,7 @@ impl<'a> AnchorResolution<'a> {
     /// implementation in `db.c`, or a static forward declaration plus definition in the same
     /// file), prefer a unique concrete definition (`span.is_definition()`).
     #[must_use]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn resolve_scoped(
         index: &'a SymbolIndex,
         owned_files: &BTreeSet<String>,
@@ -158,7 +160,7 @@ static EMPTY_FILES: BTreeSet<String> = BTreeSet::new();
 /// Resolve a `Component`'s `impl.symbol(...)` ownership claim against production declarations.
 ///
 /// An explicit `file` scopes the lookup to that file; otherwise the lookup is repository-wide.
-fn resolve_component_symbol<'a>(
+pub(crate) fn resolve_component_symbol<'a>(
     index: &'a SymbolIndex,
     sym: &SymbolRef,
 ) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
@@ -289,10 +291,108 @@ pub(crate) struct CleanSources {
     pub(crate) base_drift: Option<(crate::git::GitRev, Option<ael_model::Pinfile>)>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SpanLoc {
+    file: RepoPath,
+    verification: bool,
+    idx: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LabelLoc {
+    file: RepoPath,
+    idx: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AnchorLoc {
+    Unique(SpanLoc),
+    Missing,
+    Ambiguous,
+}
+
+impl AnchorLoc {
+    fn from_resolution(bound: &BoundWorkspace<'_>, res: AnchorResolution<'_>) -> Self {
+        match res {
+            AnchorResolution::Unique(span) => Self::Unique(bound.span_loc(span)),
+            AnchorResolution::Missing => Self::Missing,
+            AnchorResolution::Ambiguous => Self::Ambiguous,
+        }
+    }
+}
+
+fn slice_index_of<T>(slice: &[T], elem: &T) -> Option<usize> {
+    let elem_addr = std::ptr::from_ref(elem).addr();
+    let range = slice.as_ptr_range();
+    let start = range.start.addr();
+    let end = range.end.addr();
+    (elem_addr >= start && elem_addr < end).then(|| {
+        let idx = (elem_addr - start) / size_of::<T>();
+        debug_assert!(std::ptr::eq(&slice[idx], elem));
+        idx
+    })
+}
+
+pub(crate) enum ResolvedCodeAnchor {
+    Symbol {
+        resolution: AnchorLoc,
+        matches: Vec<SpanLoc>,
+    },
+    Label {
+        matches: Vec<LabelLoc>,
+    },
+    File {
+        exists_in_repo: bool,
+    },
+    Glob {
+        matches_repo: bool,
+    },
+    Package,
+}
+
+pub(crate) enum ResolvedVerifier {
+    Symbol {
+        resolution: AnchorLoc,
+        matches: Vec<SpanLoc>,
+    },
+    Label {
+        matches: Vec<LabelLoc>,
+    },
+    File {
+        norm_path: String,
+        exists_in_repo: bool,
+    },
+}
+
+#[derive(Default)]
+pub(crate) struct EntityResolvedBindings {
+    pub code: Vec<ResolvedCodeAnchor>,
+    pub verifiers: Vec<ResolvedVerifier>,
+}
+
+type LabelEntityIndex = BTreeMap<(String, String), Vec<(EntityKey, Vec<LabelLoc>)>>;
+
+#[derive(Default)]
+pub(crate) struct ResolvedBindings {
+    pub per_entity: BTreeMap<EntityKey, EntityResolvedBindings>,
+    pub code_by_span: BTreeMap<(String, ByteSpan), BTreeSet<EntityKey>>,
+    pub verifier_by_span: BTreeMap<(String, ByteSpan), BTreeSet<EntityKey>>,
+    pub code_by_label: LabelEntityIndex,
+    pub verifier_by_label: LabelEntityIndex,
+    pub verifier_label_entities: BTreeMap<(String, String), BTreeSet<EntityKey>>,
+    pub verifier_files_by_path: BTreeMap<String, BTreeSet<EntityKey>>,
+    pub verifier_entities_by_path: BTreeMap<String, BTreeSet<EntityKey>>,
+    pub file_verifier_symbols_by_path: BTreeMap<String, BTreeSet<String>>,
+    pub unresolved_verifier_entities: BTreeSet<EntityKey>,
+    pub resolved_verifiers: usize,
+    pub total_verifiers: usize,
+}
+
 /// Resolved workspace binding a semantic [`Graph`] to one [`SymbolIndex`] snapshot (and optional
 /// repository root) with memoized component ownership and concrete anchor tables.
 pub struct BoundWorkspace<'a> {
     repo_root: Option<&'a Path>,
+    has_inventory: bool,
     path_ignore: Option<&'a IgnoreFilter>,
     graph: &'a Graph,
     index: &'a SymbolIndex,
@@ -305,6 +405,7 @@ pub struct BoundWorkspace<'a> {
     /// Resolved ownership files per component, including inherited and symbol-claimed files.
     owned_files: BTreeMap<EntityKey, BTreeSet<String>>,
     symbol_anchors_resolve: bool,
+    resolved_bindings: OnceLock<ResolvedBindings>,
 }
 
 impl<'a> BoundWorkspace<'a> {
@@ -338,6 +439,7 @@ impl<'a> BoundWorkspace<'a> {
     ) -> Self {
         Self::build_internal(
             Some(repo_root),
+            true,
             graph,
             index,
             Cow::Owned(ComponentOwnership::new(graph, index)),
@@ -348,10 +450,14 @@ impl<'a> BoundWorkspace<'a> {
     /// Bind without a repository. Only parsed files are available.
     #[must_use]
     pub fn in_memory(graph: &'a Graph, index: &'a SymbolIndex) -> Self {
-        Self::for_revision_snapshot(
+        let files = RepoFiles::from_paths(index.parsed_files().map(str::to_owned));
+        Self::build_internal(
+            None,
+            false,
             graph,
             index,
-            RepoFiles::from_paths(index.parsed_files().map(str::to_owned)),
+            Cow::Owned(ComponentOwnership::new(graph, index)),
+            Arc::new(files.into()),
         )
     }
 
@@ -364,6 +470,7 @@ impl<'a> BoundWorkspace<'a> {
     ) -> Self {
         Self::build_internal(
             Some(repo_root),
+            true,
             graph,
             index,
             Cow::Borrowed(ownership),
@@ -376,12 +483,21 @@ impl<'a> BoundWorkspace<'a> {
         index: &'a SymbolIndex,
         files: RepoFiles,
     ) -> Self {
+        Self::for_revision_check(graph, index, Arc::new(files.into()))
+    }
+
+    pub(crate) fn for_revision_check(
+        graph: &'a Graph,
+        index: &'a SymbolIndex,
+        snapshot: Arc<SourceSnapshot>,
+    ) -> Self {
         Self::build_internal(
             None,
+            true,
             graph,
             index,
             Cow::Owned(ComponentOwnership::new(graph, index)),
-            Arc::new(files.into()),
+            snapshot,
         )
     }
 
@@ -390,8 +506,58 @@ impl<'a> BoundWorkspace<'a> {
         self
     }
 
+    #[must_use]
+    pub(crate) const fn path_ignore(&self) -> Option<&'a IgnoreFilter> {
+        self.path_ignore
+    }
+
+    /// Unchanged parsed files in `self` whose import routing or component ownership changed
+    /// relative to `before_index` / `before` (including unchanged files that import a file whose
+    /// component ownership shifted via either `.ael/` edits or symbol-claim code moves).
+    pub(crate) fn routing_and_owner_affected_files<'b>(
+        &'b self,
+        before: Option<&BoundWorkspace<'_>>,
+        before_index: &'b SymbolIndex,
+        raw_changed_paths: &[String],
+        already_changed: &BTreeSet<&str>,
+    ) -> BTreeSet<&'b str> {
+        let mut affected = self.index.routing_affected(before_index, raw_changed_paths);
+        affected.retain(|file| self.index.contains_file(file) && !already_changed.contains(file));
+
+        if let Some(before_bound) = before {
+            let changed_owners: BTreeSet<&str> = self
+                .index
+                .parsed_files()
+                .filter(|file| {
+                    before_bound.file_components(file) != self.file_components(file)
+                        || before_bound.primary_file_components(file)
+                            != self.primary_file_components(file)
+                })
+                .collect();
+            if !changed_owners.is_empty() {
+                for file in self.index.parsed_files() {
+                    if already_changed.contains(file) || affected.contains(file) {
+                        continue;
+                    }
+                    if changed_owners.contains(file)
+                        || self.index.file_imports(file).any(|imp| {
+                            self.index.resolve_import(imp).files.iter().any(|target| {
+                                changed_owners.contains(normalize_repo_path(&target.file).as_ref())
+                            })
+                        })
+                    {
+                        affected.insert(file);
+                    }
+                }
+            }
+        }
+
+        affected
+    }
+
     fn build_internal(
         repo_root: Option<&'a Path>,
+        has_inventory: bool,
         graph: &'a Graph,
         index: &'a SymbolIndex,
         ownership: Cow<'a, ComponentOwnership>,
@@ -504,6 +670,7 @@ impl<'a> BoundWorkspace<'a> {
 
         Self {
             repo_root,
+            has_inventory,
             path_ignore: None,
             graph,
             index,
@@ -514,6 +681,7 @@ impl<'a> BoundWorkspace<'a> {
             symbol_claims,
             owned_files,
             symbol_anchors_resolve,
+            resolved_bindings: OnceLock::new(),
         }
     }
 
@@ -521,6 +689,12 @@ impl<'a> BoundWorkspace<'a> {
     #[must_use]
     pub const fn repo_root(&self) -> Option<&'a Path> {
         self.repo_root
+    }
+
+    /// True when backed by a real repository inventory (live worktree or committed Git tree).
+    #[must_use]
+    pub(crate) const fn has_inventory(&self) -> bool {
+        self.has_inventory
     }
 
     /// Borrow the semantic [`Graph`].
@@ -653,40 +827,364 @@ impl<'a> BoundWorkspace<'a> {
         AnchorResolution::resolve_verification(self.index, sym)
     }
 
-    /// Whether a verification symbol reference resolves to a declaration in `file`.
-    pub(crate) fn verifier_symbol_hits_file(&self, sym: &SymbolRef, file: &str) -> bool {
-        let (resolution, matches) = self.resolve_verification_symbol(sym);
-        match resolution {
-            AnchorResolution::Unique(span) => span.file.as_str() == file,
-            AnchorResolution::Ambiguous => matches.iter().any(|span| span.file.as_str() == file),
-            AnchorResolution::Missing => sym
-                .file
-                .as_deref()
-                .is_some_and(|path| normalize_repo_path(path).as_ref() == file),
+    fn span_loc(&self, span: &SymbolSpan) -> SpanLoc {
+        let file = span.file.as_str();
+        if let Some(idx) = slice_index_of(self.index.file(file), span) {
+            return SpanLoc {
+                file: span.file.clone(),
+                verification: false,
+                idx,
+            };
+        }
+        let idx = slice_index_of(self.index.file_verification_spans(file), span)
+            .expect("resolved SymbolSpan must reside in its file slice in SymbolIndex");
+        SpanLoc {
+            file: span.file.clone(),
+            verification: true,
+            idx,
         }
     }
 
-    /// Whether a verification symbol reference resolves to exactly `span`.
-    pub(crate) fn verifier_symbol_hits_span(&self, sym: &SymbolRef, span: &SymbolSpan) -> bool {
-        matches!(
-            self.resolve_verification_symbol(sym).0,
-            AnchorResolution::Unique(found)
-                if found.file == span.file && found.bytes == span.bytes
-        )
+    fn label_loc(&self, span: &LabelSpan) -> LabelLoc {
+        let idx = slice_index_of(self.index.file_labels(span.file.as_str()), span)
+            .expect("resolved LabelSpan must reside in its file slice in SymbolIndex");
+        LabelLoc {
+            file: span.file.clone(),
+            idx,
+        }
     }
 
-    /// Whether a verification label resolves to a declaration in `file`.
-    pub(crate) fn verifier_label_hits_file(
+    pub(crate) fn span_at(&self, loc: &SpanLoc) -> &'a SymbolSpan {
+        let file = loc.file.as_str();
+        if loc.verification {
+            &self.index.file_verification_spans(file)[loc.idx]
+        } else {
+            &self.index.file(file)[loc.idx]
+        }
+    }
+
+    pub(crate) fn label_at(&self, loc: &LabelLoc) -> &'a LabelSpan {
+        &self.index.file_labels(loc.file.as_str())[loc.idx]
+    }
+
+    pub(crate) fn spans_at(&self, locs: &[SpanLoc]) -> Vec<&'a SymbolSpan> {
+        locs.iter().map(|loc| self.span_at(loc)).collect()
+    }
+
+    pub(crate) fn labels_at(&self, locs: &[LabelLoc]) -> Vec<&'a LabelSpan> {
+        locs.iter().map(|loc| self.label_at(loc)).collect()
+    }
+
+    /// Memoized single-pass resolution of all `impl_bindings` code and verifier anchors, plus
+    /// reverse indices by symbol span, file path, and `(file, @ael-label)`.
+    pub(crate) fn resolved_bindings(&self) -> &ResolvedBindings {
+        self.resolved_bindings
+            .get_or_init(|| self.build_resolved_bindings())
+    }
+
+    fn build_resolved_bindings(&self) -> ResolvedBindings {
+        let mut out = ResolvedBindings::default();
+        for (entity_key, bind) in &self.graph.impl_bindings {
+            let in_entities = self.graph.entities.contains_key(entity_key);
+            let owned = self.owned_files_for_entity(entity_key);
+            let mut entity_out = EntityResolvedBindings {
+                code: Vec::with_capacity(bind.code.len()),
+                verifiers: Vec::with_capacity(bind.verifiers.len()),
+            };
+
+            for code in &bind.code {
+                let resolved = match code {
+                    CodeRef::Symbol(sym) => {
+                        let (resolution, matches) = if entity_key.kind == EntityKind::Component {
+                            self.resolve_component_symbol(sym)
+                        } else {
+                            self.resolve_scoped_symbol_ref(owned, sym)
+                        };
+                        if let AnchorResolution::Unique(span) = resolution {
+                            out.code_by_span
+                                .entry((span.file.as_str().to_owned(), span.bytes))
+                                .or_default()
+                                .insert(entity_key.clone());
+                        }
+                        ResolvedCodeAnchor::Symbol {
+                            resolution: AnchorLoc::from_resolution(self, resolution),
+                            matches: matches.into_iter().map(|s| self.span_loc(s)).collect(),
+                        }
+                    }
+                    CodeRef::Label(label) => {
+                        let fallback_scope;
+                        let scope = if owned.is_empty() {
+                            fallback_scope = self.verifier_scoped_files(entity_key);
+                            &fallback_scope
+                        } else {
+                            owned
+                        };
+                        let matches = self.index.resolve_label(scope, label.as_str());
+                        let locs: Vec<LabelLoc> =
+                            matches.iter().map(|s| self.label_loc(s)).collect();
+                        let mut seen_files = BTreeSet::new();
+                        for span in &matches {
+                            if seen_files.insert(span.file.as_str()) {
+                                out.code_by_label
+                                    .entry((span.file.to_string(), label.tag.clone()))
+                                    .or_default()
+                                    .push((entity_key.clone(), locs.clone()));
+                            }
+                        }
+                        ResolvedCodeAnchor::Label { matches: locs }
+                    }
+                    CodeRef::File(file) => ResolvedCodeAnchor::File {
+                        exists_in_repo: !crate::drift::is_missing_repo_file(self, &file.path),
+                    },
+                    CodeRef::Glob(glob) => ResolvedCodeAnchor::Glob {
+                        matches_repo: self.repo_files().any_match(&glob.pattern),
+                    },
+                    CodeRef::Package(_) => ResolvedCodeAnchor::Package,
+                };
+                entity_out.code.push(resolved);
+            }
+
+            let verifier_scope = bind
+                .verifiers
+                .iter()
+                .any(|v| matches!(v, VerifierRef::Label(_)))
+                .then(|| self.verifier_scoped_files(entity_key));
+
+            for verifier in &bind.verifiers {
+                let (resolved, ok) = match verifier {
+                    VerifierRef::Symbol(sym) => {
+                        let (resolution, matches) = self.resolve_verification_symbol(sym);
+                        let ok = match resolution {
+                            AnchorResolution::Unique(span) => {
+                                out.verifier_by_span
+                                    .entry((span.file.as_str().to_owned(), span.bytes))
+                                    .or_default()
+                                    .insert(entity_key.clone());
+                                let file = span.file.as_str().to_owned();
+                                out.verifier_entities_by_path
+                                    .entry(file.clone())
+                                    .or_default()
+                                    .insert(entity_key.clone());
+                                out.file_verifier_symbols_by_path
+                                    .entry(file)
+                                    .or_default()
+                                    .insert(sym.name.clone());
+                                true
+                            }
+                            AnchorResolution::Ambiguous => {
+                                for span in &matches {
+                                    let file = span.file.as_str().to_owned();
+                                    out.verifier_entities_by_path
+                                        .entry(file.clone())
+                                        .or_default()
+                                        .insert(entity_key.clone());
+                                    out.file_verifier_symbols_by_path
+                                        .entry(file)
+                                        .or_default()
+                                        .insert(sym.name.clone());
+                                }
+                                false
+                            }
+                            AnchorResolution::Missing => {
+                                if let Some(path) = sym.file.as_deref() {
+                                    let file = normalize_repo_path(path).into_owned();
+                                    out.verifier_entities_by_path
+                                        .entry(file.clone())
+                                        .or_default()
+                                        .insert(entity_key.clone());
+                                    out.file_verifier_symbols_by_path
+                                        .entry(file)
+                                        .or_default()
+                                        .insert(sym.name.clone());
+                                }
+                                false
+                            }
+                        };
+                        (
+                            ResolvedVerifier::Symbol {
+                                resolution: AnchorLoc::from_resolution(self, resolution),
+                                matches: matches.into_iter().map(|s| self.span_loc(s)).collect(),
+                            },
+                            ok,
+                        )
+                    }
+                    VerifierRef::Label(label) => {
+                        let scope = verifier_scope.as_ref().expect("verifier scope computed");
+                        let matches = self.index.resolve_label(scope, label.as_str());
+                        let locs: Vec<LabelLoc> =
+                            matches.iter().map(|s| self.label_loc(s)).collect();
+                        let mut seen_files = BTreeSet::new();
+                        for span in &matches {
+                            let file = span.file.as_str();
+                            if seen_files.insert(file) {
+                                let key = (file.to_owned(), label.tag.clone());
+                                out.verifier_by_label
+                                    .entry(key.clone())
+                                    .or_default()
+                                    .push((entity_key.clone(), locs.clone()));
+                                out.verifier_label_entities
+                                    .entry(key)
+                                    .or_default()
+                                    .insert(entity_key.clone());
+                                out.verifier_entities_by_path
+                                    .entry(file.to_owned())
+                                    .or_default()
+                                    .insert(entity_key.clone());
+                                out.file_verifier_symbols_by_path
+                                    .entry(file.to_owned())
+                                    .or_default()
+                                    .insert(format!("@ael:{}", label.tag));
+                            }
+                        }
+                        let ok = !matches.is_empty();
+                        (ResolvedVerifier::Label { matches: locs }, ok)
+                    }
+                    VerifierRef::File(file) => {
+                        let norm_path = normalize_repo_path(&file.path).into_owned();
+                        let ok_in_check = self.check_verifier_file(&file.path).is_ok();
+                        let exists_in_repo = !crate::drift::is_missing_repo_file(self, &file.path);
+                        out.verifier_files_by_path
+                            .entry(norm_path.clone())
+                            .or_default()
+                            .insert(entity_key.clone());
+                        out.verifier_entities_by_path
+                            .entry(norm_path.clone())
+                            .or_default()
+                            .insert(entity_key.clone());
+                        (
+                            ResolvedVerifier::File {
+                                norm_path,
+                                exists_in_repo,
+                            },
+                            ok_in_check,
+                        )
+                    }
+                };
+                if in_entities {
+                    out.total_verifiers += 1;
+                    if ok {
+                        out.resolved_verifiers += 1;
+                    } else {
+                        out.unresolved_verifier_entities.insert(entity_key.clone());
+                    }
+                }
+                entity_out.verifiers.push(resolved);
+            }
+
+            out.per_entity.insert(entity_key.clone(), entity_out);
+        }
+        out
+    }
+
+    /// Entities with at least one unresolved verifier binding.
+    pub(crate) fn unresolved_verifier_entities(&self) -> &BTreeSet<EntityKey> {
+        &self.resolved_bindings().unresolved_verifier_entities
+    }
+
+    /// Pre-resolved verifiers declared directly on `entity_key`.
+    pub(crate) fn entity_resolved_verifiers(&self, entity_key: &EntityKey) -> &[ResolvedVerifier] {
+        self.resolved_bindings()
+            .per_entity
+            .get(entity_key)
+            .map_or(&[], |e| e.verifiers.as_slice())
+    }
+
+    /// Exact symbol-verifier owners for `span` (without whole-file verifiers).
+    pub(crate) fn verifier_entities_for_span_exact(
         &self,
-        entity_key: &EntityKey,
-        label: &LabelRef,
+        span: &SymbolSpan,
+    ) -> Option<&BTreeSet<EntityKey>> {
+        self.resolved_bindings()
+            .verifier_by_span
+            .get(&(span.file.as_str().to_owned(), span.bytes))
+    }
+
+    /// Whole-file (`tag == None`) or verifier-label (`tag == Some(...)`) owners in `file`.
+    pub(crate) fn verifier_entities_for_file_or_label(
+        &self,
         file: &str,
-    ) -> bool {
-        let scoped = self.verifier_scoped_files(entity_key);
-        self.index
-            .resolve_label(&scoped, label.as_str())
-            .iter()
-            .any(|span| span.file.as_str() == file)
+        tag: Option<&str>,
+    ) -> Option<&BTreeSet<EntityKey>> {
+        let rb = self.resolved_bindings();
+        match tag {
+            Some(tag) => rb
+                .verifier_label_entities
+                .get(&(file.to_owned(), tag.to_owned())),
+            None => rb.verifier_files_by_path.get(file),
+        }
+    }
+
+    /// Reverse `BoundByEntry` list for `span` across both `code` and `verifiers` bindings.
+    pub(crate) fn bound_by_for_span(
+        &self,
+        span: &SymbolSpan,
+        pin: Option<&Pinfile>,
+    ) -> Vec<BoundByEntry> {
+        let rb = self.resolved_bindings();
+        let key = (span.file.as_str().to_owned(), span.bytes);
+        let mut entries = BTreeSet::new();
+        for entity in rb.code_by_span.get(&key).into_iter().flatten() {
+            entries.insert(BoundByEntry {
+                entity: entity.clone(),
+                kind: AnchorBindingKind::Code,
+                pin_state: crate::drift::pin::compare_code_symbol_pin(pin, entity, span),
+            });
+        }
+        for entity in rb.verifier_by_span.get(&key).into_iter().flatten() {
+            entries.insert(BoundByEntry {
+                entity: entity.clone(),
+                kind: AnchorBindingKind::Verifier,
+                pin_state: crate::drift::pin::compare_verifier_symbol_pin(pin, entity, span),
+            });
+        }
+        entries.into_iter().collect()
+    }
+
+    /// Reverse `BoundByEntry` list for `@ael-label <tag>` in `file`.
+    pub(crate) fn bound_by_for_label(
+        &self,
+        file: &str,
+        tag: &str,
+        pin: Option<&Pinfile>,
+    ) -> Vec<BoundByEntry> {
+        let rb = self.resolved_bindings();
+        let key = (file.to_owned(), tag.to_owned());
+        let mut entries = BTreeSet::new();
+        for (entity, matches) in rb.code_by_label.get(&key).into_iter().flatten() {
+            let spans = self.labels_at(matches);
+            entries.insert(BoundByEntry {
+                entity: entity.clone(),
+                kind: AnchorBindingKind::Code,
+                pin_state: crate::drift::pin::compare_label_pin(pin, entity, tag, &spans),
+            });
+        }
+        for (entity, matches) in rb.verifier_by_label.get(&key).into_iter().flatten() {
+            let spans = self.labels_at(matches);
+            entries.insert(BoundByEntry {
+                entity: entity.clone(),
+                kind: AnchorBindingKind::Verifier,
+                pin_state: crate::drift::pin::compare_label_pin(pin, entity, tag, &spans),
+            });
+        }
+        entries.into_iter().collect()
+    }
+
+    /// `(entities, has_whole_file_claim)` for all verifiers referencing `path`.
+    pub(crate) fn verifier_fanout_for_path(&self, path: &str) -> (Vec<&'a EntityKey>, bool) {
+        let norm = normalize_repo_path(path);
+        let rb = self.resolved_bindings();
+        let entities = rb
+            .verifier_entities_by_path
+            .get(norm.as_ref())
+            .into_iter()
+            .flatten()
+            .filter_map(|k| self.graph.entities.get_key_value(k).map(|(ek, _)| ek))
+            .collect();
+        let whole_file = rb
+            .verifier_files_by_path
+            .get(norm.as_ref())
+            .is_some_and(|owners| owners.iter().any(|k| self.graph.entities.contains_key(k)));
+        (entities, whole_file)
     }
 
     /// Entities whose verifier bindings resolve to `span` (plus whole-file verifier claims when
@@ -697,47 +1195,37 @@ impl<'a> BoundWorkspace<'a> {
         span: &SymbolSpan,
         include_whole_file: bool,
     ) -> BTreeSet<EntityKey> {
-        self.graph
-            .impl_bindings
-            .iter()
-            .filter(|(_, binding)| {
-                binding.verifiers.iter().any(|verifier| match verifier {
-                    VerifierRef::Symbol(sym) => self.verifier_symbol_hits_span(sym, span),
-                    VerifierRef::File(file_ref) => {
-                        include_whole_file && normalize_repo_path(&file_ref.path).as_ref() == file
-                    }
-                    VerifierRef::Label(_) => false,
-                })
-            })
-            .map(|(entity_key, _)| entity_key.clone())
-            .collect()
+        let rb = self.resolved_bindings();
+        let mut out = rb
+            .verifier_by_span
+            .get(&(span.file.as_str().to_owned(), span.bytes))
+            .cloned()
+            .unwrap_or_default();
+        if include_whole_file {
+            let norm = normalize_repo_path(file);
+            if let Some(whole) = rb.verifier_files_by_path.get(norm.as_ref()) {
+                out.extend(whole.iter().cloned());
+            }
+        }
+        out
     }
 
     /// Whole-file verifier claims and pinned verifier symbols/labels targeting `file`.
     pub(crate) fn file_verifier_claims(&self, file: &str) -> (BTreeSet<String>, BTreeSet<String>) {
-        let mut whole_file_claims = BTreeSet::new();
-        let mut pinned_symbols = BTreeSet::new();
-        for (entity_key, binding) in &self.graph.impl_bindings {
-            for verifier in &binding.verifiers {
-                match verifier {
-                    VerifierRef::File(file_ref) => {
-                        if normalize_repo_path(&file_ref.path).as_ref() == file {
-                            whole_file_claims.insert(entity_key.to_string());
-                        }
-                    }
-                    VerifierRef::Symbol(symbol) => {
-                        if self.verifier_symbol_hits_file(symbol, file) {
-                            pinned_symbols.insert(symbol.name.clone());
-                        }
-                    }
-                    VerifierRef::Label(label) => {
-                        if self.verifier_label_hits_file(entity_key, label, file) {
-                            pinned_symbols.insert(format!("@ael:{}", label.tag));
-                        }
-                    }
-                }
-            }
-        }
+        let norm = normalize_repo_path(file);
+        let rb = self.resolved_bindings();
+        let whole_file_claims = rb
+            .verifier_files_by_path
+            .get(norm.as_ref())
+            .into_iter()
+            .flatten()
+            .map(ToString::to_string)
+            .collect();
+        let pinned_symbols = rb
+            .file_verifier_symbols_by_path
+            .get(norm.as_ref())
+            .cloned()
+            .unwrap_or_default();
         (whole_file_claims, pinned_symbols)
     }
 
@@ -1410,6 +1898,7 @@ impl<'a> BoundWorkspace<'a> {
 
     /// Find owners of a path and the invariants those owners preserve or fall under.
     #[must_use]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn entities_for_path(&self, path: &str) -> Vec<&'a Entity> {
         let mut keys = self.path_root_keys(path);
         let invariants: Vec<_> = keys
@@ -1450,6 +1939,16 @@ impl<'a> BoundWorkspace<'a> {
     ) -> Vec<&'a Entity> {
         let norm = normalize_repo_path(path);
         let norm_str = norm.as_ref();
+        if std::ptr::eq(verification_index, self.index) {
+            return self
+                .resolved_bindings()
+                .verifier_entities_by_path
+                .get(norm_str)
+                .into_iter()
+                .flatten()
+                .filter_map(|key| self.graph.entities.get(key))
+                .collect();
+        }
         let mut keys: BTreeSet<&'a EntityKey> = BTreeSet::new();
 
         for (entity_key, bind) in &self.graph.impl_bindings {

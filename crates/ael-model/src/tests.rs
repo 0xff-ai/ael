@@ -1044,8 +1044,10 @@ fn call_state_access_and_lint_checks() {
         .build();
 
     assert!(g.has_errors());
+    assert!(!g.has_rule(Rule::LintChallengedAssumption));
+    let ws = Workspace::new(WorkspaceContext::default(), g, Vec::new());
     assert_eq!(
-        g.rules(),
+        ws.graph.rules(),
         BTreeSet::from([
             Rule::ArchUndeclaredCall,
             Rule::ArchStateAccess,
@@ -1055,7 +1057,8 @@ fn call_state_access_and_lint_checks() {
         ])
     );
     assert!(
-        g.diagnostics
+        ws.graph
+            .diagnostics
             .iter()
             .filter(|d| d.rule.category() == RuleCategory::Lint)
             .all(|d| d.severity == Severity::Warning)
@@ -2263,6 +2266,39 @@ fn challenged_assumptions_and_apply_waivers() {
             .iter()
             .any(|u| u.rule == WR::Rule(Rule::LintUnverifiedMeasure))
     );
+
+    // Canonical `Workspace::new` static validation emits unaddressed challenged assumptions and
+    // invalid waivers exactly once, and omits addressed challenged assumptions.
+    let g2 = Scn::new()
+        .cmp("core")
+        .assumption("addressed", "challenged")
+        .assumption("unaddressed", "challenged")
+        .build();
+    let mut migrate = make_change("change.migrate");
+    migrate.motivated_by = vec![key(K::Assumption, "addressed")];
+    migrate.waivers = vec![waiver(
+        WR::Unknown("spec/*".to_string()),
+        vec![key(K::Component, "core")],
+    )];
+    let validated = Workspace::new(WorkspaceContext::default(), g2, vec![migrate]);
+    let challenged: Vec<_> = validated
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::LintChallengedAssumption)
+        .collect();
+    assert_eq!(challenged.len(), 1, "{challenged:#?}");
+    assert_eq!(
+        challenged[0].entity,
+        Some(key(K::Assumption, "unaddressed"))
+    );
+    let invalid_waivers: Vec<_> = validated
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::SpecInvalidWaiver)
+        .collect();
+    assert_eq!(invalid_waivers.len(), 1, "{invalid_waivers:#?}");
 }
 
 #[test]

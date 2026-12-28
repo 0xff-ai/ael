@@ -1,7 +1,7 @@
 //! Live KCL schema documentation extractor over embedded `ONTOLOGY_FILES` and `PACK_FILES`.
 //!
-//! Parses every embedded `.k` file with `kcl-parser`, extracts KCL's native NumPy/reST schema
-//! docstrings (`Attributes` and `Examples` sections) alongside type-alias comments, and renders
+//! Parses every embedded `.k` file with `kcl-parser`, extracts schema docstrings (including
+//! `Examples` sections) alongside inline field and type-alias comments, and renders
 //! deterministic Markdown/JSON references that never drift from `schema/**/*.k`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -167,18 +167,8 @@ fn parse_embedded_files() -> Vec<ParsedSourceFile> {
 
 fn build_ontology_reference() -> OntologyReference {
     let parsed_files = parse_embedded_files();
-
-    // Build an index of declared attribute types and schema parents so subclass field overrides
-    // (`id = slug`, `kind = "component"`) inherit their parent attribute's exact type.
-    let types = SchemaTypeIndex::build(&parsed_files);
-
-    let mut modules: Vec<ModuleDoc> = parsed_files
-        .iter()
-        .map(|file| extract_module_doc(file, &types))
-        .collect();
-
+    let mut modules: Vec<ModuleDoc> = parsed_files.iter().map(extract_module_doc).collect();
     populate_inherited_fields(&mut modules);
-
     OntologyReference { modules }
 }
 
@@ -1037,84 +1027,7 @@ fn item_matches_query(
     }
 }
 
-struct SchemaTypeIndex {
-    attr_types: BTreeMap<String, BTreeMap<String, String>>,
-    parents: BTreeMap<String, String>,
-}
-
-impl SchemaTypeIndex {
-    fn build(files: &[ParsedSourceFile]) -> Self {
-        let mut attr_types = BTreeMap::new();
-        let mut parents = BTreeMap::new();
-
-        for file in files {
-            for stmt in &file.ast.body {
-                let Stmt::Schema(schema) = &stmt.node else {
-                    continue;
-                };
-                let schema_key = format!("{}.{}", file.module_name, schema.name.node);
-                if let Some(parent) = &schema.parent_name {
-                    parents.insert(schema_key.clone(), parent.node.get_name());
-                    parents.insert(schema.name.node.clone(), parent.node.get_name());
-                }
-
-                let mut fields = BTreeMap::new();
-                for body_stmt in &schema.body {
-                    if let Stmt::SchemaAttr(attr) = &body_stmt.node {
-                        fields.insert(attr.name.node.clone(), format_type(&attr.ty.node));
-                    }
-                }
-                attr_types.insert(schema_key, fields.clone());
-                attr_types.entry(schema.name.node.clone()).or_insert(fields);
-            }
-        }
-
-        Self {
-            attr_types,
-            parents,
-        }
-    }
-
-    fn inherited_field_type(
-        &self,
-        module: &str,
-        schema_name: &str,
-        field_name: &str,
-    ) -> Option<String> {
-        let qualified = format!("{module}.{schema_name}");
-        let mut current = self
-            .parents
-            .get(&qualified)
-            .or_else(|| self.parents.get(schema_name))
-            .map(String::as_str);
-        let mut depth = 0usize;
-
-        while let Some(parent_raw) = current {
-            if depth > 16 {
-                break;
-            }
-            depth += 1;
-            let parent_leaf = parent_raw.rsplit('.').next().unwrap_or(parent_raw);
-            if let Some(ty) = self
-                .attr_types
-                .get(parent_raw)
-                .or_else(|| self.attr_types.get(parent_leaf))
-                .and_then(|fields| fields.get(field_name))
-            {
-                return Some(ty.clone());
-            }
-            current = self
-                .parents
-                .get(parent_raw)
-                .or_else(|| self.parents.get(parent_leaf))
-                .map(String::as_str);
-        }
-
-        None
-    }
-}
-
-fn extract_module_doc(file: &ParsedSourceFile, types: &SchemaTypeIndex) -> ModuleDoc {
+fn extract_module_doc(file: &ParsedSourceFile) -> ModuleDoc {
     let lines: Vec<&str> = file.source.lines().collect();
     let doc = file
         .ast
@@ -1154,7 +1067,6 @@ fn extract_module_doc(file: &ParsedSourceFile, types: &SchemaTypeIndex) -> Modul
                     schema,
                     stmt.line,
                     &lines,
-                    types,
                 ));
             }
             _ => {}
@@ -1203,10 +1115,22 @@ fn populate_inherited_fields(modules: &mut [ModuleDoc]) {
                 current_parent = parent_doc.parent.as_deref();
             }
 
-            // Fill missing docs on auto-populated fields (`kind = "..."`, `id = slug`,
-            // `component = comp`, `target = ...`) from parent docs or concise defaults so
-            // rendered tables stay complete without repeating boilerplate in `.k` files.
+            // Resolve inherited types and fill missing docs on auto-populated fields
+            // (`kind = "..."`, `id = slug`, `component = comp`, `target = ...`) from parent docs
+            // or concise defaults so rendered tables stay complete without repeating boilerplate.
             for field in &mut schema.fields {
+                if field.ty.is_empty() {
+                    field.ty = chain
+                        .iter()
+                        .find_map(|ancestor| {
+                            ancestor
+                                .fields
+                                .iter()
+                                .find(|f| f.name == field.name && !f.ty.is_empty())
+                                .map(|f| f.ty.clone())
+                        })
+                        .unwrap_or_else(|| "any".to_owned());
+                }
                 if field.requirement == FieldRequirement::Auto && field.doc.is_none() {
                     if field.name == "kind" {
                         field.doc = Some("Fixed discriminator.".to_owned());
@@ -1230,17 +1154,30 @@ fn populate_inherited_fields(modules: &mut [ModuleDoc]) {
 
             // Walk root-ancestor first (e.g. `Documented` -> `Entity`) while letting closer
             // ancestors or this schema win on overridden field names.
-            let mut overridden: std::collections::BTreeSet<String> =
+            let mut overridden: BTreeSet<String> =
                 schema.fields.iter().map(|f| f.name.clone()).collect();
             let mut chosen: BTreeMap<String, InheritedFieldDoc> = BTreeMap::new();
-            for ancestor in &chain {
+            for (idx, ancestor) in chain.iter().enumerate() {
                 for field in &ancestor.fields {
                     if overridden.insert(field.name.clone()) {
+                        let mut resolved = field.clone();
+                        if resolved.ty.is_empty() {
+                            resolved.ty = chain[idx + 1..]
+                                .iter()
+                                .find_map(|deeper| {
+                                    deeper
+                                        .fields
+                                        .iter()
+                                        .find(|f| f.name == field.name && !f.ty.is_empty())
+                                        .map(|f| f.ty.clone())
+                                })
+                                .unwrap_or_else(|| "any".to_owned());
+                        }
                         chosen.insert(
                             field.name.clone(),
                             InheritedFieldDoc {
                                 from: ancestor.name.clone(),
-                                field: field.clone(),
+                                field: resolved,
                             },
                         );
                     }
@@ -1265,7 +1202,6 @@ fn extract_schema_doc(
     schema: &SchemaStmt,
     schema_line: u64,
     lines: &[&str],
-    types: &SchemaTypeIndex,
 ) -> SchemaDoc {
     let name = schema.name.node.clone();
     let parent = schema.parent_name.as_ref().map(|p| p.node.get_name());
@@ -1296,11 +1232,8 @@ fn extract_schema_doc(
                     default.as_deref(),
                     &arg_names,
                 );
-                let attr_doc = parsed_doc
-                    .attributes
-                    .get(&attr.name.node)
-                    .cloned()
-                    .or_else(|| (!attr.doc.trim().is_empty()).then(|| attr.doc.trim().to_owned()))
+                let attr_doc = (!attr.doc.trim().is_empty())
+                    .then(|| attr.doc.trim().to_owned())
                     .or_else(|| extract_item_comment(lines, body_stmt.line));
                 fields.push(FieldDoc {
                     name: attr.name.node.clone(),
@@ -1312,26 +1245,20 @@ fn extract_schema_doc(
             }
             Stmt::Assign(assign) => {
                 let default = extract_expr_summary(&assign.value, lines);
-                let fallback_doc = extract_item_comment(lines, body_stmt.line);
+                let field_doc = extract_item_comment(lines, body_stmt.line);
                 for target in &assign.targets {
                     let field_name = target.node.get_name();
                     let ty = assign
                         .ty
                         .as_ref()
                         .map(|t| format_type(&t.node))
-                        .or_else(|| types.inherited_field_type(module, &name, field_name))
-                        .unwrap_or_else(|| "any".to_owned());
-                    let field_doc = parsed_doc
-                        .attributes
-                        .get(field_name)
-                        .cloned()
-                        .or_else(|| fallback_doc.clone());
+                        .unwrap_or_default();
                     fields.push(FieldDoc {
                         name: field_name.to_owned(),
                         ty,
                         requirement: FieldRequirement::Auto,
                         default: default.clone(),
-                        doc: field_doc,
+                        doc: field_doc.clone(),
                     });
                 }
             }
@@ -1361,24 +1288,20 @@ fn extract_schema_doc(
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ParsedSchemaDocstring {
     summary: Option<String>,
-    attributes: BTreeMap<String, String>,
     examples: Option<String>,
 }
 
-/// Parse KCL's native NumPy/reST schema docstring into summary prose, per-field `Attributes`
-/// descriptions, and an optional `Examples` section.
+/// Split a KCL schema docstring into summary prose and an optional `Examples` section.
 fn parse_schema_docstring(doc: &str) -> ParsedSchemaDocstring {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Section {
         Summary,
-        Attributes,
         Examples,
     }
 
     let lines: Vec<&str> = doc.lines().collect();
     let mut section = Section::Summary;
     let mut summary_lines: Vec<&str> = Vec::new();
-    let mut attr_lines: Vec<&str> = Vec::new();
     let mut example_lines: Vec<&str> = Vec::new();
 
     let mut i = 0usize;
@@ -1389,11 +1312,6 @@ fn parse_schema_docstring(doc: &str) -> ParsedSchemaDocstring {
             .map(|l| l.trim())
             .is_some_and(|u| u.len() >= 3 && u.chars().all(|c| c == '-'));
 
-        if next_is_underline && trimmed.eq_ignore_ascii_case("Attributes") {
-            section = Section::Attributes;
-            i += 2;
-            continue;
-        }
         if next_is_underline && trimmed.eq_ignore_ascii_case("Examples") {
             section = Section::Examples;
             i += 2;
@@ -1402,7 +1320,6 @@ fn parse_schema_docstring(doc: &str) -> ParsedSchemaDocstring {
 
         match section {
             Section::Summary => summary_lines.push(lines[i]),
-            Section::Attributes => attr_lines.push(lines[i]),
             Section::Examples => example_lines.push(lines[i]),
         }
         i += 1;
@@ -1412,60 +1329,12 @@ fn parse_schema_docstring(doc: &str) -> ParsedSchemaDocstring {
         let text = summary_lines.join("\n").trim().to_owned();
         (!text.is_empty()).then_some(text)
     };
-    let attributes = parse_attributes_section(&attr_lines);
     let examples = {
         let text = example_lines.join("\n").trim().to_owned();
         (!text.is_empty()).then_some(text)
     };
 
-    ParsedSchemaDocstring {
-        summary,
-        attributes,
-        examples,
-    }
-}
-
-fn parse_attributes_section(lines: &[&str]) -> BTreeMap<String, String> {
-    let mut attributes = BTreeMap::new();
-    let mut current_name: Option<String> = None;
-    let mut current_desc: Vec<String> = Vec::new();
-
-    let flush = |attributes: &mut BTreeMap<String, String>,
-                 name: &mut Option<String>,
-                 desc: &mut Vec<String>| {
-        if let Some(field_name) = name.take() {
-            let joined = desc.join(" ").trim().to_owned();
-            if !joined.is_empty() {
-                attributes.insert(field_name, joined);
-            }
-        }
-        desc.clear();
-    };
-
-    for &line in lines {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let is_indented = line.starts_with(' ') || line.starts_with('\t');
-        if !is_indented
-            && let Some((raw_name, _meta)) = line.split_once(':')
-            && is_valid_attr_name(raw_name.trim())
-        {
-            flush(&mut attributes, &mut current_name, &mut current_desc);
-            current_name = Some(raw_name.trim().to_owned());
-            continue;
-        }
-        if current_name.is_some() {
-            current_desc.push(trimmed.to_owned());
-        }
-    }
-    flush(&mut attributes, &mut current_name, &mut current_desc);
-    attributes
-}
-
-fn is_valid_attr_name(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    ParsedSchemaDocstring { summary, examples }
 }
 
 fn extract_schema_arg_names(schema: &SchemaStmt) -> Vec<String> {
@@ -1920,20 +1789,12 @@ mod tests {
     }
 
     #[test]
-    fn parse_schema_docstring_splits_summary_attributes_and_examples() {
-        let doc = "Bounded subsystem.\n\nUse for crates.\n\nAttributes\n----------\nparent : ComponentRef, optional\n    Enclosing parent component.\n    Propagates internal visibility.\nexternal : bool, default is False, required\n    True for third-party deps.\n\nExamples\n--------\n```kcl\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n```";
+    fn parse_schema_docstring_splits_summary_and_examples() {
+        let doc = "Bounded subsystem.\n\nUse for crates.\n\nExamples\n--------\n```kcl\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n```";
         let parsed = parse_schema_docstring(doc);
         assert_eq!(
             parsed.summary.as_deref(),
             Some("Bounded subsystem.\n\nUse for crates.")
-        );
-        assert_eq!(
-            parsed.attributes.get("parent").map(String::as_str),
-            Some("Enclosing parent component. Propagates internal visibility.")
-        );
-        assert_eq!(
-            parsed.attributes.get("external").map(String::as_str),
-            Some("True for third-party deps.")
         );
         assert!(
             parsed
@@ -1944,18 +1805,75 @@ mod tests {
     }
 
     #[test]
-    fn raw_ontology_sources_document_every_declared_field_and_attributes() {
-        // The rendered-doc presence of every module, schema, field, alias, and function is
-        // covered by the pinned `schema_doc` integration test; this asserts the raw-source
-        // invariants that need the private parsers.
+    fn populate_inherited_fields_resolves_untyped_intermediate_override() {
+        let mut modules = vec![ModuleDoc {
+            module: "demo".to_owned(),
+            source_path: "demo.k".to_owned(),
+            doc: None,
+            type_aliases: Vec::new(),
+            functions: Vec::new(),
+            schemas: vec![
+                SchemaDoc {
+                    name: "Base".to_owned(),
+                    module: "demo".to_owned(),
+                    parent: None,
+                    args: Vec::new(),
+                    doc: None,
+                    examples: None,
+                    fields: vec![FieldDoc {
+                        name: "tag".to_owned(),
+                        ty: "str".to_owned(),
+                        requirement: FieldRequirement::Required,
+                        default: None,
+                        doc: Some("Base tag.".to_owned()),
+                    }],
+                    inherited_fields: Vec::new(),
+                    checks: Vec::new(),
+                },
+                SchemaDoc {
+                    name: "Mid".to_owned(),
+                    module: "demo".to_owned(),
+                    parent: Some("Base".to_owned()),
+                    args: Vec::new(),
+                    doc: None,
+                    examples: None,
+                    fields: vec![FieldDoc {
+                        name: "tag".to_owned(),
+                        ty: String::new(),
+                        requirement: FieldRequirement::Auto,
+                        default: Some("\"mid\"".to_owned()),
+                        doc: None,
+                    }],
+                    inherited_fields: Vec::new(),
+                    checks: Vec::new(),
+                },
+                SchemaDoc {
+                    name: "Leaf".to_owned(),
+                    module: "demo".to_owned(),
+                    parent: Some("Mid".to_owned()),
+                    args: Vec::new(),
+                    doc: None,
+                    examples: None,
+                    fields: Vec::new(),
+                    inherited_fields: Vec::new(),
+                    checks: Vec::new(),
+                },
+            ],
+        }];
+        populate_inherited_fields(&mut modules);
+        let leaf = &modules[0].schemas[2];
+        assert_eq!(leaf.inherited_fields.len(), 1);
+        assert_eq!(leaf.inherited_fields[0].from, "Mid");
+        assert_eq!(leaf.inherited_fields[0].field.ty, "str");
+    }
+
+    #[test]
+    fn raw_ontology_sources_document_every_declared_field_and_schema() {
         let parsed_files = parse_embedded_files();
         assert!(!parsed_files.is_empty());
 
-        // Verify raw `.k` sources document every non-auto field explicitly, and validate
-        // `Attributes` keys 1:1 whenever a schema includes an `Attributes` section.
-        let types = SchemaTypeIndex::build(&parsed_files);
         for file in &parsed_files {
-            let raw_module = extract_module_doc(file, &types);
+            let raw_module = extract_module_doc(file);
             for schema in &raw_module.schemas {
                 for field in &schema.fields {
                     if field.requirement != FieldRequirement::Auto {
@@ -1975,38 +1893,15 @@ mod tests {
                 let Stmt::Schema(schema) = &stmt.node else {
                     continue;
                 };
-                let raw_doc = schema
-                    .doc
-                    .as_ref()
-                    .and_then(|d| clean_docstring(&d.node))
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "schema `{}` in `{}` is missing a docstring",
-                            schema.name.node, file.source_path
-                        )
-                    });
-                let parsed = parse_schema_docstring(&raw_doc);
-                if parsed.attributes.is_empty() {
-                    continue;
-                }
-                let mut declared = Vec::new();
-                for body_stmt in &schema.body {
-                    match &body_stmt.node {
-                        Stmt::SchemaAttr(attr) => declared.push(attr.name.node.clone()),
-                        Stmt::Assign(assign) => {
-                            for target in &assign.targets {
-                                declared.push(target.node.get_name().to_owned());
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                let documented: Vec<String> = parsed.attributes.keys().cloned().collect();
-                declared.sort();
-                assert_eq!(
-                    documented, declared,
-                    "Attributes docstring keys on `{}` in `{}` must match declared fields exactly",
-                    schema.name.node, file.source_path
+                assert!(
+                    schema
+                        .doc
+                        .as_ref()
+                        .and_then(|d| clean_docstring(&d.node))
+                        .is_some(),
+                    "schema `{}` in `{}` is missing a docstring",
+                    schema.name.node,
+                    file.source_path
                 );
             }
         }

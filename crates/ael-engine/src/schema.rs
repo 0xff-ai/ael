@@ -405,7 +405,10 @@ mod tests {
         use ael_model::EntityKind;
         use ael_testkit::TestRepo;
 
-        use crate::{ContextOptions, DiffTarget, Engine, EngineConfig, GitRev, ShowQuery};
+        use crate::{
+            AnchorScanOptions, CheckOptions, ContextOptions, DiffTarget, Engine, EngineConfig,
+            GitRev, RefsScanOptions, ShowQuery, VetOptions,
+        };
 
         let mut repo = TestRepo::new();
         repo.with_kcl_mod("repo", &[])
@@ -435,7 +438,44 @@ impl.Bind(ref.component("store")) {
         for query in [ShowQuery::All, ShowQuery::ByKind(EntityKind::Component)] {
             assert_report_schema("ShowReport", engine.show(&query).unwrap());
         }
+        assert_report_schema(
+            "CheckReport",
+            engine.check(&CheckOptions::default()).unwrap(),
+        );
+        assert_report_schema(
+            "CheckReport",
+            engine
+                .check(&CheckOptions {
+                    review: true,
+                    ..CheckOptions::default()
+                })
+                .unwrap(),
+        );
         assert_report_schema("MapReport", engine.map().unwrap());
+        assert_report_schema(
+            "VetReport",
+            engine
+                .vet(&VetOptions {
+                    git_window: 0,
+                    ..VetOptions::default()
+                })
+                .unwrap(),
+        );
+        assert_report_schema(
+            "AnchorScanReport",
+            engine
+                .scan_anchors_report(&AnchorScanOptions::default())
+                .unwrap(),
+        );
+        assert_report_schema(
+            "RefsScanReport",
+            engine
+                .scan_refs_report(&RefsScanOptions {
+                    target: "src/lib.rs".to_owned(),
+                    direction: Default::default(),
+                })
+                .unwrap(),
+        );
         let target = "component.store";
         assert_report_schema("HistoryReport", engine.history(target, 1).unwrap());
         assert_report_schema(

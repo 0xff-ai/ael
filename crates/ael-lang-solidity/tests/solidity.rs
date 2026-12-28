@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{
-    DirSource, IndexConfig, LabelSpan, PinScheme, Registry, RegistryBuilder, RepoFileKind,
-    SymbolIndex, SymbolKind, SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
+    DirSource, IndexConfig, LabelSpan, PinScheme, Registry, RegistryBuilder, Role, SymbolIndex,
+    SymbolKind, SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
 };
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -24,10 +24,6 @@ fn extract_symbols(path: &Path, source: &str) -> Vec<SymbolSpan> {
 
 fn extract_labels(path: &Path, source: &str) -> Vec<LabelSpan> {
     REGISTRY.extract_labels(path, source)
-}
-
-fn classify_repo_path(file: &str) -> RepoFileKind {
-    REGISTRY.classify_repo_path(file)
 }
 
 fn build(repo: &TestRepo) -> SymbolIndex {
@@ -495,14 +491,9 @@ fn manifest_snapshots() {
 #[case("src/Checks.sol", "VaultTest is Test", false)]
 #[case("src/Vault.sol", "Vault", false)]
 fn test_methods(#[case] file: &str, #[case] contract: &str, #[case] test: bool) {
-    let id = REGISTRY.language_id("solidity").unwrap();
     assert_eq!(
-        classify_repo_path(file),
-        if test {
-            RepoFileKind::Test(id)
-        } else {
-            RepoFileKind::Source(id)
-        }
+        REGISTRY.new_index().classify_path(file),
+        if test { Role::Test } else { Role::Production }
     );
     for (visibility, names, expected) in [
         ("public", "test_Deposit testFail_ZeroAmount table_add", true),

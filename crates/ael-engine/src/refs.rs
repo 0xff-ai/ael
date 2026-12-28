@@ -292,6 +292,55 @@ fn alias_for_import(imp: &SymbolSpan, imported_name: &str) -> Option<String> {
     (local != "*" && local != base && local != imported_name).then(|| local.to_owned())
 }
 
+pub(crate) fn import_mentions_decl(
+    imp: &SymbolSpan,
+    names: Option<&BTreeSet<String>>,
+    decl: &SymbolSpan,
+) -> ImportMention {
+    names.map_or_else(
+        || imp.import_mentions(&decl.name),
+        |names| ImportMention {
+            matches: names.contains(&decl.qualified),
+            precise: true,
+        },
+    )
+}
+
+/// Count production importing files and precision across `index` for each declaration in `decls`.
+pub(crate) fn count_production_symbol_importers<'a>(
+    index: &'a SymbolIndex,
+    decls: &BTreeMap<&'a str, Vec<&'a SymbolSpan>>,
+) -> BTreeMap<(&'a str, &'a str), (usize, bool)> {
+    let mut importers: BTreeMap<(&'a str, &'a str), (BTreeSet<&'a str>, bool)> = BTreeMap::new();
+    for file in index.parsed_files() {
+        for imp in index.file_imports(file) {
+            let resolution = index.resolve_import(imp);
+            for target in resolution.direct_files(imp) {
+                if target.file == file {
+                    continue;
+                }
+                let names = resolution.names.get(&target.file);
+                for &decl in decls.get(target.file.as_str()).into_iter().flatten() {
+                    // Go and Python imports read package-level names: `store.Get` is
+                    // not `Client::Get`.
+                    let mention = import_mentions_decl(imp, names, decl);
+                    if mention.matches {
+                        let entry = importers
+                            .entry((decl.file.as_str(), decl.qualified.as_str()))
+                            .or_insert_with(|| (BTreeSet::new(), true));
+                        entry.0.insert(file);
+                        entry.1 &= mention.precise;
+                    }
+                }
+            }
+        }
+    }
+    importers
+        .into_iter()
+        .map(|(k, (files, all_precise))| (k, (files.len(), all_precise)))
+        .collect()
+}
+
 fn match_symbol_precision(
     imp: &SymbolSpan,
     names: Option<&BTreeSet<String>>,
@@ -322,14 +371,7 @@ fn match_symbol_precision(
         );
         (mention, RefPrecision::EnclosingType)
     } else {
-        let mention = names.map_or_else(
-            || imp.import_mentions(&decl.name),
-            |names| ImportMention {
-                matches: names.contains(&decl.qualified),
-                precise: true,
-            },
-        );
-        (mention, RefPrecision::Symbol)
+        (import_mentions_decl(imp, names, decl), RefPrecision::Symbol)
     };
     mention.matches.then_some(if mention.precise {
         precise
@@ -401,6 +443,56 @@ struct ImporterSite<'a> {
     file_has_transitive_includes: bool,
 }
 
+struct ResolvedImportVisit<'a, 'r> {
+    source_file: &'a str,
+    standalone_test: bool,
+    is_test: bool,
+    imp: &'a SymbolSpan,
+    file_supports_symbol: bool,
+    file_has_transitive: bool,
+    outcome: &'r ael_ast::resolve::ResolutionOutcome,
+    dest: &'r ael_ast::ResolvedImportTarget,
+    dest_file: std::borrow::Cow<'r, str>,
+    route: ImportRoute,
+}
+
+fn visit_resolved_imports<'a>(
+    index: &'a SymbolIndex,
+    counts: &mut ResolutionIssueCounts,
+    mut counted: Option<&mut BTreeSet<(String, usize, usize)>>,
+    mut visit: impl FnMut(ResolvedImportVisit<'a, '_>),
+) {
+    for (source_file, standalone_test, spans) in import_sources(index) {
+        let (file_supports_symbol, file_has_transitive) = file_import_caps(index, source_file);
+        for imp in spans.iter().filter(|span| span.is_import()) {
+            let is_test = standalone_test || imp.is_test();
+            let outcome = match counted.as_deref_mut() {
+                Some(set) => import_outcome(index, counts, set, source_file, imp),
+                None => {
+                    let outcome = index.resolve_import_for_scan_outcome(imp);
+                    counts.record_outcome(imp, &outcome);
+                    outcome
+                }
+            };
+            for (dest, route) in outcome.resolution.reachable_files(imp) {
+                let dest_file = normalize_repo_path(&dest.file);
+                visit(ResolvedImportVisit {
+                    source_file,
+                    standalone_test,
+                    is_test,
+                    imp,
+                    file_supports_symbol,
+                    file_has_transitive,
+                    outcome: &outcome,
+                    dest,
+                    dest_file,
+                    route,
+                });
+            }
+        }
+    }
+}
+
 /// Reverse import-site map built once per multi-target batch for bounded importer summaries.
 pub(crate) struct ImporterIndex<'a> {
     sites: BTreeMap<String, Vec<ImporterSite<'a>>>,
@@ -413,28 +505,21 @@ impl<'a> ImporterIndex<'a> {
     pub(crate) fn build(index: &'a SymbolIndex) -> Self {
         let mut sites: BTreeMap<String, Vec<ImporterSite<'a>>> = BTreeMap::new();
         let mut issues = ResolutionIssueCounts::default();
-        for (source_file, standalone_test, spans) in import_sources(index) {
-            let (file_supports_symbol, file_has_transitive_includes) =
-                file_import_caps(index, source_file);
-            for imp in spans.iter().filter(|span| span.is_import()) {
-                let is_test = standalone_test || imp.is_test();
-                let outcome = index.resolve_import_for_scan_outcome(imp);
-                issues.record_outcome(imp, &outcome);
-                for (dest, route) in outcome.resolution.reachable_files(imp) {
-                    let dest_file = normalize_repo_path(&dest.file).into_owned();
-                    let dest_names = outcome.resolution.names.get(&dest.file).cloned();
-                    sites.entry(dest_file).or_default().push(ImporterSite {
-                        source_file,
-                        is_test,
-                        imp,
-                        dest_names,
-                        route,
-                        file_supports_symbol,
-                        file_has_transitive_includes,
-                    });
-                }
-            }
-        }
+        visit_resolved_imports(index, &mut issues, None, |site| {
+            let dest_names = site.outcome.resolution.names.get(&site.dest.file).cloned();
+            sites
+                .entry(site.dest_file.into_owned())
+                .or_default()
+                .push(ImporterSite {
+                    source_file: site.source_file,
+                    is_test: site.is_test,
+                    imp: site.imp,
+                    dest_names,
+                    route: site.route,
+                    file_supports_symbol: site.file_supports_symbol,
+                    file_has_transitive_includes: site.file_has_transitive,
+                });
+        });
         Self { sites, issues }
     }
 
@@ -481,32 +566,23 @@ pub(crate) fn summarize_importers_direct(
     }
     let mut issues = ResolutionIssueCounts::default();
     let mut acc = ImporterSummaryAcc::default();
-    for (source_file, standalone_test, spans) in import_sources(index) {
-        let (file_supports_symbol, file_has_transitive_includes) =
-            file_import_caps(index, source_file);
-        for imp in spans.iter().filter(|span| span.is_import()) {
-            let is_test = standalone_test || imp.is_test();
-            let outcome = index.resolve_import_for_scan_outcome(imp);
-            issues.record_outcome(imp, &outcome);
-            for (dest, route) in outcome.resolution.reachable_files(imp) {
-                if normalize_repo_path(&dest.file) != target_file {
-                    continue;
-                }
-                acc.record(
-                    target_file,
-                    target_decl,
-                    info.supports_symbol,
-                    source_file,
-                    is_test,
-                    imp,
-                    outcome.resolution.names.get(&dest.file),
-                    route,
-                    file_supports_symbol,
-                    file_has_transitive_includes,
-                );
-            }
+    visit_resolved_imports(index, &mut issues, None, |site| {
+        if site.dest_file != target_file {
+            return;
         }
-    }
+        acc.record(
+            target_file,
+            target_decl,
+            info.supports_symbol,
+            site.source_file,
+            site.is_test,
+            site.imp,
+            site.outcome.resolution.names.get(&site.dest.file),
+            site.route,
+            site.file_supports_symbol,
+            site.file_has_transitive,
+        );
+    });
     acc.finish(index, target_file, &info, issues.any_issues())
 }
 
@@ -683,70 +759,62 @@ pub(crate) fn build_refs_report(
     let mut outgoing = Vec::new();
 
     if matches!(opts.direction, RefsDirection::In | RefsDirection::Both) && !lang_info.unsupported {
-        for (file, standalone_test, spans) in import_sources(index) {
-            let (file_supports_symbol, file_has_transitive) = file_import_caps(index, file);
-            let file_owners = if standalone_test {
+        visit_resolved_imports(index, &mut counts, Some(&mut counted_imports), |site| {
+            if site.dest_file != target_file {
+                return;
+            }
+            if site.source_file == target_file && !site.is_test {
+                return;
+            }
+            let matched = match target_decl {
+                Some(decl) => match_symbol_precision(
+                    site.imp,
+                    site.outcome.resolution.names.get(&site.dest.file),
+                    decl,
+                    lang_info.supports_symbol && site.file_supports_symbol,
+                    site.file_has_transitive,
+                    site.route,
+                ),
+                None => Some(file_precision(
+                    site.imp,
+                    &site.outcome.resolution,
+                    site.route,
+                    site.file_has_transitive,
+                )),
+            };
+            let (precision, rows) = match matched {
+                Some(precision) => (
+                    precision,
+                    if site.is_test {
+                        &mut incoming_tests
+                    } else {
+                        &mut incoming_prod
+                    },
+                ),
+                None if is_method => (RefPrecision::FileFallback, &mut file_leads),
+                None => return,
+            };
+            let imported = imported_name(site.imp);
+            let owners = if site.standalone_test {
                 Vec::new()
             } else {
-                owners_for(bound, file, None)
+                owners_for(bound, site.source_file, None)
             };
-            let is_ignored_test = standalone_test && ignore.is_ignored(file);
-            for imp in spans.iter().filter(|span| span.is_import()) {
-                let is_test_import = standalone_test || imp.is_test();
-                let outcome = import_outcome(index, &mut counts, &mut counted_imports, file, imp);
-                for (dest, route) in outcome.resolution.reachable_files(imp) {
-                    if normalize_repo_path(&dest.file) != target_file {
-                        continue;
-                    }
-                    if file == target_file && !is_test_import {
-                        continue;
-                    }
-                    let matched = match target_decl {
-                        Some(decl) => match_symbol_precision(
-                            imp,
-                            outcome.resolution.names.get(&dest.file),
-                            decl,
-                            lang_info.supports_symbol && file_supports_symbol,
-                            file_has_transitive,
-                            route,
-                        ),
-                        None => Some(file_precision(
-                            imp,
-                            &outcome.resolution,
-                            route,
-                            file_has_transitive,
-                        )),
-                    };
-                    let (precision, rows) = match matched {
-                        Some(precision) => (
-                            precision,
-                            if is_test_import {
-                                &mut incoming_tests
-                            } else {
-                                &mut incoming_prod
-                            },
-                        ),
-                        None if is_method => (RefPrecision::FileFallback, &mut file_leads),
-                        None => continue,
-                    };
-                    let imported = imported_name(imp);
-                    rows.push(RefSiteRow {
-                        file: file.to_owned(),
-                        line: imp.start_line(),
-                        is_test: is_test_import,
-                        is_ignored_test,
-                        local_alias: alias_for_import(imp, &imported),
-                        imported_name: imported,
-                        first_hop: first_hop(dest),
-                        type_only: type_only_flag(index, imp),
-                        route_kind: route.into(),
-                        precision,
-                        owners: file_owners.clone(),
-                        file_scoped: false,
-                    });
-                }
-            }
-        }
+            rows.push(RefSiteRow {
+                file: site.source_file.to_owned(),
+                line: site.imp.start_line(),
+                is_test: site.is_test,
+                is_ignored_test: site.standalone_test && ignore.is_ignored(site.source_file),
+                local_alias: alias_for_import(site.imp, &imported),
+                imported_name: imported,
+                first_hop: first_hop(site.dest),
+                type_only: type_only_flag(index, site.imp),
+                route_kind: site.route.into(),
+                precision,
+                owners,
+                file_scoped: false,
+            });
+        });
     }
 
     if matches!(opts.direction, RefsDirection::Out | RefsDirection::Both) && !lang_info.unsupported

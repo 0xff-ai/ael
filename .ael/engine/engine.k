@@ -104,7 +104,7 @@ ael.Operation(ref.component("ael_engine"), "run_check") {
 impl.Bind(ref.component("ael_engine").operation("run_check")) {
     code = [
         impl.symbol("Engine::check")
-        impl.symbol("Engine::evaluate_check")
+        impl.symbol("Engine::evaluate_check_bound")
         impl.symbol("GitRepo::check_readonly_spec_at")
         impl.symbol("BoundWorkspace::verify_code_detailed")
         impl.symbol("BoundWorkspace::verify_pins")

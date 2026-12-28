@@ -15,8 +15,7 @@ use ael_model::{
     ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, Diagnostic,
     EditContractBatch, EditContractItem, Entity, EntityKey, EntityKind, FileKind, GitHistoryStatus,
     GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport, MapPinStatus, MapReport,
-    OwnershipOutcome, PhaseState, RenderedContext, ShowEntityDetail, SourceLoc, VerifierRef,
-    Workspace,
+    OwnershipOutcome, PhaseState, RenderedContext, ShowEntityDetail, VerifierRef, Workspace,
 };
 use serde::Serialize;
 use walkdir::WalkDir;
@@ -132,25 +131,14 @@ pub struct RepoScan {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> WorkbenchBundle {
-    let mut map = MapReport::from_workspace(ws, MapPinStatus::Missing);
+    let map = MapReport::from_workspace(ws, MapPinStatus::Missing);
     let projection = SnapshotProjection {
-        root,
         ws,
-        compile_errors: ws
-            .compile_error_messages()
-            .into_iter()
-            .map(|msg| SnapshotProjection::relative_text(&msg, root))
-            .collect(),
+        compile_errors: ws.compile_error_messages(),
         forbidden_origins: ws.graph.forbidden_component_origins(),
         globs: OwnerGlobSet::compile(&ws.graph),
         corpus_status: map.corpus_status,
     };
-    if let Some(sys) = map.context.system.as_mut() {
-        sys.loc = projection.relative_loc(sys.loc.as_ref());
-    }
-    for term in &mut map.context.terms {
-        term.loc = projection.relative_loc(term.loc.as_ref());
-    }
 
     let mut entity_index = BTreeMap::new();
     let mut entities = Vec::with_capacity(ws.graph.entities.len());
@@ -270,7 +258,6 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
 }
 
 struct SnapshotProjection<'a> {
-    root: &'a Path,
     ws: &'a Workspace,
     compile_errors: Vec<String>,
     forbidden_origins: ForbiddenOrigins,
@@ -279,65 +266,12 @@ struct SnapshotProjection<'a> {
 }
 
 impl SnapshotProjection<'_> {
-    fn relative_loc(&self, loc: Option<&SourceLoc>) -> Option<SourceLoc> {
-        loc.map(|loc| SourceLoc {
-            file: loc
-                .file
-                .strip_prefix(self.root)
-                .unwrap_or(&loc.file)
-                .to_path_buf(),
-            line: loc.line,
-        })
-    }
-
-    fn relative_entity(&self, entity: &Entity) -> Entity {
-        let mut cloned = entity.clone();
-        cloned.loc = self.relative_loc(entity.loc.as_ref());
-        cloned
-    }
-
-    fn relative_text(text: &str, root: &Path) -> String {
-        let root = root.to_string_lossy();
-        if root.is_empty() {
-            return text.to_owned();
-        }
-        let root = root.trim_end_matches('/');
-        let needle = if root.is_empty() { "/" } else { root };
-        let mut out = String::new();
-        let mut start = 0;
-        // A diagnostic can contain several paths, or a sibling with the same prefix.
-        for (i, _) in text.match_indices(needle) {
-            if i != 0 && !text[..i].ends_with(|c: char| c.is_whitespace() || "`'\"(:=".contains(c))
-            {
-                continue;
-            }
-            let end = i + root.len();
-            let rest = &text[end..];
-            if rest.starts_with('/') {
-                out.push_str(&text[start..i]);
-                start = end + 1;
-            } else if rest.is_empty()
-                || rest.starts_with(|c: char| c.is_whitespace() || "`'\"),:".contains(c))
-            {
-                out.push_str(&text[start..i]);
-                out.push('.');
-                start = end;
-            }
-        }
-        out.push_str(&text[start..]);
-        out
-    }
-
     fn graph_report(&self) -> GraphReport {
         let graph = &self.ws.graph;
         let matches = graph
             .entities
             .values()
-            .map(|entity| {
-                let mut detail = ShowEntityDetail::from_graph(graph, entity);
-                detail.entity.loc = self.relative_loc(detail.entity.loc.as_ref());
-                detail
-            })
+            .map(|entity| ShowEntityDetail::from_graph(graph, entity))
             .collect();
 
         GraphReport {
@@ -352,12 +286,6 @@ impl SnapshotProjection<'_> {
         let ws = self.ws;
         let mut raw: Vec<Diagnostic> = ws.graph.diagnostics.clone();
         raw.extend_from_slice(&self.globs.diagnostics);
-        raw.extend(ws.validate_changes());
-        raw.extend(ws.evaluate_challenged_assumptions());
-        for diag in &mut raw {
-            diag.loc = self.relative_loc(diag.loc.as_ref());
-            diag.message = Self::relative_text(&diag.message, self.root);
-        }
         let change_report = ws.apply_waivers(&mut raw);
         let diagnostics = ws.graph.enrich_diagnostics(&raw);
         let total_verifiers = ws
@@ -395,12 +323,7 @@ impl SnapshotProjection<'_> {
             .keys(ContextScope::Essential)
             .map(ToString::to_string)
             .collect();
-        let mut envelope = neighborhood.project(
-            graph,
-            &self.forbidden_origins,
-            ContextScope::Full,
-            |entity| self.relative_entity(entity),
-        );
+        let mut envelope = neighborhood.project(graph, &self.forbidden_origins, ContextScope::Full);
         envelope.compile_errors = self.compile_errors.clone();
         let markdown = render_context_markdown(seed, &envelope);
 
@@ -411,7 +334,7 @@ impl SnapshotProjection<'_> {
         HistoryReport::from_entity(
             self.ws,
             entity,
-            self.relative_loc(entity.loc.as_ref()),
+            entity.loc.clone(),
             HistoryGitProvenance::Unavailable(
                 "Git provenance runs locally with the AEL CLI (`ael history`).".to_owned(),
             ),
@@ -1075,25 +998,6 @@ impl.Bind(ref.component("core")) {
     }
 
     #[test]
-    fn snapshot_relativizes_only_complete_root_paths() {
-        assert_eq!(
-            SnapshotProjection::relative_text("at /workspace", Path::new("/workspace")),
-            "at ."
-        );
-        assert_eq!(
-            SnapshotProjection::relative_text("/.ael/a.k:1", Path::new("/")),
-            ".ael/a.k:1"
-        );
-        assert_eq!(
-            SnapshotProjection::relative_text(
-                "at /workspace/a/b, /workspace_extra/c",
-                Path::new("/workspace")
-            ),
-            "at a/b, /workspace_extra/c"
-        );
-    }
-
-    #[test]
     fn rejected_globs_leave_valid_owners_visible() {
         let repo = TestRepo::non_git();
         repo.with_kcl_mod("demo", &[]).spec(
@@ -1166,5 +1070,79 @@ ael.Term {
         assert_eq!(bundle.map.context.terms[0].avoid, ["URL formatting"]);
 
         assert_matches_registered_schema("MapReport", &bundle.map);
+    }
+
+    #[test]
+    fn wasm_check_evaluates_challenged_assumptions_and_waivers_once() {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("demo", &[])
+            .spec(
+                "system.k",
+                r#"import ael
+
+ael.Component("core") { title = "Core", statement = "Core service." }
+ael.Assumption("addressed") {
+    title = "Addressed", statement = "Single-node clock."
+    if_broken = "Clock skew breaks ordering.", status = "challenged"
+}
+ael.Assumption("unaddressed") {
+    title = "Unaddressed", statement = "Disk never stalls."
+    if_broken = "Tail latency spikes.", status = "challenged"
+}
+"#,
+            )
+            .spec(
+                "changes/migrate.k",
+                r#"import ael.change
+import ael.ref
+
+change.Change("migrate") {
+    title = "Migrate", statement = "Replace clock assumption."
+    rationale = "Adopt hybrid logical clocks."
+    motivated_by = [ref.assumption("addressed")]
+    waivers = [
+        change.Waiver {
+            rule = "spec/*"
+            scope = [ref.component("core")]
+            reason = "Invalid non-waivable category."
+        }
+    ]
+}
+"#,
+            );
+
+        let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        let challenged: Vec<_> = bundle
+            .check
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule == ael_model::Rule::LintChallengedAssumption)
+            .collect();
+        assert_eq!(
+            challenged.len(),
+            1,
+            "expected only unaddressed challenged assumption once, got: {challenged:#?}"
+        );
+        assert_eq!(
+            challenged[0]
+                .entity
+                .as_ref()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("assumption.unaddressed")
+        );
+
+        let invalid_waivers: Vec<_> = bundle
+            .check
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule == ael_model::Rule::SpecInvalidWaiver)
+            .collect();
+        assert_eq!(
+            invalid_waivers.len(),
+            1,
+            "expected invalid waiver diagnostic once, got: {invalid_waivers:#?}"
+        );
+        assert_matches_registered_schema("CheckReport", &bundle.check);
     }
 }

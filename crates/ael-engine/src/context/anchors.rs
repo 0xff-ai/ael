@@ -6,12 +6,13 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Read as _;
 
-use ael_model::{Entity, VerifierRef};
+use ael_model::{CodeRef, Entity, VerifierRef};
 
-use crate::bound::AnchorResolution;
+use crate::bound::{AnchorLoc, ResolvedCodeAnchor, ResolvedVerifier};
 use crate::context::{
     AnchorPinKind, CodeSnippet, ContextBuilder, ResolvedAnchor, SnippetOptions, UnresolvedAnchor,
 };
+use crate::drift::pin::find_pinned_symbol;
 use crate::session::MAX_SOURCE_BYTES;
 
 impl ContextBuilder<'_> {
@@ -21,96 +22,139 @@ impl ContextBuilder<'_> {
     ) -> (Vec<ResolvedAnchor>, Vec<UnresolvedAnchor>) {
         let graph = self.bound.graph();
         let verif_idx = self.bound.index();
+        let rb = self.bound.resolved_bindings();
         let mut matched_spans = Vec::new();
         let mut matched_labels = Vec::new();
         let mut unresolved = BTreeSet::new();
 
         for entity in entities {
+            let (Some(bind), Some(entity_bindings)) = (
+                graph.impl_bindings.get(&entity.key),
+                rb.per_entity.get(&entity.key),
+            ) else {
+                continue;
+            };
             let pinned_entity = self.pinfile.and_then(|pin| pin.entities.get(&entity.key));
 
             if entity.key.kind.is_anchorable() {
-                for sym in graph.symbol_refs(&entity.key) {
-                    let (resolution, _) = self.bound.resolve_symbol_for(&entity.key, sym);
-                    match resolution {
-                        AnchorResolution::Unique(span) => {
-                            let canonical = span.canonical_name();
-                            let pinned = pinned_entity
-                                .is_some_and(|le| le.signatures.contains_key(canonical.as_ref()))
-                                .then_some(AnchorPinKind::Signature);
-                            matched_spans.push((
-                                &entity.key,
-                                sym.to_string(),
-                                span,
-                                pinned,
-                                sym.purpose.clone(),
-                            ));
+                for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
+                    match (raw, item) {
+                        (CodeRef::Symbol(sym), ResolvedCodeAnchor::Symbol { resolution, .. }) => {
+                            match resolution {
+                                AnchorLoc::Unique(loc) => {
+                                    let span = self.bound.span_at(loc);
+                                    let canonical = span.canonical_name();
+                                    let pinned = pinned_entity
+                                        .is_some_and(|le| {
+                                            find_pinned_symbol(
+                                                &le.signatures,
+                                                canonical.as_ref(),
+                                                span,
+                                            )
+                                            .is_some()
+                                        })
+                                        .then_some(AnchorPinKind::Signature);
+                                    matched_spans.push((
+                                        &entity.key,
+                                        sym.to_string(),
+                                        span,
+                                        pinned,
+                                        sym.purpose.clone(),
+                                    ));
+                                }
+                                AnchorLoc::Missing | AnchorLoc::Ambiguous => {
+                                    unresolved.insert(UnresolvedAnchor {
+                                        entity: entity.key.clone(),
+                                        anchor: sym.to_string(),
+                                    });
+                                }
+                            }
                         }
-                        AnchorResolution::Missing | AnchorResolution::Ambiguous => {
-                            unresolved.insert(UnresolvedAnchor {
-                                entity: entity.key.clone(),
-                                anchor: sym.to_string(),
-                            });
+                        (CodeRef::Label(label), ResolvedCodeAnchor::Label { matches }) => {
+                            if matches.is_empty() {
+                                if verif_idx.has_source() {
+                                    unresolved.insert(UnresolvedAnchor {
+                                        entity: entity.key.clone(),
+                                        anchor: format!("@ael-label {}", label.tag),
+                                    });
+                                }
+                            } else {
+                                let pinned = pinned_entity
+                                    .is_some_and(|le| le.labels.contains_key(&label.tag))
+                                    .then_some(AnchorPinKind::Label);
+                                for loc in matches {
+                                    matched_labels.push((
+                                        &entity.key,
+                                        self.bound.label_at(loc),
+                                        pinned,
+                                        label.purpose.clone(),
+                                    ));
+                                }
+                            }
                         }
+                        _ => {}
                     }
                 }
             }
 
-            for verifier in graph.verifier_refs(&entity.key) {
-                if let VerifierRef::Symbol(sym) = verifier {
-                    let (resolution, _) = AnchorResolution::resolve_verification(verif_idx, sym);
-                    match resolution {
-                        AnchorResolution::Unique(span) => {
-                            let canonical = span.canonical_name();
-                            let pinned = pinned_entity
-                                .is_some_and(|le| {
-                                    le.verifier_symbols.contains_key(canonical.as_ref())
-                                })
-                                .then_some(AnchorPinKind::Verifier);
-                            matched_spans.push((
-                                &entity.key,
-                                sym.to_string(),
-                                span,
-                                pinned,
-                                sym.purpose.clone(),
-                            ));
-                        }
-                        AnchorResolution::Missing | AnchorResolution::Ambiguous => {
-                            if verif_idx.has_source() {
-                                unresolved.insert(UnresolvedAnchor {
-                                    entity: entity.key.clone(),
-                                    anchor: sym.to_string(),
-                                });
+            for (raw, verifier) in bind.verifiers.iter().zip(&entity_bindings.verifiers) {
+                match (raw, verifier) {
+                    (VerifierRef::Symbol(sym), ResolvedVerifier::Symbol { resolution, .. }) => {
+                        match resolution {
+                            AnchorLoc::Unique(loc) => {
+                                let span = self.bound.span_at(loc);
+                                let canonical = span.canonical_name();
+                                let pinned = pinned_entity
+                                    .is_some_and(|le| {
+                                        find_pinned_symbol(
+                                            &le.verifier_symbols,
+                                            canonical.as_ref(),
+                                            span,
+                                        )
+                                        .is_some()
+                                    })
+                                    .then_some(AnchorPinKind::Verifier);
+                                matched_spans.push((
+                                    &entity.key,
+                                    sym.to_string(),
+                                    span,
+                                    pinned,
+                                    sym.purpose.clone(),
+                                ));
+                            }
+                            AnchorLoc::Missing | AnchorLoc::Ambiguous => {
+                                if verif_idx.has_source() {
+                                    unresolved.insert(UnresolvedAnchor {
+                                        entity: entity.key.clone(),
+                                        anchor: sym.to_string(),
+                                    });
+                                }
                             }
                         }
                     }
-                }
-            }
-
-            let labels = graph.label_refs(&entity.key);
-            if !labels.is_empty() {
-                let scoped_files = self.bound.verifier_scoped_files(&entity.key);
-                for label in labels {
-                    let matches = verif_idx.resolve_label(&scoped_files, label.as_str());
-                    if matches.is_empty() {
-                        if verif_idx.has_source() {
-                            unresolved.insert(UnresolvedAnchor {
-                                entity: entity.key.clone(),
-                                anchor: format!("@ael-label {}", label.tag),
-                            });
-                        }
-                    } else {
-                        let pinned = pinned_entity
-                            .is_some_and(|le| le.labels.contains_key(&label.tag))
-                            .then_some(AnchorPinKind::Label);
-                        for label_span in matches {
-                            matched_labels.push((
-                                &entity.key,
-                                label_span,
-                                pinned,
-                                label.purpose.clone(),
-                            ));
+                    (VerifierRef::Label(label), ResolvedVerifier::Label { matches }) => {
+                        if matches.is_empty() {
+                            if verif_idx.has_source() {
+                                unresolved.insert(UnresolvedAnchor {
+                                    entity: entity.key.clone(),
+                                    anchor: format!("@ael-label {}", label.tag),
+                                });
+                            }
+                        } else {
+                            let pinned = pinned_entity
+                                .is_some_and(|le| le.labels.contains_key(&label.tag))
+                                .then_some(AnchorPinKind::Label);
+                            for loc in matches {
+                                matched_labels.push((
+                                    &entity.key,
+                                    self.bound.label_at(loc),
+                                    pinned,
+                                    label.purpose.clone(),
+                                ));
+                            }
                         }
                     }
+                    _ => {}
                 }
             }
         }
