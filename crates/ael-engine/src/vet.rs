@@ -1032,11 +1032,14 @@ mod tests {
     #[test]
     fn vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity() {
         let repo = TestRepo::non_git();
+        let scenario = fixture_path!(
+            "unit_vet/vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity"
+        );
         // `app/main.c` includes `umbrella/server.h`, which includes `base/ae.h`.
         // So `app -> umbrella` is DIRECT, while `app -> base` is TRANSITIVE only!
-        repo.copy_dir(fixture_path!("unit_vet/vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity/files"));
+        repo.copy_dir(scenario.join("files"));
         init_workspace_with_auto_ignores(repo.root(), Some("c_demo"), &[], &[]).unwrap();
-        repo.copy_dir(fixture_path!("unit_vet/vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity/spec"));
+        repo.copy_dir(scenario.join("spec"));
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine.vet(&VetOptions::default()).unwrap();
@@ -1061,7 +1064,7 @@ mod tests {
         assert_eq!(report.failing_forbids.items[0].to, "base");
 
         // Iterative re-vet after a `.ael/` edit keeps SymbolIndex warm.
-        repo.copy_dir(fixture_path!("unit_vet/vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity/updated"));
+        repo.copy_dir(scenario.join("updated"));
         let second = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(second.agreements.items.len(), 2);
     }
@@ -1069,13 +1072,12 @@ mod tests {
     #[test]
     fn vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges() {
         let repo = TestRepo::non_git();
-        repo.copy_dir(fixture_path!(
-            "unit_vet/vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges/files"
-        ));
+        let scenario = fixture_path!(
+            "unit_vet/vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges"
+        );
+        repo.copy_dir(scenario.join("files"));
         init_workspace_with_auto_ignores(repo.root(), Some("oneway_demo"), &[], &[]).unwrap();
-        repo.copy_dir(fixture_path!(
-            "unit_vet/vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges/spec"
-        ));
+        repo.copy_dir(scenario.join("spec"));
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine
@@ -1119,13 +1121,11 @@ mod tests {
     #[test]
     fn vet_supports_partial_draft_component_focus_and_section_paging() {
         let repo = TestRepo::non_git();
-        repo.copy_dir(fixture_path!(
-            "unit_vet/vet_supports_partial_draft_component_focus_and_section_paging/files"
-        ));
+        let scenario =
+            fixture_path!("unit_vet/vet_supports_partial_draft_component_focus_and_section_paging");
+        repo.copy_dir(scenario.join("files"));
         init_workspace_with_auto_ignores(repo.root(), Some("partial_demo"), &[], &[]).unwrap();
-        repo.copy_dir(fixture_path!(
-            "unit_vet/vet_supports_partial_draft_component_focus_and_section_paging/spec"
-        ));
+        repo.copy_dir(scenario.join("spec"));
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let full = engine.vet(&VetOptions::default()).unwrap();
@@ -1161,13 +1161,11 @@ mod tests {
     #[test]
     fn vet_honors_active_change_waivers_on_failing_forbids() {
         let mut repo = TestRepo::new();
-        repo.copy_dir(fixture_path!(
-            "unit_vet/vet_honors_active_change_waivers_on_failing_forbids/files"
-        ));
+        let scenario =
+            fixture_path!("unit_vet/vet_honors_active_change_waivers_on_failing_forbids");
+        repo.copy_dir(scenario.join("files"));
         init_workspace_with_auto_ignores(repo.root(), Some("waiver_demo"), &[], &[]).unwrap();
-        repo.copy_dir(fixture_path!(
-            "unit_vet/vet_honors_active_change_waivers_on_failing_forbids/spec"
-        ));
+        repo.copy_dir(scenario.join("spec"));
         repo.commit("initial");
 
         // Without waiver: Failing forbids reports `app -> db`.
@@ -1176,9 +1174,7 @@ mod tests {
         assert_eq!(before.failing_forbids.total, 1);
 
         // With active Change waiver: Failing forbids is empty (matching `ael check`).
-        repo.copy_dir(fixture_path!(
-            "unit_vet/vet_honors_active_change_waivers_on_failing_forbids/change"
-        ));
+        repo.copy_dir(scenario.join("change"));
         let after = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(
             after.failing_forbids.total, 0,

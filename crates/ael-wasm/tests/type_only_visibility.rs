@@ -1,12 +1,11 @@
 use ael_engine::{Engine, EngineConfig};
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path};
 use ael_wasm::{GitMetadata, build_workbench_bundle};
 
 #[test]
 fn native_and_wasi_contracts_and_maps_expose_type_only_boundary_options() {
     let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]);
-    repo.copy_dir(ael_testkit::fixture_path!(
+    repo.with_kcl_mod("repo", &[]).copy_dir(fixture_path!(
         "type_only_visibility/native_and_wasi_contracts_and_maps_expose_type_only_boundary_options"
     ));
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();

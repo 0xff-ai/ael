@@ -231,9 +231,8 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
         assert!(hooks.contains(installed), "{hooks}");
     }
     let repo = repo_after_quick_start();
-    repo.copy_dir(fixture_path!(
-        "doc_examples/quick_start_behaviors_remain_documented_and_pinned/unreviewed_edit"
-    ));
+    let scenario = fixture_path!("doc_examples/quick_start_behaviors_remain_documented_and_pinned");
+    repo.copy_dir(scenario.join("unreviewed_edit"));
     run(&repo, CHECK, 3);
     run(&repo, ALLOW_CHECK, 0);
     run(&repo, "git commit -qam 'Edit the spec'", 1);
@@ -247,9 +246,7 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
     run(&repo, "ael pin && ael check --strict", 0);
 
     let repo = repo_after_quick_start();
-    repo.copy_dir(fixture_path!(
-        "doc_examples/quick_start_behaviors_remain_documented_and_pinned/binding"
-    ));
+    repo.copy_dir(scenario.join("binding"));
     assert!(run(&repo, ALLOW_STRICT_CHECK, 1).contains("pin/needs-update"));
     run(&repo, "ael pin", 0);
     run(&repo, ALLOW_STRICT_CHECK, 0);

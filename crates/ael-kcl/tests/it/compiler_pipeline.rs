@@ -639,11 +639,12 @@ fn load_ignore_patterns_works_without_ael_dir_and_without_touching_gen() {
 
 #[test]
 fn multilevel_extension_inheritance_and_root_import_isolation() {
+    let scenarios = fixture_path!(
+        "compiler_pipeline/multilevel_extension_inheritance_and_root_import_isolation"
+    );
     // 1. Multi-level extension hierarchy (`ChildOp` -> `BaseOp` -> `ael.Operation`) in `.ael/ext/`,
     //    plus 2-arg `State` and `Config` extension subclasses inheriting `id` and `component` automatically.
-    let repo = scenario(&fixture_path!(
-        "compiler_pipeline/multilevel_extension_inheritance_and_root_import_isolation/inheritance"
-    ));
+    let repo = scenario(&scenarios.join("inheritance"));
 
     let ws = load_workspace(repo.root()).expect("multi-level 2-arg extension compiles");
     assert!(
@@ -677,9 +678,7 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
     assert_eq!(mode.extra.get("hot_reload"), Some(&serde_json::json!(true)));
 
     // 2. Root live file importing a subsystem directory directly is rejected.
-    let bad = scenario(&fixture_path!(
-        "compiler_pipeline/multilevel_extension_inheritance_and_root_import_isolation/root_import_isolation"
-    ));
+    let bad = scenario(&scenarios.join("root_import_isolation"));
     let ws_bad = load_workspace(bad.root()).expect("returns SpecImportIsolation diagnostic");
     assert!(
         ws_bad
@@ -868,9 +867,10 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
 
 #[test]
 fn component_use_compiles_with_bare_refs_and_enforces_dependency_checks() {
-    let repo = scenario(&fixture_path!(
-        "compiler_pipeline/component_use_compiles_with_bare_refs_and_enforces_dependency_checks/valid"
-    ));
+    let scenarios = fixture_path!(
+        "compiler_pipeline/component_use_compiles_with_bare_refs_and_enforces_dependency_checks"
+    );
+    let repo = scenario(&scenarios.join("valid"));
 
     let ws = load_workspace(repo.root()).expect("compile workspace with ael.Use");
     assert!(!ws.graph.has_errors(), "{:#?}", ws.graph.diagnostics);
@@ -894,9 +894,7 @@ fn component_use_compiles_with_bare_refs_and_enforces_dependency_checks() {
 
     // Cross-entity `Use` violations emit `spec/invalid-dependency`:
     // duplicate target, `via` interface not implemented by target, and `parts` not owned by target.
-    let bad = scenario(&fixture_path!(
-        "compiler_pipeline/component_use_compiles_with_bare_refs_and_enforces_dependency_checks/invalid"
-    ));
+    let bad = scenario(&scenarios.join("invalid"));
 
     let ws_bad = load_workspace(bad.root()).expect("compile workspace with invalid Use");
     let invalid_dep_diags: Vec<_> = ws_bad
@@ -915,9 +913,10 @@ fn component_use_compiles_with_bare_refs_and_enforces_dependency_checks() {
 
 #[test]
 fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
-    let repo = scenario(&fixture_path!(
-        "compiler_pipeline/component_forbid_and_simplified_flow_steps_compile_and_enforce_checks/valid"
-    ));
+    let scenarios = fixture_path!(
+        "compiler_pipeline/component_forbid_and_simplified_flow_steps_compile_and_enforce_checks"
+    );
+    let repo = scenario(&scenarios.join("valid"));
 
     let ws =
         load_workspace(repo.root()).expect("compile workspace with ael.Forbid and bare Flow.steps");
@@ -954,9 +953,7 @@ fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
     );
 
     // Duplicate `forbids` target emits `spec/invalid-dependency`.
-    let bad = scenario(&fixture_path!(
-        "compiler_pipeline/component_forbid_and_simplified_flow_steps_compile_and_enforce_checks/invalid"
-    ));
+    let bad = scenario(&scenarios.join("invalid"));
     let ws_bad = load_workspace(bad.root()).expect("compile workspace with duplicate forbids");
     assert!(
         ws_bad

@@ -1,20 +1,13 @@
-use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{ImportMention, Registry, RegistryBuilder, SymbolIndex, TypeOnlyOrigin};
-use ael_testkit::fixture_str;
+use ael_testkit::{fixture_path, fixture_str};
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut b = RegistryBuilder::new();
     ael_lang_typescript::register(&mut b);
     b.build()
 });
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
 
 macro_rules! index_with {
     ($($file:expr => $body:expr),+ $(,)?) => {{
@@ -182,7 +175,7 @@ fn unresolved_probes() {
 
 #[test]
 fn typescript_workspace_barrels_type_only_and_vitest_blocks() {
-    let fixture = fixture("workspace_barrels");
+    let fixture = fixture_path!("workspace_barrels");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
 
@@ -219,7 +212,7 @@ fn typescript_workspace_barrels_type_only_and_vitest_blocks() {
 }
 
 mod suite {
-    use super::{REGISTRY, fixture};
+    use super::REGISTRY;
 
     use std::collections::BTreeSet;
     use std::path::Path;
@@ -232,7 +225,7 @@ mod suite {
         resolve::{LookupMode, ResolutionIssue, Role},
         test_support::{assert_blake3_hex, contract_hash, find_symbol},
     };
-    use ael_testkit::{TestRepo, fixture_str};
+    use ael_testkit::{TestRepo, fixture_files, fixture_path, fixture_str};
     use rstest::rstest;
 
     fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
@@ -280,12 +273,10 @@ mod suite {
 
     #[test]
     fn extracts_ts_enriched_kinds_classes_getters_and_vitest_names() {
-        let index = REGISTRY.test_index(&[(
-            "src/engine.ts",
-            fixture_str!(
-                "extracts_ts_enriched_kinds_classes_getters_and_vitest_names/src/engine.ts"
-            ),
-        )]);
+        let index = REGISTRY.test_index(&fixture_files!(
+            "extracts_ts_enriched_kinds_classes_getters_and_vitest_names",
+            ["src/engine.ts"]
+        ));
         assert_decls(
             index.file("src/engine.ts"),
             &[
@@ -397,11 +388,10 @@ mod suite {
 
     #[test]
     fn ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel() {
-        let client = REGISTRY.test_index(&[
-            ("index.ts", fixture_str!("ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel/client/index.ts")),
-            ("shared/index.ts", fixture_str!("ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel/client/shared/index.ts")),
-            ("src/client.ts", fixture_str!("ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel/client/src/client.ts")),
-        ]);
+        let client = REGISTRY.test_index(&fixture_files!(
+            "ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel/client",
+            ["index.ts", "shared/index.ts", "src/client.ts"]
+        ));
         assert_eq!(
             client.imports("src/client.ts"),
             vec![vec![], vec!["index.ts".to_owned()]]
@@ -452,7 +442,12 @@ mod suite {
     #[case::indexed_facade_is_also_a_direct_dependency(
         "consumer/app.ts",
         fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/indexed_facade_is_also_a_direct_dependency/consumer/app.ts"),
-        &[("private/facade.ts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/indexed_facade_is_also_a_direct_dependency/private/facade.ts")), ("permitted/lib.ts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/indexed_facade_is_also_a_direct_dependency/permitted/lib.ts"))],
+        &fixture_files!(
+            "barrel_and_facade_resolution_reports_real_targets_and_first_hops/indexed_facade_is_also_a_direct_dependency",
+            [
+                "private/facade.ts", "permitted/lib.ts",
+            ]
+        ),
         &[],
         vec![vec![hop("permitted/lib.ts", "private/facade.ts", 2), direct("private/facade.ts")]; 4]
     )]
@@ -466,18 +461,18 @@ mod suite {
     #[case::type_default_namespace_and_request_modes_route_through_barrels(
         "app.ts",
         fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/app.ts"),
-        &[
-            ("impl.cts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/impl.cts")),
-            ("default.cjs", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/default.cjs")),
-            ("ns.jsx", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/ns.jsx")),
-            ("pkg/lib.js", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/pkg/lib.js")),
-            ("pkg/lib.d.ts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/pkg/lib.d.ts")),
-        ],
-        &[
-            ("types.mts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/types.mts")),
-            ("facade.mjs", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/facade.mjs")),
-            ("permitted/gateway.js", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/permitted/gateway.js")),
-        ],
+        &fixture_files!(
+            "barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels",
+            [
+                "impl.cts", "default.cjs", "ns.jsx", "pkg/lib.js", "pkg/lib.d.ts",
+            ]
+        ),
+        &fixture_files!(
+            "barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels",
+            [
+                "types.mts", "facade.mjs", "permitted/gateway.js",
+            ]
+        ),
         vec![
             vec![hop("impl.cts", "types.mts", 1)],
             vec![hop("default.cjs", "facade.mjs", 1)],
@@ -690,12 +685,15 @@ mod suite {
         ]);
         assert_eq!(esc.imports("consumer/app.ts"), expected);
 
-        let req = REGISTRY.test_index(&[
-            ("consumer/app.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/req/consumer/app.ts")),
-            ("consumer/hidden.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/req/consumer/hidden.ts")),
-            ("consumer/imported.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/req/consumer/imported.ts")),
-            ("private/api.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/req/private/api.ts")),
-        ]);
+        let req = REGISTRY.test_index(&fixture_files!(
+            "ts_external_specifiers_escapes_shadowed_require_and_static_calls/req",
+            [
+                "consumer/app.ts",
+                "consumer/hidden.ts",
+                "consumer/imported.ts",
+                "private/api.ts"
+            ]
+        ));
         assert_eq!(
             req.imports("consumer/app.ts"),
             vec![vec!["private/api.ts"]; 3]
@@ -721,10 +719,10 @@ mod suite {
             "loader",
         );
 
-        let calls = REGISTRY.test_index(&[
-            ("app.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/calls/app.ts")),
-            ("adapter/conninfo.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/calls/adapter/conninfo.ts")),
-        ]);
+        let calls = REGISTRY.test_index(&fixture_files!(
+            "ts_external_specifiers_escapes_shadowed_require_and_static_calls/calls",
+            ["app.ts", "adapter/conninfo.ts"]
+        ));
         assert_eq!(
             calls.imports("app.ts"),
             vec![vec!["adapter/conninfo.ts"]; 4]
@@ -745,7 +743,13 @@ mod suite {
     #[case::declaration("import type { Foo } from '../pkg/lib.js';", &[LIB_JS, LIB_DECL], "pkg/lib.d.ts", 1)]
     #[case::jsx("import { View } from '../pkg/lib.js';", &[("pkg/lib.jsx", "export const View = <div />;")], "pkg/lib.jsx", 1)]
     #[case::extensionless("import type { Foo } from '../pkg/lib';", &[LIB_DECL], "pkg/lib.d.ts", 1)]
-    #[case::explicit(fixture_str!("ts_extension_and_companion_precedence/explicit/consumer/app.ts"), &[("private/pkg/index.ts", fixture_str!("ts_extension_and_companion_precedence/explicit/private/pkg/index.ts")), ("private/source.mts", fixture_str!("ts_extension_and_companion_precedence/explicit/private/source.mts")), ("private/view.ts", fixture_str!("ts_extension_and_companion_precedence/explicit/private/view.ts")), ("private/view.tsx", fixture_str!("ts_extension_and_companion_precedence/explicit/private/view.tsx")), ("private/legacy.cts", fixture_str!("ts_extension_and_companion_precedence/explicit/private/legacy.cts"))], " | private/pkg/index.ts | private/source.mts | private/view.tsx | private/legacy.cts", 1)]
+    #[case::explicit(fixture_str!("ts_extension_and_companion_precedence/explicit/consumer/app.ts"), &fixture_files!(
+        "ts_extension_and_companion_precedence/explicit",
+        [
+            "private/pkg/index.ts", "private/source.mts", "private/view.ts",
+            "private/view.tsx", "private/legacy.cts",
+        ]
+    ), " | private/pkg/index.ts | private/source.mts | private/view.tsx | private/legacy.cts", 1)]
     #[case::runtime(fixture_str!("ts_extension_and_companion_precedence/runtime/consumer/app.ts"), &[], "pkg/facade.mjs", 7)]
     #[case::types(fixture_str!("ts_extension_and_companion_precedence/types/consumer/app.ts"), &[], "pkg/facade.d.mts", 5)]
     fn ts_extension_and_companion_precedence(
@@ -771,7 +775,7 @@ mod suite {
 
     #[test]
     fn npm_workspaces_tsconfig_chains_duplicates_and_rejection() {
-        let npm_dir = fixture("npm_workspace");
+        let npm_dir = fixture_path!("npm_workspace");
         REGISTRY.assert_cold_matches_incremental(&npm_dir);
         let app = "apps/web/main.ts";
         let index = REGISTRY.fixture_index(&npm_dir);
@@ -804,7 +808,7 @@ mod suite {
 
         // `config/*.json` are discovered via `referenced_manifests` in cold/`apply_batch` builds,
         // so single-file `insert()` order cannot classify them before `tsconfig.json` arrives.
-        let chain = REGISTRY.fixture_index(&fixture("tsconfig_chain"));
+        let chain = REGISTRY.fixture_index(&fixture_path!("tsconfig_chain"));
         assert_eq!(chain.imports("app.ts"), vec![vec!["impl.ts"]]);
 
         for (file, body) in [

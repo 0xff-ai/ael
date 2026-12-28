@@ -49,7 +49,7 @@ fn c_headers_includes_declarations_and_labels() {
 
 mod suite {
     use super::REGISTRY;
-    use ael_testkit::fixture_str;
+    use ael_testkit::{fixture_files, fixture_str};
     use std::path::Path;
 
     use ael_ast::{
@@ -176,18 +176,19 @@ mod suite {
                 caller,
                 fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/app/caller.c"),
             ),
-            &[
-                ("internal/secret.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/internal/secret.h")),
-                ("src/secondary.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/src/secondary.h")),
-                ("app/local.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/app/local.h")),
-                ("include/local.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/include/local.h")),
-                ("stdio.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/stdio.h")),
-                ("public.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/public.h")),
-            ],
-            &[(
-                umbrella,
-                fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/include/public.h"),
-            )],
+            &fixture_files!(
+                "c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection",
+                [
+                    "internal/secret.h", "src/secondary.h", "app/local.h",
+                    "include/local.h", "stdio.h", "public.h",
+                ]
+            ),
+            &fixture_files!(
+                "c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection",
+                [
+                    "include/public.h",
+                ]
+            ),
         );
         assert!(index.file(umbrella).is_empty());
         let mut got = index.detailed_imports(caller);
@@ -222,16 +223,10 @@ mod suite {
 
     #[test]
     fn c_rejects_out_of_repo_relative_includes() {
-        let index = REGISTRY.test_index(&[
-            (
-                "shared.h",
-                fixture_str!("c_rejects_out_of_repo_relative_includes/shared.h"),
-            ),
-            (
-                "src/client.c",
-                fixture_str!("c_rejects_out_of_repo_relative_includes/src/client.c"),
-            ),
-        ]);
+        let index = REGISTRY.test_index(&fixture_files!(
+            "c_rejects_out_of_repo_relative_includes",
+            ["shared.h", "src/client.c"]
+        ));
         assert_eq!(
             index.imports("src/client.c"),
             vec![vec![], vec!["shared.h".to_owned()]]

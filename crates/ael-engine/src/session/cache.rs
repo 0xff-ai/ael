@@ -1022,6 +1022,7 @@ impl GitRevCache {
 
 #[cfg(test)]
 mod tests {
+    use ael_testkit::fixture_path;
     use std::os::unix::fs::symlink;
 
     use super::*;
@@ -1308,8 +1309,7 @@ mod tests {
     #[test]
     fn shared_engine_cache_reuses_workspace_index_and_propagates_edits() {
         let mut repo = ael_testkit::TestRepo::new();
-        repo.with_kcl_mod("shared", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!(
+        repo.with_kcl_mod("shared", &[]).copy_dir(fixture_path!(
             "unit_session_cache/shared_engine_cache_reuses_workspace_index_and_propagates_edits"
         ));
         repo.commit("baseline");
@@ -1375,7 +1375,11 @@ mod tests {
     #[test]
     fn shared_cache_advances_workspace_generation_and_invalidates_clean_sources() {
         let mut repo = ael_testkit::TestRepo::new();
-        repo.copy_dir(ael_testkit::fixture_path!("unit_session_cache/shared_cache_advances_workspace_generation_and_invalidates_clean_sources/base")).with_kcl_mod("ws_gen", &[]);
+        let scenario = fixture_path!(
+            "unit_session_cache/shared_cache_advances_workspace_generation_and_invalidates_clean_sources"
+        );
+        repo.copy_dir(scenario.join("base"))
+            .with_kcl_mod("ws_gen", &[]);
         repo.commit("baseline");
 
         let shared = SharedEngineCache::new();
@@ -1391,12 +1395,12 @@ mod tests {
         let gen1 = checker.live.workspace_generation;
 
         // Reader compiles an intermediate workspace W2 while checker still holds W1.
-        repo.copy_dir(ael_testkit::fixture_path!("unit_session_cache/shared_cache_advances_workspace_generation_and_invalidates_clean_sources/v2"));
+        repo.copy_dir(scenario.join("v2"));
         let _ = reader.map().unwrap();
 
         // Now add a `forbids` violation in W3 with zero source edits. Checker must invalidate
         // `clean_sources` via monotonic `workspace_generation` (never raw pointer identity).
-        repo.copy_dir(ael_testkit::fixture_path!("unit_session_cache/shared_cache_advances_workspace_generation_and_invalidates_clean_sources/v3"));
+        repo.copy_dir(scenario.join("v3"));
         let after = checker
             .check(&crate::CheckOptions {
                 allow_spec_edit: true,
@@ -1417,7 +1421,7 @@ mod tests {
     #[test]
     fn concurrent_vet_and_map_with_spec_toggling_never_panics() {
         let mut repo = ael_testkit::TestRepo::new();
-        repo.copy_dir(ael_testkit::fixture_path!(
+        repo.copy_dir(fixture_path!(
             "unit_session_cache/concurrent_vet_and_map_with_spec_toggling_never_panics"
         ))
         .with_kcl_mod("vet_race", &[]);

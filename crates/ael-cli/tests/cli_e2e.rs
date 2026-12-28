@@ -499,9 +499,10 @@ fn with_forbidden_import(repo: &mut TestRepo) {
 #[test]
 fn check_matches_external_packages_and_rejects_internal_package_bindings() {
     let repo = boundary_repo();
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/check_matches_external_packages_and_rejects_internal_package_bindings/external"
-    ));
+    let scenario = fixture_path!(
+        "cli_e2e/check_matches_external_packages_and_rejects_internal_package_bindings"
+    );
+    repo.copy_dir(scenario.join("external"));
     let result = run_ael(
         repo.root(),
         &["check", "--allow-spec-edit", "--strict", "--json"],
@@ -514,9 +515,7 @@ fn check_matches_external_packages_and_rejects_internal_package_bindings() {
     assert_eq!(finding["rule"], "arch/forbidden-dep");
     assert!(finding["message"].as_str().unwrap().contains("node_fs"));
 
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/check_matches_external_packages_and_rejects_internal_package_bindings/invalid"
-    ));
+    repo.copy_dir(scenario.join("invalid"));
     let result = run_ael(
         repo.root(),
         &["check", "--allow-spec-edit", "--strict", "--json"],
@@ -1785,15 +1784,12 @@ fn claude_hook_enforces_committed_nested_workspace_spec() {
     fs::create_dir_all(sub.join("src")).unwrap();
     let init = run_ael(&sub, &["init"]);
     assert!(init.status.success(), "{init:?}");
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/claude_hook_enforces_committed_nested_workspace_spec/base"
-    ));
+    let scenario = fixture_path!("cli_e2e/claude_hook_enforces_committed_nested_workspace_spec");
+    repo.copy_dir(scenario.join("base"));
     repo.commit("commit nested sub/.ael workspace");
 
     // Mutate nested sub/.ael/system.k; hook invoked with cwd=sub must block via spec/readonly.
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/claude_hook_enforces_committed_nested_workspace_spec/mutated"
-    ));
+    repo.copy_dir(scenario.join("mutated"));
     let out = pipe_ael(
         ael(&sub)
             .env("XDG_STATE_HOME", state.path())
@@ -4820,14 +4816,13 @@ fn gate_script_fails_on_pr_errors_and_accepts_pr_spec_changes_with_a_summary() {
     //    `gate.sh --spec-only` accepts the `.ael/` change against `AEL_BASE` and passes while
     //    writing `$GITHUB_STEP_SUMMARY` and `::warning::`.
     fs::remove_file(repo.path("extra/unowned.rs")).unwrap();
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/gate_script_fails_on_pr_errors_and_accepts_pr_spec_changes_with_a_summary/base"
-    ));
+    let scenario = fixture_path!(
+        "cli_e2e/gate_script_fails_on_pr_errors_and_accepts_pr_spec_changes_with_a_summary"
+    );
+    repo.copy_dir(scenario.join("base"));
     assert!(run_ael(&root, &["pin"]).status.success());
     let base2 = repo.commit("add invariant");
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/gate_script_fails_on_pr_errors_and_accepts_pr_spec_changes_with_a_summary/reworded"
-    ));
+    repo.copy_dir(scenario.join("reworded"));
     repo.commit("reword invariant statement");
 
     let gate_ok = Command::new("bash")
@@ -5540,17 +5535,16 @@ fn vet_scopes_claims_before_grouping_and_handles_componentless_entities() {
     let repo = portable_repo();
     let report =
         |args: &[&str]| serde_json::from_str::<Value>(&ael_stdout(repo.root(), args)).unwrap();
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/vet_scopes_claims_before_grouping_and_handles_componentless_entities/draft"
-    ));
+    let scenario = fixture_path!(
+        "cli_e2e/vet_scopes_claims_before_grouping_and_handles_componentless_entities"
+    );
+    repo.copy_dir(scenario.join("draft"));
     let draft = report(&["vet", "--json"]);
     assert_eq!(draft["empty_spec"], false);
     assert_eq!(draft["gaps"]["total"], 1);
     assert_eq!(draft["gaps"]["items"][0]["partial"], false);
     assert_eq!(draft["questions"]["total"], 1);
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/vet_scopes_claims_before_grouping_and_handles_componentless_entities/with_shared"
-    ));
+    repo.copy_dir(scenario.join("with_shared"));
     let focused = report(&["vet", "--json", "--component", "fixture"]);
     assert_eq!(focused["questions"]["total"], 2);
     assert_eq!(
@@ -5776,11 +5770,10 @@ fn context_greenfield_mixed_hooks_and_doctor_e2e() {
 
     // 1. Greenfield System-only workspace: check --strict, map, vet, doctor all succeed.
     let sys_repo = TestRepo::new();
+    let scenario = fixture_path!("cli_e2e/context_greenfield_mixed_hooks_and_doctor_e2e");
     sys_repo
         .with_kcl_mod("gorilla_mux", &[])
-        .copy_dir(fixture_path!(
-            "cli_e2e/context_greenfield_mixed_hooks_and_doctor_e2e/greenfield"
-        ));
+        .copy_dir(scenario.join("greenfield"));
     let check_json: Value = serde_json::from_str(&ael_stdout(
         sys_repo.root(),
         &["check", "--strict", "--json"],
@@ -5819,17 +5812,13 @@ fn context_greenfield_mixed_hooks_and_doctor_e2e() {
     let mut mixed = TestRepo::new();
     mixed
         .with_kcl_mod("gorilla_mux", &[])
-        .copy_dir(fixture_path!(
-            "cli_e2e/context_greenfield_mixed_hooks_and_doctor_e2e/mixed_base"
-        ));
+        .copy_dir(scenario.join("mixed_base"));
     let legacy_map: Value =
         serde_json::from_str(&ael_stdout(mixed.root(), &["map", "--json"])).unwrap();
     assert_eq!(legacy_map["system"], "mux");
     assert!(legacy_map.get("context").is_none());
 
-    mixed.copy_dir(fixture_path!(
-        "cli_e2e/context_greenfield_mixed_hooks_and_doctor_e2e/mixed_context"
-    ));
+    mixed.copy_dir(scenario.join("mixed_context"));
     ael_stdout(mixed.root(), &["pin"]);
     mixed.commit("commit mixed spec with context");
     ael_stdout(mixed.root(), &["check", "--strict"]);
@@ -6466,13 +6455,12 @@ fn diff_impact_handles_all_four_spec_states_and_waived_barrel_edges() {
 
     // Waived forbidden edge via TS barrel redirection stays non-breaking.
     let mut ts = TestRepo::new();
-    ts.with_kcl_mod("barrel", &[]).copy_dir(fixture_path!(
-        "cli_e2e/diff_impact_handles_all_four_spec_states_and_waived_barrel_edges/base"
-    ));
+    let scenario =
+        fixture_path!("cli_e2e/diff_impact_handles_all_four_spec_states_and_waived_barrel_edges");
+    ts.with_kcl_mod("barrel", &[])
+        .copy_dir(scenario.join("base"));
     ts.commit("base");
-    ts.copy_dir(fixture_path!(
-        "cli_e2e/diff_impact_handles_all_four_spec_states_and_waived_barrel_edges/waived"
-    ));
+    ts.copy_dir(scenario.join("waived"));
     let waived = diff_impact_json(ts.root(), &["diff", "--impact", "--json"]);
     assert!(
         waived["added_import_edges"]
@@ -6611,9 +6599,8 @@ fn check_review_clean_lifecycle_and_json_schema() {
     );
     assert!(zero.contains("tests were not executed by AEL"), "{zero}");
 
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/check_review_clean_lifecycle_and_json_schema/edited"
-    ));
+    let scenario = fixture_path!("cli_e2e/check_review_clean_lifecycle_and_json_schema");
+    repo.copy_dir(scenario.join("edited"));
     let edited = review_run(&repo, &["check", "--review"], 0);
     assert!(edited.len() <= 400, "review exceeded 400 bytes: {edited:?}");
     assert!(edited.starts_with("AEL clean · 1 changed file"), "{edited}");
@@ -6656,9 +6643,7 @@ fn check_review_clean_lifecycle_and_json_schema() {
     fs::write(&spec_path, with_gap).unwrap();
     assert!(run_ael(repo.root(), &["pin"]).status.success());
     repo.commit("add gap");
-    repo.copy_dir(fixture_path!(
-        "cli_e2e/check_review_clean_lifecycle_and_json_schema/gapped"
-    ));
+    repo.copy_dir(scenario.join("gapped"));
     let gapped = review_run(&repo, &["check", "--review"], 0);
     assert!(
         gapped.len() <= 600,

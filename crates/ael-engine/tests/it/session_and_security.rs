@@ -12,7 +12,7 @@ use ael_testkit::{TestRepo, fixture_str, kcl};
 use rstest::rstest;
 
 use crate::{
-    accepted_opts, assert_diag, assert_no_rule, frozen_head_opts, strict_opts,
+    accepted_opts, assert_diag, assert_no_rule, fixture_path, frozen_head_opts, strict_opts,
     write_minimal_workspace,
 };
 
@@ -176,17 +176,15 @@ fn split_invalidation_reloads_only_stale_layers() {
     assert!(!s3.spec_reloaded && s3.source_reloaded);
     assert_eq!(engine.cached_index().unwrap().resolve("beta").count(), 1);
 
+    let scenario =
+        fixture_path("session_and_security/split_invalidation_reloads_only_stale_layers");
     // 3. Editing `.ael/system.k` without changing `policy.ignore` recompiles KCL ONLY.
-    repo.copy_dir(crate::fixture_path(
-        "session_and_security/split_invalidation_reloads_only_stale_layers/spec_edit",
-    ));
+    repo.copy_dir(scenario.join("spec_edit"));
     let s4 = engine.refresh_if_stale().unwrap();
     assert!(s4.spec_reloaded && !s4.source_reloaded);
 
     // 4. Editing `.ael/kcl.mod` to change `[ael] ignore` reloads BOTH spec and source.
-    repo.copy_dir(crate::fixture_path(
-        "session_and_security/split_invalidation_reloads_only_stale_layers/ignore_generated",
-    ));
+    repo.copy_dir(scenario.join("ignore_generated"));
     let s5 = engine.refresh_if_stale().unwrap();
     assert!(s5.spec_reloaded && s5.source_reloaded);
 
@@ -393,7 +391,7 @@ fn spec_fs_containment_and_spec_mutations() {
 
 #[test]
 fn engine_check_evaluates_active_change_freeze_and_waivers_end_to_end() {
-    let scenario = crate::fixture_path(
+    let scenario = fixture_path(
         "session_and_security/engine_check_evaluates_active_change_freeze_and_waivers_end_to_end",
     );
     let mut repo = TestRepo::new();
@@ -449,18 +447,22 @@ fn readonly_spec_base_catches_committed_signature_drift_as_error() {
 #[test]
 fn guard_critical_section_drift_blocks_bypass_and_ignores_unrelated_edits() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).copy_dir(crate::fixture_path("session_and_security/guard_critical_section_drift_blocks_bypass_and_ignores_unrelated_edits/base"));
+    let scenario = fixture_path(
+        "session_and_security/guard_critical_section_drift_blocks_bypass_and_ignores_unrelated_edits",
+    );
+    repo.with_kcl_mod("repo", &[])
+        .copy_dir(scenario.join("base"));
     repo.commit("v1");
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
     // 1. Unrelated helper edit + comment inside labeled section must NOT fire.
-    repo.copy_dir(crate::fixture_path("session_and_security/guard_critical_section_drift_blocks_bypass_and_ignores_unrelated_edits/unrelated_helper_edit"));
+    repo.copy_dir(scenario.join("unrelated_helper_edit"));
     let clean = engine.check(&CheckOptions::default()).unwrap();
     assert!(clean.passed(), "{:?}", clean.diagnostics());
 
     // 2. Wrapping the labeled section in `if !skip_wal` fires an error.
-    repo.copy_dir(crate::fixture_path("session_and_security/guard_critical_section_drift_blocks_bypass_and_ignores_unrelated_edits/wrap_in_if_guard"));
+    repo.copy_dir(scenario.join("wrap_in_if_guard"));
     let report = engine.check(&CheckOptions::default()).unwrap();
     assert!(!report.passed());
     assert_diag(
@@ -484,7 +486,7 @@ fn git_rev_cache_retargets_moved_non_head_branch_and_tags() {
     repo.git(&["tag", "v-light"]);
 
     // Advance `main` (`HEAD`) to v2.
-    repo.copy_dir(crate::fixture_path(
+    repo.copy_dir(fixture_path(
         "session_and_security/git_rev_cache_retargets_moved_non_head_branch_and_tags/v2",
     ));
     repo.commit("v2");
@@ -523,7 +525,7 @@ fn git_rev_cache_retargets_moved_non_head_branch_and_tags() {
 fn first_query_honors_ignore_and_graph_only_queries_skip_the_index() {
     let mut repo = TestRepo::new();
     write_minimal_workspace(&repo);
-    repo.copy_dir(crate::fixture_path("session_and_security/first_query_honors_ignore_and_graph_only_queries_skip_the_index/ignore_generated"));
+    repo.copy_dir(fixture_path("session_and_security/first_query_honors_ignore_and_graph_only_queries_skip_the_index/ignore_generated"));
     repo.commit("workspace with ignore");
 
     // Graph-only queries must not build the symbol index eagerly.
@@ -559,9 +561,12 @@ fn first_query_honors_ignore_and_graph_only_queries_skip_the_index() {
 #[test]
 fn working_tree_dirty_lines_reports_modified_and_ignores_untracked_and_deleted() {
     let mut repo = TestRepo::new();
-    repo.copy_dir(crate::fixture_path("session_and_security/working_tree_dirty_lines_reports_modified_and_ignores_untracked_and_deleted/base"));
+    let scenario = fixture_path(
+        "session_and_security/working_tree_dirty_lines_reports_modified_and_ignores_untracked_and_deleted",
+    );
+    repo.copy_dir(scenario.join("base"));
     repo.commit("initial");
-    repo.copy_dir(crate::fixture_path("session_and_security/working_tree_dirty_lines_reports_modified_and_ignores_untracked_and_deleted/modified"));
+    repo.copy_dir(scenario.join("modified"));
     repo.remove("src/deleted.rs");
 
     let dirty = GitRepo::new(repo.root()).working_tree_dirty_lines(&[
@@ -703,7 +708,7 @@ fn readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config() {
 
 #[test]
 fn model_schema_keeps_healthy_directories_queryable_and_guards_deprecated_base() {
-    let scenario = crate::fixture_path(
+    let scenario = fixture_path(
         "session_and_security/model_schema_keeps_healthy_directories_queryable_and_guards_deprecated_base",
     );
     let mut repo = TestRepo::new();
@@ -808,7 +813,7 @@ fn warm_engine_spec_cache_invalidates_when_symlink_planted_in_ael() {
 #[test]
 fn planted_gen_file_under_readonly_spec_is_pruned_and_does_not_clear_unowned_file() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).copy_dir(crate::fixture_path("session_and_security/planted_gen_file_under_readonly_spec_is_pruned_and_does_not_clear_unowned_file/base"));
+    repo.with_kcl_mod("repo", &[]).copy_dir(fixture_path("session_and_security/planted_gen_file_under_readonly_spec_is_pruned_and_does_not_clear_unowned_file/base"));
     repo.commit("baseline");
 
     // Smuggle an `impl.Bind` into the generated tree so it would own every source file.
@@ -831,7 +836,7 @@ _evil = Bind(ref.component("core")) { code = [glob("src/**")] }
 #[test]
 fn cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_detail() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).copy_dir(crate::fixture_path("session_and_security/cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_detail/base"));
+    repo.with_kcl_mod("repo", &[]).copy_dir(fixture_path("session_and_security/cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_detail/base"));
     repo.commit("rust workspace forbidden dep");
 
     let report = check(&repo, &CheckOptions::default());
@@ -929,7 +934,7 @@ fn spec_dir_rejects_symlinked_ael_dir_and_fifo_target() {
 
 #[test]
 fn greenfield_spec_first_check_validates_pure_model_without_source_files() {
-    let scenario = crate::fixture_path(
+    let scenario = fixture_path(
         "session_and_security/greenfield_spec_first_check_validates_pure_model_without_source_files",
     );
     let repo = TestRepo::non_git();
@@ -975,7 +980,7 @@ const WORKFLOW: &str = include_str!("../../../../handbook/workflow.md");
 #[test]
 fn authoring_examples_pass_strict_check_and_enforce_endpoint_constraints() {
     // Compile the authoring examples at their documented paths.
-    let scenario = crate::fixture_path(
+    let scenario = fixture_path(
         "session_and_security/authoring_examples_pass_strict_check_and_enforce_endpoint_constraints",
     );
     let mut repo = TestRepo::new();
@@ -1014,7 +1019,7 @@ fn authoring_examples_pass_strict_check_and_enforce_endpoint_constraints() {
 fn workflow_migration_passes_strict_check_against_main() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("guide_workflow", &[])
-        .copy_dir(crate::fixture_path(
+        .copy_dir(fixture_path(
             "session_and_security/workflow_migration_passes_strict_check_against_main",
         ));
     repo.commit("init workflow base");
@@ -1037,7 +1042,7 @@ fn workflow_migration_passes_strict_check_against_main() {
 
 #[test]
 fn rust_reexport_and_inline_forbidden_dep_explain_hop_and_collapse_inline_volume() {
-    let scenario = crate::fixture_path(
+    let scenario = fixture_path(
         "session_and_security/rust_reexport_and_inline_forbidden_dep_explain_hop_and_collapse_inline_volume",
     );
     let repo = TestRepo::new();
@@ -1072,7 +1077,7 @@ fn rust_reexport_and_inline_forbidden_dep_explain_hop_and_collapse_inline_volume
 
 #[test]
 fn extensible_parent_catchall_and_child_wildcard_globs_own_new_sibling_dirs() {
-    let scenario = crate::fixture_path(
+    let scenario = fixture_path(
         "session_and_security/extensible_parent_catchall_and_child_wildcard_globs_own_new_sibling_dirs",
     );
     let mut repo = TestRepo::new();
@@ -1115,7 +1120,7 @@ fn rust_external_forbids_match_component_ids_and_normalized_packages(
     #[case] source: &str,
     #[case] target: &str,
 ) {
-    let repo = model_repo(&crate::fixture_path(
+    let repo = model_repo(&fixture_path(
         "session_and_security/shared/core_forbids_externals",
     ));
     repo.write("src/lib.rs", source);
@@ -1126,7 +1131,7 @@ fn rust_external_forbids_match_component_ids_and_normalized_packages(
 #[test]
 fn check_reports_one_pin_finding_per_shared_symbol_with_operation_decisions() {
     let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).copy_dir(crate::fixture_path("session_and_security/check_reports_one_pin_finding_per_shared_symbol_with_operation_decisions/base"));
+    repo.with_kcl_mod("repo", &[]).copy_dir(fixture_path("session_and_security/check_reports_one_pin_finding_per_shared_symbol_with_operation_decisions/base"));
     let mut engine = engine(&repo);
 
     // Without a pinfile the shared anchor is one finding, not one per binding.
@@ -1197,14 +1202,12 @@ fn incremental_check_counts_known_findings_without_failing() {
 
 #[test]
 fn incremental_check_ignores_reexport_line_shifts() {
-    let (repo, mut engine) = committed_engine(&crate::fixture_path(
-        "session_and_security/incremental_check_ignores_reexport_line_shifts/base",
-    ));
+    let scenario =
+        fixture_path("session_and_security/incremental_check_ignores_reexport_line_shifts");
+    let (repo, mut engine) = committed_engine(&scenario.join("base"));
 
     // A new leading line shifts the re-export, which incremental must not report as a new finding.
-    repo.copy_dir(crate::fixture_path(
-        "session_and_security/incremental_check_ignores_reexport_line_shifts/barrel_line_shift",
-    ));
+    repo.copy_dir(scenario.join("barrel_line_shift"));
     let report = engine.check(&CheckOptions::default()).unwrap();
     assert!(has_rule(&report, Rule::ArchForbiddenDep), "{report:?}");
     let report = engine.check(&incremental()).unwrap();
@@ -1250,10 +1253,13 @@ ael.Component("legacy") { title = "Fixture", statement = "Legacy API.", external
     repo.with_kcl_mod("repo", &[])
         .spec("legacy.k", &kcl(LEGACY));
     let older = repo.commit("before the caller");
-    repo.copy_dir(crate::fixture_path("session_and_security/warm_baseline_check_invalidates_when_a_change_base_ref_moves/with_caller"));
+    let scenario = fixture_path(
+        "session_and_security/warm_baseline_check_invalidates_when_a_change_base_ref_moves",
+    );
+    repo.copy_dir(scenario.join("with_caller"));
     repo.commit("with the caller");
     repo.branch("migration-base");
-    repo.copy_dir(crate::fixture_path("session_and_security/warm_baseline_check_invalidates_when_a_change_base_ref_moves/migration"));
+    repo.copy_dir(scenario.join("migration"));
 
     let pinned = GitRev::parse(repo.commit("trusted base with active migration")).unwrap();
     let opts = CheckOptions {
@@ -1293,7 +1299,7 @@ fn incremental_check_evaluates_file_verifiers_and_head_relative_change_bases_in_
     let mut repo = TestRepo::new();
     // Seed `.ael/ael.pins` with `"verified v1\n"`, then tamper `proofs/invariant.txt` and add a
     // missing file verifier before committing `baseline`.
-    let scenario = crate::fixture_path(
+    let scenario = fixture_path(
         "session_and_security/incremental_check_evaluates_file_verifiers_and_head_relative_change_bases_in_memory",
     );
     repo.with_kcl_mod("repo", &[])
@@ -1369,7 +1375,7 @@ fn incremental_check_evaluates_file_verifiers_and_head_relative_change_bases_in_
 #[test]
 fn bare_forbidden_import_reports_the_target_boundary_decision() {
     // Keep the repository (and its temporary directory) alive while the engine reads it.
-    let (_repo, mut engine) = committed_engine(&crate::fixture_path(
+    let (_repo, mut engine) = committed_engine(&fixture_path(
         "session_and_security/bare_forbidden_import_reports_the_target_boundary_decision/base",
     ));
 
@@ -1418,10 +1424,13 @@ fn unevaluated(
 
 #[test]
 fn check_report_schema_covers_serialized_outcomes_and_closes_the_root() {
-    let mut repo = model_repo(&crate::fixture_path(
+    let mut repo = model_repo(&fixture_path(
         "session_and_security/shared/core_forbids_gix",
     ));
-    repo.copy_dir(crate::fixture_path("session_and_security/check_report_schema_covers_serialized_outcomes_and_closes_the_root/base"));
+    let scenario = fixture_path(
+        "session_and_security/check_report_schema_covers_serialized_outcomes_and_closes_the_root",
+    );
+    repo.copy_dir(scenario.join("base"));
     repo.commit("clean workspace");
 
     let mut engine = engine(&repo);
@@ -1429,7 +1438,7 @@ fn check_report_schema_covers_serialized_outcomes_and_closes_the_root() {
     let clean = engine.check(&options).unwrap();
     repo.write("src/lib.rs", "use gix::ObjectId;\npub fn entry() {}\n");
     let dirty = engine.check(&options).unwrap();
-    repo.copy_dir(crate::fixture_path("session_and_security/check_report_schema_covers_serialized_outcomes_and_closes_the_root/waived"));
+    repo.copy_dir(scenario.join("waived"));
     let waived = engine.check(&accepted_opts()).unwrap();
     repo.spec("kcl.mod", "[package\n");
     let blocked = engine.check(&options).unwrap();
@@ -1469,10 +1478,10 @@ fn check_report_schema_covers_serialized_outcomes_and_closes_the_root() {
 
 #[test]
 fn same_file_inline_rust_module_shadows_external_component() {
-    let repo = model_repo(&crate::fixture_path(
+    let repo = model_repo(&fixture_path(
         "session_and_security/shared/core_forbids_gix",
     ));
-    repo.copy_dir(crate::fixture_path(
+    repo.copy_dir(fixture_path(
         "session_and_security/same_file_inline_rust_module_shadows_external_component/base",
     ));
 
@@ -1497,12 +1506,13 @@ fn same_file_inline_rust_module_shadows_external_component() {
 
 #[test]
 fn prospective_gitignored_source_matches_created_source_boundaries() {
-    let mut repo = model_repo(&crate::fixture_path(
+    let mut repo = model_repo(&fixture_path(
         "session_and_security/shared/core_forbids_gix",
     ));
-    repo.copy_dir(crate::fixture_path(
+    repo.copy_dir(fixture_path(
         "session_and_security/prospective_gitignored_source_matches_created_source_boundaries/base",
-    ));
+    ))
+    .write(".gitignore", "/src/local/\n");
     repo.commit("track the ignore rule");
 
     let mut engine = engine(&repo);
@@ -1540,7 +1550,7 @@ fn warm_check_matches_cold_across_barrel_manifest_and_worktree_changes() {
         "export * from '../private/origin.mjs';\nexport * from './empty.js';\n";
     let forbidden = Rule::ArchForbiddenDep;
 
-    let scenario = crate::fixture_path(
+    let scenario = fixture_path(
         "session_and_security/warm_check_matches_cold_across_barrel_manifest_and_worktree_changes",
     );
     let mut repo = TestRepo::new();
@@ -1606,7 +1616,7 @@ fn warm_check_detects_same_size_large_source_edit_with_restored_mtime() {
     let rel = "src/lib.rs";
     let padding = format!("// {}\n", "x".repeat(128 * 1024));
     let original = format!("pub fn alpha() -> i32 {{ 1 }}\n{padding}");
-    let scenario = crate::fixture_path(
+    let scenario = fixture_path(
         "session_and_security/warm_check_detects_same_size_large_source_edit_with_restored_mtime",
     );
     repo.write(rel, &original)
@@ -1659,7 +1669,7 @@ fn warm_check_revalidates_file_anchors_outside_the_source_index() {
 
 #[test]
 fn warm_check_matches_cold_after_go_module_changes() {
-    let (repo, _) = committed_engine(&crate::fixture_path(
+    let (repo, _) = committed_engine(&fixture_path(
         "session_and_security/warm_check_matches_cold_after_go_module_changes/base",
     ));
 
@@ -1675,9 +1685,11 @@ fn warm_check_matches_cold_after_go_module_changes() {
 
 #[test]
 fn warm_check_revalidates_unindexed_import_targets() {
-    let (repo, _) = committed_engine(&crate::fixture_path(
+    let mut repo = model_repo(&fixture_path(
         "session_and_security/warm_check_revalidates_unindexed_import_targets/base",
     ));
+    repo.write(".gitignore", "/private/extra.ts\n");
+    repo.commit("baseline");
 
     // A gitignored target never enters the index, so the check must revalidate it directly.
     let target = "private/extra.ts";

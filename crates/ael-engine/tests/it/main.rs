@@ -36,9 +36,7 @@ fn open_engine(repo: &TestRepo) -> ael_engine::Engine {
 }
 
 pub fn fixture_path(rel: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(rel)
+    ael_testkit::fixture_path!(rel)
 }
 
 pub fn fixture_repo(rel: &str) -> TestRepo {

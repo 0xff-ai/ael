@@ -54,6 +54,26 @@ macro_rules! fixture_str {
     };
 }
 
+/// `(path, contents)` pairs for `files` under the calling crate's `tests/fixtures/<dir>/`.
+///
+/// Each path is relative to `dir`, so the array feeds an in-memory index laid out like the
+/// directory. Contents are embedded as by [`fixture_str!`]; arguments must be string literals.
+#[macro_export]
+macro_rules! fixture_files {
+    ($dir:literal, [$($file:literal),+ $(,)?]) => {
+        [$((
+            $file,
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/",
+                $dir,
+                "/",
+                $file
+            )),
+        )),+]
+    };
+}
+
 /// The `.ael/` directory of the spec-only fixture `name` under `fixtures/specs/`.
 ///
 /// Compiling writes `.gen/` next to the sources, so copy the directory before compiling it.

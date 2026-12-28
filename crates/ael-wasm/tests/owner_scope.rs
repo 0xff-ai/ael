@@ -2,13 +2,13 @@ use std::collections::BTreeSet;
 
 use ael_engine::{Engine, EngineConfig};
 use ael_model::views::{EditContract, EditContractItem, ScopeLevel};
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path};
 use ael_wasm::{GitMetadata, build_workbench_bundle};
 
 fn file_contracts(scenario: &str, file: &str) -> [EditContract; 2] {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("shared", &[])
-        .copy_dir(ael_testkit::fixture_path!("owner_scope").join(scenario));
+        .copy_dir(fixture_path!("owner_scope").join(scenario));
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let native = engine.edit_contracts(&[file.to_owned()]).unwrap();
     let bundle = build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
@@ -214,13 +214,12 @@ fn parity_nested_primary_owner_forbids_exempt_self_while_keeping_inherited_forbi
 
     // Native directory contracts preserve directory-wide forbids across all overlapping owners.
     let repo = TestRepo::non_git();
+    let scenario = fixture_path!(
+        "owner_scope/parity_nested_primary_owner_forbids_exempt_self_while_keeping_inherited_forbids"
+    );
     repo.with_kcl_mod("shared", &[])
-        .copy_dir(ael_testkit::fixture_path!("owner_scope").join(
-            "parity_nested_primary_owner_forbids_exempt_self_while_keeping_inherited_forbids/base",
-        ))
-        .copy_dir(ael_testkit::fixture_path!("owner_scope").join(
-            "parity_nested_primary_owner_forbids_exempt_self_while_keeping_inherited_forbids/read",
-        ));
+        .copy_dir(scenario.join("base"))
+        .copy_dir(scenario.join("read"));
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let dir_batch = engine
         .edit_contracts(&["src/modules/vault".to_owned()])

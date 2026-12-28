@@ -1021,7 +1021,11 @@ fn incremental_check_baseline_matches_directory_file_anchor_and_classifies_compi
 
     // 1. Pre-existing directory `impl.file("src")` error must match baseline `FindingId` and be suppressed.
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("inc_dir", &[]).copy_dir(fixture_path("context_history_scan/incremental_check_baseline_matches_directory_file_anchor_and_classifies_compile_errors/dir_anchor"));
+    let scenario = fixture_path(
+        "context_history_scan/incremental_check_baseline_matches_directory_file_anchor_and_classifies_compile_errors",
+    );
+    repo.with_kcl_mod("inc_dir", &[])
+        .copy_dir(scenario.join("dir_anchor"));
     repo.commit("baseline with dir anchor");
 
     repo.write("src/lib.rs", "pub fn op() { let _ = 1; }\n");
@@ -1048,10 +1052,14 @@ fn incremental_check_baseline_matches_directory_file_anchor_and_classifies_compi
 
     // 2. Broken KCL manifest/syntax at baseline must report CompileError (not GitError).
     let mut broken = TestRepo::new();
-    broken.with_kcl_mod("inc_broken", &[]).copy_dir(fixture_path("context_history_scan/incremental_check_baseline_matches_directory_file_anchor_and_classifies_compile_errors/broken_baseline"));
+    broken
+        .with_kcl_mod("inc_broken", &[])
+        .copy_dir(scenario.join("broken_baseline"));
     broken.commit("broken baseline");
 
-    broken.with_kcl_mod("inc_broken", &[]).copy_dir(fixture_path("context_history_scan/incremental_check_baseline_matches_directory_file_anchor_and_classifies_compile_errors/broken_fixed"));
+    broken
+        .with_kcl_mod("inc_broken", &[])
+        .copy_dir(scenario.join("broken_fixed"));
     let mut eng = Engine::new(EngineConfig::new(broken.root())).unwrap();
     let err = eng
         .check(&CheckOptions {

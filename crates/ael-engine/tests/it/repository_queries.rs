@@ -324,7 +324,10 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
 #[test]
 fn refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity() {
     let repo = rust_repo("svc");
-    repo.copy_dir(fixture_path("repository_queries/refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity/rust"));
+    let scenario = fixture_path(
+        "repository_queries/refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity",
+    );
+    repo.copy_dir(scenario.join("rust"));
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine
         .scan_refs_report(&RefsScanOptions {
@@ -402,7 +405,7 @@ fn refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity() {
 
     // TypeScript barrels, enclosing types, file leads, and ambiguity/missing errors.
     let ts = TestRepo::non_git();
-    ts.copy_dir(fixture_path("repository_queries/refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity/typescript"));
+    ts.copy_dir(scenario.join("typescript"));
     let mut ts_engine = Engine::new(EngineConfig::new(ts.root())).unwrap();
     let host = ts_engine
         .scan_refs_report(&RefsScanOptions {
@@ -462,7 +465,7 @@ fn refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity() {
 
     // Go honesty limits.
     let go = TestRepo::non_git();
-    go.copy_dir(fixture_path("repository_queries/refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity/go"));
+    go.copy_dir(scenario.join("go"));
     let mut go_engine = Engine::new(EngineConfig::new(go.root())).unwrap();
     let go_rep = go_engine
         .scan_refs_report(&RefsScanOptions {

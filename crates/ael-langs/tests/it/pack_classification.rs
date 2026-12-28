@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use ael_ast::resolve::Role;
-use ael_testkit::fixture_str;
+use ael_testkit::{fixture_files, fixture_str};
 
 #[test]
 fn rust_classification_respects_cargo_crate_root_and_preserves_src_docs() {
@@ -286,11 +286,10 @@ fn byte_spans_disambiguate_same_line_declarations() {
 
 #[test]
 fn rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites() {
-    let index = index_with![
-        "Cargo.toml" => fixture_str!("pack_classification/rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites/Cargo.toml"),
-        "src/lib.rs" => fixture_str!("pack_classification/rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites/src/lib.rs"),
-        "tests/macro_only.rs" => fixture_str!("pack_classification/rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites/tests/macro_only.rs"),
-    ];
+    let index = ael_langs::builtins().test_index(&fixture_files!(
+        "pack_classification/rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites",
+        ["Cargo.toml", "src/lib.rs", "tests/macro_only.rs"]
+    ));
 
     assert!(
         index

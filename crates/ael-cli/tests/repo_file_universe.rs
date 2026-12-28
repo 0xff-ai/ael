@@ -12,14 +12,6 @@ use serde_json::Value;
 const BROKEN_ANCHOR: &str = "bind/broken-anchor";
 const UNBOUND_FILE: &str = "bind/unbound-file";
 
-#[derive(Debug, Clone, Copy)]
-enum Layout {
-    /// A Go component and a Lean-only `spec/**` component, as in the issue reproduction.
-    MixedGoLean,
-    /// Only Lean files; no file has a language adapter.
-    LeanOnly,
-}
-
 fn repository(scenario: &Path) -> TestRepo {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[]).copy_dir(scenario);
@@ -55,23 +47,17 @@ fn rules(check: &Value) -> Vec<&str> {
 }
 
 #[rstest]
-#[case::mixed_correct_glob(Layout::MixedGoLean, "shared/mixed_go_lean", "spec/**", false)]
+#[case::mixed_correct_glob("shared/mixed_go_lean", false)]
 #[case::mixed_misspelled_glob(
-    Layout::MixedGoLean,
     "check_rejects_only_globs_that_match_no_repository_file/mixed_misspelled_glob",
-    "specs/**",
     true
 )]
 #[case::lean_only_correct_glob(
-    Layout::LeanOnly,
     "check_rejects_only_globs_that_match_no_repository_file/lean_only_correct_glob",
-    "spec/**",
     false
 )]
 fn check_rejects_only_globs_that_match_no_repository_file(
-    #[case] layout: Layout,
     #[case] scenario: &str,
-    #[case] spec_glob: &str,
     #[case] broken: bool,
 ) {
     let repo = repository(&fixture_path!("repo_file_universe").join(scenario));
@@ -81,11 +67,7 @@ fn check_rejects_only_globs_that_match_no_repository_file(
         &["check", "--allow-spec-edit", "--strict", "--json"],
     );
 
-    assert_eq!(
-        rules(&check).contains(&BROKEN_ANCHOR),
-        broken,
-        "`{spec_glob}` in {layout:?}"
-    );
+    assert_eq!(rules(&check).contains(&BROKEN_ANCHOR), broken, "{scenario}");
     assert_eq!(
         success, !broken,
         "exit status follows the broken-anchor verdict"

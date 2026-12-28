@@ -2,7 +2,7 @@
 //! label scoping, test classification, and import resolution.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::{
@@ -16,7 +16,7 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     b.build()
 });
 
-use ael_testkit::{TestRepo, fixture_str};
+use ael_testkit::{TestRepo, fixture_path, fixture_str};
 
 fn extract_symbols(path: &Path, source: &str) -> Vec<SymbolSpan> {
     REGISTRY.extract_symbols(path, source)
@@ -34,12 +34,6 @@ fn build(repo: &TestRepo) -> SymbolIndex {
             .unwrap(),
     );
     SymbolIndex::build_from_source(&source, &config, &REGISTRY, None).unwrap()
-}
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
 }
 
 fn core_workspace() -> TestRepo {
@@ -366,7 +360,7 @@ type Rows<'a> = &'a [(&'a str, &'a str)];
     ] as Rows),
 ])]
 fn project_imports(#[case] name: &str, #[case] callers: &[(&str, Rows<'_>)]) {
-    let dir = fixture(name);
+    let dir = fixture_path!(name);
     if matches!(name, "precedence" | "nested" | "npm" | "pnpm") {
         REGISTRY.assert_cold_matches_incremental(&dir);
     }
@@ -403,7 +397,7 @@ fn autodetection(#[case] profile: &str, #[case] expected: [&str; 3]) {
 #[test]
 fn manifest_snapshots() {
     let repo = TestRepo::non_git();
-    repo.copy_dir(fixture("manifest_snapshots"));
+    repo.copy_dir(fixture_path!("manifest_snapshots"));
     let app = "src/App.sol";
     let toml = "foundry.toml";
     let txt = "remappings.txt";
@@ -668,7 +662,7 @@ fn body_and_label_hashes_include_literal_contents() {
 
 #[test]
 fn vendored_manifests_do_not_change_context_precedence() {
-    let index = REGISTRY.fixture_index(&fixture("vendored_precedence"));
+    let index = REGISTRY.fixture_index(&fixture_path!("vendored_precedence"));
     assert_eq!(targets(&index, "dependencies/d/A.sol"), ["src/sub/X.sol"]);
 }
 
@@ -680,7 +674,7 @@ fn malformed_foundry_manifest_reports_issue() {
 
 #[test]
 fn foundry_workspace_units_track_nested_projects_with_sources() {
-    let index = REGISTRY.fixture_index(&fixture("workspace_units"));
+    let index = REGISTRY.fixture_index(&fixture_path!("workspace_units"));
     let mut roots: Vec<_> = index
         .build_units()
         .into_iter()

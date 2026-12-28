@@ -1,9 +1,9 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::signature_compat::CompatClass::{self, Breaking, Compatible, Review};
 use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind};
-use ael_testkit::fixture_str;
+use ael_testkit::{fixture_path, fixture_str};
 use rstest::rstest;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -11,12 +11,6 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     ael_lang_python::register(&mut b);
     b.build()
 });
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
 
 fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
     index
@@ -46,7 +40,7 @@ fn concrete_python_prefix_blocks_later_children(#[case] parent: &str) {
 
 #[test]
 fn python_declarations_labels_and_pyproject_roots() {
-    let fixture = fixture("pyproject_billing");
+    let fixture = fixture_path!("pyproject_billing");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
     assert_eq!(
@@ -66,9 +60,9 @@ fn python_declarations_labels_and_pyproject_roots() {
 }
 
 mod suite {
-    use super::{REGISTRY, fixture};
+    use super::REGISTRY;
 
-    use ael_testkit::fixture_str;
+    use ael_testkit::{fixture_files, fixture_path, fixture_str};
     use std::collections::{BTreeMap, BTreeSet};
 
     use ael_ast::{
@@ -126,9 +120,8 @@ mod suite {
 
     #[test]
     fn extracts_python_enriched_kinds_and_relative_imports() {
-        let index = REGISTRY.fixture_index(&fixture(
-            "python/extracts_python_enriched_kinds_and_relative_imports/kinds",
-        ));
+        let scenario = fixture_path!("python/extracts_python_enriched_kinds_and_relative_imports");
+        let index = REGISTRY.fixture_index(&scenario.join("kinds"));
         assert_decls(
             index.file("app/service.py"),
             &[
@@ -143,9 +136,7 @@ mod suite {
             &["inner_const"],
         );
 
-        let rel = REGISTRY.fixture_index(&fixture(
-            "python/extracts_python_enriched_kinds_and_relative_imports/relative",
-        ));
+        let rel = REGISTRY.fixture_index(&scenario.join("relative"));
         let by_line: Vec<(String, BTreeSet<String>)> = rel
             .file_imports("pkg/mod.py")
             .map(|s| {
@@ -170,8 +161,8 @@ mod suite {
 
     #[test]
     fn python_rejects_out_of_repo_relative_imports() {
-        let index = REGISTRY.fixture_index(&fixture(
-            "python/python_rejects_out_of_repo_relative_imports",
+        let index = REGISTRY.fixture_index(&fixture_path!(
+            "python/python_rejects_out_of_repo_relative_imports"
         ));
         let targets = |pred: fn(&str) -> bool| -> BTreeSet<String> {
             index
@@ -193,17 +184,25 @@ mod suite {
         let barrel = "src/pkg/__init__.py";
         let nested = "src/pkg/inner/__init__.py";
         let index = REGISTRY.consumer_index(
-            (caller, fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/app.py")),
-            &[
-                ("src/pkg/sub.py", fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/sub.py")),
-                ("src/pkg/other/mod.py", fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/other/mod.py")),
-                ("src/pkg/noise.py", fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/noise.py")),
-                ("src/pkg/pathlib.py", fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/pathlib.py")),
-            ],
-            &[
-                (barrel, fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/__init__.py")),
-                (nested, fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/inner/__init__.py")),
-            ],
+            (
+                caller,
+                fixture_str!(
+                    "python/python_named_imports_route_through_ignored_src_package_barrels/app.py"
+                ),
+            ),
+            &fixture_files!(
+                "python/python_named_imports_route_through_ignored_src_package_barrels",
+                [
+                    "src/pkg/sub.py",
+                    "src/pkg/other/mod.py",
+                    "src/pkg/noise.py",
+                    "src/pkg/pathlib.py"
+                ]
+            ),
+            &fixture_files!(
+                "python/python_named_imports_route_through_ignored_src_package_barrels",
+                ["src/pkg/__init__.py", "src/pkg/inner/__init__.py"]
+            ),
         );
         assert!(index.file(barrel).is_empty() && index.file(nested).is_empty());
         assert_detailed(
@@ -227,11 +226,18 @@ mod suite {
     #[rstest]
     #[case::literal_all_and_cycles(
         fixture_str!("python/python_star_imports_route_through_init_barrels/literal_all_and_cycles/app.py"),
-        &[
-            ("pkg/impl.py", fixture_str!("python/python_star_imports_route_through_init_barrels/literal_all_and_cycles/pkg/impl.py")),
-            ("pkg/noise.py", fixture_str!("python/python_star_imports_route_through_init_barrels/literal_all_and_cycles/pkg/noise.py")),
-        ],
-        &[("pkg/__init__.py", fixture_str!("python/python_star_imports_route_through_init_barrels/literal_all_and_cycles/pkg/__init__.py"))],
+        &fixture_files!(
+            "python/python_star_imports_route_through_init_barrels/literal_all_and_cycles",
+            [
+                "pkg/impl.py", "pkg/noise.py",
+            ]
+        ),
+        &fixture_files!(
+            "python/python_star_imports_route_through_init_barrels/literal_all_and_cycles",
+            [
+                "pkg/__init__.py",
+            ]
+        ),
         vec![
             vec![hop("pkg/impl.py", "pkg/__init__.py", 2)],
             vec![],
@@ -241,11 +247,18 @@ mod suite {
     )]
     #[case::unbound_children_are_not_loaded(
         fixture_str!("python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded/app.py"),
-        &[
-            ("backend/__init__.py", fixture_str!("python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded/backend/__init__.py")),
-            ("backend/noise.py", fixture_str!("python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded/backend/noise.py")),
-        ],
-        &[("facade/__init__.py", fixture_str!("python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded/facade/__init__.py"))],
+        &fixture_files!(
+            "python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded",
+            [
+                "backend/__init__.py", "backend/noise.py",
+            ]
+        ),
+        &fixture_files!(
+            "python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded",
+            [
+                "facade/__init__.py",
+            ]
+        ),
         vec![
             vec![],
             vec![hop("backend/__init__.py", "facade/__init__.py", 1)],
@@ -265,7 +278,7 @@ mod suite {
 
     #[test]
     fn python_module_imports_reach_only_the_attributes_read_from_indexed_modules() {
-        let fixture = fixture("module_imports");
+        let fixture = fixture_path!("module_imports");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let caller = "pkg/app.py";
         let index = REGISTRY.fixture_index(&fixture);
@@ -426,7 +439,7 @@ mod suite {
 
     #[test]
     fn python_imports_read_the_names_they_reach_through_reexports_and_submodules() {
-        let fixture = fixture("reexport_names");
+        let fixture = fixture_path!("reexport_names");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let index = REGISTRY.fixture_index(&fixture);
         let routes = index.import_names("app.py");
@@ -527,7 +540,7 @@ mod suite {
 
     #[test]
     fn python_workspace_units_track_nested_projects_with_sources() {
-        let fixture = fixture("workspace_units");
+        let fixture = fixture_path!("workspace_units");
         let index = REGISTRY.fixture_index(&fixture);
         let mut roots: Vec<_> = index
             .build_units()
@@ -675,8 +688,8 @@ mod suite {
 
     #[test]
     fn python_relative_from_submodule_skips_parent_init_and_keeps_symbol_lookup() {
-        let index = REGISTRY.fixture_index(&fixture(
-            "python/python_relative_from_submodule_skips_parent_init_and_keeps_symbol_lookup",
+        let index = REGISTRY.fixture_index(&fixture_path!(
+            "python/python_relative_from_submodule_skips_parent_init_and_keeps_symbol_lookup"
         ));
         let got: Vec<(String, Vec<String>)> = index
             .file_imports("app/core/mod.py")

@@ -1,11 +1,10 @@
-use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{
     Registry, RegistryBuilder, SymbolIndex,
     resolve::{ResolutionIssue, Role},
 };
-use ael_testkit::fixture_str;
+use ael_testkit::{fixture_files, fixture_path, fixture_str};
 use rstest::rstest;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -13,12 +12,6 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     ael_lang_rust::register(&mut b);
     b.build()
 });
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
 
 macro_rules! index_with {
     ($($file:expr => $body:expr),+ $(,)?) => {{
@@ -60,7 +53,7 @@ fn app(toml: &str) -> SymbolIndex {
 #[case(TEST, "remote", "remote-lib")]
 #[case(APP, "local", "local")]
 fn dependencies(#[case] file: &str, #[case] alias: &str, #[case] package: &str) {
-    let mut i = REGISTRY.fixture_index(&fixture("dependencies"));
+    let mut i = REGISTRY.fixture_index(&fixture_path!("dependencies"));
     i.insert(file, &format!("use {alias}::Token;"));
     let span = if file.starts_with("crates/app/tests/") || file.starts_with("crates/app/benches/") {
         i.file_verification_imports(file).first().unwrap()
@@ -79,20 +72,23 @@ fn dependencies(#[case] file: &str, #[case] alias: &str, #[case] package: &str) 
 fn proc_macro_token_trees_and_undeclared_crates_do_not_resolve() {
     let macros = "crates/macros/src/lib.rs";
     let expr = "crates/parser/src/grammar/expr.rs";
-    let mut i = index_with![
-        "Cargo.toml" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/Cargo.toml"),
-        "crates/macros/Cargo.toml" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/macros/Cargo.toml"),
-        macros => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/macros/src/lib.rs"),
-        "crates/hir-ty/Cargo.toml" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/hir-ty/Cargo.toml"),
-        "crates/hir-ty/src/lib.rs" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/hir-ty/src/lib.rs"),
-        "crates/parser/Cargo.toml" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/parser/Cargo.toml"),
-        "crates/parser/src/lib.rs" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/parser/src/lib.rs"),
-        "crates/parser/src/grammar/mod.rs" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/parser/src/grammar/mod.rs"),
-        "crates/parser/src/grammar/paths.rs" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/parser/src/grammar/paths.rs"),
-        expr => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/parser/src/grammar/expr.rs"),
-        "crates/paths/Cargo.toml" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/paths/Cargo.toml"),
-        "crates/paths/src/lib.rs" => fixture_str!("cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base/crates/paths/src/lib.rs"),
-    ];
+    let mut i = REGISTRY.test_index(&fixture_files!(
+        "cargo/proc_macro_token_trees_and_undeclared_crates_do_not_resolve/base",
+        [
+            "Cargo.toml",
+            "crates/macros/Cargo.toml",
+            "crates/macros/src/lib.rs",
+            "crates/hir-ty/Cargo.toml",
+            "crates/hir-ty/src/lib.rs",
+            "crates/parser/Cargo.toml",
+            "crates/parser/src/lib.rs",
+            "crates/parser/src/grammar/mod.rs",
+            "crates/parser/src/grammar/paths.rs",
+            "crates/parser/src/grammar/expr.rs",
+            "crates/paths/Cargo.toml",
+            "crates/paths/src/lib.rs"
+        ]
+    ));
     let imports: Vec<_> = i.file_imports(macros).collect();
     assert_eq!(imports.len(), 1, "{imports:?}");
     assert_eq!(imports[0].start_line(), 3);
@@ -130,18 +126,21 @@ fn dev_dependencies_are_scoped_to_test_and_cfg_test_units() {
     let inline = "crates/app/src/inner.rs";
     let tests_mod = "crates/app/src/tests.rs";
     let tests_helper = "crates/app/src/tests/helper.rs";
-    let i = index_with![
-        "Cargo.toml" => fixture_str!("cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units/Cargo.toml"),
-        "crates/app/Cargo.toml" => fixture_str!("cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units/crates/app/Cargo.toml"),
-        APP => fixture_str!("cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units/crates/app/src/lib.rs"),
-        inline => fixture_str!("cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units/crates/app/src/inner.rs"),
-        TEST => fixture_str!("cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units/crates/app/tests/check.rs"),
-        BENCH => fixture_str!("cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units/crates/app/benches/perf.rs"),
-        tests_mod => fixture_str!("cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units/crates/app/src/tests.rs"),
-        tests_helper => fixture_str!("cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units/crates/app/src/tests/helper.rs"),
-        SECRET => TOKEN,
-        "crates/secret/Cargo.toml" => fixture_str!("cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units/crates/secret/Cargo.toml"),
-    ];
+    let mut i = REGISTRY.test_index(&fixture_files!(
+        "cargo/dev_dependencies_are_scoped_to_test_and_cfg_test_units",
+        [
+            "Cargo.toml",
+            "crates/app/Cargo.toml",
+            "crates/app/src/lib.rs",
+            "crates/app/src/inner.rs",
+            "crates/app/tests/check.rs",
+            "crates/app/benches/perf.rs",
+            "crates/app/src/tests.rs",
+            "crates/app/src/tests/helper.rs",
+            "crates/secret/Cargo.toml"
+        ]
+    ));
+    i.insert(SECRET, TOKEN);
     // Production imports ignore dev-dependencies; cfg(test) items resolve as Role::Test.
     assert_eq!(targets(&i, APP), [Vec::<String>::new()]);
     assert_eq!(i.classify_path(inline), Role::Production);
@@ -239,7 +238,7 @@ fn custom_library() {
 
 #[test]
 fn nested_workspace() {
-    let fixture = fixture("nested_workspace");
+    let fixture = fixture_path!("nested_workspace");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let mut i = REGISTRY.fixture_index(&fixture);
     let workspace = "crates/Cargo.toml";
@@ -252,7 +251,7 @@ fn nested_workspace() {
 
 #[test]
 fn platform_alternatives() {
-    let fixture = fixture("platform_alternatives");
+    let fixture = fixture_path!("platform_alternatives");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let i = REGISTRY.fixture_index(&fixture);
     let r = i.resolve_import(i.file_imports(APP).next().unwrap());
@@ -337,7 +336,7 @@ fn rejected_workspace_blocks_dependency_inheritance() {
 }
 
 mod suite {
-    use super::{REGISTRY, fixture};
+    use super::REGISTRY;
 
     use std::collections::BTreeSet;
 
@@ -346,7 +345,7 @@ mod suite {
         resolve::ResolutionIssue,
         test_support::{assert_blake3_hex, contract_hash, find_symbol},
     };
-    use ael_testkit::{fixture_path, fixture_str};
+    use ael_testkit::{fixture_files, fixture_path, fixture_str};
     use rstest::rstest;
 
     fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
@@ -453,14 +452,11 @@ mod suite {
 
     #[test]
     fn rust_inline_mod_imports_and_cfg_test_isolation() {
-        let inline = REGISTRY.fixture_index(&fixture(
-            "cargo/rust_inline_mod_imports_and_cfg_test_isolation/inline",
-        ));
+        let scenario = fixture_path!("cargo/rust_inline_mod_imports_and_cfg_test_isolation");
+        let inline = REGISTRY.fixture_index(&scenario.join("inline"));
         assert_eq!(inline.imports("src/host.rs"), vec![vec!["src/other.rs"]; 3]);
 
-        let cfg = REGISTRY.fixture_index(&fixture(
-            "cargo/rust_inline_mod_imports_and_cfg_test_isolation/cfg",
-        ));
+        let cfg = REGISTRY.fixture_index(&scenario.join("cfg"));
         assert!(
             cfg.imports("src/db.rs")
                 .iter()
@@ -521,7 +517,7 @@ mod suite {
             );
         }
 
-        let cross_dir = fixture("cross_crate");
+        let cross_dir = fixture_path!("cross_crate");
         REGISTRY.assert_cold_matches_incremental(&cross_dir);
         let cross = REGISTRY.fixture_index(&cross_dir);
         assert_eq!(
@@ -630,35 +626,15 @@ mod suite {
         );
         let index = REGISTRY.consumer_index(
             (writer, &source),
-            &[
-                (
-                    "src/tx/single_writer/mod.rs",
-                    fixture_str!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/src/tx/single_writer/mod.rs"),
-                ),
-                ("src/batch/mod.rs", fixture_str!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/src/batch/mod.rs")),
-                ("src/deep/leaf.rs", fixture_str!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/src/deep/leaf.rs")),
-                (
-                    "src/deep/mid.rs",
-                    fixture_str!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/src/deep/mid.rs"),
-                ),
-                (
-                    "src/glob_src.rs",
-                    fixture_str!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/src/glob_src.rs"),
-                ),
-                ("src/priv_origin.rs", fixture_str!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/src/priv_origin.rs")),
-                (
-                    "src/priv_facade.rs",
-                    fixture_str!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/src/priv_facade.rs"),
-                ),
-                (
-                    "src/cycle_a.rs",
-                    fixture_str!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/src/cycle_a.rs"),
-                ),
-                (
-                    "src/cycle_b.rs",
-                    fixture_str!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/src/cycle_b.rs"),
-                ),
-            ],
+            &fixture_files!(
+                "cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use",
+                [
+                    "src/tx/single_writer/mod.rs", "src/batch/mod.rs",
+                    "src/deep/leaf.rs", "src/deep/mid.rs", "src/glob_src.rs",
+                    "src/priv_origin.rs", "src/priv_facade.rs",
+                    "src/cycle_a.rs", "src/cycle_b.rs",
+                ]
+            ),
             &[("src/tx/mod.rs", tx), ("src/lib.rs", root)],
         );
         let detailed = index.detailed_imports(writer);
@@ -718,7 +694,7 @@ mod suite {
             assert_eq!(glob.imports(&path), want);
         }
 
-        let nested_glob = REGISTRY.fixture_index(&fixture("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/nested_glob"));
+        let nested_glob = REGISTRY.fixture_index(&fixture_path!("cargo/rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use/nested_glob"));
         let imports: Vec<_> = nested_glob.file_imports("src/lib.rs").collect();
         let alias = imports
             .iter()
@@ -764,7 +740,7 @@ mod suite {
 
     #[test]
     fn rust_target_scope_and_inline_paths() {
-        let fixture = fixture("target_scope");
+        let fixture = fixture_path!("target_scope");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let index = REGISTRY.fixture_index(&fixture);
         let main_targets = index.imports("crates/app/src/main.rs");
@@ -813,8 +789,8 @@ mod suite {
 
     #[test]
     fn rust_glob_distinguishes_variants_from_references() {
-        let index = REGISTRY.fixture_index(&fixture(
-            "cargo/rust_glob_distinguishes_variants_from_references",
+        let index = REGISTRY.fixture_index(&fixture_path!(
+            "cargo/rust_glob_distinguishes_variants_from_references"
         ));
         let targets: Vec<_> = index
             .file_imports("src/keyword.rs")
@@ -883,9 +859,8 @@ mod suite {
             check(&i, 1, false);
         }
 
-        let member = REGISTRY.fixture_index(&fixture(
-            "cargo/cargo_manifest_names_membership_and_rejection/member",
-        ));
+        let scenario = fixture_path!("cargo/cargo_manifest_names_membership_and_rejection");
+        let member = REGISTRY.fixture_index(&scenario.join("member"));
         let names: Vec<_> = member
             .build_units()
             .into_iter()
@@ -905,9 +880,7 @@ mod suite {
         assert_eq!(rooted.build_units()[0].name.as_deref(), Some("root"));
         assert!(rooted.manifest_issues().any(|i| i.path == "/Cargo.toml"));
 
-        let mut rejected = REGISTRY.fixture_index(&fixture(
-            "cargo/cargo_manifest_names_membership_and_rejection/rejected",
-        ));
+        let mut rejected = REGISTRY.fixture_index(&scenario.join("rejected"));
         assert_eq!(
             rejected.imports("nested/src/lib.rs"),
             vec![vec!["api/src/lib.rs"]]
@@ -1030,12 +1003,15 @@ fn many_external_globs_do_not_blow_up_and_chained_local_globs_resolve() {
     assert!(saw_ext99, "expected ext99::Thing to resolve as external");
 
     // Out-of-order chained local globs: `use sub_mod::*;` appears before `use crate::provider::*;`
-    let chained = index_with![
-        "crates/app/Cargo.toml" => fixture_str!("cargo/many_external_globs_do_not_blow_up_and_chained_local_globs_resolve/chained/crates/app/Cargo.toml"),
-        "crates/app/src/lib.rs" => fixture_str!("cargo/many_external_globs_do_not_blow_up_and_chained_local_globs_resolve/chained/crates/app/src/lib.rs"),
-        "crates/app/src/provider.rs" => fixture_str!("cargo/many_external_globs_do_not_blow_up_and_chained_local_globs_resolve/chained/crates/app/src/provider.rs"),
-        "crates/app/src/consumer.rs" => fixture_str!("cargo/many_external_globs_do_not_blow_up_and_chained_local_globs_resolve/chained/crates/app/src/consumer.rs"),
-    ];
+    let chained = REGISTRY.test_index(&fixture_files!(
+        "cargo/many_external_globs_do_not_blow_up_and_chained_local_globs_resolve/chained",
+        [
+            "crates/app/Cargo.toml",
+            "crates/app/src/lib.rs",
+            "crates/app/src/provider.rs",
+            "crates/app/src/consumer.rs"
+        ]
+    ));
     let alias = chained
         .file_imports("crates/app/src/consumer.rs")
         .find(|s| s.name == "Secret")

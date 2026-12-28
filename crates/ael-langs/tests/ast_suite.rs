@@ -2,7 +2,7 @@ pub mod support;
 use std::collections::BTreeSet;
 
 use ael_ast::{AnchorTarget, SymbolIndex, SymbolSpan};
-use ael_testkit::fixture_str;
+use ael_testkit::fixture_files;
 use support::TestRepo;
 
 macro_rules! pairs {
@@ -137,38 +137,16 @@ fn language_import_resolution_precedence_and_disambiguation() {
     );
 
     // A sibling wins over ambiguous suffixes. System headers stay external.
-    let index = index_with(&[
-        (
+    let index = index_with(&fixture_files!(
+        "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling",
+        [
             "a/helper.h",
-            fixture_str!(
-                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/a/helper.h"
-            ),
-        ),
-        (
             "z/helper.h",
-            fixture_str!(
-                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/z/helper.h"
-            ),
-        ),
-        (
             "include/unique.h",
-            fixture_str!(
-                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/include/unique.h"
-            ),
-        ),
-        (
             "z/work.c",
-            fixture_str!(
-                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/z/work.c"
-            ),
-        ),
-        (
-            "x/work.c",
-            fixture_str!(
-                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/x/work.c"
-            ),
-        ),
-    ]);
+            "x/work.c"
+        ]
+    ));
     assert_imports(&index, "z/work.c", "z/helper.h");
     assert_imports(&index, "x/work.c", "| include/unique.h |");
     assert_external(
@@ -229,17 +207,20 @@ fn anchor_suffix_and_dot_alias_matrix() {
             AnchorTarget::FileScoped { file, name }
         );
     }
-    let files = pairs![
-        "app/auth.py" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/app/auth.py"),
-        "internal/pkg.go" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/internal/pkg.go"),
-        "src/api.ts" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/api.ts"),
-        "src/c_mod.c" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/c_mod.c"),
-        "src/crate_mod.rs" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/crate_mod.rs"),
-        "src/storage/pager.rs" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/storage/pager.rs"),
-        "src/storage/wal.rs" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/storage/wal.rs"),
-        "tests/test_auth.py" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/tests/test_auth.py"),
-    ];
-    let i = index_with(files);
+    let files = fixture_files!(
+        "ast_suite/anchor_suffix_and_dot_alias_matrix",
+        [
+            "app/auth.py",
+            "internal/pkg.go",
+            "src/api.ts",
+            "src/c_mod.c",
+            "src/crate_mod.rs",
+            "src/storage/pager.rs",
+            "src/storage/wal.rs",
+            "tests/test_auth.py"
+        ]
+    );
+    let i = index_with(&files);
     let owned = files.map(|(file, _)| file.to_owned()).into();
     let pager = "crate::storage::pager::flush";
     let wal = "crate::storage::wal::flush";

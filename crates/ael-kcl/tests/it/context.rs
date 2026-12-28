@@ -11,9 +11,12 @@ use ael_testkit::{TestRepo, fixture_path};
 #[test]
 fn standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly() {
     let sys_repo = TestRepo::non_git();
-    sys_repo.with_kcl_mod("gorilla_mux", &[]).copy_dir(fixture_path!(
-        "context/standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly/system_only"
-    ));
+    let scenario = fixture_path!(
+        "context/standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly"
+    );
+    sys_repo
+        .with_kcl_mod("gorilla_mux", &[])
+        .copy_dir(scenario.join("system_only"));
 
     let ws = load_workspace(sys_repo.root()).expect("system-only workspace compiles");
     assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
@@ -35,9 +38,7 @@ fn standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly()
     let terms_repo = TestRepo::non_git();
     terms_repo
         .with_kcl_mod("vocab_only", &[])
-        .copy_dir(fixture_path!(
-            "context/standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly/terms_only"
-        ));
+        .copy_dir(scenario.join("terms_only"));
 
     let ws = load_workspace(terms_repo.root()).expect("terms-only workspace compiles");
     assert!(

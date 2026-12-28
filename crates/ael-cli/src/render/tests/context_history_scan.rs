@@ -9,7 +9,7 @@ use ael_model::{
     Confidentiality, DataIntegrity, EntityKey, EntityKind, Graph, InvariantRef, Privilege,
     Workspace,
 };
-use ael_testkit::{TestRepo, fixture_path};
+use ael_testkit::{TestRepo, fixture_path, fixture_str};
 use rstest::rstest;
 
 use crate::render;
@@ -340,19 +340,16 @@ fn inspect_renders_inherited_forbids_and_ranks_root_checks_first() {
 /// `ael history` follows renames through Git, surfaces governing decisions and
 /// assumptions, and reads provenance from both ASCII and non-ASCII `.ael/` spec filenames.
 #[rstest]
-#[case::ascii_spec_file("ascii_spec_file", "system.k")]
-#[case::utf8_spec_file("utf8_spec_file", "café.k")]
-fn history_walks_renames_decisions_assumptions_and_spec_filenames(
-    #[case] scenario: &str,
-    #[case] spec_file: &str,
-) {
+#[case::ascii_spec_file("system.k")]
+#[case::utf8_spec_file("café.k")]
+fn history_walks_renames_decisions_assumptions_and_spec_filenames(#[case] spec_file: &str) {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[]).spec(
         spec_file,
         &component_spec("old_store", "Keep durable records on disk across crashes."),
     );
     repo.commit("introduce old_store");
-    repo.copy_dir(fixture_path!("render_context_history_scan/history_walks_renames_decisions_assumptions_and_spec_filenames").join(scenario).join("renamed"));
+    repo.spec(spec_file, fixture_str!("render_context_history_scan/history_walks_renames_decisions_assumptions_and_spec_filenames/renamed.k"));
     repo.commit("rename old_store to storage");
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();

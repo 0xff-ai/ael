@@ -602,8 +602,7 @@ mod tests {
     use super::*;
     use ael_engine::schema::schema_by_name;
     use ael_model::Effect;
-    use ael_testkit::TestRepo;
-    use ael_testkit::matches_schema;
+    use ael_testkit::{TestRepo, fixture_path, matches_schema};
 
     fn assert_matches_registered_schema(name: &str, value: impl Serialize) {
         let schema = schema_by_name(name).unwrap_or_else(|| panic!("missing schema {name}"));
@@ -619,8 +618,7 @@ mod tests {
         use ael_engine::{ContextOptions, Engine, EngineConfig};
 
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!(
+        repo.with_kcl_mod("demo", &[]).copy_dir(fixture_path!(
             "snapshot/context_matches_native_inclusive_footprints_and_gates"
         ));
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
@@ -649,8 +647,7 @@ mod tests {
     #[test]
     fn wasm_bundle_matches_every_registered_workbench_schema() {
         let repo = TestRepo::new();
-        repo.with_kcl_mod("demo", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!(
+        repo.with_kcl_mod("demo", &[]).copy_dir(fixture_path!(
             "snapshot/wasm_bundle_matches_every_registered_workbench_schema"
         ));
 
@@ -701,8 +698,7 @@ mod tests {
     #[test]
     fn file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("shared", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!("snapshot/file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution"));
+        repo.with_kcl_mod("shared", &[]).copy_dir(fixture_path!("snapshot/file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution"));
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let poll = &bundle.files[bundle.index.files["src/poll.rs"].index].contract;
         assert_matches_registered_schema("EditContractBatch", poll);
@@ -843,14 +839,11 @@ mod tests {
     #[test]
     fn snapshot_restricts_declared_source_paths() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!(
-            "snapshot/snapshot_restricts_declared_source_paths/spec"
-        ));
+        let scenario = fixture_path!("snapshot/snapshot_restricts_declared_source_paths");
+        repo.with_kcl_mod("demo", &[])
+            .copy_dir(scenario.join("spec"));
         let ws = ael_kcl::load_workspace(repo.root()).unwrap();
-        repo.copy_dir(ael_testkit::fixture_path!(
-            "snapshot/snapshot_restricts_declared_source_paths/files"
-        ));
+        repo.copy_dir(scenario.join("files"));
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("../secret", repo.path(".ael/link")).unwrap();
@@ -871,8 +864,7 @@ mod tests {
     #[test]
     fn rejected_globs_leave_valid_owners_visible() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!(
+        repo.with_kcl_mod("demo", &[]).copy_dir(fixture_path!(
             "snapshot/rejected_globs_leave_valid_owners_visible"
         ));
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
@@ -897,8 +889,7 @@ mod tests {
     #[test]
     fn wasm_bundle_includes_workspace_context_matching_map_schema() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("ctx_wasm", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!(
+        repo.with_kcl_mod("ctx_wasm", &[]).copy_dir(fixture_path!(
             "snapshot/wasm_bundle_includes_workspace_context_matching_map_schema"
         ));
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
@@ -926,8 +917,7 @@ mod tests {
     #[test]
     fn wasm_check_evaluates_challenged_assumptions_and_waivers_once() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!(
+        repo.with_kcl_mod("demo", &[]).copy_dir(fixture_path!(
             "snapshot/wasm_check_evaluates_challenged_assumptions_and_waivers_once"
         ));
 

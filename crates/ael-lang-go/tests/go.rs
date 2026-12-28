@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use ael_testkit::fixture_path;
 use std::sync::LazyLock;
 
 use ael_ast::{Registry, RegistryBuilder, SymbolKind};
@@ -9,15 +9,9 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     b.build()
 });
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
 #[test]
 fn go_workspace_imports_methods_and_tests() {
-    let fixture = fixture("workspace");
+    let fixture = fixture_path!("workspace");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
 
@@ -45,7 +39,7 @@ fn go_workspace_imports_methods_and_tests() {
 }
 
 mod suite {
-    use super::{REGISTRY, fixture};
+    use super::REGISTRY;
 
     use std::collections::BTreeMap;
 
@@ -54,7 +48,7 @@ mod suite {
         resolve::ResolutionIssue,
         test_support::{assert_blake3_hex, find_symbol},
     };
-    use ael_testkit::{TestRepo, fixture_str};
+    use ael_testkit::{TestRepo, fixture_files, fixture_path, fixture_str};
 
     fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
         for &(kind, name, public) in expected {
@@ -100,16 +94,10 @@ mod suite {
         index.assert_external(wal, package);
         assert_eq!(wal.import_ref().unwrap().language_id().as_str(), "go");
 
-        let cfg = REGISTRY.test_index(&[
-            (
-                "pkg/cfg/cfg.go",
-                fixture_str!("extracts_go_enriched_kinds_and_blocks/cfg/pkg/cfg/cfg.go"),
-            ),
-            (
-                "pkg/cfg/cfg_test.go",
-                fixture_str!("extracts_go_enriched_kinds_and_blocks/cfg/pkg/cfg/cfg_test.go"),
-            ),
-        ]);
+        let cfg = REGISTRY.test_index(&fixture_files!(
+            "extracts_go_enriched_kinds_and_blocks/cfg",
+            ["pkg/cfg/cfg.go", "pkg/cfg/cfg_test.go"]
+        ));
         assert_decls(
             cfg.file("pkg/cfg/cfg.go"),
             &[
@@ -145,22 +133,16 @@ mod suite {
 
     #[test]
     fn go_declarations_are_named_through_their_package_after_their_file() {
-        let index = REGISTRY.test_index(&[
-            (
+        let index = REGISTRY.test_index(&fixture_files!(
+            "go_declarations_are_named_through_their_package_after_their_file/named",
+            [
                 "context.go",
-                fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/context.go"),
-            ),
-            ("render/json.go", fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/render/json.go")),
-            (
+                "render/json.go",
                 "binding/binding.go",
-                fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/binding/binding.go"),
-            ),
-            (
                 "binding/binding_nomsgpack.go",
-                fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/binding/binding_nomsgpack.go"),
-            ),
-            ("api/v2/client.go", fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/api/v2/client.go")),
-        ]);
+                "api/v2/client.go"
+            ]
+        ));
         for (anchors, file) in [
             ("gin.Context gin::Context::JSON", "context.go"),
             ("render.JSON", "render/json.go"),
@@ -184,10 +166,10 @@ mod suite {
             "context::Context"
         );
 
-        let shadowed = REGISTRY.test_index(&[
-            ("render/json.go", fixture_str!("go_declarations_are_named_through_their_package_after_their_file/shadowed/render/json.go")),
-            ("api/render.go", fixture_str!("go_declarations_are_named_through_their_package_after_their_file/shadowed/api/render.go")),
-        ]);
+        let shadowed = REGISTRY.test_index(&fixture_files!(
+            "go_declarations_are_named_through_their_package_after_their_file/shadowed",
+            ["render/json.go", "api/render.go"]
+        ));
         assert!(
             shadowed
                 .resolve("render::JSON")
@@ -204,7 +186,7 @@ mod suite {
 
     #[test]
     fn go_workspace_modules_resolve_each_others_packages() {
-        let fixture = fixture("workspace_modules");
+        let fixture = fixture_path!("workspace_modules");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let repo = TestRepo::non_git();
         repo.copy_dir(&fixture);
@@ -226,7 +208,7 @@ mod suite {
 
     #[test]
     fn go_module_replacements_resolve_only_inside_the_workspace() {
-        let fixture = fixture("module_replacements");
+        let fixture = fixture_path!("module_replacements");
         let caller = "nested/cmd/main.go";
         let manifest = "nested/go.mod";
         let source = std::fs::read_to_string(fixture.join(manifest)).unwrap();
@@ -288,7 +270,7 @@ mod suite {
 
     #[test]
     fn go_imports_read_the_exported_names_selected_through_their_package_name() {
-        let fixture = fixture("import_names");
+        let fixture = fixture_path!("import_names");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let index = REGISTRY.fixture_index(&fixture);
         let client = ["client/v3/build.go", "client/v3/client.go"];
@@ -312,26 +294,10 @@ mod suite {
 
     #[test]
     fn go_package_rename_changes_selections_at_the_same_destination() {
-        let before = REGISTRY.test_index(&[
-            (
-                "go.mod",
-                fixture_str!(
-                    "go_package_rename_changes_selections_at_the_same_destination/before/go.mod"
-                ),
-            ),
-            (
-                "main.go",
-                fixture_str!(
-                    "go_package_rename_changes_selections_at_the_same_destination/before/main.go"
-                ),
-            ),
-            (
-                "lib/lib.go",
-                fixture_str!(
-                    "go_package_rename_changes_selections_at_the_same_destination/before/lib/lib.go"
-                ),
-            ),
-        ]);
+        let before = REGISTRY.test_index(&fixture_files!(
+            "go_package_rename_changes_selections_at_the_same_destination/before",
+            ["go.mod", "main.go", "lib/lib.go"]
+        ));
         let mut after = before.clone();
         after.replace_file("lib/lib.go", "package renamed\nconst X = 1\n");
 

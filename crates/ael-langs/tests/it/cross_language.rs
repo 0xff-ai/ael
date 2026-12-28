@@ -1,24 +1,15 @@
 use crate::support::TestRepo;
 use ael_ast::*;
-use ael_testkit::fixture_str;
+use ael_testkit::{fixture_files, fixture_str};
 use std::collections::BTreeSet;
 use std::path::Path;
 
 #[test]
 fn production_line_counts_and_changed_symbols() {
-    let mut index = ael_langs::builtins().new_index();
-    index.insert(
-        "a.rs",
-        fixture_str!("cross_language/production_line_counts_and_changed_symbols/a.rs"),
-    );
-    index.insert(
-        "b.rs",
-        fixture_str!("cross_language/production_line_counts_and_changed_symbols/b.rs"),
-    );
-    index.insert(
-        "c.py",
-        fixture_str!("cross_language/production_line_counts_and_changed_symbols/c.py"),
-    );
+    let mut index = ael_langs::builtins().test_index(&fixture_files!(
+        "cross_language/production_line_counts_and_changed_symbols",
+        ["a.rs", "b.rs", "c.py"]
+    ));
     index.insert_test(
         "tests/t.rs",
         fixture_str!("cross_language/production_line_counts_and_changed_symbols/tests/t.rs"),

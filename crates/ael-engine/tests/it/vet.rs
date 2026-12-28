@@ -24,13 +24,12 @@ fn vet_handles_empty_workspace_without_k_files() {
 #[test]
 fn vet_uses_primary_owners_for_nested_globs_cohesion_none_and_excludes_externals() {
     let repo = TestRepo::non_git();
-    repo.copy_dir(fixture_path(
-        "vet/vet_uses_primary_owners_for_nested_globs_cohesion_none_and_excludes_externals/sources",
-    ));
+    let scenario = fixture_path(
+        "vet/vet_uses_primary_owners_for_nested_globs_cohesion_none_and_excludes_externals",
+    );
+    repo.copy_dir(scenario.join("sources"));
     init_workspace_with_auto_ignores(repo.root(), Some("nested_demo"), &[], &[]).unwrap();
-    repo.copy_dir(fixture_path(
-        "vet/vet_uses_primary_owners_for_nested_globs_cohesion_none_and_excludes_externals/spec",
-    ));
+    repo.copy_dir(scenario.join("spec"));
 
     let mut engine = open_engine(&repo);
     let report = engine.vet(&VetOptions::default()).unwrap();
