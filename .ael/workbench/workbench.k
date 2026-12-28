@@ -103,10 +103,10 @@ ael.Flow("browser_compilation") {
     trigger = "A reader opens a GitHub workspace in a static deployment."
     statement = "A commit-specific workspace becomes navigable after the browser obtains and validates a spec-only bundle."
     steps = [
-        "Resolve the requested ref to a commit and construct the workspace ID."
-        ael.Step(ref.Operation("load_github_workspace")) {action = "Reuse the workspace promise or fetch the specification for a cache miss."}
-        ael.Step(ref.Operation("compile_bundle")) {action = "On a miss, compile in the worker and return the bundle for schema validation."}
-        ael.Step(ref.Operation("navigate")) {action = "Display the requested subject from the validated workspace graph."}
+        ael.Step {action = "Resolve the requested ref to a commit and construct the workspace ID."}
+        ael.Step {run = ref.Operation("load_github_workspace"), action = "Reuse the workspace promise or fetch the specification for a cache miss."}
+        ael.Step {run = ref.Operation("compile_bundle"), action = "On a miss, compile in the worker and return the bundle for schema validation."}
+        ael.Step {run = ref.Operation("navigate"), action = "Display the requested subject from the validated workspace graph."}
     ]
     satisfies = [ref.Requirement("explore_workspace")]
 }

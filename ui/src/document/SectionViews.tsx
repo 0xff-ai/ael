@@ -3,13 +3,7 @@
 // tradeoff beam in `diagrams/`; the app swaps those in through `SectionsProvider`.
 
 import { keyOf } from '../ael/keys';
-import {
-  bodyOf,
-  type FlowStep,
-  type ShowEntityDetail,
-  stepMeta,
-  type TradeoffSide,
-} from '../ael/schema';
+import { bodyOf, type FlowStep, type ShowEntityDetail, type TradeoffSide } from '../ael/schema';
 import { Note, Ref } from '../atoms';
 import {
   EffectStamps,
@@ -69,21 +63,20 @@ export function OperationContract({ detail }: { detail: ShowEntityDetail }) {
 /** Two-digit step numbers. */
 const stepNumber = (i: number): string => String(i + 1).padStart(2, '0');
 
-function Step({ step: raw, n }: { step: FlowStep; n: string }) {
-  const step = stepMeta(raw);
+function Step({ step, n }: { step: FlowStep; n: string }) {
   return (
     <li className="flex flex-col gap-0.5">
       <div className="flex items-start gap-3">
         <span className="t-mono-s w-6 shrink-0 pt-0.5">{n}</span>
         <span className="min-w-0 flex-1">
-          {typeof step.target === 'string' ? (
-            <span className="t-body">{step.target}</span>
+          {step.run === undefined ? (
+            <span className="t-body">{step.action}</span>
           ) : (
-            <Ref entityKey={step.target} />
+            <Ref entityKey={step.run} />
           )}
         </span>
       </div>
-      {step.action !== undefined && (
+      {step.run !== undefined && step.action !== undefined && (
         <div className="pl-9">
           <Note>{step.action}</Note>
         </div>

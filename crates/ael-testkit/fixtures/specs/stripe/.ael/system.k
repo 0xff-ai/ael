@@ -289,12 +289,14 @@ ael.Flow("charge_with_recovery_points") {
     statement = "Idempotent payment confirmation pipeline across PCI card_vault authorization, ledger posting, and webhook dispatch."
     trigger = ref.Operation("confirm_payment_intent")
     steps = [
-        ref.Operation("confirm_payment_intent")
-        ael.Step(ref.Component("card_vault")) {
+        ael.Step {run = ref.Operation("confirm_payment_intent")}
+        ael.Step {
+            run = ref.Component("card_vault")
             action = "Detokenizes PAN inside PCI enclave and authorizes via external card_network."
         }
-        ref.Operation("post_ledger_journal")
-        ael.Step(ref.Component("api_gateway")) {
+        ael.Step {run = ref.Operation("post_ledger_journal")}
+        ael.Step {
+            run = ref.Component("api_gateway")
             action = "Persists cached idempotency response and enqueues merchant webhook."
         }
     ]
@@ -308,9 +310,9 @@ ael.Flow("t_plus_1_settlement_reconcile") {
     trigger = "schedule: daily clearing & settlement file arrival from card_network"
     watches = [ref.State("ledger_entries")]
     steps = [
-        "1. settlement ingests authoritative bank clearing/settlement file"
-        "2. match every settled line item against state.ledger_entries"
-        "3. flag discrepancies (orphan auths, silent timeouts, fee mismatches) and post adjustment entries"
+        ael.Step {action = "1. settlement ingests authoritative bank clearing/settlement file"}
+        ael.Step {action = "2. match every settled line item against state.ledger_entries"}
+        ael.Step {action = "3. flag discrepancies (orphan auths, silent timeouts, fee mismatches) and post adjustment entries"}
     ]
     preserves = [ref.Invariant("zero_sum_double_entry")]
 }

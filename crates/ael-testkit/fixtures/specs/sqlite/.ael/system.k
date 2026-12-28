@@ -344,10 +344,10 @@ ael.Flow("sql_execution_pipeline") {
     statement = "Compile SQL into VDBE bytecode, step through B-tree pages, and commit atomically via Pager."
     trigger = ref.Operation("sql_prepare_step")
     steps = [
-        "1. compiler parses SQL, plans index/join strategy, and emits state.vdbe_bytecode"
-        ref.Operation("sql_prepare_step")
-        "3. btree reads/modifies pages through pager state.page_cache"
-        ref.Operation("pager_commit")
+        ael.Step {action = "1. compiler parses SQL, plans index/join strategy, and emits state.vdbe_bytecode"}
+        ael.Step {run = ref.Operation("sql_prepare_step")}
+        ael.Step {action = "3. btree reads/modifies pages through pager state.page_cache"}
+        ael.Step {run = ref.Operation("pager_commit")}
     ]
     preserves = [ref.Invariant("atomic_commit_on_power_loss")]
 }
@@ -359,10 +359,10 @@ ael.Flow("hot_journal_recovery") {
     trigger = "fault: first reader detects un-deleted rollback journal after crash/power loss"
     recovers = [ref.State("db_file")]
     steps = [
-        "1. pager escalates state.file_lock to EXCLUSIVE"
-        "2. pager verifies journal header/checksums and replays original pre-image pages into state.db_file"
-        "3. pager fsyncs state.db_file and deletes/truncates the hot journal"
-        "4. normal reads resume from clean pre-crash state"
+        ael.Step {action = "1. pager escalates state.file_lock to EXCLUSIVE"}
+        ael.Step {action = "2. pager verifies journal header/checksums and replays original pre-image pages into state.db_file"}
+        ael.Step {action = "3. pager fsyncs state.db_file and deletes/truncates the hot journal"}
+        ael.Step {action = "4. normal reads resume from clean pre-crash state"}
     ]
     preserves = [ref.Invariant("atomic_commit_on_power_loss")]
 }

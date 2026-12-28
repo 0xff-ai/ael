@@ -832,50 +832,12 @@ pub struct Transition {
     pub condition: Option<String>,
 }
 
-/// Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum StepTarget {
-    Operation(OperationRef),
-    Flow(FlowRef),
-    Component(ComponentRef),
-    Prose(String),
-}
-
-impl StepTarget {
-    pub(crate) fn flow_key(&self) -> Option<EntityKey> {
-        match self {
-            Self::Flow(f) => Some(f.key()),
-            _ => None,
-        }
-    }
-
-    /// Return the referenced [`EntityKey`] if this step is a typed reference (not prose).
-    #[must_use]
-    pub fn entity_key(&self) -> Option<EntityKey> {
-        match self {
-            Self::Operation(r) => Some(r.key()),
-            Self::Flow(r) => Some(r.key()),
-            Self::Component(r) => Some(r.key()),
-            Self::Prose(_) => None,
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for StepTarget {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match RefOrStr::deserialize(deserializer)? {
-            RefOrStr::Str(s) => Ok(Self::Prose(s)),
-            RefOrStr::Ref(key) => match key.kind {
-                EntityKind::Operation => Ok(Self::Operation(OperationRef::from_id(key.id))),
-                EntityKind::Flow => Ok(Self::Flow(FlowRef::from_id(key.id))),
-                EntityKind::Component => Ok(Self::Component(ComponentRef::from_id(key.id))),
-                kind => Err(de::Error::custom(format!(
-                    "Step.target must be operation, flow, component, or prose string; got `{kind}`"
-                ))),
-            },
-        }
+define_ref_union! {
+    /// What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef`).
+    pub enum StepTarget ("Step.run must be operation, flow or component") {
+        Operation(OperationRef),
+        Flow(FlowRef),
+        Component(ComponentRef),
     }
 }
 
@@ -930,104 +892,56 @@ impl<'de> Deserialize<'de> for FlowTrigger {
     }
 }
 
-/// Single step in a `Flow`, accepting either a bare [`StepTarget`] or a structured `ael.Step`
-/// object carrying a typed `target`, optional present-tense `action`, and/or `on_error`.
+/// One entry of `Flow.steps`: something the flow runs, a description of what happens, or both.
 ///
-/// Serializes as a bare [`StepTarget`] when neither `action` nor `on_error` is set.
+/// Decoding rejects a step with neither `run` nor `action`, and one with a blank `action`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(into = "StepWire")]
-#[cfg_attr(feature = "schema", schemars(with = "StepWire"))]
 pub struct Step {
-    pub target: StepTarget,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required, default))]
+    pub run: Option<StepTarget>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required, default))]
     pub action: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required, default))]
     pub on_error: Option<OnErrorTarget>,
-}
-
-impl Step {
-    /// Construct an unannotated step targeting `target`.
-    #[must_use]
-    pub const fn bare(target: StepTarget) -> Self {
-        Self {
-            target,
-            action: None,
-            on_error: None,
-        }
-    }
-
-    /// True if this step carries neither `action` nor `on_error`.
-    #[must_use]
-    pub const fn is_bare(&self) -> bool {
-        self.action.is_none() && self.on_error.is_none()
-    }
-}
-
-#[derive(Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-enum StepWire {
-    Bare(StepTarget),
-    Annotated {
-        target: StepTarget,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(required, default))]
-        action: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(required, default))]
-        on_error: Option<OnErrorTarget>,
-    },
-}
-
-impl From<Step> for StepWire {
-    fn from(entry: Step) -> Self {
-        if entry.is_bare() {
-            return Self::Bare(entry.target);
-        }
-        Self::Annotated {
-            target: entry.target,
-            action: entry.action,
-            on_error: entry.on_error,
-        }
-    }
 }
 
 impl<'de> Deserialize<'de> for Step {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct RawStep {
-            target: StepTarget,
-            #[serde(default)]
+            run: Option<StepTarget>,
             action: Option<String>,
-            #[serde(default)]
             on_error: Option<OnErrorTarget>,
         }
 
-        let raw = Value::deserialize(deserializer)?;
-        if raw.as_object().is_some_and(|m| m.contains_key("target")) {
-            let parsed: RawStep = serde_json::from_value(raw).map_err(de::Error::custom)?;
-            if matches!(parsed.target, StepTarget::Prose(_)) {
-                return Err(de::Error::custom(
-                    "Step target must be operation, flow, or component (use bare prose string otherwise)",
-                ));
-            }
-            if let Some(ref text) = parsed.action
-                && text.trim().is_empty()
-            {
-                return Err(de::Error::custom("Step action must be non-empty when set"));
-            }
-            if parsed.action.is_none() && parsed.on_error.is_none() {
-                return Err(de::Error::custom(
-                    "Step must declare at least one of action or on_error",
-                ));
-            }
-            Ok(Self {
-                target: parsed.target,
-                action: parsed.action,
-                on_error: parsed.on_error,
-            })
-        } else {
-            let target: StepTarget = serde_json::from_value(raw).map_err(de::Error::custom)?;
-            Ok(Self::bare(target))
+        let RawStep {
+            run,
+            action,
+            on_error,
+        } = RawStep::deserialize(deserializer)?;
+        if action.as_ref().is_some_and(|text| text.trim().is_empty()) {
+            return Err(de::Error::custom("Step action must be non-empty when set"));
+        }
+        if run.is_none() && action.is_none() {
+            return Err(de::Error::custom("Step must declare run or action"));
+        }
+        Ok(Self {
+            run,
+            action,
+            on_error,
+        })
+    }
+}
+
+impl Step {
+    pub(crate) fn flow_key(&self) -> Option<EntityKey> {
+        match &self.run {
+            Some(StepTarget::Flow(flow)) => Some(flow.key()),
+            _ => None,
         }
     }
 }
@@ -1918,8 +1832,8 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Watches, &f.watches);
                 push_keys(&mut refs, EdgeRel::Recovers, &f.recovers);
                 for step in &f.steps {
-                    if let Some(target) = step.target.entity_key() {
-                        refs.push((EdgeRel::Steps, target));
+                    if let Some(target) = &step.run {
+                        refs.push((EdgeRel::Steps, target.key()));
                     }
                     if let Some(err_target) = &step.on_error {
                         refs.push((EdgeRel::Steps, err_target.entity_key()));

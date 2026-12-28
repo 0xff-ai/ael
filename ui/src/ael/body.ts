@@ -7,7 +7,6 @@ import type {
   EntityBody,
   EntityRef,
   FlowSpec,
-  FlowStep,
   InterfaceSpec,
   InvariantSpec,
   OperationSpec,
@@ -15,7 +14,6 @@ import type {
   RequirementSpec,
   StateGuarantees,
   StateSpec,
-  StepTarget,
   TradeoffSpec,
 } from './schema';
 
@@ -64,10 +62,3 @@ export const guaranteeAnswers = (g: StateGuarantees): (readonly [string, string]
   ['isolation', g.isolation],
   ...(g.freshness === undefined ? [] : [['freshness', g.freshness] as const]),
 ];
-
-export const stepMeta = (
-  step: FlowStep,
-): { target: StepTarget; action?: string; on_error?: EntityRef } =>
-  typeof step === 'object' && 'target' in step
-    ? { target: step.target, action: step.action, on_error: step.on_error }
-    : { target: step };

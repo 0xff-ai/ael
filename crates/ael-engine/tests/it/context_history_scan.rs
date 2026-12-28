@@ -1065,8 +1065,8 @@ fn flow_code_label_anchor_scopes_to_participating_components_in_context() {
                 mode = "pipeline"
                 trigger = "User checks out."
                 steps = [
-                    ref.Operation("start")
-                    ref.Operation("charge")
+                    ael.Step {run = ref.Operation("start")}
+                    ael.Step {run = ref.Operation("charge")}
                 ]
                 binds = [impl.Bind {code = [impl.Label("tx")]}]
             }

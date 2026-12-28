@@ -392,7 +392,7 @@ function tokenizeCodeSlice(
 
 /**
  * Computes structural soft-break points for long single-line KCL constructs (inline `{ field = … }`
- * structs such as `ael.Transition { … }` and `ael.Step(…) { … }`, long `[ref…(…), ref…(…)]` arrays,
+ * structs such as `ael.Transition { … }` and `ael.Step { … }`, long `[ref…(…), ref…(…)]` arrays,
  * and the arguments of one `ref.Component(…)`) when soft-wrap is enabled. Preserves 100% verbatim source tokens
  * and exact 1-based file line numbers while breaking at semantic boundaries instead of mid-word.
  *
@@ -407,7 +407,7 @@ const CLAUSE_FIELDS = new Set([
   'per',
   'reason',
   'on_error',
-  'target',
+  'action',
   'description',
   'statement',
 ]);
@@ -443,7 +443,7 @@ export function structuralBreaks(
   };
   const breaks = new Map<number, number>();
 
-  // Case 1: Inline `{ ... }` struct on one line (`ael.Transition { ... }`, `ael.Step(...) { ... }`).
+  // Case 1: Inline `{ ... }` struct on one line (`ael.Transition { ... }`, `ael.Step { ... }`).
   // The braces must be one pair: a list of anchors such as `impl.File("a") { ... }` has several.
   const openBrace = tokens.findIndex((t) => t.content === '{');
   const closeBrace = tokens.findLastIndex((t) => t.content === '}');

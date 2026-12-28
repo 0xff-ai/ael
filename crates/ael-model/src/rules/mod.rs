@@ -42,7 +42,7 @@ impl FlowTraversal {
         };
         for step in &flow.steps {
             for target in [
-                step.target.entity_key(),
+                step.run.as_ref().map(super::entity::StepTarget::key),
                 step.on_error
                     .as_ref()
                     .map(super::entity::OnErrorTarget::entity_key),

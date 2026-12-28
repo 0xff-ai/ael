@@ -49,6 +49,7 @@ use crate::layout::{
 };
 use crate::phases::PhaseIndex;
 use crate::references::ReferenceIndex;
+use crate::steps::invalid_steps;
 
 /// Report returned by [`init_workspace_with_ignores`] describing scaffolded files and enabled packs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -363,14 +364,21 @@ impl WorkspaceLayout {
             .filter(|path| self.live_files.contains(path))
             .map(|path| path.parent().unwrap_or(&self.ael_dir).to_path_buf())
             .collect();
-        let misplaced = SchemaHierarchy::check_bind_placement(
+        let mut invalid_files = SchemaHierarchy::check_bind_placement(
             &live_and_ext.modules,
             self.manifest.dep_paths().get("packs").copied(),
             &self.manifest.enabled_packs()?,
             &mut diagnostics,
         );
+        for parsed in &live_and_ext.modules {
+            let found = invalid_steps(parsed, &hierarchy);
+            if !found.is_empty() {
+                invalid_files.insert(parsed.path.clone());
+                diagnostics.extend(found);
+            }
+        }
         failed_live_dirs.extend(
-            misplaced
+            invalid_files
                 .iter()
                 .filter(|path| self.live_files.contains(path))
                 .map(|path| path.parent().unwrap_or(&self.ael_dir).to_path_buf()),

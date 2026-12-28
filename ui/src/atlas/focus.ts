@@ -3,7 +3,7 @@
 // nodes, and which edges the overlays show. Pure, and none of it feeds the layout, so turning
 // any of it on or off never moves a node.
 
-import { bodyOf, stepMeta } from '../ael/body';
+import { bodyOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { DiffMark, MarkData } from '../ael/marks';
@@ -21,17 +21,14 @@ function rollUp(p: Projection, keys: Iterable<string>): string[] {
   return [...out];
 }
 
-/** A flow's step targets in order (prose steps skipped). */
+/** What a flow's steps run, in order. Steps with only an action are skipped. */
 export function flowSteps(graph: Graph, flow: string): string[] {
   const d = graph.get(flow);
   if (d === undefined) return [];
   const body = bodyOf(d.entity.body);
   if (body.kind !== 'flow') return [];
   const steps: string[] = [];
-  for (const raw of body.spec.steps ?? []) {
-    const { target } = stepMeta(raw);
-    if (typeof target !== 'string') steps.push(keyOf(target));
-  }
+  for (const { run } of body.spec.steps ?? []) if (run !== undefined) steps.push(keyOf(run));
   return steps;
 }
 
