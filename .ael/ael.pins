@@ -15,12 +15,12 @@
         "crates::ael-wasm::src::snapshot::tests::file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "6daa2bfcef82de0e61efae660a1b3c030876ca47018cdee212f77c3622a86639",
-          "body_hash": "3f215d54de41a6d7461288aa10793e5cfb5d2e93c983b1b4a8d2b903eaf23bd6"
+          "body_hash": "110f1f8153a3b5a25feedc6f78da3395e351fa46c2c11989ec2ea795c3a15459"
         },
         "crates::ael-wasm::src::snapshot::tests::wasm_bundle_matches_every_registered_workbench_schema": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "551dfd0b8a9ebd186cead6621fb707f1dcef5ce7927377ecdd3a46f48592dc9b",
-          "body_hash": "8927f878df588b586ea9a7468a9fe6daed4227f7b1c26ce26fb88d00078d515f"
+          "body_hash": "6aa5bcfaee4a3ac3d974f5a791d9d9e64cd42d0e478bf561a2b510052ed50927"
         }
       }
     },
@@ -47,7 +47,7 @@
         "crates::ael-kcl::tests::it::compiler_pipeline::multilevel_extension_inheritance_and_root_import_isolation": {
           "file": "crates/ael-kcl/tests/it/compiler_pipeline.rs",
           "signature_hash": "99b42a46fd3470a28d2969f6d48d46e331ee7fdfe1a6022a06adc9e8c67a3007",
-          "body_hash": "95358edb37de75cd1633ab14bafb58043d809eb6b7ed6f9f12dcfc65cfc75a8d"
+          "body_hash": "06f6e6d4ab7a709bb75e77c0af76140e7a560135b67038168d3fa85abeee4a02"
         }
       }
     },
@@ -106,7 +106,7 @@
         "crates::ael-kcl::tests::it::compiler_pipeline::multi_bind_security_pack_effects_and_init_workspace_e2e": {
           "file": "crates/ael-kcl/tests/it/compiler_pipeline.rs",
           "signature_hash": "13f5631981689d4ed8f6838e0274de15295b0eb120edf6bf91da5cff7b01848c",
-          "body_hash": "f499a35e29e65644cd3541ab1a59bb5c3720ae3d509517a265e93315b8fcfaad"
+          "body_hash": "66c567a7e93f1bc55ef958405c4a7702084db2b329716bb924d53a82e5dbf919"
         }
       }
     },
@@ -347,7 +347,7 @@
         "crates::ael-cli::src::render::tests::context_history_scan::history_leaves_ambiguous_replacements_unmatched": {
           "file": "crates/ael-cli/src/render/tests/context_history_scan.rs",
           "signature_hash": "ad0f4d77d75cb13572d07bc2101a2271cfdbf1ec998bde240965188962987222",
-          "body_hash": "54668d8f055c6d27499d2232ae04f98456ba230d275a89f407f5a9d0d1a16b9d"
+          "body_hash": "afcf5b4af69c82e5fcf5df345fe72d31d7cd29b786d40894c1018cc4e4f0a1fa"
         },
         "crates::ael-cli::src::render::tests::context_history_scan::history_walks_renames_decisions_assumptions_and_spec_filenames": {
           "file": "crates/ael-cli/src/render/tests/context_history_scan.rs",
@@ -503,7 +503,7 @@
         "crates::ael-engine::src::vet::tests::vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision": {
           "file": "crates/ael-engine/src/vet.rs",
           "signature_hash": "007b113ccffa0883f0473e4ba647bd566bc94ea58ea2f6f023bc0cbbede65bfa",
-          "body_hash": "81f47de84621633bf312b6e191bcb7478f1368a954c71a1f4dec430ec0e099b4"
+          "body_hash": "b21d42f1d22374b5019b4d79d51e67d6ee01224ee613bea047eead93e1f4bbfc"
         }
       }
     },
@@ -531,7 +531,7 @@
         "crates::ael-kcl::tests::it::compiler_pipeline::kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade": {
           "file": "crates/ael-kcl/tests/it/compiler_pipeline.rs",
           "signature_hash": "fa15b32753f1ba26c63f6a9427525e88c00f99dfcc82f03de663c0699217546c",
-          "body_hash": "4091c715eab027c1909339dd1ddfad2afece9e65220d8543d9db1e19a7406807"
+          "body_hash": "615ab3946e6279bd3340ac47bed5e161589df69f7bbccd21f0d8804e256023e5"
         }
       }
     },
@@ -574,7 +574,7 @@
         "crates::ael-wasm::src::snapshot::tests::context_matches_native_inclusive_footprints_and_gates": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "f018c6b5a1e7a6a988e90ea306b7d49af6ecb50690847f0e998ef0deb927626c",
-          "body_hash": "4bd2e682c2c16a6f47f9d6590a6a2753cd410b68a5be91ada269602b95708925"
+          "body_hash": "49aa43c35b1c6d6dc524b079836e36240262750ea9a0a06fcc41959b4578970f"
         },
         "crates::ael-wasm::src::snapshot::tests::wasm_bundle_compiles_repo_self_model_cleanly": {
           "file": "crates/ael-wasm/src/snapshot.rs",
