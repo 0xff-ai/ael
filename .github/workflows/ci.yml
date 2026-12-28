@@ -182,8 +182,8 @@ jobs:
             echo "::warning::Could not publish AEL Semantic Diff ($conclusion) — check checks:write permission"
           fi
 
-  # macOS is optional here: GitHub often has no macOS runner free and fails the job after 15 minutes.
-  # Run it with `gh workflow run cli-tests.yml --ref <branch>`. release.yml requires it.
+  # Pull requests run on Linux only. macOS is left to releases: GitHub often has no macOS runner free and
+  # fails the job after 15 minutes, which would leave main red.
   cli-tests:
     if: github.event_name == 'push'
     name: CLI tests

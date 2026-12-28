@@ -1,14 +1,13 @@
 name: CLI tests
 
-# Tests the CLI on hosts other than Linux. ci.yml calls it on main for Windows and release.yml for macOS.
-# A manual run tests macOS on any branch.
+# Tests the CLI on every released platform. release.yml requires it, and a manual run tests any branch.
+# ci.yml calls it on main for Windows only.
 on:
   workflow_call:
     inputs:
       targets:
-        description: JSON array of Rust targets
+        description: JSON array of Rust targets. Every released target if empty.
         type: string
-        required: true
   workflow_dispatch:
 
 permissions:
@@ -39,14 +38,14 @@ jobs:
   test:
     name: ${{ matrix.target }}
     needs: workbench
-    runs-on: ${{ fromJSON('{"aarch64-apple-darwin":"macos-15","x86_64-apple-darwin":"macos-15-intel","x86_64-pc-windows-msvc":"windows-2025"}')[matrix.target] }}
+    runs-on: ${{ fromJSON('{"aarch64-apple-darwin":"macos-15","x86_64-apple-darwin":"macos-15-intel","x86_64-unknown-linux-gnu":"ubuntu-22.04","aarch64-unknown-linux-gnu":"ubuntu-22.04-arm","x86_64-pc-windows-msvc":"windows-2025"}')[matrix.target] }}
     timeout-minutes: 20
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.targets || '["aarch64-apple-darwin","x86_64-apple-darwin"]') }}
+        target: ${{ fromJSON(inputs.targets || '["aarch64-apple-darwin","x86_64-apple-darwin","x86_64-unknown-linux-gnu","aarch64-unknown-linux-gnu","x86_64-pc-windows-msvc"]') }}
     defaults:
       run:
         shell: bash
@@ -69,10 +68,3 @@ jobs:
           shared-key: ${{ matrix.target }}-platform
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked --target "$TARGET" -p ael-cli --test embedded_ui --test native_host
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # Not for macOS: release.yml calls this and publishes every artifact whose name matches `*-*`.
-        if: runner.os == 'Windows'
-        with:
-          name: ael-${{ matrix.target }}
-          path: target/${{ matrix.target }}/debug/ael.exe
-          if-no-files-found: error
