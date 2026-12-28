@@ -97,7 +97,7 @@ pub use crate::history::{
     DEFAULT_HISTORY_COMMIT_LIMIT, HistoryBatch, HistoryBatchItem, HistoryGitProvenance,
     HistoryReport, ProvenanceEvent,
 };
-#[cfg(any(test, feature = "testkit"))]
+#[cfg(any(test, feature = "test-support"))]
 pub use crate::ignore::collect_auto_ignores;
 pub use crate::ignore::init_workspace_with_auto_ignores;
 pub use crate::impact::{
