@@ -1473,7 +1473,7 @@ change.Change("waive_a") {
 fn scoped_forbidden_waiver_leaves_the_other_sibling_and_collapses_target_owners() {
     let spec = r#"
 ael.Component("parent") {
-    title = "Fixture", statement = "Parent.", forbids = [ael.Forbid(ref.component("target")) { per = [ref.decision("boundary")] }]
+    title = "Fixture", statement = "Parent.", forbids = [ref.component("target", per = ref.decision("boundary"))]
 }
 ael.Component("a") { title = "Fixture", statement = "A.", parent = ref.component("parent") }
 ael.Component("b") { title = "Fixture", statement = "B.", parent = ref.component("parent") }

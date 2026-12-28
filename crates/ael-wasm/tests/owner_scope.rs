@@ -155,9 +155,9 @@ ael.Component("alpha") { title = "Alpha", statement = "Alpha service." }
 ael.Component("parent") {
     title = "Parent", statement = "Parent layer."
     forbids = [
-        { target = ref.component("zeta"), reason = "No zeta" },
-        { target = ref.component("alpha"), reason = "No alpha" },
-        { target = ref.component("child"), reason = "Parent forbids child subtree" },
+        ref.component("zeta", reason = "No zeta"),
+        ref.component("alpha", reason = "No alpha"),
+        ref.component("child", reason = "Parent forbids child subtree"),
     ]
 }
 ael.Component("child") {

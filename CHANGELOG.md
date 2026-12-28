@@ -59,13 +59,21 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `Forbid.per` accepts a requirement as the reason for a boundary.
+- A `forbids` entry can name a requirement as the reason for a boundary, besides
+  an invariant or a decision.
 - `ael diff` lists added verification gaps and waivers that need review, and no
   longer reports a diff with only those as having no breaking changes
   ([#109](https://github.com/0xff-ai/ael/issues/109)).
 
 ### Removed
 
+- **Breaking:** `ael.Forbid` is gone. `forbids` is a list of references, and
+  the explanation is an argument: `ref.component("api", per = ref.decision("log_first"))`
+  or `ref.component("ui", reason = "...")`. `per` takes one reference, not a
+  list. `ael check` reports either argument outside `forbids`. In JSON reports,
+  a `forbids` entry is the reference itself with `per` and `reason` beside its
+  `id`, and `per` is one value. `ael diff` cannot compare against a revision
+  that still declares a `Forbid`.
 - **Breaking:** the `Config` kind, `ConfigGate` and the `when` gates on
   constraints, invariants, operations and flows are gone, along with
   `spec/config-gate` and `vet/unconditioned-config-ref`. State the condition
@@ -87,7 +95,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   anything else that is imposed an `ael.Requirement`, with an entity that
   `satisfies` it. Move a fact about an external system to its `statement`.
   `ael diff` cannot compare against a revision that still declares a
-  `Constraint`, and a forbidden import that cites no rule in `Forbid.per` no
+  `Constraint`, and a forbidden import that cites no rule in `per` no
   longer names a decision.
 
 ### Fixed

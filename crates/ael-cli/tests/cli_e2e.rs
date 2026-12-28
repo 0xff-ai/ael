@@ -404,10 +404,7 @@ ael.Component("legacy") { title = "Fixture", statement = "Legacy services." }
 ael.Component("caller") {
     parent = ref.component("app")
     title = "Fixture", statement = "Independent caller."
-    forbids = [ael.Forbid(ref.component("legacy")) {
-        per = [ref.requirement("standalone")]
-        reason = "Keep the caller independent."
-    }]
+    forbids = [ref.component("legacy", per = ref.requirement("standalone"), reason = "Keep the caller independent.")]
     satisfies = [ref.requirement("standalone")]
 }
 ael.Requirement("standalone") {

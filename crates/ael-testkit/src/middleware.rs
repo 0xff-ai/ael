@@ -45,7 +45,7 @@ title = "Fixture", statement = "Middleware."
 preserves = [ref.invariant("all_middleware")]
 uses = [ref.component("jsx")]
 forbids = [
-    ael.Forbid(ref.component("adapter")) { reason = "Middleware does not load adapters." }
+    ref.component("adapter", reason = "Middleware does not load adapters.")
     ref.component("client")
     ref.component("tooling")
 ]

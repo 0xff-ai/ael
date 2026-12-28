@@ -387,7 +387,8 @@ pub struct ForbidRuleDto {
     pub target: String,
     pub declared_by: String,
     pub reason: Option<String>,
-    pub per: Vec<String>,
+    /// Requirement, invariant or decision the prohibition follows from.
+    pub per: Option<String>,
 }
 
 /// Forbidden runtime effects projected onto a file's edit contract.

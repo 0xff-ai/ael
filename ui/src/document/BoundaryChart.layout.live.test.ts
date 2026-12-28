@@ -38,12 +38,12 @@ const rows = (layout: ChartLayout) =>
 describe('boundaryEdges', () => {
   it('keeps the reason and requirement on the forbidden target', () => {
     const target = { kind: 'component', id: 'legacy' } as const;
-    const per = [{ kind: 'requirement', id: 'isolation' } as const];
+    const per = { kind: 'requirement', id: 'isolation' } as const;
     const reason = 'Keep the engine independent';
     const edges = boundaryEdges({
       external: false,
       visibility: 'public',
-      forbids: [{ target, reason, per }],
+      forbids: [{ ...target, reason, per }],
     });
     expect(edges.forbids).toMatchObject([{ target, notes: { reason, per } }]);
   });
@@ -53,7 +53,7 @@ describe('boundaryEdges', () => {
       external: false,
       visibility: 'public',
       uses: [{ kind: 'component', id: 'gix' }],
-      forbids: [{ target: { kind: 'component', id: 'ael_ast' }, per: [] }],
+      forbids: [{ kind: 'component', id: 'ael_ast' }],
     });
     expect(edges.uses).toEqual([
       { group: 'uses', target: { kind: 'component', id: 'gix' }, key: 'component.gix' },

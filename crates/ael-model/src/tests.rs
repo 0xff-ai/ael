@@ -551,13 +551,16 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
         }
     }
 
-    // Annotated dependency forms require `target` plus at least one context field, and keep every
-    // other context field optional.
+    // `per` and `reason` are fields of the reference, each optional.
     for forbid in [
-        json!({ "target": rc("network"), "reason": "Run offline" }),
+        rc("network"),
+        json!({ "kind": "component", "id": "network", "reason": "Run offline" }),
+        json!({ "kind": "component", "id": "network", "per": r(K::Requirement, "offline") }),
+        json!({ "kind": "component", "id": "network", "per": rinv("isolated") }),
         json!({
-            "target": rc("network"),
-            "per": [rreq("offline"), rinv("isolated"), r(K::Decision, "no_network")],
+            "kind": "component",
+            "id": "network",
+            "per": r(K::Decision, "no_network"),
             "reason": "Run offline"
         }),
     ] {
@@ -585,19 +588,15 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
     // Untagged decoding must surface the inner validation error, not a blanket variant mismatch.
     for (needle, err) in [
         (
-            "Forbid.per",
+            "`per` must be",
             decode_error::<ComponentForbid>(
-                json!({ "target": rc("kcl_runtime"), "per": [rc("other")] }),
+                json!({ "kind": "component", "id": "kcl_runtime", "per": rc("other") }),
             ),
         ),
         (
-            "Forbid must declare",
-            decode_error::<ComponentForbid>(json!({ "target": rc("kcl_runtime") })),
-        ),
-        (
-            "Forbid reason must be non-empty",
+            "`reason` must be non-empty",
             decode_error::<ComponentForbid>(
-                json!({ "target": rc("kcl_runtime"), "reason": "   " }),
+                json!({ "kind": "component", "id": "kcl_runtime", "reason": "   " }),
             ),
         ),
         (
@@ -2482,8 +2481,9 @@ fn inherited_forbid_provenance_and_renamed_target_diff() {
         "parent_a",
         json!({
             "forbids": [{
-                "target": rc("upper"),
-                "per": [rinv("layer_rule")],
+                "kind": "component",
+                "id": "upper",
+                "per": rinv("layer_rule"),
                 "reason": "Strict downward layering."
             }],
             "preserves": [rinv("layer_rule")]
@@ -2495,7 +2495,7 @@ fn inherited_forbid_provenance_and_renamed_target_diff() {
         json!({
             "parent": rc("parent_a"),
             "uses": [rc("upper_leaf")],
-            "forbids": [rc("other"), { "target": rc("other"), "reason": "Duplicate target" }]
+            "forbids": [rc("other"), { "kind": "component", "id": "other", "reason": "Duplicate target" }]
         }),
     );
     let g = Graph::build(
@@ -2556,7 +2556,7 @@ fn inherited_forbid_provenance_and_renamed_target_diff() {
         "net",
         json!({
             "uses": [{ "target": rc("snapshotter"), "purpose": "Reads snapshots." }],
-            "forbids": [{ "target": rc("snapshotter"), "reason": "Documented why forbidden." }]
+            "forbids": [{ "kind": "component", "id": "snapshotter", "reason": "Documented why forbidden." }]
         }),
     );
     let g_after_rename = Graph::build(vec![snapshotter.clone(), net_after_rename], Vec::new());
@@ -2772,7 +2772,7 @@ fn deprecated_caller_ignores_forbids_and_affects_edges_but_flags_new_callers() {
             "gateway",
             json!({
                 "uses": [rc("legacy")],
-                "forbids": [{ "target": rc("legacy"), "reason": "Retire legacy signer." }]
+                "forbids": [{ "kind": "component", "id": "legacy", "reason": "Retire legacy signer." }]
             }),
         )
         .cmp("legacy")
@@ -2931,18 +2931,18 @@ fn declared_gap_silences_the_lint_without_counting_as_a_verifier() {
 #[rstest]
 #[case::layered(vec![
     ("caller_root", json!({ "forbids": [
-        { "target": rc("target_root"), "reason": "Parent broad" },
-        { "target": rc("target_leaf"), "reason": "Parent specific" }
+        { "kind": "component", "id": "target_root", "reason": "Parent broad" },
+        { "kind": "component", "id": "target_leaf", "reason": "Parent specific" }
     ] })),
     ("caller_child", json!({ "parent": rc("caller_root"), "forbids": [
-        { "target": rc("target_root"), "reason": "Child broad" }
+        { "kind": "component", "id": "target_root", "reason": "Child broad" }
     ] })),
     ("caller_grandchild", json!({ "parent": rc("caller_child") })),
     ("caller_sibling", json!({ "parent": rc("caller_root") })),
     ("caller_override", json!({ "parent": rc("caller_root"), "forbids": [
-        { "target": rc("target_mid"), "reason": "Child mid" },
-        { "target": rc("target_leaf"), "reason": "First exact" },
-        { "target": rc("target_leaf"), "reason": "Duplicate exact" }
+        { "kind": "component", "id": "target_mid", "reason": "Child mid" },
+        { "kind": "component", "id": "target_leaf", "reason": "First exact" },
+        { "kind": "component", "id": "target_leaf", "reason": "Duplicate exact" }
     ] })),
     ("self_root", json!({ "forbids": [rc("self_root")] })),
     ("self_child", json!({ "parent": rc("self_root") })),

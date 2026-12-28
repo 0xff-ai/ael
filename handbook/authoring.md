@@ -74,7 +74,7 @@ Group operations that share preconditions, effects, failure behavior and orderin
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
 - Name the interface a dependency crosses in `Use.via` and the target's operations or state it relies on in `Use.parts`. An import alone establishes neither.
-- Link a prohibition to its governing requirement, invariant or decision with `Forbid.per`. Use `reason` for a local explanation. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
+- Explain a prohibition on its reference. Use `per` when the boundary follows from a recorded requirement, invariant or decision: `ref.component("api", per = ref.decision("log_first"))`. Use `reason` for a local explanation that no entity records: `ref.component("ui", reason = "The store must work without the HTTP layer.")`. Both arguments are valid only in `forbids`. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
 - Declare `effects = { forbids = ["blocking", "io"] }` alongside positive `effects` when an event-loop, async or real-time hot-path operation must stay free of synchronous I/O or blocking calls.
 - Trace a `Flow` when ordering across operations matters. Point `Step.on_error` to the operation or flow that handles failure.
 
@@ -212,7 +212,7 @@ ael.Component("ledger") {
     implements = [ref.interface("posting_api")]
     satisfies = [ref.requirement("offline_posting")]
     uses = [ael.Use(ref.component("accounts")) { parts = [ref.component("accounts").operation("apply_posting")] }]
-    forbids = [ael.Forbid(ref.component("api")) { per = [ref.decision("transport_independence")] }]
+    forbids = [ref.component("api", per = ref.decision("transport_independence"))]
     preserves = [ref.invariant("balanced_double_entry"), ref.invariant("durable_before_ack")]
 }
 

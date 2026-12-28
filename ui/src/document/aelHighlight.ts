@@ -3,7 +3,7 @@
 // `--ael-*` theme tokens so Light and Dark themes adapt automatically without re-tokenizing:
 //
 // - Entity declarations take their 4-facet layer color (Intent, Architecture, Behavior, Reasoning)
-// - `ael.Forbid` and `forbids` take the coral forbid token
+// - `forbids` takes the coral forbid token
 // - Scaffolding punctuation and `ref.<kind>(` wrappers dim to `tertiary` so nouns and prose lead
 // - Prose strings and entity IDs stay crisp `ink`
 import type { ThemedToken } from '@pierre/highlights/core';
@@ -65,22 +65,25 @@ export type AelLink = { kind: 'entity'; key: string } | { kind: 'file'; path: st
 export interface AelLineMeta {
   /** Top-level `ael.*(`, `ext.*(`, or `impl.Bind(` declaration (gets a subtle chapter hairline). */
   blockStart: boolean;
-  /** Line declares `ael.Forbid(...)` or `forbids =` (gets a 2 px coral left gutter bar). */
+  /** Line opens `forbids =` or names a target in its list (gets a 2 px coral left gutter bar). */
   forbid: boolean;
   /** Clickable string tokens on this line, keyed by their 0-based `ThemedToken.offset`. */
   links: ReadonlyMap<number, AelLink>;
 }
 
 const TOP_DECL = /^(?:ael|ext)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)|^impl\.Bind\(/;
-const FORBID_LINE = /^\s*(?:ael\.Forbid\(|forbids\s*=)/;
-const REF_CHAIN = /ref(?:\.([a-z_]+)\("([^"]+)"\))+/g;
-const REF_PART = /\.([a-z_]+)\("([^"]+)"\)/g;
+const FORBIDS_FIELD = /^\s*forbids\s*\+?=/;
+// `ref.component("x", reason = "…")` keeps its link: only `)` or the comma before an argument ends an id.
+const REF_CHAIN = /ref(?:\.([a-z_]+)\("([^"]+)"(?:\)|(?=\s*,)))+/g;
+const REF_PART = /\.([a-z_]+)\("([^"]+)"(?:\)|$)/g;
 const IMPL_PATH = /\bimpl\.(?:file|glob)\(\s*"([^"]+)"/g;
 
 /** Extracts clickable `ref.*("id")` and `impl.file`/`impl.glob` targets plus line metadata. */
 export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
   let inDocstring = false;
   let seenBlock = false;
+  /** Open brackets of the `forbids` value that spans the current line. */
+  let forbidsDepth = 0;
   return lines.map((line) => {
     const links = new Map<number, AelLink>();
     if (inDocstring) {
@@ -125,9 +128,22 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
     const isDecl = TOP_DECL.test(line);
     const blockStart = isDecl && seenBlock;
     if (isDecl) seenBlock = true;
-    const forbid = FORBID_LINE.test(code);
+    const opensForbids = forbidsDepth === 0 && FORBIDS_FIELD.test(code);
+    const forbid = opensForbids || (forbidsDepth > 0 && /\bref\.component\(/.test(code));
+    if (opensForbids || forbidsDepth > 0)
+      forbidsDepth = Math.max(0, forbidsDepth + netBrackets(code));
     return { blockStart, forbid, links };
   });
+}
+
+/** Opening minus closing brackets in `code`, outside string literals. */
+function netBrackets(code: string): number {
+  let depth = 0;
+  for (const m of code.matchAll(/"(?:[^"\\]|\\.)*"|[[({]|[\])}]/g)) {
+    if ('[({'.includes(m[0])) depth++;
+    else if ('])}'.includes(m[0])) depth--;
+  }
+  return depth;
 }
 
 function findCommentStart(line: string): number {
@@ -282,13 +298,13 @@ function tokenizeCodeSlice(
       continue;
     }
 
-    // Qualified names & identifiers (`ael.Component`, `ael.Forbid`, `ref.component`, `impl.Bind`, fields)
+    // Qualified names & identifiers (`ael.Component`, `ref.component`, `impl.Bind`, fields)
     if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_') {
       pendingRefColor = undefined;
       pendingRefParens = false;
       const rest = slice.slice(i);
 
-      // `ael.<Kind>` / `ael.Forbid` / `ael.Use`
+      // `ael.<Kind>` / `ael.Use`
       const aelMatch = /^(ael)(\.)([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
       if (aelMatch !== null) {
         const ns = aelMatch[1] as string;
@@ -296,9 +312,7 @@ function tokenizeCodeSlice(
         push(ns, baseOffset + i, C.tertiary);
         push('.', baseOffset + i + ns.length, C.tertiary);
         const nameOff = baseOffset + i + ns.length + 1;
-        if (name === 'Forbid') {
-          push(name, nameOff, C.forbid, BOLD);
-        } else if (KIND_COLOR[name] !== undefined) {
+        if (KIND_COLOR[name] !== undefined) {
           push(name, nameOff, KIND_COLOR[name] as string, BOLD);
         } else {
           push(name, nameOff, C.secondary);
@@ -398,8 +412,8 @@ function tokenizeCodeSlice(
 
 /**
  * Computes structural soft-break points for long single-line KCL constructs (inline `{ field = … }`
- * structs such as `ael.Transition { … }`, `ael.Use(…) { … }`, `ael.Forbid(…) { … }`, and long
- * `[ref…(…), ref…(…)]` arrays) when soft-wrap is enabled. Preserves 100% verbatim source tokens
+ * structs such as `ael.Transition { … }` and `ael.Use(…) { … }`, long `[ref…(…), ref…(…)]` arrays,
+ * and the arguments of one `ref.component(…)`) when soft-wrap is enabled. Preserves 100% verbatim source tokens
  * and exact 1-based file line numbers while breaking at semantic boundaries instead of mid-word.
  *
  * Returns a map of `tokenIndex -> visualIndentCh` for tokens that should begin on a fresh visual
@@ -410,6 +424,7 @@ const CLAUSE_FIELDS = new Set([
   'via',
   'condition',
   'purpose',
+  'per',
   'reason',
   'on_error',
   'target',
@@ -488,5 +503,22 @@ export function structuralBreaks(
     }
   }
 
-  return undefined;
+  // Case 3: One reference with arguments (`ref.component("ui", reason = "...")`).
+  const openParen = tokens.findIndex((t) => t.content === '(');
+  if (openParen !== -1 && tokens.some((t) => t.content === 'ref')) {
+    let depth = 0;
+    for (let i = openParen; i < tokens.length; i++) {
+      const c = tokens[i]?.content;
+      if (c === '(') depth++;
+      else if (c === ')' && --depth === 0) break;
+      else if (c === ',' && depth === 1) {
+        const after = nextNonSpace(i + 1);
+        const word = tokens[after]?.content;
+        if (word !== undefined && CLAUSE_FIELDS.has(word)) {
+          breaks.set(after, Math.min(24, baseIndent + 4));
+        }
+      }
+    }
+  }
+  return breaks.size > 0 ? breaks : undefined;
 }

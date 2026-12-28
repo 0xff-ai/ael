@@ -268,7 +268,7 @@ pub(super) fn render_tradeoff_heading(out: &mut String, trd: &ParsedTradeoff) {
 
 /// Format a [`ComponentUse`] dependency context suffix (`[via: ...; parts: ...] — purpose`).
 ///
-/// Returns an empty string when the entry has no annotations (`is_bare()`).
+/// Returns an empty string when the entry has no context (`has_context()`).
 #[must_use]
 fn format_component_use_context(entry: &ComponentUse, backtick: bool) -> String {
     let mut meta = Vec::new();
@@ -312,16 +312,16 @@ fn format_ref_list<T: fmt::Display>(items: &[T], backtick: bool) -> String {
 
 /// Format a [`ComponentForbid`] prohibition context suffix (`[per: ...] — reason`).
 ///
-/// Returns an empty string when the entry has no annotations (`is_bare()`).
+/// Returns an empty string when the entry has no context (`has_context()`).
 #[must_use]
 fn format_component_forbid_context(entry: &ComponentForbid, backtick: bool) -> String {
     let mut out = String::new();
     if entry.allow_explicit_type_only_imports {
         out.push_str(" [allows explicit type-only imports/exports]");
     }
-    if !entry.per.is_empty() {
-        let rules = format_ref_list(&entry.per, backtick);
-        let _ = write!(out, " [per: {rules}]");
+    if let Some(rule) = &entry.per {
+        let rule = format_ref_list(std::slice::from_ref(rule), backtick);
+        let _ = write!(out, " [per: {rule}]");
     }
     if let Some(reason) = entry.reason.as_deref()
         && !reason.is_empty()

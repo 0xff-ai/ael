@@ -81,13 +81,6 @@
     "forbid": {
       "patterns": [
         {
-          "match": "\\b(ael)\\.(Forbid)\\b",
-          "captures": {
-            "1": { "name": "support.namespace.ael" },
-            "2": { "name": "keyword.control.forbid.ael" }
-          }
-        },
-        {
           "match": "\\b(forbids)\\b(?=\\s*=)",
           "name": "keyword.control.forbid.ael"
         }

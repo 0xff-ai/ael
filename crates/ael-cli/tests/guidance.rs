@@ -150,10 +150,7 @@ fn routed_import_repairs_match_for_one_or_many_callers() {
         r#"ael.Component("legacy") { title = "Legacy", statement = "Legacy services." }
 ael.Component("caller") {
     title = "Caller", statement = "Independent caller."
-    forbids = [ael.Forbid(ref.component("legacy")) {
-        per = [ref.requirement("standalone")]
-        reason = "Keep the caller independent."
-    }]
+    forbids = [ref.component("legacy", per = ref.requirement("standalone"), reason = "Keep the caller independent.")]
     satisfies = [ref.requirement("standalone")]
 }
 ael.Requirement("standalone") { title = "Standalone", statement = "Use standalone services." }

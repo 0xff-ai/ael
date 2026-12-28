@@ -1073,8 +1073,12 @@ impl<'a> GraphDiffer<'a> {
                 |target, fa, fb, out| {
                     self.diff_optional_field(
                         &format!("forbids[{target}].per"),
-                        Self::opt_vec_json(&fa.per),
-                        Self::opt_vec_json(&fb.per),
+                        fa.per
+                            .as_ref()
+                            .and_then(|rule| serde_json::to_value(rule).ok()),
+                        fb.per
+                            .as_ref()
+                            .and_then(|rule| serde_json::to_value(rule).ok()),
                         out,
                     );
                     self.diff_optional_field(

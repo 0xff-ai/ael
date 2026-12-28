@@ -173,7 +173,7 @@ fn edge_rel_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 pub struct ForbiddenOrigin {
     /// Component that declared the `forbids` entry (`self` or nearest ancestor).
     pub declared_by: EntityKey,
-    /// Declared `forbids` entry carrying `target`, optional `per` rules, and optional `reason`.
+    /// Declared `forbids` entry carrying `target`, optional `per` rule, and optional `reason`.
     pub entry: ComponentForbid,
 }
 
@@ -187,7 +187,7 @@ impl From<(&EntityKey, &ComponentForbid)> for ForbiddenOrigin {
 }
 
 impl ForbiddenOrigin {
-    /// Format a concise diagnostic detail suffix citing inherited provenance, `per` rules,
+    /// Format a concise diagnostic detail suffix citing inherited provenance, the `per` rule,
     /// and/or `reason`. Returns an empty string for a direct bare `forbids` edge.
     #[must_use]
     pub fn format_detail(&self, source_cmp: &EntityKey) -> String {
@@ -196,9 +196,8 @@ impl ForbiddenOrigin {
         if self.declared_by != *source_cmp {
             let _ = write!(out, " (inherited from `{}`)", self.declared_by);
         }
-        if !self.entry.per.is_empty() {
-            let rules: Vec<String> = self.entry.per.iter().map(ToString::to_string).collect();
-            let _ = write!(out, " [per: {}]", rules.join(", "));
+        if let Some(rule) = &self.entry.per {
+            let _ = write!(out, " [per: {rule}]");
         }
         if let Some(reason) = self.entry.reason.as_deref()
             && !reason.is_empty()
@@ -209,7 +208,7 @@ impl ForbiddenOrigin {
     }
 }
 
-/// Forbid declarations inherited by one source component, nearest source first.
+/// `forbids` declarations inherited by one source component, nearest source first.
 /// Reuse this view when checking several imports from the same owner.
 pub struct ComponentForbids<'g> {
     graph: &'g Graph,
