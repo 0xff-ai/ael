@@ -42,5 +42,8 @@ Tradeoff = lambda id: str -> ael.TradeoffRef { ael.TradeoffRef { id = id } }
 # Build a typed `AssumptionRef` for `ael.Assumption("<id>")`.
 Assumption = lambda id: str -> ael.AssumptionRef { ael.AssumptionRef { id = id } }
 
+# Build a typed `SliceRef` for `ael.Slice("<id>")`. No built-in field accepts it.
+Slice = lambda id: str -> ael.SliceRef { ael.SliceRef { id = id } }
+
 # Build a `PhaseRef` for an `ael.Phase("<name>")` of the enclosing `State`. Valid only in `Transition.from` and `Transition.to`.
 Phase = lambda name: str -> ael.PhaseRef { ael.PhaseRef { name = name } }

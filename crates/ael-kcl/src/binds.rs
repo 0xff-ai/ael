@@ -35,7 +35,7 @@ struct FieldTargets {
     ignores_empty: bool,
 }
 
-static FIELD_TARGETS: [FieldTargets; 6] = [
+static FIELD_TARGETS: [FieldTargets; 7] = [
     FieldTargets {
         pack: IMPL,
         field: "code",
@@ -45,6 +45,23 @@ static FIELD_TARGETS: [FieldTargets; 6] = [
             EntityKind::State,
             EntityKind::Operation,
             EntityKind::Flow,
+        ],
+        ignores_empty: true,
+    },
+    FieldTargets {
+        pack: IMPL,
+        field: "verifiers",
+        kinds: &[
+            EntityKind::Requirement,
+            EntityKind::Invariant,
+            EntityKind::Component,
+            EntityKind::Interface,
+            EntityKind::State,
+            EntityKind::Operation,
+            EntityKind::Flow,
+            EntityKind::Decision,
+            EntityKind::Tradeoff,
+            EntityKind::Assumption,
         ],
         ignores_empty: true,
     },

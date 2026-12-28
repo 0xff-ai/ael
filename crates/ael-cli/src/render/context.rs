@@ -14,7 +14,10 @@ use crate::render::{
     owner_tag, tradeoff_details,
 };
 use ael_engine::{AnchorPinKind, ContextEnvelope, UnresolvedAnchor};
-use ael_model::views::{CodeSnippet, OperationFootprint, ResolvedAnchor};
+use ael_model::views::{
+    CodeSnippet, OperationFootprint, ResolvedAnchor, SliceComponent, SliceConnection, SliceMember,
+    SliceView, one_line,
+};
 
 fn shared_claims(env: &ContextEnvelope) -> BTreeSet<&EntityKey> {
     let mut links = BTreeMap::<_, BTreeSet<_>>::new();
@@ -41,6 +44,19 @@ fn shared_claims(env: &ContextEnvelope) -> BTreeSet<&EntityKey> {
 
 /// Expand only the requested rows. Relations include references omitted from semantic traversal.
 pub fn compact_context(env: &ContextEnvelope) -> String {
+    if let ([root], [view]) = (env.roots.as_slice(), env.slices.as_slice()) {
+        let mut direct = env.clone();
+        direct.entities.retain(|entity| entity.key == *root);
+        direct.resolved_anchors.clear();
+        direct.unresolved_anchors.clear();
+        direct.tradeoffs.clear();
+        let mut markdown = render_context(&direct, None);
+        markdown.push_str(&format!(
+            "\nExpand the {} members with `ael inspect {root} --full`.\n",
+            view.members.len()
+        ));
+        return markdown;
+    }
     let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
     let roots = &env.roots;
     for edge in &env.root_edges {
@@ -624,6 +640,21 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         })
         .collect();
 
+    // Slices. A single root lists its members in sections of its own.
+    let slices: Vec<EntitySectionItem> = env
+        .entities
+        .iter()
+        .filter_map(|slice| {
+            let members = &slice.as_slice()?.members;
+            let mut details = Vec::new();
+            if !(is_single_root && root_set.contains(&slice.key)) {
+                details.push(DetailItem::line(format!("members: {}", code_list(members))));
+            }
+            append_extra_fields(&slice.extra, &[], &mut details);
+            Some(row(slice, "", details))
+        })
+        .collect();
+
     // 4. Rationale: Decisions, Assumptions, Tradeoffs.
     let mut rationale_items: Vec<EntitySectionItem> = env
         .entities
@@ -689,6 +720,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         ("Operations", operations),
         ("Flows", flows),
         ("Requirements", requirements),
+        ("Slices", slices),
     ];
     let shared = shared_claims(env);
     let mut targets: Vec<EntitySectionItem> = entity_sections
@@ -710,6 +742,10 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
 
     let single_root =
         (is_single_root && targets.len() == 1).then(|| targets.remove(0).into_single_root());
+    let slice = single_root
+        .as_ref()
+        .and_then(|_| env.slices.first())
+        .map(SliceSections::new);
 
     let compact = neighborhood.is_some();
     let tpl = InspectTemplate {
@@ -717,6 +753,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         compile_errors: &env.compile_errors,
         title,
         single_root,
+        slice,
         empty_entities: env.entities.is_empty(),
         restrictions,
         invariants,
@@ -891,6 +928,7 @@ struct InspectTemplate<'a> {
     compile_errors: &'a [String],
     title: String,
     single_root: Option<SingleRootView>,
+    slice: Option<SliceSections<'a>>,
     empty_entities: bool,
     restrictions: Vec<String>,
     invariants: Vec<EntitySectionItem>,
@@ -900,8 +938,55 @@ struct InspectTemplate<'a> {
     unresolved_anchors: &'a [UnresolvedAnchor],
     anchor_legend: Option<String>,
     snippets: &'a [CodeSnippet],
-    entity_sections: [(&'static str, Vec<EntitySectionItem>); 6],
+    entity_sections: [(&'static str, Vec<EntitySectionItem>); 7],
     rationale_items: Vec<EntitySectionItem>,
+}
+
+/// Members of a slice by kind, the components they cross, and what the slice leaves out.
+struct SliceSections<'a> {
+    members: Vec<(&'static str, Vec<&'a SliceMember>)>,
+    components: &'a [SliceComponent],
+    connected: Vec<(&'a SliceConnection, String)>,
+}
+
+impl<'a> SliceSections<'a> {
+    fn new(view: &'a SliceView) -> Self {
+        Self {
+            members: view
+                .members
+                .chunk_by(|a, b| a.entity.kind == b.entity.kind)
+                .map(|group| (kind_label(group[0].entity.kind), group.iter().collect()))
+                .collect(),
+            components: &view.components,
+            connected: view
+                .connected
+                .iter()
+                .map(|connection| (connection, describe_edges(connection)))
+                .collect(),
+        }
+    }
+}
+
+/// The references of a connected entity, read from its side: ``writes `state.log`; step of `flow.x` ``.
+fn describe_edges(connection: &SliceConnection) -> String {
+    let mut by_relation: BTreeMap<String, BTreeSet<&EntityKey>> = BTreeMap::new();
+    for edge in &connection.edges {
+        let (relation, member) = if edge.src == connection.entity {
+            (edge.rel.as_str(), &edge.dst)
+        } else {
+            // Only the fields of a repo-local schema have no inverse, and they connect nothing.
+            let inverse = edge.rel.inverse_label();
+            (inverse.unwrap_or(edge.rel.as_str()), &edge.src)
+        };
+        by_relation
+            .entry(relation.replace('_', " "))
+            .or_default()
+            .insert(member);
+    }
+    by_relation
+        .into_iter()
+        .map(|(relation, members)| format!("{relation} {}", code_list(members)))
+        .join("; ")
 }
 
 struct SingleRootView {

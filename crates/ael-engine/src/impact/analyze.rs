@@ -1178,8 +1178,8 @@ fn collect_touched_entities(
                 (None, None) => false,
                 _ => true,
             };
-            let edges_changed = (before_graph.outgoing(key), before_graph.incoming(key))
-                != (after_graph.outgoing(key), after_graph.incoming(key));
+            let edges_changed =
+                !edges_outside_slices(before_graph, key).eq(edges_outside_slices(after_graph, key));
             if entity_changed || binding_changed || edges_changed {
                 seeds.insert(key.clone());
             }
@@ -1251,6 +1251,18 @@ fn collect_touched_entities(
         }
     }
     touched
+}
+
+/// Edges of `key` in both directions. Joining or leaving a slice changes nothing about a member.
+fn edges_outside_slices<'g>(
+    graph: &'g Graph,
+    key: &EntityKey,
+) -> impl Iterator<Item = &'g ael_model::Edge> {
+    graph
+        .outgoing(key)
+        .iter()
+        .chain(graph.incoming(key))
+        .filter(|edge| edge.rel != EdgeRel::Members)
 }
 
 #[cfg(test)]

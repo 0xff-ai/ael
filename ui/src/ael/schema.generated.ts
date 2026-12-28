@@ -71,6 +71,7 @@ export const EntityKind = z.enum([
   'decision',
   'tradeoff',
   'assumption',
+  'slice',
 ]);
 export type EntityKind = z.infer<typeof EntityKind>;
 
@@ -928,6 +929,9 @@ export const TradeoffSpec = z.strictObject({
 });
 export type TradeoffSpec = z.infer<typeof TradeoffSpec>;
 
+export const SliceSpec = z.strictObject({ members: z.array(EntityKey) });
+export type SliceSpec = z.infer<typeof SliceSpec>;
+
 export const EntityBody = z.xor([
   z.strictObject({ Requirement: RequirementSpec }),
   z.strictObject({ Invariant: InvariantSpec }),
@@ -939,6 +943,7 @@ export const EntityBody = z.xor([
   z.strictObject({ Decision: DecisionSpec }),
   z.strictObject({ Tradeoff: TradeoffSpec }),
   z.strictObject({ Assumption: AssumptionSpec }),
+  z.strictObject({ Slice: SliceSpec }),
 ]);
 export type EntityBody = z.infer<typeof EntityBody>;
 
@@ -1033,6 +1038,66 @@ export const MergedSecurityBinding = z.strictObject({
 });
 export type MergedSecurityBinding = z.infer<typeof MergedSecurityBinding>;
 
+export const SliceComponent = z.strictObject({
+  component: EntityKey,
+  owns: z.array(EntityKey).optional(),
+});
+export type SliceComponent = z.infer<typeof SliceComponent>;
+
+export const EdgeRel = z.union([
+  z.enum([
+    'scope',
+    'assumes',
+    'parent',
+    'uses',
+    'forbids',
+    'forbids_per',
+    'implements',
+    'satisfies',
+    'preserves',
+    'derived_from',
+    'transitions',
+    'owner',
+    'exposed_on',
+    'calls',
+    'reads',
+    'writes',
+    'sanitizes',
+    'trigger',
+    'watches',
+    'recovers',
+    'steps',
+    'motivated_by',
+    'affects',
+    'via',
+    'sides',
+    'members',
+  ]),
+  z.string(),
+]);
+export type EdgeRel = z.infer<typeof EdgeRel>;
+
+export const Edge = z.strictObject({ dst: EntityKey, rel: EdgeRel, src: EntityKey });
+export type Edge = z.infer<typeof Edge>;
+
+export const SliceConnection = z.strictObject({
+  edges: z.array(Edge),
+  entity: EntityKey,
+  statement: z.string(),
+});
+export type SliceConnection = z.infer<typeof SliceConnection>;
+
+export const SliceMember = z.strictObject({ entity: EntityKey, statement: z.string() });
+export type SliceMember = z.infer<typeof SliceMember>;
+
+export const SliceView = z.strictObject({
+  components: z.array(SliceComponent),
+  connected: z.array(SliceConnection).optional(),
+  members: z.array(SliceMember),
+  slice: EntityKey,
+});
+export type SliceView = z.infer<typeof SliceView>;
+
 export const ParsedTradeoff = z.strictObject({
   assumes: z.array(AssumptionRef).optional(),
   citing_decisions: z.array(EntityKey).optional(),
@@ -1059,6 +1124,7 @@ export const ContextEnvelope = z.strictObject({
   roots: z.array(EntityKey),
   scope: ContextScope,
   security_bindings: safeRecord(MergedSecurityBinding).optional(),
+  slices: z.array(SliceView).optional(),
   snippets: z.array(CodeSnippet).optional(),
   tradeoffs: z.array(ParsedTradeoff).optional(),
   unresolved_anchors: z.array(UnresolvedAnchor),
@@ -1618,41 +1684,6 @@ export const DocReport = z.strictObject({
 });
 export type DocReport = z.infer<typeof DocReport>;
 
-export const EdgeRel = z.union([
-  z.enum([
-    'scope',
-    'assumes',
-    'parent',
-    'uses',
-    'forbids',
-    'forbids_per',
-    'implements',
-    'satisfies',
-    'preserves',
-    'derived_from',
-    'transitions',
-    'owner',
-    'exposed_on',
-    'calls',
-    'reads',
-    'writes',
-    'sanitizes',
-    'trigger',
-    'watches',
-    'recovers',
-    'steps',
-    'motivated_by',
-    'affects',
-    'via',
-    'sides',
-  ]),
-  z.string(),
-]);
-export type EdgeRel = z.infer<typeof EdgeRel>;
-
-export const Edge = z.strictObject({ dst: EntityKey, rel: EdgeRel, src: EntityKey });
-export type Edge = z.infer<typeof Edge>;
-
 export const EdgePrecision = z.enum(['file-level', 'file-level (direct-include on C)']);
 export type EdgePrecision = z.infer<typeof EdgePrecision>;
 
@@ -1806,6 +1837,7 @@ export const EditContract = z.strictObject({
   ownership: OwnershipOutcome,
   requirements: z.array(ScopedRuleDto).optional(),
   resolution_note: z.string().nullable().optional(),
+  slices: z.array(z.string()).optional(),
   symbol_owners: z.array(SymbolOwnerDto).optional(),
   target_symbol: z.union([SymbolContractFocusDto, z.null()]).optional(),
   test_protection: z.union([TestFileProtectionDto, z.null()]).optional(),
@@ -2288,6 +2320,7 @@ export const MapFacets = z.strictObject({
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
   requirements: MapIds,
+  slices: MapIds.optional(),
 });
 export type MapFacets = z.infer<typeof MapFacets>;
 

@@ -2,7 +2,8 @@ import type { EntityKey, EntityKind } from './schema.generated';
 
 export type { EntityKey, EntityKind };
 
-export type Layer = 'intent' | 'architecture' | 'behavior' | 'reasoning';
+/** The four facets, and `view` for a selection of their entities. */
+export type Layer = 'intent' | 'architecture' | 'behavior' | 'reasoning' | 'view';
 
 /**
  * The ontology's kinds grouped by layer (intent, architecture, behavior, reasoning), in the
@@ -21,6 +22,7 @@ export const KIND_ORDER = [
   'decision',
   'tradeoff',
   'assumption',
+  'slice',
 ] as const satisfies readonly EntityKind[];
 
 const KIND_RANK = new Map<EntityKind, number>(KIND_ORDER.map((k, i) => [k, i]));
@@ -35,6 +37,7 @@ export const LAYER_ORDER = [
   'architecture',
   'behavior',
   'reasoning',
+  'view',
 ] as const satisfies readonly Layer[];
 
 const LAYER: Record<EntityKind, Layer> = {
@@ -48,6 +51,7 @@ const LAYER: Record<EntityKind, Layer> = {
   decision: 'reasoning',
   tradeoff: 'reasoning',
   assumption: 'reasoning',
+  slice: 'view',
 };
 
 /** Canonical string form `<kind>.<id>`, the form maps keyed by entity use. */

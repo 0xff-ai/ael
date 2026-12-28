@@ -25,6 +25,7 @@ const FILL: Record<Paint, string> = {
   architecture: 'fill-layer-architecture',
   behavior: 'fill-layer-behavior',
   reasoning: 'fill-layer-reasoning',
+  view: 'fill-secondary',
 };
 
 const STROKE_PAINT: Record<Paint, string> = {
@@ -37,6 +38,7 @@ const STROKE_PAINT: Record<Paint, string> = {
   architecture: 'stroke-layer-architecture',
   behavior: 'stroke-layer-behavior',
   reasoning: 'stroke-layer-reasoning',
+  view: 'stroke-secondary',
 };
 
 export const place = (b: Box): CSSProperties => ({

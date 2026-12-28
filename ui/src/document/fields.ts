@@ -15,6 +15,7 @@ import {
   type KindBody,
   OperationSpec,
   RequirementSpec,
+  SliceSpec,
   StateSpec,
   TradeoffSpec,
 } from '../ael/schema';
@@ -47,6 +48,7 @@ export const KIND_SPEC = {
   decision: DecisionSpec,
   tradeoff: TradeoffSpec,
   assumption: AssumptionSpec,
+  slice: SliceSpec,
 } as const satisfies Record<EntityKind, { shape: object }>;
 
 export const PLACEMENT: Placements = {
@@ -110,6 +112,7 @@ export const PLACEMENT: Placements = {
     assumes: 'table',
   },
   assumption: { if_broken: 'prose' },
+  slice: { members: 'table' },
 };
 
 /**
@@ -187,6 +190,7 @@ export const DENSITY: DensityTable = {
   },
   tradeoff: { via: 'full', sides: 'full', assumes: 'full' },
   assumption: { if_broken: 'prose' },
+  slice: { members: 'full' },
 };
 
 /** Whether `density` writes a field of density `field` inline. */

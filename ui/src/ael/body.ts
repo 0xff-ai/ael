@@ -12,6 +12,7 @@ import type {
   OperationSpec,
   Regime,
   RequirementSpec,
+  SliceSpec,
   StateGuarantees,
   StateSpec,
   TradeoffSpec,
@@ -28,7 +29,8 @@ export type KindBody =
   | { kind: 'flow'; spec: FlowSpec }
   | { kind: 'decision'; spec: DecisionSpec }
   | { kind: 'tradeoff'; spec: TradeoffSpec }
-  | { kind: 'assumption'; spec: AssumptionSpec };
+  | { kind: 'assumption'; spec: AssumptionSpec }
+  | { kind: 'slice'; spec: SliceSpec };
 
 /** Unwraps the externally tagged body. The engine guarantees the tag matches `key.kind`. */
 export function bodyOf(body: EntityBody): KindBody {
@@ -41,7 +43,8 @@ export function bodyOf(body: EntityBody): KindBody {
   if ('Flow' in body) return { kind: 'flow', spec: body.Flow };
   if ('Decision' in body) return { kind: 'decision', spec: body.Decision };
   if ('Tradeoff' in body) return { kind: 'tradeoff', spec: body.Tradeoff };
-  return { kind: 'assumption', spec: body.Assumption };
+  if ('Assumption' in body) return { kind: 'assumption', spec: body.Assumption };
+  return { kind: 'slice', spec: body.Slice };
 }
 
 /** The regimes a guarantee is limited to, any one being enough. Empty when it always holds. */

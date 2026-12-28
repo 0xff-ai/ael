@@ -45,6 +45,7 @@ const KIND_COLOR: Record<string, string> = {
   Decision: C.reasoning,
   Tradeoff: C.reasoning,
   Assumption: C.reasoning,
+  Slice: C.ink,
 };
 
 /** Clickable target inside an AEL `.k` line, keyed by token character offset on that line. */

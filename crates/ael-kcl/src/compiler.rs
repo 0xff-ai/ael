@@ -49,6 +49,7 @@ use crate::layout::{
 };
 use crate::phases::PhaseIndex;
 use crate::references::ReferenceIndex;
+use crate::slices::check_slices;
 use crate::steps::invalid_steps;
 
 /// Report returned by [`init_workspace_with_ignores`] describing scaffolded files and enabled packs.
@@ -409,6 +410,7 @@ impl WorkspaceLayout {
                 live_and_ext.modules.iter().chain(&changes.modules),
             ),
             extern_refs: ExternRefIndex::new(&references, declared_schemas(&bundle.entities)),
+            references: &references,
         };
         diagnostics.extend(reference_checks.extern_refs.literal_mismatches());
         bundle.check_references(
@@ -1063,6 +1065,7 @@ impl LiveEvalBundle {
 struct ReferenceChecks<'a> {
     edge_arguments: EdgeArgumentIndex,
     extern_refs: ExternRefIndex<'a>,
+    references: &'a ReferenceIndex,
 }
 
 impl ReferenceChecks<'_> {
@@ -1075,6 +1078,7 @@ impl ReferenceChecks<'_> {
     ) {
         self.edge_arguments.check(value, declaration, diagnostics);
         self.extern_refs.check(value, declaration, diagnostics);
+        check_slices(value, declaration, self.references, diagnostics);
     }
 }
 

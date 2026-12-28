@@ -23,6 +23,9 @@
 {%- if !references.is_empty() %}
 - Governing IDs {{ crate::render::code_list(references.iter()) }}
 {%- endif %}
+{%- if !contract.slices.is_empty() %}
+- Slices: {{ crate::render::code_list(contract.slices.iter()) }}
+{%- endif %}
 {%- for note in contract.notes %}
 > {{ note.message }}
 {%- endfor %}

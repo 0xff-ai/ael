@@ -7,6 +7,7 @@ pub mod dependency;
 pub mod git;
 pub mod history;
 pub mod map;
+mod slice;
 
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +38,7 @@ pub use history::{
 pub use map::{
     CorpusStatus, MapComponent, MapMatchedEntity, MapPinStatus, MapReport, MapRule, one_line,
 };
+pub use slice::{SliceComponent, SliceConnection, SliceMember, SliceView};
 
 fn reference_ids(values: &[impl ToString]) -> Vec<String> {
     values.iter().map(ToString::to_string).collect()

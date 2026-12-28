@@ -12,7 +12,7 @@ use crate::entity::{
     ComponentForbid, ComponentRef, ComponentUse, Confidentiality, DataIntegrity, Entity,
     EntityBody, EntityKey, EntityKind, Privilege, Regime,
 };
-use crate::graph::Graph;
+use crate::graph::{EdgeRel, Graph};
 use crate::rule::Rule;
 
 /// Single field-level mutation between two versions of an entity.
@@ -250,7 +250,8 @@ impl FieldCondition {
 /// Kind of change a [`ChangeRule`] matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeMatch {
-    /// An entity present before is absent after (inferred renames are not removals).
+    /// An entity present before is absent after (inferred renames are not removals). Never matches
+    /// a slice, which promises nothing.
     EntityRemoved,
     /// A named field on an entity of one of `kinds` changed and `when` holds.
     Field {
@@ -283,9 +284,12 @@ pub struct ChangeRule {
 }
 
 impl ChangeRule {
-    /// First row matching the removal of an entity.
+    /// First row matching the removal of an entity of `kind`.
     #[must_use]
-    fn for_removal() -> Option<&'static Self> {
+    fn for_removal(kind: EntityKind) -> Option<&'static Self> {
+        if kind == EntityKind::Slice {
+            return None;
+        }
         CHANGE_RULES
             .iter()
             .find(|row| matches!(row.matches, ChangeMatch::EntityRemoved))
@@ -367,7 +371,7 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::EntityRemoved,
-        statement: "Removing an entity of any kind is breaking; an inferred rename is not a removal.",
+        statement: "Removing an entity of any kind but a slice is breaking; an inferred rename is not a removal.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -625,7 +629,7 @@ impl ChangeMatch {
                 .join(", ")
         };
         match self {
-            Self::EntityRemoved => "entity of any kind removed".to_owned(),
+            Self::EntityRemoved => "entity of any kind but slice removed".to_owned(),
             Self::Field {
                 kinds: on,
                 fields,
@@ -1140,6 +1144,9 @@ impl<'a> GraphDiffer<'a> {
                 impacted_decisions.insert(key.clone());
             }
             for edge in graph.outgoing(key).iter().chain(graph.incoming(key).iter()) {
+                if edge.rel == EdgeRel::Members {
+                    continue;
+                }
                 for endpoint in [&edge.src, &edge.dst] {
                     if endpoint.kind == EntityKind::Invariant {
                         impacted_invariants.insert(endpoint.clone());
@@ -1176,7 +1183,7 @@ impl<'a> GraphDiffer<'a> {
         for change in changes {
             match change {
                 EntityChange::Removed { key, .. } => {
-                    if ChangeRule::for_removal().is_some_and(|row| row.tier.fails_gate()) {
+                    if ChangeRule::for_removal(key.kind).is_some_and(|row| row.tier.fails_gate()) {
                         breaking.push(BreakingChange::EntityRemoved { key: key.clone() });
                     }
                 }

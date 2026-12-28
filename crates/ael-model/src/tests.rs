@@ -417,6 +417,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "assumes": [rasm("asm_fsync")]
         })),
         (K::Assumption, "asm_fsync", json!({ "statement": "Kernel honors fsync barriers", "if_broken": "Committed writes may disappear on power loss" })),
+        (K::Slice, "durable_writes", json!({ "statement": "Acknowledged writes survive a crash", "members": [ro("append"), rs("wal_log")] })),
     ]
     .into_iter()
     .map(|(k, id, raw)| (k, make_entity(k, id, raw)))

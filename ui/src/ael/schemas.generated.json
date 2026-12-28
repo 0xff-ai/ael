@@ -20,7 +20,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -31,7 +31,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -387,7 +388,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -398,7 +399,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -1043,7 +1045,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -1054,7 +1056,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -1791,6 +1794,62 @@
         },
         "type": "object"
       },
+      "Edge": {
+        "additionalProperties": false,
+        "description": "Directed typed relationship between two entities.",
+        "properties": {
+          "dst": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "rel": {
+            "$ref": "#/$defs/EdgeRel"
+          },
+          "src": {
+            "$ref": "#/$defs/EntityKey"
+          }
+        },
+        "required": ["src", "rel", "dst"],
+        "type": "object"
+      },
+      "EdgeRel": {
+        "anyOf": [
+          {
+            "enum": [
+              "scope",
+              "assumes",
+              "parent",
+              "uses",
+              "forbids",
+              "forbids_per",
+              "implements",
+              "satisfies",
+              "preserves",
+              "derived_from",
+              "transitions",
+              "owner",
+              "exposed_on",
+              "calls",
+              "reads",
+              "writes",
+              "sanitizes",
+              "trigger",
+              "watches",
+              "recovers",
+              "steps",
+              "motivated_by",
+              "affects",
+              "via",
+              "sides",
+              "members"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Directed relation label between two entities in the semantic graph."
+      },
       "EffectiveForbid": {
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
@@ -1870,7 +1929,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 10 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 11 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -1971,6 +2030,16 @@
             },
             "required": ["Assumption"],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "Slice": {
+                "$ref": "#/$defs/SliceSpec"
+              }
+            },
+            "required": ["Slice"],
+            "type": "object"
           }
         ]
       },
@@ -1993,7 +2062,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -2004,7 +2073,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -2527,6 +2597,106 @@
         "required": ["entity", "anchor", "file", "start_line", "end_line", "qualified", "dirty"],
         "type": "object"
       },
+      "SliceComponent": {
+        "additionalProperties": false,
+        "description": "A component that a [`SliceView`] crosses.",
+        "properties": {
+          "component": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "owns": {
+            "description": "Operations and states among the members that this component owns.",
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["component"],
+        "type": "object"
+      },
+      "SliceConnection": {
+        "additionalProperties": false,
+        "description": "An entity that a [`SliceView`] leaves out although its members lead to it.",
+        "properties": {
+          "edges": {
+            "description": "References between this entity and the members, in either direction. Never empty.",
+            "items": {
+              "$ref": "#/$defs/Edge"
+            },
+            "type": "array"
+          },
+          "entity": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": ["entity", "statement", "edges"],
+        "type": "object"
+      },
+      "SliceMember": {
+        "additionalProperties": false,
+        "description": "A member of a [`SliceView`].",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": ["entity", "statement"],
+        "type": "object"
+      },
+      "SliceSpec": {
+        "additionalProperties": false,
+        "description": "Typed body of a `Slice` entity (`schema/ael/view.k`).\n\nThe compiler rejects an empty list, a duplicate member, and a member that is itself a slice.",
+        "properties": {
+          "members": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["members"],
+        "type": "object"
+      },
+      "SliceView": {
+        "additionalProperties": false,
+        "description": "A `Slice` resolved against the graph that declares it. Every key names a declared entity.",
+        "properties": {
+          "components": {
+            "description": "Components that own a member or are one, in key order.",
+            "items": {
+              "$ref": "#/$defs/SliceComponent"
+            },
+            "type": "array"
+          },
+          "connected": {
+            "description": "Entities one reference away from the members that the slice does not list, in key order.",
+            "items": {
+              "$ref": "#/$defs/SliceConnection"
+            },
+            "type": "array"
+          },
+          "members": {
+            "description": "Declared members in key order, which groups them by kind.",
+            "items": {
+              "$ref": "#/$defs/SliceMember"
+            },
+            "type": "array"
+          },
+          "slice": {
+            "$ref": "#/$defs/EntityKey"
+          }
+        },
+        "required": ["slice", "members", "components"],
+        "type": "object"
+      },
       "SourceAnchor": {
         "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...)`).",
         "oneOf": [
@@ -2872,6 +3042,13 @@
         },
         "type": "object"
       },
+      "slices": {
+        "description": "One view per root of kind `slice`.",
+        "items": {
+          "$ref": "#/$defs/SliceView"
+        },
+        "type": "array"
+      },
       "snippets": {
         "items": {
           "$ref": "#/$defs/CodeSnippet"
@@ -2989,7 +3166,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -3000,7 +3177,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -4334,7 +4512,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -4345,7 +4523,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -5294,6 +5473,13 @@
           "resolution_note": {
             "type": ["string", "null"]
           },
+          "slices": {
+            "description": "Slices with a member that the path implements: an entity bound to code in it, or a\ncomponent that owns it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "symbol_owners": {
             "description": "Per-symbol ownership for files with explicit `impl.Symbol(...)` claims.",
             "items": {
@@ -5414,7 +5600,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -5425,7 +5611,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -6044,7 +6231,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -6055,7 +6242,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -6570,7 +6758,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -6581,7 +6769,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -6986,7 +7175,7 @@
         "type": "string"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -6997,7 +7186,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -7070,6 +7260,9 @@
             "type": "integer"
           },
           "requirements": {
+            "$ref": "#/$defs/MapIds"
+          },
+          "slices": {
             "$ref": "#/$defs/MapIds"
           }
         },
@@ -8094,6 +8287,13 @@
             },
             "type": "object"
           },
+          "slices": {
+            "description": "One view per root of kind `slice`.",
+            "items": {
+              "$ref": "#/$defs/SliceView"
+            },
+            "type": "array"
+          },
           "snippets": {
             "items": {
               "$ref": "#/$defs/CodeSnippet"
@@ -8177,6 +8377,62 @@
         },
         "type": "object"
       },
+      "Edge": {
+        "additionalProperties": false,
+        "description": "Directed typed relationship between two entities.",
+        "properties": {
+          "dst": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "rel": {
+            "$ref": "#/$defs/EdgeRel"
+          },
+          "src": {
+            "$ref": "#/$defs/EntityKey"
+          }
+        },
+        "required": ["src", "rel", "dst"],
+        "type": "object"
+      },
+      "EdgeRel": {
+        "anyOf": [
+          {
+            "enum": [
+              "scope",
+              "assumes",
+              "parent",
+              "uses",
+              "forbids",
+              "forbids_per",
+              "implements",
+              "satisfies",
+              "preserves",
+              "derived_from",
+              "transitions",
+              "owner",
+              "exposed_on",
+              "calls",
+              "reads",
+              "writes",
+              "sanitizes",
+              "trigger",
+              "watches",
+              "recovers",
+              "steps",
+              "motivated_by",
+              "affects",
+              "via",
+              "sides",
+              "members"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Directed relation label between two entities in the semantic graph."
+      },
       "EffectiveForbid": {
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
@@ -8256,7 +8512,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 10 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 11 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -8357,6 +8613,16 @@
             },
             "required": ["Assumption"],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "Slice": {
+                "$ref": "#/$defs/SliceSpec"
+              }
+            },
+            "required": ["Slice"],
+            "type": "object"
           }
         ]
       },
@@ -8379,7 +8645,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -8390,7 +8656,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -8911,6 +9178,106 @@
           }
         },
         "required": ["entity", "anchor", "file", "start_line", "end_line", "qualified", "dirty"],
+        "type": "object"
+      },
+      "SliceComponent": {
+        "additionalProperties": false,
+        "description": "A component that a [`SliceView`] crosses.",
+        "properties": {
+          "component": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "owns": {
+            "description": "Operations and states among the members that this component owns.",
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["component"],
+        "type": "object"
+      },
+      "SliceConnection": {
+        "additionalProperties": false,
+        "description": "An entity that a [`SliceView`] leaves out although its members lead to it.",
+        "properties": {
+          "edges": {
+            "description": "References between this entity and the members, in either direction. Never empty.",
+            "items": {
+              "$ref": "#/$defs/Edge"
+            },
+            "type": "array"
+          },
+          "entity": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": ["entity", "statement", "edges"],
+        "type": "object"
+      },
+      "SliceMember": {
+        "additionalProperties": false,
+        "description": "A member of a [`SliceView`].",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": ["entity", "statement"],
+        "type": "object"
+      },
+      "SliceSpec": {
+        "additionalProperties": false,
+        "description": "Typed body of a `Slice` entity (`schema/ael/view.k`).\n\nThe compiler rejects an empty list, a duplicate member, and a member that is itself a slice.",
+        "properties": {
+          "members": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["members"],
+        "type": "object"
+      },
+      "SliceView": {
+        "additionalProperties": false,
+        "description": "A `Slice` resolved against the graph that declares it. Every key names a declared entity.",
+        "properties": {
+          "components": {
+            "description": "Components that own a member or are one, in key order.",
+            "items": {
+              "$ref": "#/$defs/SliceComponent"
+            },
+            "type": "array"
+          },
+          "connected": {
+            "description": "Entities one reference away from the members that the slice does not list, in key order.",
+            "items": {
+              "$ref": "#/$defs/SliceConnection"
+            },
+            "type": "array"
+          },
+          "members": {
+            "description": "Declared members in key order, which groups them by kind.",
+            "items": {
+              "$ref": "#/$defs/SliceMember"
+            },
+            "type": "array"
+          },
+          "slice": {
+            "$ref": "#/$defs/EntityKey"
+          }
+        },
+        "required": ["slice", "members", "components"],
         "type": "object"
       },
       "SourceAnchor": {
@@ -9751,7 +10118,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -9762,7 +10129,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -11510,7 +11878,8 @@
               "motivated_by",
               "affects",
               "via",
-              "sides"
+              "sides",
+              "members"
             ],
             "type": "string"
           },
@@ -11571,7 +11940,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 10 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 11 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -11672,6 +12041,16 @@
             },
             "required": ["Assumption"],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "Slice": {
+                "$ref": "#/$defs/SliceSpec"
+              }
+            },
+            "required": ["Slice"],
+            "type": "object"
           }
         ]
       },
@@ -11694,7 +12073,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -11705,7 +12084,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },
@@ -12152,6 +12532,21 @@
           }
         },
         "required": ["entity"],
+        "type": "object"
+      },
+      "SliceSpec": {
+        "additionalProperties": false,
+        "description": "Typed body of a `Slice` entity (`schema/ael/view.k`).\n\nThe compiler rejects an empty list, a duplicate member, and a member that is itself a slice.",
+        "properties": {
+          "members": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["members"],
         "type": "object"
       },
       "SourceAnchor": {
@@ -12781,7 +13176,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "invariant",
@@ -12792,7 +13187,8 @@
           "flow",
           "decision",
           "tradeoff",
-          "assumption"
+          "assumption",
+          "slice"
         ],
         "type": "string"
       },

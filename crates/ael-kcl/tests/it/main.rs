@@ -15,6 +15,7 @@ mod ontology_parity;
 mod owner;
 mod phases;
 mod schema_doc;
+mod slices;
 
 use ael_kcl::load_workspace;
 use ael_model::Severity;

@@ -133,6 +133,7 @@ impl Change {
                         | EdgeRel::Scope
                         | EdgeRel::Sides
                         | EdgeRel::MotivatedBy
+                        | EdgeRel::Members
                 ) {
                     continue;
                 }

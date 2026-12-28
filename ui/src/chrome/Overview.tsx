@@ -16,6 +16,7 @@ const FACET_LABEL: Record<Layer, string> = {
   architecture: 'Architecture',
   behavior: 'Behavior',
   reasoning: 'Reasoning',
+  view: 'Views',
 };
 
 export function Overview({
@@ -72,7 +73,7 @@ export function Overview({
   );
 }
 
-/** The four facets with their counts and colour swatches: teaches the palette at a glance. */
+/** The four facets, and any views, with counts and colour swatches: teaches the palette at a glance. */
 function FacetLegend({ graph }: { graph: Graph }) {
   const { ws } = useScope();
   const counts = new Map<Layer, { count: number; first?: string }>();

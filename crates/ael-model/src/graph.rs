@@ -62,6 +62,7 @@ pub enum EdgeRel {
     Affects,
     Via,
     Sides,
+    Members,
     /// Repo-local `.ael/ext/*.k` extension relation field.
     #[strum(default, transparent)]
     Extra(String),
@@ -106,6 +107,7 @@ impl EdgeRel {
             Self::Affects => Some("affected by"),
             Self::Via => Some("mediates"),
             Self::Sides => Some("traded off in"),
+            Self::Members => Some("member of"),
             Self::Extra(_) => None,
         }
     }

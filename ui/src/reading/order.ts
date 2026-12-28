@@ -59,6 +59,7 @@ const LAYER_TITLE: Record<Layer, string> = {
   architecture: 'Architecture',
   behavior: 'Behavior',
   reasoning: 'Reasoning',
+  view: 'Views',
 };
 
 /** Entities in reading order: a section's lead, its items, then its subsections. */

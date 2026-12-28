@@ -8,6 +8,7 @@ use crate::entity::{
     ComponentForbid, ComponentUse, Entity, EntityKey, MergedImplBinding, MergedSecurityBinding,
 };
 use crate::graph::ParsedTradeoff;
+use crate::views::slice::SliceView;
 use crate::{EdgeRel, EntityKind, ForbiddenOrigin, Graph, OpTransitiveClosure};
 
 /// Which entities to return around the requested roots.
@@ -260,6 +261,12 @@ impl ContextNeighborhood {
 
         // Governing decisions, invariant assumptions, and tradeoff internals.
         let mut essential = direct_invariants.clone();
+        for slice in root_keys
+            .iter()
+            .filter_map(|root| graph.entities.get(root)?.as_slice())
+        {
+            essential.extend(slice.members.iter().cloned());
+        }
         let entity_snapshot: Vec<EntityKey> = included.iter().cloned().collect();
         for key in &entity_snapshot {
             if non_peer_entities.contains(key) {
@@ -481,6 +488,9 @@ pub struct ContextEnvelope {
         schemars(with = "BTreeMap<String, MergedSecurityBinding>")
     )]
     pub security_bindings: BTreeMap<EntityKey, MergedSecurityBinding>,
+    /// One view per root of kind `slice`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slices: Vec<SliceView>,
     pub scope: ContextScope,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compile_errors: Vec<String>,
@@ -556,6 +566,10 @@ impl ContextEnvelope {
         }
 
         Self {
+            slices: roots
+                .iter()
+                .filter_map(|root| SliceView::new(graph, root))
+                .collect(),
             roots,
             entities,
             scope,

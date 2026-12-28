@@ -57,6 +57,7 @@ pub(crate) const fn kind_label(kind: EntityKind) -> &'static str {
         EntityKind::Decision => "Decision",
         EntityKind::Tradeoff => "Tradeoff",
         EntityKind::Assumption => "Assumption",
+        EntityKind::Slice => "Slice",
     }
 }
 

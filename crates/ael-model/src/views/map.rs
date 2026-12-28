@@ -116,6 +116,8 @@ pub struct MapFacets {
     pub requirements: MapIds,
     pub decisions: MapIds,
     pub flows: MapIds,
+    #[serde(default, skip_serializing_if = "MapIds::is_empty")]
+    pub slices: MapIds,
 }
 
 /// Every entity ID of one kind, without the kind prefix, in ascending order.
@@ -126,6 +128,12 @@ pub struct MapIds {
     pub ids: Vec<String>,
 }
 
+impl MapIds {
+    fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+}
+
 impl MapFacets {
     fn record(&mut self, key: &EntityKey) {
         match key.kind.layer() {
@@ -133,11 +141,13 @@ impl MapFacets {
             EntityLayer::Architecture => self.architecture += 1,
             EntityLayer::Behavior => self.behavior += 1,
             EntityLayer::Reasoning => self.reasoning += 1,
+            EntityLayer::View => {}
         }
         let list = match key.kind {
             EntityKind::Requirement => &mut self.requirements,
             EntityKind::Decision => &mut self.decisions,
             EntityKind::Flow => &mut self.flows,
+            EntityKind::Slice => &mut self.slices,
             _ => return,
         };
         // The graph iterates in key order.
