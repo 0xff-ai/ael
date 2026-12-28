@@ -2140,10 +2140,7 @@ fn scan_anchor_recipes_work_before_and_after_init() {
     ];
     let before = ael!(&repo).args(args).ok().into_stdout();
     assert!(before.contains("owner: unavailable"), "{before}");
-    assert!(
-        before.contains(r#"impl.symbol("tick", file="src/main.c")"#),
-        "{before}"
-    );
+    assert!(before.contains(r#"impl.symbol("tick")"#), "{before}");
     assert!(!before.contains("tock"), "{before}");
     let fallback = ael!(&repo, "scan", "--anchors", "--path", "src/scenario.tcl")
         .ok()
@@ -2166,10 +2163,7 @@ impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
     );
     let after = ael!(&repo).args(args).ok().into_stdout();
     assert!(after.contains("owner: component."), "{after}");
-    assert!(
-        after.contains(r#"impl.symbol("tick", file="src/main.c")"#),
-        "{after}"
-    );
+    assert!(after.contains(r#"impl.symbol("tick")"#), "{after}");
 }
 
 #[test]

@@ -1,7 +1,10 @@
-//! Where a `code` symbol is looked up.
+//! Where a `code` symbol is looked up, and which names AEL proposes for a symbol.
 
 use ael_ast::SymbolIndex;
-use ael_engine::{AnchorResolution, BoundWorkspace, ContextOptions};
+use ael_engine::{
+    AnchorResolution, AnchorResolutionStatus, AnchorScanOptions, AnchorScanReport, BoundWorkspace,
+    ContextOptions,
+};
 use ael_model::{Entity, EntityKey, EntityKind, Graph, Rule, SymbolRef};
 use ael_testkit::TestRepo;
 use serde_json::json;
@@ -102,15 +105,88 @@ fn a_unique_production_match_elsewhere_resolves() {
 }
 
 #[test]
-fn several_matches_elsewhere_are_ambiguous() {
+fn several_matches_elsewhere_are_listed_with_no_preferred_fix() {
     let files = [
         ("src/a/io.rs", "pub fn other() {}"),
         ("src/b/io.rs", "pub fn go() {}"),
         ("src/b/net.rs", "pub fn go() {}"),
     ];
     let message = anchor(&files, "go").unwrap_err();
-    assert!(message.contains("ambiguous"), "{message}");
-    assert!(message.contains("src/b/io.rs:1") && message.contains("src/b/net.rs:1"));
+    for candidate in [
+        r#"`impl.symbol("io::go")` (src/b/io.rs:1)"#,
+        r#"`impl.symbol("net::go")` (src/b/net.rs:1)"#,
+    ] {
+        assert!(message.contains(candidate), "{message}");
+    }
+    assert!(!message.contains("fix:"), "{message}");
+
+    // The leaf exists under two modules, neither of them the one written.
+    let message = anchor(&files, "gone::go").unwrap_err();
+    assert!(message.contains("matches no declaration"), "{message}");
+    assert!(message.contains(r#"near: impl.symbol("io::go"), impl.symbol("net::go")"#));
+    assert!(!message.contains("fix:"), "{message}");
+}
+
+fn scan(repo: &TestRepo, name: &str) -> AnchorScanReport {
+    open_engine(repo)
+        .scan_anchors_report(&AnchorScanOptions {
+            match_name: Some(name.to_owned()),
+            exact: true,
+            internal: true,
+            ..AnchorScanOptions::default()
+        })
+        .unwrap()
+}
+
+#[test]
+fn suggestions_use_the_shortest_unique_suffix_also_in_flat_namespaces() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("demo", &[])
+        .write(
+            "src/wal.c",
+            "static void init(void) {}\nvoid append(void) {}\n",
+        )
+        .write("src/pager.c", "static void init(void) {}\n")
+        .write("src/a/io.c", "void go(void) {}\n")
+        .write("src/b/io.c", "void go(void) {}\n");
+    for (name, want) in [
+        ("append", &[("src/wal.c", r#"impl.symbol("append")"#)][..]),
+        (
+            "init",
+            &[
+                ("src/pager.c", r#"impl.symbol("pager::init")"#),
+                ("src/wal.c", r#"impl.symbol("wal::init")"#),
+            ],
+        ),
+        (
+            "go",
+            &[
+                ("src/a/io.c", r#"impl.symbol("a::io::go")"#),
+                ("src/b/io.c", r#"impl.symbol("b::io::go")"#),
+            ],
+        ),
+    ] {
+        let report = scan(&repo, name);
+        let rows: Vec<_> = report
+            .declarations
+            .items
+            .iter()
+            .map(|row| (row.file.as_str(), row.recipe.as_deref().unwrap()))
+            .collect();
+        assert_eq!(rows, want, "{name}");
+        let status = if want.len() == 1 {
+            AnchorResolutionStatus::Unique
+        } else {
+            AnchorResolutionStatus::Ambiguous
+        };
+        assert!(
+            report
+                .declarations
+                .items
+                .iter()
+                .all(|row| row.resolution_status == status)
+        );
+    }
 }
 
 #[test]

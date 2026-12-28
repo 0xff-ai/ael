@@ -71,6 +71,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   files first, and in all production code when nothing matches there. Ownership
   and boundaries do not change, and `ael inspect` names the owner next to the
   location.
+- `ael check` and `ael scan --anchors` suggest the shortest name that is unique,
+  such as `impl.symbol("wal::init")`, instead of adding `file`. This now works in
+  C too. For an ambiguous name, `ael check` lists each candidate with its longer
+  name and location, and no longer presents the first one as the fix.
 - `ael diff` lists added verification gaps and waivers that need review, and no
   longer reports a diff with only those as having no breaking changes
   ([#109](https://github.com/0xff-ai/ael/issues/109)).

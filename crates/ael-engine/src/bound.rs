@@ -98,44 +98,6 @@ impl<'a> AnchorResolution<'a> {
         let resolution = Self::classify(&matches);
         (resolution, matches)
     }
-
-    /// Compute the shortest unique `::`-aligned suffix (at least as specific as `qualified`)
-    /// for each candidate in an ambiguous match set, falling back to
-    /// `impl.symbol(..., file = ...)` when canonical names still collide.
-    #[must_use]
-    fn shortest_unique_suffixes(matches: &[&SymbolSpan]) -> Vec<String> {
-        matches
-            .iter()
-            .enumerate()
-            .map(|(idx, span)| {
-                for cand in span.anchor_suffixes() {
-                    let unique = matches
-                        .iter()
-                        .enumerate()
-                        .all(|(other_idx, other)| other_idx == idx || !other.matches_anchor(&cand));
-                    if unique {
-                        return cand;
-                    }
-                }
-                format!(
-                    "impl.symbol(\"{}\", file = \"{}\")",
-                    span.qualified, span.file
-                )
-            })
-            .collect()
-    }
-
-    /// Format an ambiguous candidate list with disambiguating anchor suggestions and locations.
-    #[must_use]
-    pub fn format_ambiguity(matches: &[&SymbolSpan]) -> String {
-        let suggestions = Self::shortest_unique_suffixes(matches);
-        let locations: Vec<_> = matches
-            .iter()
-            .zip(suggestions)
-            .map(|(span, suggestion)| format!("{suggestion} ({}:{})", span.file, span.start_line()))
-            .collect();
-        format!("is ambiguous across {}", locations.join(", "))
-    }
 }
 
 /// Precedence of an import's resolved target component owner.
