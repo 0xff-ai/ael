@@ -1011,7 +1011,6 @@ const DASH: Partial<Record<AtlasRel, string>> = {
   forbids: '6 4',
   implements: '1.5 3',
   exposes: '1.5 3',
-  gated: '3 3',
 };
 
 type EndMark = 'arrow' | 'prohibit' | 'triangle' | 'square' | 'socket';
@@ -1027,7 +1026,6 @@ const ENDS: Record<AtlasRel, [EndMark | undefined, EndMark | undefined]> = {
   reads: ['arrow', undefined],
   writes: [undefined, 'arrow'],
   exposes: [undefined, 'triangle'],
-  gated: [undefined, 'square'],
 };
 
 export const REL_LABEL: Record<AtlasRel, string> = {
@@ -1039,7 +1037,6 @@ export const REL_LABEL: Record<AtlasRel, string> = {
   reads: 'reads',
   writes: 'writes',
   exposes: 'exposes',
-  gated: 'gated by',
 };
 
 type EdgeLayerProps = CanvasProps & {

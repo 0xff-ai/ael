@@ -2,6 +2,7 @@
 // engine's own field names. Reference values show derived titles, enums stay mono.
 import type { Graph } from '../ael/graph';
 import { type EntityKey, keyOf } from '../ael/keys';
+import { regimeText } from '../ael/regime';
 import { bodyOf, type ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 
@@ -33,7 +34,11 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
         return [];
       case 'constraint':
       case 'invariant':
-        return [...fact('category', body.spec.category, true), ...fact('scope', body.spec.scope)];
+        return [
+          ...fact('holds in', body.spec.holds_in?.map(regimeText).join(', or ')),
+          ...fact('category', body.spec.category, true),
+          ...fact('scope', body.spec.scope),
+        ];
       case 'measure':
         return [...fact('unit', body.spec.unit, true), ...fact('scope', body.spec.scope)];
       case 'component':
@@ -61,12 +66,6 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
           ...fact('mode', body.spec.mode, true),
           ...fact('trigger', body.spec.trigger),
           ...fact('watches', body.spec.watches),
-        ];
-      case 'config':
-        return [
-          ...fact('component', body.spec.component),
-          ...fact('set_at', body.spec.set_at, true),
-          ...fact('default', body.spec.default, true),
         ];
       case 'decision':
         return [...fact('affects', body.spec.affects), ...fact('assumes', body.spec.assumes)];

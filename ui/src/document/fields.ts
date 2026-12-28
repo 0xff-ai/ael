@@ -1,12 +1,12 @@
 // Where each body field of an entity appears on its sheet. The placement table is typed over
 // the schema, so a field added to a kind's spec is a compile error here until it is placed;
-// `classifyFields` then puts every non-empty field in exactly one of prose, table or section.
+// `classifyFields` then puts every non-empty field in exactly one of heading, prose, table or
+// section.
 import type { EntityKind } from '../ael/keys';
 import {
   AssumptionSpec,
   bodyOf,
   ComponentSpec,
-  ConfigSpec,
   ConstraintSpec,
   DecisionSpec,
   type Entity,
@@ -22,11 +22,11 @@ import {
 } from '../ael/schema';
 
 /**
- * `prose`: a t-body paragraph under a caps label, above the table. `table`: a row of the field
- * table. `section`: only a section renderer can show it (see `sections.ts`), so every renderer
- * for the kind must own it.
+ * `heading`: under the statement it qualifies. `prose`: a t-body paragraph under a caps label,
+ * above the table. `table`: a row of the field table. `section`: only a section renderer can show
+ * it (see `sections.ts`), so every renderer for the kind must own it.
  */
-export type Placement = 'prose' | 'table' | 'section';
+export type Placement = 'heading' | 'prose' | 'table' | 'section';
 
 type SpecOf<K extends EntityKind> = Extract<KindBody, { kind: K }>['spec'];
 
@@ -48,7 +48,6 @@ export const KIND_SPEC = {
   state: StateSpec,
   operation: OperationSpec,
   flow: FlowSpec,
-  config: ConfigSpec,
   decision: DecisionSpec,
   tradeoff: TradeoffSpec,
   assumption: AssumptionSpec,
@@ -59,13 +58,13 @@ export const PLACEMENT: Placements = {
   constraint: {
     category: 'table',
     scope: 'table',
-    when: 'table',
+    holds_in: 'heading',
     bounds: 'table',
   },
   invariant: {
     category: 'table',
     scope: 'table',
-    when: 'table',
+    holds_in: 'heading',
     bounds: 'table',
     assumes: 'table',
   },
@@ -106,7 +105,6 @@ export const PLACEMENT: Placements = {
     pre: 'section',
     post: 'section',
     errors: 'section',
-    when: 'section',
     satisfies: 'table',
     preserves: 'table',
   },
@@ -118,11 +116,9 @@ export const PLACEMENT: Placements = {
     recovers: 'section',
     steps: 'section',
     effects: 'table',
-    when: 'table',
     satisfies: 'table',
     preserves: 'table',
   },
-  config: { component: 'table', set_at: 'table', values: 'section', default: 'section' },
   decision: {
     rejected_alternatives: 'section',
     motivated_by: 'table',
@@ -140,8 +136,8 @@ export const PLACEMENT: Placements = {
 
 /**
  * Densities, sparsest first: each writes inline every field whose density is at or below it.
- * `headline` is the peek (the statement alone), `prose` the words a person wrote (the reading
- * default), `full` everything (the entity page).
+ * `headline` is the peek (the statement and when it holds), `prose` the words a person wrote (the
+ * reading default), `full` everything (the entity page).
  */
 import { DENSITIES, type Density } from '../ael/search';
 
@@ -155,12 +151,19 @@ type DensityTable = {
  * The least density that writes each body field inline. Typed like `PLACEMENT`: a field added
  * to a kind's spec is a compile error here until it has a density. Written words (prose fields,
  * contracts as sentences, rejected alternatives) are `prose`; structure, references and
- * diagrammed fields are `full`.
+ * diagrammed fields are `full`. `holds_in` is `headline`: a statement without its condition would
+ * promise too much.
  */
 export const DENSITY: DensityTable = {
   requirement: { bounds: 'full' },
-  constraint: { category: 'full', scope: 'full', when: 'full', bounds: 'full' },
-  invariant: { category: 'full', scope: 'full', when: 'full', bounds: 'full', assumes: 'full' },
+  constraint: { category: 'full', scope: 'full', holds_in: 'headline', bounds: 'full' },
+  invariant: {
+    category: 'full',
+    scope: 'full',
+    holds_in: 'headline',
+    bounds: 'full',
+    assumes: 'full',
+  },
   measure: { scope: 'full', unit: 'full' },
   component: {
     parent: 'full',
@@ -198,7 +201,6 @@ export const DENSITY: DensityTable = {
     pre: 'prose',
     post: 'prose',
     errors: 'prose',
-    when: 'full',
     satisfies: 'full',
     preserves: 'full',
   },
@@ -209,11 +211,9 @@ export const DENSITY: DensityTable = {
     recovers: 'full',
     steps: 'full',
     effects: 'full',
-    when: 'full',
     satisfies: 'full',
     preserves: 'full',
   },
-  config: { component: 'full', set_at: 'full', values: 'full', default: 'full' },
   decision: {
     rejected_alternatives: 'prose',
     motivated_by: 'full',
@@ -240,6 +240,8 @@ export interface FieldRow {
 }
 
 interface SheetFields {
+  /** Non-empty field names written under the statement. */
+  heading: string[];
   /** In body order. */
   prose: ProseField[];
   table: FieldRow[];
@@ -268,11 +270,12 @@ export function classifyFields(
 ): SheetFields {
   const body = bodyOf(entity.body);
   const placement: Readonly<Record<string, Placement>> = PLACEMENT[body.kind];
-  const out: SheetFields = { prose: [], table: [], section: [], extra: [] };
+  const out: SheetFields = { heading: [], prose: [], table: [], section: [], extra: [] };
   for (const [field, value] of Object.entries(body.spec)) {
     if (isEmptyValue(value)) continue;
     const at = owns.includes(field) ? 'section' : (placement[field] ?? 'table');
     if (at === 'prose' && typeof value === 'string') out.prose.push({ field, text: value });
+    else if (at === 'heading') out.heading.push(field);
     else if (at === 'section') out.section.push(field);
     else out.table.push({ field, value });
   }

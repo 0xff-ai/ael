@@ -39,10 +39,9 @@ const KIND_COLOR: Record<string, string> = {
   Use: C.architecture,
   Operation: C.behavior,
   Flow: C.behavior,
-  Config: C.behavior,
   Transition: C.behavior,
   Step: C.behavior,
-  Gate: C.behavior,
+  Regime: C.intent,
   Effect: C.behavior,
   Decision: C.reasoning,
   Tradeoff: C.reasoning,
@@ -59,7 +58,6 @@ const REF_KIND_COLOR: Record<string, string> = {
   state: C.architecture,
   operation: C.behavior,
   flow: C.behavior,
-  config: C.behavior,
   decision: C.reasoning,
   tradeoff: C.reasoning,
   assumption: C.reasoning,
@@ -377,7 +375,7 @@ function tokenizeCodeSlice(
       continue;
     }
 
-    // Chained dot before `.operation(` / `.state(` / `.config(` on a ref chain
+    // Chained dot before `.operation(` / `.state(` on a ref chain
     if (ch === '.') {
       const chainMatch = /^\.([a-z_]+)(?=\()/.exec(slice.slice(i));
       if (chainMatch !== null) {
@@ -419,7 +417,6 @@ const CLAUSE_FIELDS = new Set([
   'purpose',
   'reason',
   'on_error',
-  'when',
   'target',
   'description',
   'statement',

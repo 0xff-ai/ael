@@ -147,7 +147,7 @@ export interface NodeMarks {
 }
 
 /**
- * Marks rolled up onto drawn nodes: a component carries its operations', states' and configs'
+ * Marks rolled up onto drawn nodes: a component carries its operations' and states'
  * findings and pins, and shows a change when anything in it changed (its own change, else
  * `amended`).
  */

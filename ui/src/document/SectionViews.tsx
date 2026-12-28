@@ -10,15 +10,14 @@ import {
   stepMeta,
   type TradeoffSide,
 } from '../ael/schema';
-import { Gate, Note, Ref } from '../atoms';
-import { fieldLabel } from './fields';
+import { Note, Ref } from '../atoms';
 import { EffectStamps, Group, MonoList, NamedRows, RefList, Row, Rows, Statements } from './layout';
 
-/** An operation's contract and, under it, its effects and gates. */
+/** An operation's contract and, under it, its effects. */
 export function OperationSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
   if (body.kind !== 'operation') return null;
-  const { effects, when } = body.spec;
+  const { effects } = body.spec;
   const hasEffects = (effects?.has?.length ?? 0) + (effects?.forbids?.length ?? 0) > 0;
   return (
     <>
@@ -27,14 +26,6 @@ export function OperationSection({ detail }: { detail: ShowEntityDetail }) {
         <Group label="effects">
           <EffectStamps effects={effects} />
         </Group>
-      )}
-      {when !== undefined && when.length > 0 && (
-        // Each Gate reads `when <config> <values>`, so the gates need no caps label of their own.
-        <div className={`flex flex-col gap-1.5 ${hasEffects ? 'pt-1.5' : 'pt-6'}`}>
-          {when.map((g) => (
-            <Gate key={g.config.id} gate={g} />
-          ))}
-        </div>
       )}
     </>
   );
@@ -252,25 +243,5 @@ export function TradeoffSection({ detail }: { detail: ShowEntityDetail }) {
         </div>
       )}
     </>
-  );
-}
-
-export function ConfigSection({ detail }: { detail: ShowEntityDetail }) {
-  const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'config') return null;
-  const { values = [], default: fallback } = body.spec;
-  const listed =
-    fallback === undefined || values.includes(fallback) ? values : [...values, fallback];
-  return (
-    <Group label={fieldLabel('values')}>
-      <span className="flex flex-wrap gap-x-3">
-        {listed.map((v) => (
-          <span key={v} className="inline-flex items-baseline gap-1.5">
-            <span className="t-mono">{v}</span>
-            {v === fallback && <Note>default</Note>}
-          </span>
-        ))}
-      </span>
-    </Group>
   );
 }

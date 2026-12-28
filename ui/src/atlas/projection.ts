@@ -3,7 +3,7 @@
 // (its parts counted, its uses and forbids rolled up) until it is opened, when its children are
 // drawn inside it. By default every container opens while the whole system stays legible, else
 // only a primary root holding most of it; the interfaces show while the drawing stays legible. A scoped level is one component's interior
-// (its interfaces, operations, states and configs) with stubs for whatever its edges reach
+// (its interfaces, operations and states) with stubs for whatever its edges reach
 // outside it. Everything else (intent, reasoning, flows) sits on the cross-cutting rail, so
 // every entity is drawn somewhere, rolled into a card, or stands on the rail.
 //
@@ -25,8 +25,7 @@ export type AtlasRel =
   | 'calls'
   | 'reads'
   | 'writes'
-  | 'exposes'
-  | 'gated';
+  | 'exposes';
 
 export interface AtlasEdge {
   /** `src rel dst`, unique within a projection. */
@@ -101,7 +100,7 @@ export interface Projection {
 
 const k = (d: ShowEntityDetail): string => keyOf(d.entity.key);
 
-/** The component owning an operation, state or config (`component` edge), if any. */
+/** The component owning an operation or state (`component` edge), if any. */
 function ownerOf(graph: Graph, key: string): string | undefined {
   const edge = graph.outgoing(key, 'component')[0];
   return edge === undefined ? undefined : keyOf(edge.dst);
@@ -130,7 +129,7 @@ function descendants(graph: Graph, component: string): string[] {
 }
 
 /** Interior kinds a scoped level draws, owned through `component` edges. */
-const OWNED: ReadonlySet<EntityKind> = new Set(['operation', 'state', 'config']);
+const OWNED: ReadonlySet<EntityKind> = new Set(['operation', 'state']);
 
 /** The entities a component's interior draws: what it and its descendants own or implement. */
 export function interiorOf(graph: Graph, component: string): string[] {
@@ -414,7 +413,6 @@ const OPERATION_RELS: readonly [string, AtlasRel][] = [
   ['reads', 'reads'],
   ['writes', 'writes'],
   ['interface', 'exposes'],
-  ['when', 'gated'],
 ];
 
 function scopedLevel(graph: Graph, component: string): Projection {

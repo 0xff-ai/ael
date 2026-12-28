@@ -7,7 +7,6 @@ import {
   Bound,
   ComponentForbid,
   ComponentUse,
-  ConfigGate,
   EffectSpec,
   EntityKindSchema,
   forbidTarget,
@@ -81,27 +80,6 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
             </span>
           );
         })}
-      </span>
-    );
-  },
-  when: (value) => {
-    const gates = z.array(ConfigGate).safeParse(value);
-    if (!gates.success) return undefined;
-    // The row's label already says `when`, so each gate is its config and values.
-    return (
-      <span className="flex flex-col gap-0.5">
-        {gates.data.map((g) => (
-          <span key={g.config.id} className="flex h-5 items-center gap-1.5">
-            <Ref entityKey={g.config} />
-            <span className="inline-flex flex-wrap gap-x-1.5">
-              {g.any_of.map((v) => (
-                <span key={v} className="t-mono-s">
-                  {v}
-                </span>
-              ))}
-            </span>
-          </span>
-        ))}
       </span>
     );
   },

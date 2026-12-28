@@ -9,9 +9,9 @@ import {
   bodyOf,
   ComponentForbid,
   ComponentUse,
-  ConfigGate,
   EffectSpec,
   forbidTarget,
+  Regime,
   type ShowEntityDetail,
   useTarget,
 } from '../ael/schema';
@@ -19,7 +19,7 @@ import {
   Anchor,
   BoundExpr,
   ForbidIcon,
-  Gate,
+  HoldsIn,
   isForbidRel,
   Mono,
   Note,
@@ -43,7 +43,8 @@ const Named = z.record(z.string(), z.string());
 
 /** Fields that are one short value: they read as facts, several to a line. */
 export function isFact(d: ShowEntityDetail, field: FieldId): boolean {
-  if (!field.startsWith('body.') || field === 'body.when' || field === 'body.bounds') return false;
+  if (!field.startsWith('body.') || field === 'body.holds_in' || field === 'body.bounds')
+    return false;
   const value = bodyValue(d, field.slice(5));
   if (!Scalar.safeParse(value).success) return false;
   return !classifyFields(d.entity).prose.some((p) => p.field === field.slice(5));
@@ -177,7 +178,7 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   }
   const strings = Strings.safeParse(value);
   if (strings.success) {
-    const mono = name === 'values' || name === 'phases';
+    const mono = name === 'phases';
     return (
       <Labelled label={label} inline={false}>
         {mono ? (
@@ -223,17 +224,9 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
       );
     }
   }
-  if (name === 'when') {
-    const gates = z.array(ConfigGate).safeParse(value);
-    if (gates.success) {
-      return (
-        <div className="flex flex-col gap-0.5">
-          {gates.data.map((g) => (
-            <Gate key={g.config.id} gate={g} />
-          ))}
-        </div>
-      );
-    }
+  if (name === 'holds_in') {
+    const regimes = z.array(Regime).safeParse(value);
+    if (regimes.success) return <HoldsIn regimes={regimes.data} />;
   }
   if (name === 'bounds') {
     const bounds = z.array(Bound).safeParse(value);

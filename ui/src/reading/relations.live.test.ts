@@ -24,12 +24,11 @@ describe('relationGroups', () => {
     expect(verbs).toContain('in:affected by:1');
   });
 
-  it('reads the component edge by kind: operations run in it, states and configs are owned', () => {
+  it('reads the component edge by kind: operations run in it, states are owned', () => {
     const verbOf = (key: string) =>
       relationGroups(detail(redis, key)).find((g) => g.id === 'out.component')?.verb;
     expect(verbOf('operation.rdb::bgsave_cmd')).toBe('runs in');
     expect(verbOf('state.rdb::rdb_child')).toBe('owned by');
-    expect(verbOf('config.aof::appendfsync')).toBe('owned by');
   });
 
   it('keeps every edge: refs per group sum to the distinct (dir, rel, other) triples', () => {

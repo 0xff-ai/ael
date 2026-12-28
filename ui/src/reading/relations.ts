@@ -8,7 +8,6 @@ import { relationPhrase } from '../document/references';
 const ACTIVE: Record<CoreEdgeRel, string> = {
   bounds: 'bounds',
   scope: 'scopes',
-  when: 'gated by',
   assumes: 'assumes',
   parent: 'part of',
   uses: 'uses',
@@ -37,7 +36,7 @@ const ACTIVE: Record<CoreEdgeRel, string> = {
   sides: 'weighs',
 };
 
-/** A component owns its states and configs; its operations run in it. */
+/** A component owns its states; its operations run in it. */
 const ACTIVE_BY_KIND: Partial<Record<EntityKind, Partial<Record<CoreEdgeRel, string>>>> = {
   operation: { component: 'runs in' },
 };
@@ -65,7 +64,6 @@ const REL_ORDER: readonly string[] = [
   'interface',
   'component',
   'parent',
-  'when',
   'trigger',
   'steps',
   'watches',

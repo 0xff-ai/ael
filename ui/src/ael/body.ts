@@ -3,7 +3,6 @@
 import type {
   AssumptionSpec,
   ComponentSpec,
-  ConfigSpec,
   ConstraintSpec,
   DecisionSpec,
   EntityBody,
@@ -14,6 +13,7 @@ import type {
   InvariantSpec,
   MeasureSpec,
   OperationSpec,
+  Regime,
   RequirementSpec,
   StateSpec,
   StepTarget,
@@ -31,7 +31,6 @@ export type KindBody =
   | { kind: 'state'; spec: StateSpec }
   | { kind: 'operation'; spec: OperationSpec }
   | { kind: 'flow'; spec: FlowSpec }
-  | { kind: 'config'; spec: ConfigSpec }
   | { kind: 'decision'; spec: DecisionSpec }
   | { kind: 'tradeoff'; spec: TradeoffSpec }
   | { kind: 'assumption'; spec: AssumptionSpec };
@@ -47,10 +46,15 @@ export function bodyOf(body: EntityBody): KindBody {
   if ('State' in body) return { kind: 'state', spec: body.State };
   if ('Operation' in body) return { kind: 'operation', spec: body.Operation };
   if ('Flow' in body) return { kind: 'flow', spec: body.Flow };
-  if ('Config' in body) return { kind: 'config', spec: body.Config };
   if ('Decision' in body) return { kind: 'decision', spec: body.Decision };
   if ('Tradeoff' in body) return { kind: 'tradeoff', spec: body.Tradeoff };
   return { kind: 'assumption', spec: body.Assumption };
+}
+
+/** The regimes a guarantee is limited to, any one being enough. Empty when it always holds. */
+export function regimesOf(body: EntityBody): readonly Regime[] {
+  const { kind, spec } = bodyOf(body);
+  return kind === 'constraint' || kind === 'invariant' ? (spec.holds_in ?? []) : [];
 }
 
 export const stepMeta = (

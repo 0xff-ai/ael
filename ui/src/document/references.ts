@@ -15,7 +15,6 @@ import {
 const PHRASE: Record<CoreEdgeRel, string> = {
   bounds: 'bounded by',
   scope: 'in scope of',
-  when: 'gates',
   assumes: 'assumed by',
   parent: 'parent of',
   uses: 'used by',

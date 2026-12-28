@@ -5,11 +5,13 @@
 // reference already open further up the trail, or past the depth limit, goes to its page.
 import { XIcon } from '@phosphor-icons/react';
 import { createContext, type ReactNode, useContext, useState } from 'react';
+import { regimesOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
 import { titleOf } from '../ael/title';
 import {
   ForbidIcon,
+  HoldsIn,
   isForbidRel,
   KindIcon,
   kindLabel,
@@ -133,6 +135,7 @@ function InlineEntity({
           <Prose text={d.entity.statement} />
         </p>
       )}
+      <HoldsIn regimes={regimesOf(d.entity.body)} />
       <RefHandlerProvider value={inner.handler}>
         <RelationLines groups={groups} />
       </RefHandlerProvider>

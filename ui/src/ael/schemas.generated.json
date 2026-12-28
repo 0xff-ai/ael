@@ -20,7 +20,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -31,7 +31,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -72,7 +71,6 @@
           "spec/duplicate-id",
           "spec/invalid-bind",
           "spec/invalid-waiver",
-          "spec/config-gate",
           "spec/schema",
           "spec/invalid-dependency",
           "spec/readonly",
@@ -98,6 +96,7 @@
           "lint/unverified-invariant",
           "lint/unverified-measure",
           "lint/challenged-assumption",
+          "lint/unused-regime-field",
           "index/manifest-rejected",
           "index/source-decoded",
           "config/source-root-missing"
@@ -429,7 +428,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -440,7 +439,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -1094,7 +1092,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -1105,7 +1103,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -1206,7 +1203,6 @@
           "spec/duplicate-id",
           "spec/invalid-bind",
           "spec/invalid-waiver",
-          "spec/config-gate",
           "spec/schema",
           "spec/invalid-dependency",
           "spec/readonly",
@@ -1232,6 +1228,7 @@
           "lint/unverified-invariant",
           "lint/unverified-measure",
           "lint/challenged-assumption",
+          "lint/unused-regime-field",
           "index/manifest-rejected",
           "index/source-decoded",
           "config/source-root-missing"
@@ -1845,94 +1842,6 @@
         ],
         "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
       },
-      "ConfigGate": {
-        "additionalProperties": false,
-        "description": "Conditional activation gate referencing one `Config` knob and its active values.",
-        "properties": {
-          "any_of": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "config": {
-            "$ref": "#/$defs/ConfigRef"
-          }
-        },
-        "required": ["config", "any_of"],
-        "type": "object"
-      },
-      "ConfigGateSpec": {
-        "additionalProperties": false,
-        "description": "Resolved `when` configuration gate attached to an entity or transitive operation footprint.",
-        "properties": {
-          "any_of": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "config": {
-            "$ref": "#/$defs/ConfigRef"
-          },
-          "default_value": {
-            "type": "string"
-          },
-          "set_at": {
-            "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
-            "enum": ["compile", "boot", "dynamic"],
-            "type": "string"
-          }
-        },
-        "required": ["config", "any_of"],
-        "type": "object"
-      },
-      "ConfigRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["config"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "ConfigSpec": {
-        "additionalProperties": false,
-        "description": "Typed body of a `Config` entity (`schema/ael/behavior.k`).",
-        "properties": {
-          "component": {
-            "$ref": "#/$defs/ComponentRef"
-          },
-          "default": {
-            "type": "string"
-          },
-          "set_at": {
-            "$ref": "#/$defs/ConfigTiming",
-            "default": "boot"
-          },
-          "values": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["component", "set_at"],
-        "type": "object"
-      },
-      "ConfigTiming": {
-        "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
-        "enum": ["compile", "boot", "dynamic"],
-        "type": "string"
-      },
       "ConstraintCategory": {
         "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
         "enum": ["platform", "resource", "security", "compatibility", "policy"],
@@ -1966,15 +1875,17 @@
           "category": {
             "$ref": "#/$defs/ConstraintCategory"
           },
+          "holds_in": {
+            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "scope": {
             "items": {
               "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
             },
             "type": "array"
           }
@@ -2151,7 +2062,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 13 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 12 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -2246,16 +2157,6 @@
           {
             "additionalProperties": false,
             "properties": {
-              "Config": {
-                "$ref": "#/$defs/ConfigSpec"
-              }
-            },
-            "required": ["Config"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
               "Decision": {
                 "$ref": "#/$defs/DecisionSpec"
               }
@@ -2285,23 +2186,6 @@
           }
         ]
       },
-      "EntityConfigGate": {
-        "additionalProperties": false,
-        "description": "Active `when` config gates associated with an entity in a [`ContextEnvelope`].",
-        "properties": {
-          "entity": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "gates": {
-            "items": {
-              "$ref": "#/$defs/ConfigGateSpec"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["entity", "gates"],
-        "type": "object"
-      },
       "EntityId": {
         "description": "Validated non-empty canonical entity slug (`Entity.id`).",
         "type": "string"
@@ -2321,7 +2205,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -2332,7 +2216,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -2412,12 +2295,6 @@
           "watches": {
             "items": {
               "$ref": "#/$defs/StateRef"
-            },
-            "type": "array"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
             },
             "type": "array"
           }
@@ -2528,15 +2405,17 @@
             "$ref": "#/$defs/InvariantCategory",
             "default": "safety"
           },
+          "holds_in": {
+            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "scope": {
             "items": {
               "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
             },
             "type": "array"
           }
@@ -2652,12 +2531,6 @@
             },
             "type": "array",
             "uniqueItems": true
-          },
-          "config_gates": {
-            "items": {
-              "$ref": "#/$defs/ConfigGateSpec"
-            },
-            "type": "array"
           },
           "direct_effects": {
             "items": {
@@ -2797,12 +2670,6 @@
             },
             "type": "array"
           },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
-            },
-            "type": "array"
-          },
           "writes": {
             "items": {
               "$ref": "#/$defs/StateRef"
@@ -2888,6 +2755,17 @@
         "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["memory", "disk", "replicated", "kernel"],
         "type": "string"
+      },
+      "Regime": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": "Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`\n(`schema/ael/intent.k`).\n\nMaps each field to its accepted values. A system is in the regime if, for every field, its\nvalue is one of those listed. A field that is not in the map is unconstrained. Field names are\ndata because each repository declares its own.\n\nHolds at least one field, and at least one value per field: an empty regime would match every\nsystem and an empty field none. Both levels are sorted sets, so declaration order affects\nneither equality nor output.",
+        "type": "object"
       },
       "RequirementRef": {
         "additionalProperties": false,
@@ -3299,12 +3177,9 @@
           },
           {
             "$ref": "#/$defs/StateRef"
-          },
-          {
-            "$ref": "#/$defs/ConfigRef"
           }
         ],
-        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`)."
+        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef`, matching `schema/ael/arch.k`)."
       },
       "Visibility": {
         "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
@@ -3327,12 +3202,6 @@
           "$ref": "#/$defs/ComponentDeps"
         },
         "type": "object"
-      },
-      "config_gates": {
-        "items": {
-          "$ref": "#/$defs/EntityConfigGate"
-        },
-        "type": "array"
       },
       "effective_forbids": {
         "additionalProperties": {
@@ -3517,7 +3386,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -3528,7 +3397,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -4847,7 +4715,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -4858,7 +4726,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -5014,7 +4881,6 @@
           "spec/duplicate-id",
           "spec/invalid-bind",
           "spec/invalid-waiver",
-          "spec/config-gate",
           "spec/schema",
           "spec/invalid-dependency",
           "spec/readonly",
@@ -5040,6 +4906,7 @@
           "lint/unverified-invariant",
           "lint/unverified-measure",
           "lint/challenged-assumption",
+          "lint/unused-regime-field",
           "index/manifest-rejected",
           "index/source-decoded",
           "config/source-root-missing"
@@ -5661,39 +5528,6 @@
         "required": ["tag", "line"],
         "type": "object"
       },
-      "ConfigGate": {
-        "additionalProperties": false,
-        "description": "Conditional activation gate referencing one `Config` knob and its active values.",
-        "properties": {
-          "any_of": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "config": {
-            "$ref": "#/$defs/ConfigRef"
-          }
-        },
-        "required": ["config", "any_of"],
-        "type": "object"
-      },
-      "ConfigRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["config"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
       "ContractNoteCode": {
         "description": "Machine-readable code for a [`ContractNoteDto`].",
         "enum": [
@@ -6046,7 +5880,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -6057,7 +5891,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -6264,12 +6097,6 @@
           },
           "title": {
             "type": "string"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
-            },
-            "type": "array"
           }
         },
         "required": ["title", "statement", "pre", "post", "errors"],
@@ -6389,6 +6216,17 @@
         "enum": ["unavailable", "match", "unpinned", "signature_changed"],
         "type": "string"
       },
+      "Regime": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": "Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`\n(`schema/ael/intent.k`).\n\nMaps each field to its accepted values. A system is in the regime if, for every field, its\nvalue is one of those listed. A field that is not in the map is unconstrained. Field names are\ndata because each repository declares its own.\n\nHolds at least one field, and at least one value per field: an empty regime would match every\nsystem and an empty field none. Both levels are sorted sets, so declaration order affects\nneither equality nor output.",
+        "type": "object"
+      },
       "ScopeLevel": {
         "description": "Specificity level at which a rule applies to a file.",
         "oneOf": [
@@ -6428,6 +6266,14 @@
           "entity": {
             "type": "string"
           },
+          "holds_in": {
+            "description": "Regimes in which the rule holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "rationale": {
             "type": ["string", "null"]
           },
@@ -6442,12 +6288,6 @@
           },
           "via": {
             "type": "string"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
-            },
-            "type": "array"
           }
         },
         "required": ["entity", "title", "category", "statement", "scope", "via"],
@@ -6767,7 +6607,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -6778,7 +6618,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -6999,6 +6838,14 @@
           },
           "headline": {
             "type": "string"
+          },
+          "holds_in": {
+            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
           },
           "loc": {
             "additionalProperties": false,
@@ -7228,6 +7075,17 @@
         "enum": ["introduced", "renamed", "amended", "referenced"],
         "type": "string"
       },
+      "Regime": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": "Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`\n(`schema/ael/intent.k`).\n\nMaps each field to its accepted values. A system is in the regime if, for every field, its\nvalue is one of those listed. A field that is not in the map is unconstrained. Field names are\ndata because each repository declares its own.\n\nHolds at least one field, and at least one value per field: an empty regime would match every\nsystem and an empty field none. Both levels are sorted sets, so declaration order affects\nneither equality nor output.",
+        "type": "object"
+      },
       "RequirementRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -7367,7 +7225,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -7378,7 +7236,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -7663,6 +7520,17 @@
         "enum": ["introduced", "renamed", "amended", "referenced"],
         "type": "string"
       },
+      "Regime": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": "Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`\n(`schema/ael/intent.k`).\n\nMaps each field to its accepted values. A system is in the regime if, for every field, its\nvalue is one of those listed. A field that is not in the map is unconstrained. Field names are\ndata because each repository declares its own.\n\nHolds at least one field, and at least one value per field: an empty regime would match every\nsystem and an empty field none. Both levels are sorted sets, so declaration order affects\nneither equality nor output.",
+        "type": "object"
+      },
       "RequirementRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -7767,6 +7635,14 @@
       "headline": {
         "type": "string"
       },
+      "holds_in": {
+        "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
+        "items": {
+          "$ref": "#/$defs/Regime"
+        },
+        "type": "array",
+        "uniqueItems": true
+      },
       "loc": {
         "additionalProperties": false,
         "description": "Source file and 1-based line location of an entity declaration or diagnostic.",
@@ -7831,39 +7707,6 @@
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
-      "ConfigGate": {
-        "additionalProperties": false,
-        "description": "Conditional activation gate referencing one `Config` knob and its active values.",
-        "properties": {
-          "any_of": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "config": {
-            "$ref": "#/$defs/ConfigRef"
-          }
-        },
-        "required": ["config", "any_of"],
-        "type": "object"
-      },
-      "ConfigRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["config"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
       "CorpusStatus": {
         "description": "Whether all available spec directories compiled successfully.",
         "enum": ["complete", "partial"],
@@ -7893,7 +7736,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -7904,7 +7747,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -8102,6 +7944,14 @@
           "entity": {
             "type": "string"
           },
+          "holds_in": {
+            "description": "Regimes in which the rule holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "scope": {
             "description": "Component IDs, and qualified keys of other kinds. Empty when the rule covers the system.",
             "items": {
@@ -8112,12 +7962,6 @@
           "statement": {
             "description": "The statement on one line.",
             "type": "string"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
-            },
-            "type": "array"
           }
         },
         "required": ["entity", "statement"],
@@ -8163,6 +8007,17 @@
           }
         },
         "required": ["owner", "measure", "op", "limit"],
+        "type": "object"
+      },
+      "Regime": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": "Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`\n(`schema/ael/intent.k`).\n\nMaps each field to its accepted values. A system is in the regime if, for every field, its\nvalue is one of those listed. A field that is not in the map is unconstrained. Field names are\ndata because each repository declares its own.\n\nHolds at least one field, and at least one value per field: an empty regime would match every\nsystem and an empty field none. Both levels are sorted sets, so declaration order affects\nneither equality nor output.",
         "type": "object"
       },
       "SourceLoc": {
@@ -9078,94 +8933,6 @@
         ],
         "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
       },
-      "ConfigGate": {
-        "additionalProperties": false,
-        "description": "Conditional activation gate referencing one `Config` knob and its active values.",
-        "properties": {
-          "any_of": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "config": {
-            "$ref": "#/$defs/ConfigRef"
-          }
-        },
-        "required": ["config", "any_of"],
-        "type": "object"
-      },
-      "ConfigGateSpec": {
-        "additionalProperties": false,
-        "description": "Resolved `when` configuration gate attached to an entity or transitive operation footprint.",
-        "properties": {
-          "any_of": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "config": {
-            "$ref": "#/$defs/ConfigRef"
-          },
-          "default_value": {
-            "type": "string"
-          },
-          "set_at": {
-            "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
-            "enum": ["compile", "boot", "dynamic"],
-            "type": "string"
-          }
-        },
-        "required": ["config", "any_of"],
-        "type": "object"
-      },
-      "ConfigRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["config"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "ConfigSpec": {
-        "additionalProperties": false,
-        "description": "Typed body of a `Config` entity (`schema/ael/behavior.k`).",
-        "properties": {
-          "component": {
-            "$ref": "#/$defs/ComponentRef"
-          },
-          "default": {
-            "type": "string"
-          },
-          "set_at": {
-            "$ref": "#/$defs/ConfigTiming",
-            "default": "boot"
-          },
-          "values": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["component", "set_at"],
-        "type": "object"
-      },
-      "ConfigTiming": {
-        "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
-        "enum": ["compile", "boot", "dynamic"],
-        "type": "string"
-      },
       "ConstraintCategory": {
         "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
         "enum": ["platform", "resource", "security", "compatibility", "policy"],
@@ -9199,15 +8966,17 @@
           "category": {
             "$ref": "#/$defs/ConstraintCategory"
           },
+          "holds_in": {
+            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "scope": {
             "items": {
               "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
             },
             "type": "array"
           }
@@ -9230,12 +8999,6 @@
               "$ref": "#/$defs/ComponentDeps"
             },
             "type": "object"
-          },
-          "config_gates": {
-            "items": {
-              "$ref": "#/$defs/EntityConfigGate"
-            },
-            "type": "array"
           },
           "effective_forbids": {
             "additionalProperties": {
@@ -9494,7 +9257,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 13 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 12 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -9589,16 +9352,6 @@
           {
             "additionalProperties": false,
             "properties": {
-              "Config": {
-                "$ref": "#/$defs/ConfigSpec"
-              }
-            },
-            "required": ["Config"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
               "Decision": {
                 "$ref": "#/$defs/DecisionSpec"
               }
@@ -9628,23 +9381,6 @@
           }
         ]
       },
-      "EntityConfigGate": {
-        "additionalProperties": false,
-        "description": "Active `when` config gates associated with an entity in a [`ContextEnvelope`].",
-        "properties": {
-          "entity": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "gates": {
-            "items": {
-              "$ref": "#/$defs/ConfigGateSpec"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["entity", "gates"],
-        "type": "object"
-      },
       "EntityId": {
         "description": "Validated non-empty canonical entity slug (`Entity.id`).",
         "type": "string"
@@ -9664,7 +9400,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -9675,7 +9411,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -9755,12 +9490,6 @@
           "watches": {
             "items": {
               "$ref": "#/$defs/StateRef"
-            },
-            "type": "array"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
             },
             "type": "array"
           }
@@ -9871,15 +9600,17 @@
             "$ref": "#/$defs/InvariantCategory",
             "default": "safety"
           },
+          "holds_in": {
+            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "scope": {
             "items": {
               "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
             },
             "type": "array"
           }
@@ -9995,12 +9726,6 @@
             },
             "type": "array",
             "uniqueItems": true
-          },
-          "config_gates": {
-            "items": {
-              "$ref": "#/$defs/ConfigGateSpec"
-            },
-            "type": "array"
           },
           "direct_effects": {
             "items": {
@@ -10140,12 +9865,6 @@
             },
             "type": "array"
           },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
-            },
-            "type": "array"
-          },
           "writes": {
             "items": {
               "$ref": "#/$defs/StateRef"
@@ -10231,6 +9950,17 @@
         "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["memory", "disk", "replicated", "kernel"],
         "type": "string"
+      },
+      "Regime": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": "Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`\n(`schema/ael/intent.k`).\n\nMaps each field to its accepted values. A system is in the regime if, for every field, its\nvalue is one of those listed. A field that is not in the map is unconstrained. Field names are\ndata because each repository declares its own.\n\nHolds at least one field, and at least one value per field: an empty regime would match every\nsystem and an empty field none. Both levels are sorted sets, so declaration order affects\nneither equality nor output.",
+        "type": "object"
       },
       "RequirementRef": {
         "additionalProperties": false,
@@ -10642,12 +10372,9 @@
           },
           {
             "$ref": "#/$defs/StateRef"
-          },
-          {
-            "$ref": "#/$defs/ConfigRef"
           }
         ],
-        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`)."
+        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef`, matching `schema/ael/arch.k`)."
       },
       "Visibility": {
         "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
@@ -11194,7 +10921,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -11205,7 +10932,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -11361,7 +11087,6 @@
           "spec/duplicate-id",
           "spec/invalid-bind",
           "spec/invalid-waiver",
-          "spec/config-gate",
           "spec/schema",
           "spec/invalid-dependency",
           "spec/readonly",
@@ -11387,6 +11112,7 @@
           "lint/unverified-invariant",
           "lint/unverified-measure",
           "lint/challenged-assumption",
+          "lint/unused-regime-field",
           "index/manifest-rejected",
           "index/source-decoded",
           "config/source-root-missing"
@@ -12926,68 +12652,6 @@
         ],
         "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
       },
-      "ConfigGate": {
-        "additionalProperties": false,
-        "description": "Conditional activation gate referencing one `Config` knob and its active values.",
-        "properties": {
-          "any_of": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "config": {
-            "$ref": "#/$defs/ConfigRef"
-          }
-        },
-        "required": ["config", "any_of"],
-        "type": "object"
-      },
-      "ConfigRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["config"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "ConfigSpec": {
-        "additionalProperties": false,
-        "description": "Typed body of a `Config` entity (`schema/ael/behavior.k`).",
-        "properties": {
-          "component": {
-            "$ref": "#/$defs/ComponentRef"
-          },
-          "default": {
-            "type": "string"
-          },
-          "set_at": {
-            "$ref": "#/$defs/ConfigTiming",
-            "default": "boot"
-          },
-          "values": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["component", "set_at"],
-        "type": "object"
-      },
-      "ConfigTiming": {
-        "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
-        "enum": ["compile", "boot", "dynamic"],
-        "type": "string"
-      },
       "ConstraintCategory": {
         "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
         "enum": ["platform", "resource", "security", "compatibility", "policy"],
@@ -13021,15 +12685,17 @@
           "category": {
             "$ref": "#/$defs/ConstraintCategory"
           },
+          "holds_in": {
+            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "scope": {
             "items": {
               "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
             },
             "type": "array"
           }
@@ -13106,7 +12772,6 @@
             "enum": [
               "bounds",
               "scope",
-              "when",
               "assumes",
               "parent",
               "uses",
@@ -13219,7 +12884,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 13 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 12 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -13314,16 +12979,6 @@
           {
             "additionalProperties": false,
             "properties": {
-              "Config": {
-                "$ref": "#/$defs/ConfigSpec"
-              }
-            },
-            "required": ["Config"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
               "Decision": {
                 "$ref": "#/$defs/DecisionSpec"
               }
@@ -13372,7 +13027,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -13383,7 +13038,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -13463,12 +13117,6 @@
           "watches": {
             "items": {
               "$ref": "#/$defs/StateRef"
-            },
-            "type": "array"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
             },
             "type": "array"
           }
@@ -13579,15 +13227,17 @@
             "$ref": "#/$defs/InvariantCategory",
             "default": "safety"
           },
+          "holds_in": {
+            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "scope": {
             "items": {
               "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
             },
             "type": "array"
           }
@@ -13715,12 +13365,6 @@
             },
             "type": "array"
           },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGate"
-            },
-            "type": "array"
-          },
           "writes": {
             "items": {
               "$ref": "#/$defs/StateRef"
@@ -13806,6 +13450,17 @@
         "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["memory", "disk", "replicated", "kernel"],
         "type": "string"
+      },
+      "Regime": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": "Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`\n(`schema/ael/intent.k`).\n\nMaps each field to its accepted values. A system is in the regime if, for every field, its\nvalue is one of those listed. A field that is not in the map is unconstrained. Field names are\ndata because each repository declares its own.\n\nHolds at least one field, and at least one value per field: an empty regime would match every\nsystem and an empty field none. Both levels are sorted sets, so declaration order affects\nneither equality nor output.",
+        "type": "object"
       },
       "RequirementRef": {
         "additionalProperties": false,
@@ -14255,12 +13910,9 @@
           },
           {
             "$ref": "#/$defs/StateRef"
-          },
-          {
-            "$ref": "#/$defs/ConfigRef"
           }
         ],
-        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`)."
+        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef`, matching `schema/ael/arch.k`)."
       },
       "Visibility": {
         "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
@@ -14492,47 +14144,6 @@
         "required": ["components", "crossing_edges"],
         "type": "object"
       },
-      "ConfigGateSpec": {
-        "additionalProperties": false,
-        "description": "Resolved `when` configuration gate attached to an entity or transitive operation footprint.",
-        "properties": {
-          "any_of": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "config": {
-            "$ref": "#/$defs/ConfigRef"
-          },
-          "default_value": {
-            "type": "string"
-          },
-          "set_at": {
-            "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
-            "enum": ["compile", "boot", "dynamic"],
-            "type": "string"
-          }
-        },
-        "required": ["config", "any_of"],
-        "type": "object"
-      },
-      "ConfigRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["config"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
       "CrossBoundaryCoChangeRow": {
         "additionalProperties": false,
         "description": "Production file pair co-changing across component boundaries.",
@@ -14674,7 +14285,7 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 13 canonical entity kinds in AEL.",
+        "description": "The 12 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
@@ -14685,7 +14296,6 @@
           "state",
           "operation",
           "flow",
-          "config",
           "decision",
           "tradeoff",
           "assumption"
@@ -14746,6 +14356,14 @@
             },
             "type": "object"
           },
+          "holds_in": {
+            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "post": {
             "items": {
               "type": "string"
@@ -14772,12 +14390,6 @@
           },
           "statement": {
             "type": "string"
-          },
-          "when": {
-            "items": {
-              "$ref": "#/$defs/ConfigGateSpec"
-            },
-            "type": "array"
           }
         },
         "required": [
@@ -14785,7 +14397,7 @@
           "statement",
           "description",
           "scope",
-          "when",
+          "holds_in",
           "assumes",
           "bounds",
           "pre",
@@ -15357,20 +14969,6 @@
               "entity": {
                 "$ref": "#/$defs/EntityKey"
               },
-              "rule": {
-                "const": "vet/unconditioned-config-ref",
-                "type": "string"
-              }
-            },
-            "required": ["rule", "entity"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "entity": {
-                "$ref": "#/$defs/EntityKey"
-              },
               "file": {
                 "type": "string"
               },
@@ -15403,6 +15001,17 @@
             "type": "object"
           }
         ]
+      },
+      "Regime": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": "Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`\n(`schema/ael/intent.k`).\n\nMaps each field to its accepted values. A system is in the regime if, for every field, its\nvalue is one of those listed. A field that is not in the map is unconstrained. Field names are\ndata because each repository declares its own.\n\nHolds at least one field, and at least one value per field: an empty regime would match every\nsystem and an empty field none. Both levels are sorted sets, so declaration order affects\nneither equality nor output.",
+        "type": "object"
       },
       "UnownedPrefixRow": {
         "additionalProperties": false,

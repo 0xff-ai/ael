@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
-import type { ConfigGate, Effect, MapEffectForbid, MapRule, ScopedRuleDto } from '../ael/schema';
-import { BoundExpr, Gate, Prose, Ref, Stamp } from '../atoms';
+import type { Effect, MapEffectForbid, MapRule, ScopedRuleDto } from '../ael/schema';
+import { BoundExpr, HoldsIn, Prose, Ref, Stamp } from '../atoms';
 import { Section } from './parts';
 
 export function Effects({ values }: { values: readonly Effect[] }) {
@@ -27,17 +27,6 @@ export function ForbiddenEffects({ rules }: { rules?: readonly MapEffectForbid[]
         ))}
       </ul>
     </Section>
-  );
-}
-
-export function Conditions({ gates }: { gates?: ConfigGate[] }) {
-  if (!gates?.length) return null;
-  return (
-    <div className="flex flex-col gap-1">
-      {gates.map((gate) => (
-        <Gate key={JSON.stringify(gate)} gate={gate} />
-      ))}
-    </div>
   );
 }
 
@@ -85,7 +74,7 @@ export function Rules({ label, rules }: { label: string; rules?: readonly Rule[]
               {rule.category && <span className="t-label">{rule.category}</span>}
             </div>
             <Prose text={rule.statement} />
-            <Conditions gates={rule.when} />
+            <HoldsIn regimes={rule.holds_in} />
             {rule.description && <Prose text={rule.description} />}
             {rule.bounds?.map((bound) => (
               <BoundExpr key={JSON.stringify(bound)} bound={bound} />

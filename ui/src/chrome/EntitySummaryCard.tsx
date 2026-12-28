@@ -3,13 +3,14 @@
 import { XIcon } from '@phosphor-icons/react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useMemo } from 'react';
+import { regimesOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import { atDocument, atMap, carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { partsText } from '../atlas/geometry';
 import type { AtlasNode, Projection } from '../atlas/projection';
-import { KindIcon, kindLabel, layerText, Ref, RefHandlerProvider } from '../atoms';
+import { HoldsIn, KindIcon, kindLabel, layerText, Ref, RefHandlerProvider } from '../atoms';
 import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 
 function findNode(nodes: readonly AtlasNode[], key: string): AtlasNode | undefined {
@@ -119,6 +120,7 @@ export function EntitySummaryCard({
             {d.entity.statement}
           </p>
         )}
+        <HoldsIn regimes={regimesOf(d.entity.body)} />
         {node?.parts !== undefined && <p className="t-label">{partsText(node.parts)}</p>}
         {groups.map((g) => (
           <div key={g.label} className="flex flex-col gap-1">
