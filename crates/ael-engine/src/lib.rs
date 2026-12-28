@@ -88,7 +88,7 @@ pub use crate::diff::{
     BreakingChange, ContractTextChange, DiffReport, EntityChange, FieldChange, GraphDiff,
 };
 pub use crate::drift::{
-    CompatClass, DriftBase, PinnedChange, PinnedChangeCompat, PinnedChangeKind, PinnedChangeStatus,
+    DriftBase, PinnedChange, PinnedChangeKind, PinnedChangeStatus, SignatureDiff,
 };
 pub use crate::error::{EngineError, EngineResult, ErrorCode};
 pub use crate::git::{

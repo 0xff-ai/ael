@@ -15,12 +15,9 @@ use ael_ast::model::{
 use ael_ast::paths::{dir_of, enclosing_dirs, nearest_ancestor};
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts};
 
-use ael_ast::SymbolKind;
 use ael_ast::resolve::{ResolutionOutcome, Role};
-use ael_ast::signature_compat::SignatureCompat;
 
 mod pyproject;
-mod signature;
 mod stdlib;
 pub(crate) use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel};
 
@@ -96,15 +93,6 @@ impl core::Language for PythonLang {
         } else {
             Role::Production
         }
-    }
-
-    fn classify_signature(
-        &self,
-        kind: SymbolKind,
-        before: &str,
-        after: &str,
-    ) -> Option<SignatureCompat> {
-        signature::classify(kind, before, after)
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {

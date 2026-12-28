@@ -4132,26 +4132,6 @@
         ],
         "type": "object"
       },
-      "CompatClass": {
-        "description": "Effect of a signature change on existing callers, ordered from least to most severe.",
-        "oneOf": [
-          {
-            "const": "compatible",
-            "description": "Every call accepted before is still accepted.",
-            "type": "string"
-          },
-          {
-            "const": "review",
-            "description": "Callers may be affected in a way a person has to judge.",
-            "type": "string"
-          },
-          {
-            "const": "breaking",
-            "description": "Some call accepted before now fails.",
-            "type": "string"
-          }
-        ]
-      },
       "ContractTextChange": {
         "additionalProperties": false,
         "description": "Wording edit in a prose field that states a contract (`review required`, non-blocking).",
@@ -4462,17 +4442,6 @@
         "additionalProperties": false,
         "description": "Advisory change to a pinned signature or verifier surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
-          "compat": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/PinnedChangeCompat"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How a repinned signature change affects callers, when its language can tell."
-          },
           "detail": {
             "type": "string"
           },
@@ -4485,6 +4454,17 @@
           "kind": {
             "$ref": "#/$defs/PinnedChangeKind"
           },
+          "signature": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SignatureDiff"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The base and repinned declarations of a changed signature, when both could be read."
+          },
           "status": {
             "$ref": "#/$defs/PinnedChangeStatus"
           },
@@ -4493,23 +4473,6 @@
           }
         },
         "required": ["kind", "status", "entity", "target", "detail"],
-        "type": "object"
-      },
-      "PinnedChangeCompat": {
-        "additionalProperties": false,
-        "description": "Classification of a signature change with the reasons behind it.",
-        "properties": {
-          "class": {
-            "$ref": "#/$defs/CompatClass"
-          },
-          "reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["class", "reasons"],
         "type": "object"
       },
       "PinnedChangeKind": {
@@ -4598,6 +4561,27 @@
         "description": "Two-tier diagnostic severity classification (`error`, `warning`).",
         "enum": ["error", "warning"],
         "type": "string"
+      },
+      "SignatureDiff": {
+        "additionalProperties": false,
+        "description": "A changed signature as declared in the base and in the compared source.\n\n`before` and `after` are whitespace-normalized headers. They are equal when only the body of a\ncontract (a trait, interface or type alias) changed.",
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "members": {
+            "description": "Sorted names of the contract members that were added, removed or redeclared. Empty when\nthe language pack does not index them, as for TypeScript interfaces.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["before", "after"],
+        "type": "object"
       },
       "SourceLoc": {
         "additionalProperties": false,
@@ -9512,26 +9496,6 @@
         ],
         "type": "object"
       },
-      "CompatClass": {
-        "description": "Effect of a signature change on existing callers, ordered from least to most severe.",
-        "oneOf": [
-          {
-            "const": "compatible",
-            "description": "Every call accepted before is still accepted.",
-            "type": "string"
-          },
-          {
-            "const": "review",
-            "description": "Callers may be affected in a way a person has to judge.",
-            "type": "string"
-          },
-          {
-            "const": "breaking",
-            "description": "Some call accepted before now fails.",
-            "type": "string"
-          }
-        ]
-      },
       "ContractTextChange": {
         "additionalProperties": false,
         "description": "Wording edit in a prose field that states a contract (`review required`, non-blocking).",
@@ -9947,17 +9911,6 @@
         "additionalProperties": false,
         "description": "Advisory change to a pinned signature or verifier surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
-          "compat": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/PinnedChangeCompat"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How a repinned signature change affects callers, when its language can tell."
-          },
           "detail": {
             "type": "string"
           },
@@ -9970,6 +9923,17 @@
           "kind": {
             "$ref": "#/$defs/PinnedChangeKind"
           },
+          "signature": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SignatureDiff"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The base and repinned declarations of a changed signature, when both could be read."
+          },
           "status": {
             "$ref": "#/$defs/PinnedChangeStatus"
           },
@@ -9978,23 +9942,6 @@
           }
         },
         "required": ["kind", "status", "entity", "target", "detail"],
-        "type": "object"
-      },
-      "PinnedChangeCompat": {
-        "additionalProperties": false,
-        "description": "Classification of a signature change with the reasons behind it.",
-        "properties": {
-          "class": {
-            "$ref": "#/$defs/CompatClass"
-          },
-          "reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["class", "reasons"],
         "type": "object"
       },
       "PinnedChangeKind": {
@@ -10083,6 +10030,27 @@
         "description": "Two-tier diagnostic severity classification (`error`, `warning`).",
         "enum": ["error", "warning"],
         "type": "string"
+      },
+      "SignatureDiff": {
+        "additionalProperties": false,
+        "description": "A changed signature as declared in the base and in the compared source.\n\n`before` and `after` are whitespace-normalized headers. They are equal when only the body of a\ncontract (a trait, interface or type alias) changed.",
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "members": {
+            "description": "Sorted names of the contract members that were added, removed or redeclared. Empty when\nthe language pack does not index them, as for TypeScript interfaces.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["before", "after"],
+        "type": "object"
       },
       "SourceLoc": {
         "additionalProperties": false,

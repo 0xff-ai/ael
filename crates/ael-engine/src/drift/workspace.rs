@@ -678,7 +678,7 @@ impl<'a> BoundWorkspace<'a> {
             self.verify_anchors_expecting_source(expect_source)
         };
         let mut groups = if let Some(pin) = loaded_pin {
-            let outcome = self.verify_pins(pin);
+            let outcome = self.verify_pins_with_base(pin, base.cached_index);
             diagnostics.extend(outcome.diagnostics);
             outcome.groups
         } else {

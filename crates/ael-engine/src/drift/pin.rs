@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::bound::{AnchorLoc, BoundWorkspace, ResolvedCodeAnchor, ResolvedVerifier};
 use crate::drift::PinnedChangeKind;
 use crate::drift::anchors::governing_decision;
+use crate::drift::signature::SignatureDiff;
 use crate::drift::workspace::{append_other_bindings, primary_symbol_owner};
 use crate::spec_fs::PINS_REL_PATH;
 
@@ -432,17 +433,8 @@ pub(crate) fn pin_signature(span: &SymbolSpan, scheme: u32) -> (String, PinnedSi
             header_hash,
             file: span.file.as_str().to_string(),
             signature_hash: signature_hash(span, scheme),
-            signature_text: None,
         },
     )
-}
-
-/// The header text to store beside a signature hash, only when the declaring language can read
-/// it into a call contract so pins do not grow for text nothing can explain.
-pub(crate) fn readable_signature_text(index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
-    let text = span.signature()?;
-    index.classify_signature_from(text, span)?;
-    Some(text.to_owned())
 }
 
 pub(super) fn pin_targets(
@@ -469,8 +461,13 @@ pub(super) fn pin_targets(
     })
 }
 
+/// Shown when the base source does not declare the pinned signature, so it cannot be quoted.
+const UNMATCHED_BASE: &str = "\n    The base does not declare the pinned signature. To see it, run `ael check --base <rev>` with a revision that does.";
+
 struct PinVerifier<'a> {
     scheme: u32,
+    /// Base declarations to explain signature drift with. Never affects whether a pin matches.
+    base: Option<&'a SymbolIndex>,
     changed: Vec<(&'a SymbolSpan, bool, Diagnostic)>,
     bound: &'a BoundWorkspace<'a>,
     diagnostics: Vec<Diagnostic>,
@@ -488,9 +485,10 @@ struct PinVerifier<'a> {
 }
 
 impl<'a> PinVerifier<'a> {
-    fn new(bound: &'a BoundWorkspace<'a>, pin: &Pinfile) -> Self {
+    fn new(bound: &'a BoundWorkspace<'a>, pin: &Pinfile, base: Option<&'a SymbolIndex>) -> Self {
         Self {
             bound,
+            base,
             scheme: pin.scheme,
             renamed: pin.owner_qualified_keys(bound.graph()),
             changed: Vec::new(),
@@ -773,15 +771,15 @@ impl<'a> PinVerifier<'a> {
         match diff_pinned_signature(self.scheme, pinned, span) {
             SignaturePinDiff::Match | SignaturePinDiff::HeaderMismatch => {}
             SignaturePinDiff::Changed { unchanged_header } => {
-                let classification = pinned
-                    .signature_text
-                    .as_deref()
-                    .and_then(|text| self.bound.index().classify_signature_from(text, span))
-                    .map_or_else(String::new, |compat| format!("\n    {compat}"));
+                let evidence = self.base.map_or_else(String::new, |base| {
+                    let after = (self.bound.index(), span);
+                    SignatureDiff::from_pin(base, self.scheme, (pinned_key, pinned), after)
+                        .map_or_else(|| UNMATCHED_BASE.to_owned(), |diff| diff.to_string())
+                });
                 let diagnostic = Diagnostic::new(
                     Rule::DriftSignatureChanged,
                     format!(
-                        "signature of anchored symbol `{sym}` for {entity_key} changed since `{PINS_REL_PATH}` in `{}`{classification}",
+                        "signature of anchored symbol `{sym}` for {entity_key} changed since `{PINS_REL_PATH}` in `{}`{evidence}",
                         span.file
                     ),
                 )
@@ -958,9 +956,11 @@ impl BoundWorkspace<'_> {
                     };
                     if let AnchorLoc::Unique(loc) = resolution {
                         let span = self.span_at(loc);
-                        let (canonical, mut pinned) = pin_signature(span, scheme);
-                        pinned.signature_text = readable_signature_text(index, span);
-                        projection.insert(&entity.key, &mut entry.signatures, (canonical, pinned));
+                        projection.insert(
+                            &entity.key,
+                            &mut entry.signatures,
+                            pin_signature(span, scheme),
+                        );
                     } else {
                         projection
                             .errors
@@ -1021,7 +1021,20 @@ impl BoundWorkspace<'_> {
     ///   with an unchanged signature, or a pin entry the spec no longer binds →
     ///   [`Rule::PinNeedsUpdate`] (warning; fails `--strict`).
     pub(crate) fn verify_pins(&self, pin: &Pinfile) -> PinVerifyOutcome {
-        PinVerifier::new(self, pin).verify_all(pin)
+        self.verify_pins_with_base(pin, None)
+    }
+
+    /// Like [`Self::verify_pins`], quoting the pinned and live signatures in
+    /// [`Rule::DriftSignatureChanged`] messages when `base` still declares the pinned one.
+    ///
+    /// `base` only adds message lines after the first: the set of diagnostics does not depend on
+    /// it.
+    pub(crate) fn verify_pins_with_base(
+        &self,
+        pin: &Pinfile,
+        base: Option<&SymbolIndex>,
+    ) -> PinVerifyOutcome {
+        PinVerifier::new(self, pin, base).verify_all(pin)
     }
 
     pub(crate) fn anchor_governing_decisions(&self, entity: &EntityKey) -> Vec<GoverningDecision> {
