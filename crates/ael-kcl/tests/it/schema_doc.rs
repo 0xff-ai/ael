@@ -91,7 +91,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     for (path, names, function, signature) in [
         (
             "ael.ref",
-            "requirement constraint invariant component interface flow decision tradeoff assumption",
+            "requirement invariant component interface flow decision tradeoff assumption",
             "component",
             "(slug: str) -> ael.ComponentRef",
         ),

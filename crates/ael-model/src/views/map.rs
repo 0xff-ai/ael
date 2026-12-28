@@ -67,7 +67,7 @@ pub struct MapComponent {
     pub statement: String,
 }
 
-/// A constraint or a system-wide invariant.
+/// A system-wide invariant.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -99,7 +99,7 @@ pub struct MapEffectForbid {
     pub effects: Vec<Effect>,
 }
 
-/// A matched entity that is not already rendered as a component, constraint, or invariant.
+/// A matched entity that is not already rendered as a component or invariant.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -182,8 +182,6 @@ pub struct MapReport {
     /// External components without declared forbids.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_components: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub constraints: Vec<MapRule>,
     /// System-wide and cross-cutting invariants: unscoped, spanning multiple components, or scoped
     /// to a single root component.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -195,7 +193,7 @@ pub struct MapReport {
     /// The trimmed keyword filter, when the map is filtered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
-    /// Matched entities not already rendered as components, constraints, or invariants.
+    /// Matched entities not already rendered as components or invariants.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matched_entities: Vec<MapMatchedEntity>,
 }
@@ -305,7 +303,6 @@ impl MapReport {
             pin_status,
             components: Vec::new(),
             external_components: Vec::new(),
-            constraints: Vec::new(),
             invariants: Vec::new(),
             local_invariants: 0,
             forbidden_effects: Vec::new(),
@@ -331,13 +328,6 @@ impl MapReport {
                         map.components
                             .push(MapComponent::from_spec(graph, entity, spec));
                     }
-                }
-                EntityBody::Constraint(spec) if included => {
-                    map.constraints.push(MapRule::from_entity(
-                        entity,
-                        spec.category.as_ref(),
-                        compact_scope(&spec.scope, &roots),
-                    ));
                 }
                 EntityBody::Invariant(spec) => {
                     if !filtered
@@ -478,12 +468,7 @@ fn matched_entities(
 ) -> Vec<MapMatchedEntity> {
     let mut candidates: Vec<&Entity> = matched
         .iter()
-        .filter(|key| {
-            !matches!(
-                key.kind,
-                EntityKind::Component | EntityKind::Constraint | EntityKind::Invariant
-            )
-        })
+        .filter(|key| !matches!(key.kind, EntityKind::Component | EntityKind::Invariant))
         .filter_map(|key| graph.entities.get(key))
         .collect();
     if candidates.len() > MAX_MATCHED_ENTITIES {
@@ -759,7 +744,6 @@ mod tests {
         assert_eq!(zero.query.as_deref(), Some("nothingmatches"));
         assert!(
             zero.components.is_empty()
-                && zero.constraints.is_empty()
                 && zero.invariants.is_empty()
                 && zero.matched_entities.is_empty()
                 && zero.context.is_empty()

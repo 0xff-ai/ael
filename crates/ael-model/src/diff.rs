@@ -356,11 +356,7 @@ impl ChangeRule {
     }
 }
 
-const CONTRACTS: &[EntityKind] = &[
-    EntityKind::Invariant,
-    EntityKind::Constraint,
-    EntityKind::Requirement,
-];
+const CONTRACTS: &[EntityKind] = &[EntityKind::Invariant, EntityKind::Requirement];
 const INTERFACES_AND_STATES: &[EntityKind] = &[EntityKind::Interface, EntityKind::State];
 const PRESERVING_KINDS: &[EntityKind] = &[
     EntityKind::Interface,
@@ -448,7 +444,7 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             fields: &["category"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Recategorizing an invariant, constraint or requirement changes what kind of promise it makes.",
+        statement: "Recategorizing an invariant or requirement changes what kind of promise it makes.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -457,16 +453,16 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             fields: &["scope"],
             when: FieldCondition::ItemsRemoved,
         },
-        statement: "Dropping an entity from the `scope` of an invariant, constraint or requirement narrows what it covers.",
+        statement: "Dropping an entity from the `scope` of an invariant or requirement narrows what it covers.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Invariant, EntityKind::Constraint],
+            kinds: &[EntityKind::Invariant],
             fields: &["holds_in"],
             when: FieldCondition::RegimesNarrowed,
         },
-        statement: "Narrowing `holds_in`, or adding it to an invariant or constraint that always held, weakens the guarantee; widening or removing it does not.",
+        statement: "Narrowing `holds_in`, or adding it to an invariant that always held, weakens the guarantee; widening or removing it does not.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -615,7 +611,7 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             fields: &["statement"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Rewording the `statement` of an invariant, constraint or requirement is listed for review and does not fail the gate.",
+        statement: "Rewording the `statement` of an invariant or requirement is listed for review and does not fail the gate.",
     },
 ];
 

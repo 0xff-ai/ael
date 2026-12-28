@@ -123,7 +123,7 @@ ael.Flow("server_cron") {
 ael.Decision("fork_cow_snapshots") {
     title = "Fork COW snapshots"
     statement = "Use OS fork() + copy-on-write for BGSAVE and AOF rewrite."
-    rationale = "Preserves constraint.single_threaded_keyspace with zero hot-path locking or MVCC overhead."
+    rationale = "Preserves invariant.single_threaded_keyspace with zero hot-path locking or MVCC overhead."
     rejected_alternatives = {
         mvcc_keyspace = "Adds memory and pointer indirection overhead to every single-key hot-path operation."
         stop_the_world_dump = "Freezes command processing for seconds on multi-GB datasets, violating requirement.sub_ms_hot_path."

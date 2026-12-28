@@ -1000,7 +1000,7 @@ impl Graph {
     }
 
     /// True iff `entity_key` lies within `scope` directly, via its owning component ancestor chain,
-    /// or (for `Invariant`/`Constraint`) via overlapping declared `scope` targets.
+    /// or (for an `Invariant`) via overlapping declared `scope` targets.
     #[must_use]
     pub fn entity_in_scope(&self, entity_key: &EntityKey, scope: &[EntityKey]) -> bool {
         if scope.contains(entity_key) {
@@ -1017,7 +1017,6 @@ impl Graph {
         if let Some(entity) = self.entities.get(entity_key) {
             let declared_scope = match &entity.body {
                 EntityBody::Invariant(inv) => inv.scope.as_slice(),
-                EntityBody::Constraint(con) => con.scope.as_slice(),
                 _ => &[],
             };
             if declared_scope.iter().any(|target| scope.contains(target)) {
@@ -1233,7 +1232,7 @@ impl Graph {
     }
 
     /// Return deduplicated governing `Decision`s for `key`, its owning component hierarchy, and
-    /// (for `Invariant`s, `Requirement`s, and `Constraint`s) decisions `motivated_by` `key`.
+    /// (for `Invariant`s and `Requirement`s) decisions `motivated_by` `key`.
     #[must_use]
     pub fn decisions_for(&self, key: &EntityKey) -> Vec<GoverningDecision> {
         let mut scope_targets = BTreeSet::new();
@@ -1252,10 +1251,7 @@ impl Graph {
             }
         }
 
-        if matches!(
-            key.kind,
-            EntityKind::Invariant | EntityKind::Requirement | EntityKind::Constraint
-        ) {
+        if matches!(key.kind, EntityKind::Invariant | EntityKind::Requirement) {
             for edge in self.incoming(key) {
                 if edge.rel == EdgeRel::MotivatedBy && edge.src.kind == EntityKind::Decision {
                     decision_keys.insert(edge.src.clone());

@@ -70,7 +70,6 @@ fn governing_ids(c: &EditContract) -> BTreeSet<&str> {
             c.requirements
                 .iter()
                 .chain(&c.invariants)
-                .chain(&c.constraints)
                 .map(|r| r.entity.as_str()),
         )
         .chain(c.decisions.iter().map(|d| d.entity.as_str()))
@@ -102,12 +101,7 @@ fn sections<'a>(
                 .flat_map(|anchor| anchor.entities.iter().map(String::as_str)),
         );
         direct_gap_entities.extend(contract.verifiers.iter().map(|v| v.entity.as_str()));
-        for rule in contract
-            .requirements
-            .iter()
-            .chain(&contract.invariants)
-            .chain(&contract.constraints)
-        {
+        for rule in contract.requirements.iter().chain(&contract.invariants) {
             let direct = matches!(rule.scope, ScopeLevel::Binding | ScopeLevel::Symbol);
             if direct {
                 direct_gap_entities.insert(&rule.entity);

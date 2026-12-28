@@ -162,7 +162,7 @@ macro_rules! define_entities {
             }
         ),+ $(,)?
     ) => {
-        /// The 11 canonical entity kinds in AEL.
+        /// The 10 canonical entity kinds in AEL.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityKind {
@@ -173,12 +173,12 @@ macro_rules! define_entities {
         }
 
         impl EntityKind {
-            /// All 11 canonical entity kinds in display order.
-            pub const ALL: [Self; 11] = [$(Self::$variant),+];
+            /// All 10 canonical entity kinds in display order.
+            pub const ALL: [Self; 10] = [$(Self::$variant),+];
 
             /// Obligations whose last verifier is protected by the semantic diff gate.
             pub const OBLIGATIONS: &'static [Self] = &[
-                Self::Requirement, Self::Invariant, Self::Constraint, Self::Operation,
+                Self::Requirement, Self::Invariant, Self::Operation,
             ];
 
             /// Canonical lowercase entity kind name (e.g. `"requirement"`, `"component"`).
@@ -234,7 +234,7 @@ macro_rules! define_entities {
             }
         }
 
-        /// Discriminated union of all 11 strongly typed core entity specifications.
+        /// Discriminated union of all 10 strongly typed core entity specifications.
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityBody {
@@ -317,16 +317,6 @@ define_entities! {
         accessor: as_requirement,
         layer: Intent,
         fields: [],
-    },
-    Constraint {
-        name: "constraint",
-        schema: "Constraint",
-        ref_alias: ConstraintRef,
-        tag: ConstraintTag,
-        spec: ConstraintSpec,
-        accessor: as_constraint,
-        layer: Intent,
-        fields: ["category", "scope", "holds_in"],
     },
     Invariant {
         name: "invariant",
@@ -1010,10 +1000,9 @@ impl<'de> Deserialize<'de> for Step {
 }
 
 define_ref_union! {
-    /// Commitment referenced by a [`TradeoffSide`] (`RequirementRef | ConstraintRef | InvariantRef`).
-    pub enum TradeoffItem ("TradeoffSide.item must be requirement, constraint, or invariant") {
+    /// Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`).
+    pub enum TradeoffItem ("TradeoffSide.item must be requirement or invariant") {
         Requirement(RequirementRef),
-        Constraint(ConstraintRef),
         Invariant(InvariantRef),
     }
 }
@@ -1032,21 +1021,6 @@ pub struct TradeoffSide {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RequirementSpec {}
-
-/// Typed body of a `Constraint` entity (`schema/ael/intent.k`).
-#[serde_as]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConstraintSpec {
-    pub category: ConstraintCategory,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub scope: Vec<EntityKey>,
-    /// Regimes in which the guarantee holds; any one is enough. Empty means it always holds.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub holds_in: BTreeSet<Regime>,
-}
 
 /// Typed body of an `Invariant` entity (`schema/ael/intent.k`).
 #[serde_as]
@@ -1200,9 +1174,9 @@ impl<'de> Deserialize<'de> for ComponentUse {
 
 define_ref_union! {
     /// Governing rule entity referenced by [`ComponentForbid::per`]
-    /// (`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`).
-    pub enum ForbidRule ("Forbid.per must be constraint, invariant, or decision") {
-        Constraint(ConstraintRef),
+    /// (`RequirementRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`).
+    pub enum ForbidRule ("Forbid.per must be requirement, invariant, or decision") {
+        Requirement(RequirementRef),
         Invariant(InvariantRef),
         Decision(DecisionRef),
     }
@@ -1934,13 +1908,12 @@ impl Entity {
         (!self.statement.is_empty()).then_some(self.statement.as_str())
     }
 
-    /// Regimes in which this `Constraint` or `Invariant` holds; any one is enough. Empty if it
-    /// always holds, and for every other kind.
+    /// Regimes in which this `Invariant` holds; any one is enough. Empty if it always holds, and
+    /// for every other kind.
     #[must_use]
     pub const fn holds_in(&self) -> &BTreeSet<Regime> {
         static ALWAYS: BTreeSet<Regime> = BTreeSet::new();
         match &self.body {
-            EntityBody::Constraint(c) => &c.holds_in,
             EntityBody::Invariant(i) => &i.holds_in,
             _ => &ALWAYS,
         }
@@ -1968,9 +1941,6 @@ impl Entity {
             }
         }
         match &self.body {
-            EntityBody::Constraint(c) => {
-                push_keys(&mut refs, EdgeRel::Scope, &c.scope);
-            }
             EntityBody::Invariant(i) => {
                 push_keys(&mut refs, EdgeRel::Scope, &i.scope);
                 push_typed(&mut refs, EdgeRel::Assumes, &i.assumes);

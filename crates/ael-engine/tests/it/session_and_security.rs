@@ -1803,22 +1803,20 @@ change.Change("deprecate_legacy") {
 }
 
 #[test]
-fn bare_forbidden_import_reports_the_target_boundary_decision() {
+fn forbidden_import_reports_the_decision_motivated_by_its_requirement() {
     // Keep the repository (and its temporary directory) alive while the engine reads it.
     let (_repo, mut engine) = committed_kcl_engine(
         r#"
-ael.Constraint("portable_core") {
-    category = "platform", title = "Fixture", statement = "The core uses only portable types."
-    scope = [ref.component("middleware")]
-}
+ael.Requirement("portable_core") { title = "Fixture", statement = "Every host runs the middleware." }
 ael.Requirement("cheap_storage") { title = "Fixture", statement = "Adapters store records cheaply." }
 ael.Component("middleware") {
-    title = "Fixture", statement = "Portable middleware.", forbids = [ref.component("adapter")]
+    title = "Fixture", statement = "Portable middleware.", satisfies = [ref.requirement("portable_core")]
+    forbids = [ael.Forbid(ref.component("adapter")) { per = [ref.requirement("portable_core")] }]
 }
 ael.Component("adapter") { title = "Fixture", statement = "Platform adapter." }
 ael.Decision("adapter_boundary") {
     title = "Fixture", statement = "Host types stay in adapters.", rationale = "Runs on every host."
-    motivated_by = [ref.constraint("portable_core")], affects = [ref.component("adapter")]
+    motivated_by = [ref.requirement("portable_core")], affects = [ref.component("adapter")]
 }
 ael.Decision("adapter_storage") {
     title = "Fixture", statement = "Use an in-memory map.", rationale = "Keep writes cheap."
@@ -1839,7 +1837,7 @@ impl.Bind(ref.component("adapter")) { code = [impl.glob("src/adapter.ts")] }
     let report = engine.check(&CheckOptions::default()).unwrap();
     let diag = diag_in(&report, Rule::ArchForbiddenDep, "src/middleware.ts");
     let diag = diag.unwrap_or_else(|| panic!("{report:?}"));
-    // Only the decision motivated by the violated constraint explains the boundary.
+    // Only the decision motivated by the cited requirement explains the boundary.
     assert_eq!(decision_ids(diag), ["adapter_boundary"]);
 }
 

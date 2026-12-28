@@ -64,7 +64,7 @@ schema Forbid[comp: ComponentRef]:
     ```
     """
     target: ComponentRef = comp
-    per?: [ConstraintRef | InvariantRef | DecisionRef] # Governing `Constraint`, `Invariant`, or `Decision` establishing this boundary.
+    per?: [RequirementRef | InvariantRef | DecisionRef] # Governing `Requirement`, `Invariant`, or `Decision` establishing this boundary.
     reason?: str # Concise explanation surfaced in `arch/forbidden-dep` diagnostics.
     allow_explicit_type_only_imports: bool = False # Ignore explicit TypeScript `import type` / `export type` declarations at this boundary only.
 

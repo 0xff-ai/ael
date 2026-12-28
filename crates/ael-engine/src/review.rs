@@ -189,12 +189,7 @@ fn collect_impact_summary(
     for component in &component_entities {
         scoped_entities.insert(component.clone());
         for rule in graph.incoming(component) {
-            if rule.rel == EdgeRel::Scope
-                && matches!(
-                    rule.src.kind,
-                    EntityKind::Invariant | EntityKind::Constraint
-                )
-            {
+            if rule.rel == EdgeRel::Scope && rule.src.kind == EntityKind::Invariant {
                 scoped_entities.insert(rule.src.clone());
             }
         }

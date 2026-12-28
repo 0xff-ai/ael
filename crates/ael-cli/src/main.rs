@@ -167,7 +167,7 @@ struct InspectArgs {
     /// Include the source of each matched entity's own anchors.
     #[arg(long)]
     snippets: bool,
-    /// Select full context or just roots, direct invariants, constraints and root decisions.
+    /// Select full context or just roots, direct invariants and root decisions.
     #[arg(long, value_name = "full|essential", conflicts_with_all = ["kind","all","mermaid"])]
     scope: Option<ContextScope>,
     /// Shorthand for `--scope full`: expand the full semantic neighborhood instead of direct relations.
@@ -338,7 +338,7 @@ enum Commands {
     /// Print the edit contract of each file: what to obey before you edit it.
     ///
     /// A contract names the owning components, the imports and effects they forbid, the pinned
-    /// code in the file, the invariants and constraints in scope, and the verifiers to run after
+    /// code in the file, the requirements and invariants in scope, and the verifiers to run after
     /// editing.
     /// When no verifier covers the file, it lists the verifiers of its component. "Also in
     /// scope" lists the ids of other operations, rules and decisions in scope; expand them with

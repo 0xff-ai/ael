@@ -6,8 +6,8 @@ references. KCL checks their types and AEL checks that their targets exist.
 Write `.ael/` as the system is today. Git keeps the history, so edit or delete an entity once it stops being true.
 """
 
-# Canonical entity kind discriminator across the 11 core AEL kinds.
-type EntityKind = "requirement" | "constraint" | "invariant" | "component" | "interface" | "state" | "operation" | "flow" | "decision" | "tradeoff" | "assumption"
+# Canonical entity kind discriminator across the 10 core AEL kinds.
+type EntityKind = "requirement" | "invariant" | "component" | "interface" | "state" | "operation" | "flow" | "decision" | "tradeoff" | "assumption"
 
 schema Ref:
     """Typed handle referencing an AEL entity by `(kind, id)`. Construct via `import ael.ref`."""
@@ -20,10 +20,6 @@ schema Ref:
 schema RequirementRef(Ref):
     """Ref to `Requirement` (`ref.requirement`)."""
     kind = "requirement"
-
-schema ConstraintRef(Ref):
-    """Ref to `Constraint` (`ref.constraint`)."""
-    kind = "constraint"
 
 schema InvariantRef(Ref):
     """Ref to `Invariant` (`ref.invariant`)."""
@@ -76,7 +72,7 @@ schema ComponentRef(Ref):
 schema Documented:
     """Shared prose fields for `System`, `Entity`, and `Change`."""
     title: str # Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.
-    statement: str # One present-tense, active-voice sentence of 10 to 25 words. A `Requirement` names the outcome callers depend on, an `Invariant` the property upheld, a `Decision` the architectural choice, a `Component` its responsibility, and an `Operation` its effect and failure behavior. Write a numeric limit here, with its unit or percentile and the load it applies to. Mechanism belongs in `description`. Read the supporting code or source first.
+    statement: str # One present-tense, active-voice sentence of 10 to 25 words. A `Requirement` names the outcome or condition demanded and who imposes it, an `Invariant` the property upheld, a `Decision` the architectural choice, a `Component` its responsibility (an external one, also the facts about it that this design must work around), and an `Operation` its effect and failure behavior. Write a numeric limit here, with its unit or percentile and the load it applies to. Mechanism belongs in `description`. Read the supporting code or source first.
     description?: str # Ordering, enforcement points, edge cases, or mechanism that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.
     rationale?: str # Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).
 
@@ -85,7 +81,7 @@ schema Documented:
         len(statement) > 0, "statement must be non-empty"
 
 schema Entity(Documented):
-    """Base schema inherited by all 11 core AEL entity kinds (do not instantiate directly)."""
+    """Base schema inherited by all 10 core AEL entity kinds (do not instantiate directly)."""
     id: str # Stable canonical `snake_case` identifier, unique within its `kind`.
     kind: EntityKind # Fixed discriminator set automatically by each concrete entity schema.
     subtype?: str # Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.

@@ -46,7 +46,7 @@ import ael.impl
 import ael.ref
 
 ael.Component("store") { title = "Store", statement = "Store jobs." }
-ael.Component("outer") { title = "Outer", statement = "Manage jobs.", uses = [ref.component("store")] }
+ael.Component("outer") { title = "Outer", statement = "Manage jobs.", uses = [ref.component("store")], satisfies = [ref.requirement("offline")] }
 ael.Component("inner") { title = "Inner", statement = "Queue jobs.", parent = ref.component("outer") }
 impl.Bind(ref.component("outer")) { code = [impl.glob("src/leaf/**")] }
 impl.Bind(ref.component("inner")) { code = [impl.glob("src/**")] }
@@ -57,10 +57,11 @@ impl.Bind(ref.component("inner").operation("enqueue")) {
 ael.Invariant("ordered") {
     title = "Order", statement = "Preserve order.", scope = [ref.component("inner")]
 }
-ael.Constraint("local") {
+ael.Invariant("local") {
     title = "Local", statement = "Use local storage.", rationale = "Support offline use."
-    category = "platform", scope = [ref.component("outer")]
+    scope = [ref.component("outer")]
 }
+ael.Requirement("offline") { title = "Offline", statement = "Users queue jobs without a network." }
 "#;
 
 #[test]
@@ -129,15 +130,16 @@ impl.Bind(ref.component("alpha").operation("enqueue")) {
 #[test]
 fn parity_scoped_rules_and_operation_bindings() {
     let [native, wasi] = file_contracts(NESTED, "src/leaf/jobs.rs");
-    assert_eq!(native.invariants[0].entity, "invariant.ordered");
-    assert_eq!(native.invariants[0].scope, ScopeLevel::Component);
-    assert_eq!(native.constraints[0].entity, "constraint.local");
-    assert_eq!(native.constraints[0].scope, ScopeLevel::Ancestor);
+    assert_eq!(native.invariants[0].entity, "invariant.local");
+    assert_eq!(native.invariants[0].scope, ScopeLevel::Ancestor);
+    assert_eq!(native.invariants[1].entity, "invariant.ordered");
+    assert_eq!(native.invariants[1].scope, ScopeLevel::Component);
+    assert_eq!(native.also_in_scope.requirements, ["requirement.offline"]);
     let operation = "operation.inner::enqueue";
     assert!(native.operations.contains_key(operation));
     assert_eq!(native.code_bindings[0].entity, operation);
     let fields = |c: &EditContract| {
-        serde_json::json!([c.invariants, c.constraints, c.operations, c.code_bindings])
+        serde_json::json!([c.invariants, c.also_in_scope, c.operations, c.code_bindings])
     };
     assert_eq!(fields(&native), fields(&wasi));
 }
@@ -208,7 +210,6 @@ ael.Decision("strict_layering") {
             "operations": c.operations,
             "decisions": c.decisions,
             "invariants": c.invariants,
-            "constraints": c.constraints,
             "assumptions": c.assumptions,
             "unverified_gaps": c.unverified_gaps,
             "also_in_scope": c.also_in_scope,

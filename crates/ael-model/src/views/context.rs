@@ -20,7 +20,7 @@ pub enum ContextScope {
     /// The complete semantic neighborhood, including transitive operation dependencies.
     #[default]
     Full,
-    /// Roots, their direct invariants and constraints, and decisions governing the roots.
+    /// Roots, their direct invariants, and decisions governing the roots.
     Essential,
 }
 
@@ -101,11 +101,11 @@ impl ContextNeighborhood {
             record_dist(&mut entity_distance, root, 0);
         }
 
-        // Direct invariants & constraints applicable to roots (queried, preserved by a root, or
+        // Direct invariants applicable to roots (queried, preserved by a root, or
         // scoping one).
         let mut direct_invariants: BTreeSet<EntityKey> = BTreeSet::new();
         for root in &root_keys {
-            if matches!(root.kind, EntityKind::Invariant | EntityKind::Constraint) {
+            if root.kind == EntityKind::Invariant {
                 direct_invariants.insert(root.clone());
             }
         }
@@ -130,7 +130,7 @@ impl ContextNeighborhood {
                     continue;
                 }
                 included.insert(other.clone());
-                if matches!(other.kind, EntityKind::Invariant | EntityKind::Constraint) {
+                if other.kind == EntityKind::Invariant {
                     direct_invariants.insert(other.clone());
                     record_dist(&mut entity_distance, other, 1);
                     non_peer_entities.insert(other.clone());
@@ -161,9 +161,7 @@ impl ContextNeighborhood {
                 let hop_dist = if is_locus { 1 } else { 2 };
 
                 let mut include = |other: &EntityKey| {
-                    if is_locus
-                        && matches!(other.kind, EntityKind::Invariant | EntityKind::Constraint)
-                    {
+                    if is_locus && other.kind == EntityKind::Invariant {
                         direct_invariants.insert(other.clone());
                     }
                     non_peer_entities.insert(other.clone());
@@ -175,7 +173,7 @@ impl ContextNeighborhood {
                     if !matches!(edge.rel, EdgeRel::Forbids | EdgeRel::ForbidsPer)
                         && matches!(
                             edge.dst.kind,
-                            EntityKind::Invariant | EntityKind::Assumption | EntityKind::Constraint
+                            EntityKind::Invariant | EntityKind::Assumption
                         )
                     {
                         include(&edge.dst);
@@ -185,10 +183,7 @@ impl ContextNeighborhood {
                     if !matches!(edge.rel, EdgeRel::Forbids | EdgeRel::ForbidsPer)
                         && matches!(
                             edge.src.kind,
-                            EntityKind::Invariant
-                                | EntityKind::Constraint
-                                | EntityKind::Decision
-                                | EntityKind::Flow
+                            EntityKind::Invariant | EntityKind::Decision | EntityKind::Flow
                         )
                     {
                         include(&edge.src);
@@ -197,10 +192,7 @@ impl ContextNeighborhood {
             }
             if matches!(
                 key.kind,
-                EntityKind::Requirement
-                    | EntityKind::Constraint
-                    | EntityKind::Invariant
-                    | EntityKind::Component
+                EntityKind::Requirement | EntityKind::Invariant | EntityKind::Component
             ) {
                 let neighbors = graph
                     .incoming(key)
@@ -233,10 +225,7 @@ impl ContextNeighborhood {
                 non_peer_entities.insert(state_key.clone());
                 record_dist(&mut entity_distance, state_key, state_dist);
                 for edge in graph.incoming(state_key) {
-                    if matches!(
-                        edge.src.kind,
-                        EntityKind::Invariant | EntityKind::Constraint
-                    ) {
+                    if edge.src.kind == EntityKind::Invariant {
                         if is_local_state {
                             direct_invariants.insert(edge.src.clone());
                         }
@@ -252,7 +241,7 @@ impl ContextNeighborhood {
                 for edge in graph.outgoing(callee) {
                     if matches!(
                         edge.dst.kind,
-                        EntityKind::Invariant | EntityKind::Constraint | EntityKind::Assumption
+                        EntityKind::Invariant | EntityKind::Assumption
                     ) {
                         included.insert(edge.dst.clone());
                         non_peer_entities.insert(edge.dst.clone());
@@ -260,10 +249,7 @@ impl ContextNeighborhood {
                     }
                 }
                 for edge in graph.incoming(callee) {
-                    if matches!(
-                        edge.src.kind,
-                        EntityKind::Invariant | EntityKind::Constraint
-                    ) {
+                    if edge.src.kind == EntityKind::Invariant {
                         included.insert(edge.src.clone());
                         non_peer_entities.insert(edge.src.clone());
                         record_dist(&mut entity_distance, &edge.src, callee_dist);

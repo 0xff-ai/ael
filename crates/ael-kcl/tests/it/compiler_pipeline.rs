@@ -1425,10 +1425,8 @@ fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
         r#"import ael
 import ael.ref
 
-ael.Constraint("layering") {
-    category = "platform"
-    title = "Fixture", statement = "Core never depends on edge."
-    scope = [ref.component("core")]
+ael.Requirement("layering") {
+    title = "Fixture", statement = "Embedders link the core without the HTTP edge."
 }
 
 ael.Component("edge") {
@@ -1439,7 +1437,7 @@ ael.Component("core") {
     title = "Fixture", statement = "Pure core domain."
     forbids = [
         ael.Forbid(ref.component("edge")) {
-            per = [ref.constraint("layering")]
+            per = [ref.requirement("layering")]
             reason = "Prevents circular layering."
         }
     ]

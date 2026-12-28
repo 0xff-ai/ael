@@ -153,8 +153,6 @@ pub struct EditContract {
     pub operations: BTreeMap<String, OperationContractDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invariants: Vec<ScopedRuleDto>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub constraints: Vec<ScopedRuleDto>,
     /// One definition for each resolved assumption referenced by the file's invariants.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<HistoryAssumption>,
@@ -264,9 +262,9 @@ pub struct AlsoInScopeDto {
     /// Invariants that scope, or are preserved by, anything in scope.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invariants: Vec<String>,
-    /// Constraints that scope, or are preserved by, anything in scope.
+    /// Requirements satisfied by anything in scope.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub constraints: Vec<String>,
+    pub requirements: Vec<String>,
     /// Decisions that govern anything in scope or are motivated by its rules.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<String>,
@@ -283,7 +281,7 @@ impl AlsoInScopeDto {
         [
             ("Operations", &self.operations),
             ("Invariants", &self.invariants),
-            ("Constraints", &self.constraints),
+            ("Requirements", &self.requirements),
             ("Decisions", &self.decisions),
         ]
     }
@@ -642,7 +640,7 @@ impl OperationContractDto {
     }
 }
 
-/// Invariant or constraint scoped to bound code, the owning component, or an ancestor.
+/// Requirement or invariant that applies to bound code, the owning component, or an ancestor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScopedRuleDto {

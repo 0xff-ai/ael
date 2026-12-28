@@ -25,10 +25,7 @@ fn shared_claims(env: &ContextEnvelope) -> BTreeSet<&EntityKey> {
                     && !env.roots.contains(claim)
                     && matches!(
                         claim.kind,
-                        EntityKind::Requirement
-                            | EntityKind::Invariant
-                            | EntityKind::Constraint
-                            | EntityKind::Decision
+                        EntityKind::Requirement | EntityKind::Invariant | EntityKind::Decision
                     )
                 {
                     links.entry(claim).or_default().insert(root);
@@ -122,7 +119,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
     };
 
     // 1. Must not violate: effective forbids (direct + ancestor-inherited), effects.forbids,
-    //    invariants & constraints (direct obligations first).
+    //    invariants (direct obligations first).
     let mut restrictions = Vec::new();
     for cmp in env
         .entities
@@ -241,7 +238,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
             }
             if !matches!(
                 entity.key.kind,
-                EntityKind::Invariant | EntityKind::Constraint | EntityKind::Operation
+                EntityKind::Invariant | EntityKind::Operation
             ) {
                 details.extend(
                     entity
@@ -275,7 +272,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
     let mut inv_entities: Vec<&Entity> = env
         .entities
         .iter()
-        .filter(|e| matches!(e.key.kind, EntityKind::Invariant | EntityKind::Constraint))
+        .filter(|e| e.key.kind == EntityKind::Invariant)
         .collect();
     inv_entities.sort_by_key(|e| {
         let direct_rank = u8::from(!env.direct_invariants().contains(&e.key));
@@ -288,7 +285,6 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
             let category = e
                 .as_invariant()
                 .map(|i| i.category.as_ref())
-                .or_else(|| e.as_constraint().map(|c| c.category.as_ref()))
                 .map(|c| format!(" [category: {c}]"))
                 .unwrap_or_default();
             let mut details: Vec<_> = holds_in_detail(e.holds_in()).into_iter().collect();
