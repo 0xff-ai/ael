@@ -192,23 +192,26 @@ fn a_declaration_no_name_can_tell_apart_is_listed_with_its_file() {
 fn a_missing_symbol_stays_with_the_file_it_was_pinned_in() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("demo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("a") { title = "A", statement = "Owns a.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Operation("run") {
+                    owner = ref.Component("a")
+                    title = "Run"
+                    statement = "Runs."
+                    binds = [impl.Bind {code = [impl.Symbol("go")], verifiers = [impl.Symbol("goes")]}]
+                }
 
-ael.Component("a") { title = "A", statement = "Owns a.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Operation("run") {
-    owner = ref.Component("a")
-    title = "Run"
-    statement = "Runs."
-    binds = [impl.Bind {code = [impl.Symbol("go")], verifiers = [impl.Symbol("goes")]}]
-}
-"#,
-        )
-        .write("src/io.rs", "pub fn go() {}\npub fn other() {}\n")
-        .write("tests/io.rs", "#[test]\nfn goes() {}\n");
+                //- src/io.rs
+                pub fn go() {}
+                pub fn other() {}
+
+                //- tests/io.rs
+                #[test]
+                fn goes() {}
+            "#,
+        );
     let mut engine = open_engine(&repo);
     let bound_to = |engine: &mut Engine, file: &str| -> Vec<String> {
         let envelope = engine
@@ -311,25 +314,26 @@ fn suggestions_use_the_shortest_unique_suffix_also_in_flat_namespaces() {
 fn an_anchor_in_another_components_file_reports_the_owner_and_changes_no_ownership() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("demo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("a") { title = "A", statement = "Owns a.", binds = [impl.Bind {code = [impl.Glob("src/a/**")]}] }
+                ael.Component("b") { title = "B", statement = "Owns b.", binds = [impl.Bind {code = [impl.Glob("src/b/**")]}] }
+                ael.Operation("run") { owner = ref.Component("a"), title = "Run", statement = "Runs.", binds = [impl.Bind {code = [impl.Symbol("go")]}] }
+                ael.Operation("stop") {
+                    owner = ref.Component("a")
+                    title = "Stop"
+                    statement = "Stops."
+                    binds = [impl.Bind {code = [impl.Symbol("halt")]}]
+                }
 
-ael.Component("a") { title = "A", statement = "Owns a.", binds = [impl.Bind {code = [impl.Glob("src/a/**")]}] }
-ael.Component("b") { title = "B", statement = "Owns b.", binds = [impl.Bind {code = [impl.Glob("src/b/**")]}] }
-ael.Operation("run") { owner = ref.Component("a"), title = "Run", statement = "Runs.", binds = [impl.Bind {code = [impl.Symbol("go")]}] }
-ael.Operation("stop") {
-    owner = ref.Component("a")
-    title = "Stop"
-    statement = "Stops."
-    binds = [impl.Bind {code = [impl.Symbol("halt")]}]
-}
-"#,
-        )
-        .write("src/a/io.rs", "pub fn halt() {}\n")
-        .write("src/b/io.rs", "pub fn go() {}\n");
+                //- src/a/io.rs
+                pub fn halt() {}
+
+                //- src/b/io.rs
+                pub fn go() {}
+            "#,
+        );
     let mut engine = open_engine(&repo);
     let [contract] = crate::index_config::contracts(&mut engine, ["src/b/io.rs"]);
     let owners: Vec<_> = contract.owners.iter().map(|owner| &owner.entity).collect();

@@ -508,41 +508,36 @@ fn readonly_spec_base_catches_committed_signature_drift_as_error() {
 fn guard_critical_section_drift_blocks_bypass_and_ignores_unrelated_edits() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("wal") { title = "Fixture", statement = "Write-ahead log.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Invariant("wal_durability") {
+                    category = "safety"
+                    title = "Fixture", statement = "Committed batches must write and sync the WAL before returning."
+                    scope = [ref.Component("wal")]
+                    binds = [impl.Bind {verifiers = [impl.Label("wal_fsync_barrier")]}]
+                }
+                ael.Operation("commit") {
+                    owner = ref.Component("wal")
+                    preserves = [ref.Invariant("wal_durability")]
+                    title = "Fixture", statement = "Commit a write batch."
+                    binds = [impl.Bind {code = [impl.Symbol("commit")]}]
+                }
 
-ael.Component("wal") { title = "Fixture", statement = "Write-ahead log.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Invariant("wal_durability") {
-    category = "safety"
-    title = "Fixture", statement = "Committed batches must write and sync the WAL before returning."
-    scope = [ref.Component("wal")]
-    binds = [impl.Bind {verifiers = [impl.Label("wal_fsync_barrier")]}]
-}
-ael.Operation("commit") {
-    owner = ref.Component("wal")
-    preserves = [ref.Invariant("wal_durability")]
-    title = "Fixture", statement = "Commit a write batch."
-    binds = [impl.Bind {code = [impl.Symbol("commit")]}]
-}
-"#,
-        )
-        .write(
-            "src/batch.rs",
-            r#"pub fn commit(skip_wal: bool) -> i32 {
-    let _ = skip_wal;
-    // @ael-label wal_fsync_barrier
-    write_wal();
-    fsync_wal();
-    1
-}
+                //- src/batch.rs
+                pub fn commit(skip_wal: bool) -> i32 {
+                    let _ = skip_wal;
+                    // @ael-label wal_fsync_barrier
+                    write_wal();
+                    fsync_wal();
+                    1
+                }
 
-pub fn helper() -> i32 { 10 }
-fn write_wal() {}
-fn fsync_wal() {}
-"#,
+                pub fn helper() -> i32 { 10 }
+                fn write_wal() {}
+                fn fsync_wal() {}
+            "#,
         );
     repo.commit("v1");
 
@@ -608,20 +603,17 @@ fn git_rev_cache_retargets_moved_non_head_branch_and_tags() {
     repo.git(&["tag", "v-light"]);
 
     // Advance `main` (`HEAD`) to v2.
-    repo.spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") { title = "Fixture", statement = "Core service v2.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Operation("run") {
-    owner = ref.Component("core")
-    title = "Fixture"
-    statement = "Run primary logic."
-    binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
-}
-"#,
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Fixture", statement = "Core service v2.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Fixture"
+                statement = "Run primary logic."
+                binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
+            }
+        "#,
     );
     repo.commit("v2");
 
@@ -661,24 +653,25 @@ fn first_query_honors_ignore_and_graph_only_queries_skip_the_index() {
 
     let mut repo = TestRepo::new();
     write_minimal_workspace(&repo);
-    repo.spec("kcl.mod", IGNORE_GENERATED)
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") {
-    title = "Fixture"
-    statement = "Core service."
-    binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Glob("generated/**")]}]
-}
-ael.Operation("run") {
-    owner = ref.Component("core")
-    title = "Fixture"
-    statement = "Run primary logic."
-    binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
-}
-"#),
-        )
-        .write("generated/gen.rs", "pub fn generated_fn() -> i32 { 9 }\n");
+    repo.spec("kcl.mod", IGNORE_GENERATED).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {
+                title = "Fixture"
+                statement = "Core service."
+                binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Glob("generated/**")]}]
+            }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Fixture"
+                statement = "Run primary logic."
+                binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
+            }
+
+            //- generated/gen.rs
+            pub fn generated_fn() -> i32 { 9 }
+        "#,
+    );
     repo.commit("workspace with ignore");
 
     // Graph-only queries must not build the symbol index eagerly.
@@ -1318,16 +1311,17 @@ fn authoring_examples_pass_strict_check_and_enforce_endpoint_constraints() {
             "ext/endpoint.k",
             &fs::read_to_string(repo.path(".ael/ext/endpoint.k")).unwrap(),
         )
-        .spec(
-            "api/bad_endpoint.k",
-            r#"import ael.ref
-import ext
+        .write_fixture(
+            r#"
+                //- .ael/api/bad_endpoint.k
+                import ael.ref
+                import ext
 
-ext.Endpoint("bad_put") {
-    owner = ref.Component("api")
-    title = "Fixture", statement = "Missing idempotency header.", idempotent = True
-}
-"#,
+                ext.Endpoint("bad_put") {
+                    owner = ref.Component("api")
+                    title = "Fixture", statement = "Missing idempotency header.", idempotent = True
+                }
+            "#,
         );
     let report = check(&negative, &CheckOptions::default());
     assert!(!report.passed());

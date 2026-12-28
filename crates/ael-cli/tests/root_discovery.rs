@@ -4,11 +4,11 @@ fn fixture() -> TestRepo {
     let repo = TestRepo::new();
     repo.write("src/lib.rs", "pub fn tick() {}")
         .with_kcl_mod("fixture", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
-"#,
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
+            "#,
         );
     repo
 }

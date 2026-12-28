@@ -162,11 +162,11 @@ fn structural_addition_prompts_granularity_review() {
     repo.with_kcl_mod("repo", &[])
         .spec("system.k", "import ael\n");
     repo.commit("base");
-    repo.spec(
-        "system.k",
-        r#"import ael
-ael.Component("extra_comp") { title = "Fixture", statement = "Pure structural addition." }
-"#,
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("extra_comp") { title = "Fixture", statement = "Pure structural addition." }
+        "#,
     );
     assert!(render::diff(&worktree_diff(&repo), None).contains("Review note (granularity)"));
 }
@@ -297,13 +297,15 @@ fn non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_appl
 fn diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breaking() {
     let mut repo = TestRepo::new();
     repo.write(".ael/kcl.mod", &kcl_mod("\"legacy/**\""))
-        .spec(
-            "system.k",
-            &kcl(
-                r#"ael.Component("engine") { title = "Engine", statement = "Engine.", binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}] }"#,
-            ),
-        )
-        .write("packages/engine/src/index.ts", "export const x = 1;\n");
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("engine") { title = "Engine", statement = "Engine.", binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}] }
+
+                //- packages/engine/src/index.ts
+                export const x = 1;
+            "#,
+        );
     let base = GitRev::parse(repo.commit("base")).unwrap();
 
     repo.write(

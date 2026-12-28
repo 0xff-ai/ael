@@ -60,6 +60,11 @@ impl DriftFixture {
     }
 
     /// Write a repository file and keep chaining.
+    fn write_fixture(&self, fixture: &str) -> &Self {
+        self.repo.write_fixture(fixture);
+        self
+    }
+
     fn write(&self, path: &str, contents: &str) -> &Self {
         self.repo.write(path, contents);
         self
@@ -349,24 +354,50 @@ fn diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions() {
 
     // End-to-end `Engine::diff` against a real Git repo.
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha.\"\n    forbids = [ref.Component(\"beta\")]\n    binds = [impl.Bind {code = [impl.Glob(\"src/lib.rs\")]}]\n}\nael.Component(\"beta\") {\n    title = \"Beta\", statement = \"Beta.\"\n}\nael.Operation(\"run\") {\n    owner = ref.Component(\"alpha\")\n    title = \"Run\", statement = \"Run.\"\n    binds = [impl.Bind {code = [impl.Symbol(\"run\")]}]\n}\n",
-        )
-        .write(
-            "src/lib.rs",
-            "pub fn run() -> i32 { internal_helper(1) }\nfn internal_helper(a: i32) -> i32 { a }\n",
-        );
+    repo.with_kcl_mod("repo", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("alpha") {
+                **_doc
+                forbids = [ref.Component("beta")]
+                binds = [impl.Bind {code = [impl.Glob("src/lib.rs")]}]
+            }
+            ael.Component("beta") {
+                title = "Beta", statement = "Beta."
+            }
+            ael.Operation("run") {
+                owner = ref.Component("alpha")
+                title = "Run", statement = "Run."
+                binds = [impl.Bind {code = [impl.Symbol("run")]}]
+            }
+
+            //- src/lib.rs
+            pub fn run() -> i32 { internal_helper(1) }
+            fn internal_helper(a: i32) -> i32 { a }
+        "#,
+    );
     repo.commit("v1");
 
-    repo.spec(
-        "system.k",
-        "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha v2.\"\n    binds = [impl.Bind {code = [impl.Glob(\"src/lib.rs\")]}]\n}\nael.Component(\"beta\") {\n    title = \"Beta\", statement = \"Beta.\"\n}\nael.Operation(\"run\") {\n    owner = ref.Component(\"alpha\")\n    title = \"Run\", statement = \"Run.\"\n    binds = [impl.Bind {code = [impl.Symbol(\"run\")]}]\n}\n",
-    )
-    .write(
-        "src/lib.rs",
-        "pub fn run(x: i32) -> i32 { internal_helper(x as i64) as i32 }\nfn internal_helper(a: i64) -> i64 { a }\n",
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("alpha") {
+                title = "Fixture", statement = "Alpha v2."
+                binds = [impl.Bind {code = [impl.Glob("src/lib.rs")]}]
+            }
+            ael.Component("beta") {
+                title = "Beta", statement = "Beta."
+            }
+            ael.Operation("run") {
+                owner = ref.Component("alpha")
+                title = "Run", statement = "Run."
+                binds = [impl.Bind {code = [impl.Symbol("run")]}]
+            }
+
+            //- src/lib.rs
+            pub fn run(x: i32) -> i32 { internal_helper(x as i64) as i32 }
+            fn internal_helper(a: i64) -> i64 { a }
+        "#,
     );
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -557,38 +588,35 @@ pub fn enforce_invariant(flag: bool) -> i32 {{
     };
 
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
+    repo.with_kcl_mod("repo", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {
+                title = "Fixture", statement = "Core component."
+                binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+            }
 
-ael.Component("core") {
-    title = "Fixture", statement = "Core component."
-    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
-}
+            ael.Invariant("positive_output") {
+                category = "safety"
+                title = "Fixture", statement = "Guard check must protect critical update."
+                scope = [ref.Component("core")]
+                binds = [impl.Bind {verifiers = [impl.Label("safety_barrier")]}]
+            }
 
-ael.Invariant("positive_output") {
-    category = "safety"
-    title = "Fixture", statement = "Guard check must protect critical update."
-    scope = [ref.Component("core")]
-    binds = [impl.Bind {verifiers = [impl.Label("safety_barrier")]}]
-}
-
-ael.Operation("process") {
-    owner = ref.Component("core")
-    title = "Fixture", statement = "Process input value."
-    preserves = [ref.Invariant("positive_output")]
-    binds = [
-        impl.Bind {
-            code = [
-                impl.File("config/settings.toml")
-                impl.Symbol("process")
-            ]
-        }
-    ]
-}
-"#,
+            ael.Operation("process") {
+                owner = ref.Component("core")
+                title = "Fixture", statement = "Process input value."
+                preserves = [ref.Invariant("positive_output")]
+                binds = [
+                    impl.Bind {
+                        code = [
+                            impl.File("config/settings.toml")
+                            impl.Symbol("process")
+                        ]
+                    }
+                ]
+            }
+        "#,
     );
     reset_baseline(&repo);
     repo.commit("initial corpus");
@@ -1756,31 +1784,34 @@ ael.Component("private") { title = "Fixture", statement = "Private policy.", bin
 fn manifest_only_esm_change_invalidates_warm_engine_and_fails_revision_diff() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("caller") {
+                    **_doc
+                    forbids   = [ref.Component("private")]
+                    binds = [impl.Bind {code = [impl.Glob("src/caller/**")]}]
+                }
+                ael.Component("permitted") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/permitted/**")]}] }
+                ael.Component("private") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/private/**")]}] }
 
-ael.Component("caller") {
-    title = "Fixture", statement = "Caller."
-    forbids   = [ref.Component("private")]
-    binds = [impl.Bind {code = [impl.Glob("src/caller/**")]}]
-}
-ael.Component("permitted") { title = "Fixture", statement = "Permitted.", binds = [impl.Bind {code = [impl.Glob("src/permitted/**")]}] }
-ael.Component("private") { title = "Fixture", statement = "Private.", binds = [impl.Bind {code = [impl.Glob("src/private/**")]}] }
-"#,
-        )
-        .write("package.json", r#"{"type":"commonjs"}"#)
-        .write("src/private/origin.mjs", "export const hidden = 17;\n")
-        .write("src/permitted/empty.js", "void 0;\n")
-        .write(
-            "src/permitted/gateway.mjs",
-            "export * from '../private/origin.mjs';\nexport * from './empty.js';\n",
-        )
-        .write(
-            "src/caller/index.mjs",
-            "import { hidden } from '../permitted/gateway.mjs';\nexport const value = hidden;\n",
+                //- package.json
+                {"type":"commonjs"}
+
+                //- src/private/origin.mjs
+                export const hidden = 17;
+
+                //- src/permitted/empty.js
+                void 0;
+
+                //- src/permitted/gateway.mjs
+                export * from '../private/origin.mjs';
+                export * from './empty.js';
+
+                //- src/caller/index.mjs
+                import { hidden } from '../permitted/gateway.mjs';
+                export const value = hidden;
+            "#,
         );
     let base_sha = repo.commit("commonjs base");
     let base = GitRev::parse(base_sha).unwrap();
@@ -2181,30 +2212,30 @@ fn python_forbidden_import_precedent_reads_the_same_name_through_an_allowed_modu
 fn diff_flags_narrowed_owns_glob_as_breaking_and_allows_widening() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("engine") { title = "Engine", statement = "Engine.", binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}] }
 
-ael.Component("engine") { title = "Engine", statement = "Engine.", binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}] }
-"#,
-        )
-        .write("packages/engine/src/index.ts", "export const x = 1;\n")
-        .write("packages/engine/src/sim.ts", "export const y = 2;\n");
+                //- packages/engine/src/index.ts
+                export const x = 1;
+
+                //- packages/engine/src/sim.ts
+                export const y = 2;
+            "#,
+        );
     let base = GitRev::parse(repo.commit("base")).unwrap();
 
     // Narrowing `packages/engine/src/**` -> `packages/engine/src/index.ts` is breaking.
-    repo.spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-
-ael.Component("engine") {
-    title = "Engine"
-    statement = "Engine."
-    binds = [impl.Bind {code = [impl.Glob("packages/engine/src/index.ts")]}]
-}
-"#,
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("engine") {
+                title = "Engine"
+                statement = "Engine."
+                binds = [impl.Bind {code = [impl.Glob("packages/engine/src/index.ts")]}]
+            }
+        "#,
     );
     let narrowed_rev = GitRev::parse(repo.commit("narrow owns")).unwrap();
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -2223,13 +2254,11 @@ ael.Component("engine") {
     );
 
     // Widening back `packages/engine/src/index.ts` -> `packages/engine/src/**` is not breaking.
-    repo.spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-
-ael.Component("engine") { title = "Engine", statement = "Engine.", binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}] }
-"#,
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("engine") { title = "Engine", statement = "Engine.", binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}] }
+        "#,
     );
     let widened_rev = GitRev::parse(repo.commit("widen owns")).unwrap();
     let widened = engine
@@ -2550,19 +2579,20 @@ ael.Component("api") { title = "Fixture", statement = "API.", binds = [impl.Bind
     ] {
         only(before.diagnostics(), rule);
     }
-    fixture.write(".ael/changes/allow.k", r#"import ael.change
-import ael.ref
-
-change.Change("fixtures") {
-    title = "Fixture", statement = "Test invalid inputs.", base = "HEAD"
-    rationale = "Exercise diagnostics."
-    waivers = [
-        change.Waiver { rule = "index/manifest-rejected", scope = [ref.Component("api")], reason = "Invalid fixture." },
-        change.Waiver { rule = "index/source-decoded", scope = [ref.Component("api")], reason = "Legacy fixture." },
-        change.Waiver { rule = "config/source-root-missing", scope = [ref.Component("api")], reason = "Generated folder." }
-    ]
-}
-"#);
+    fixture.write_fixture(
+        r#"
+            //- .ael/changes/allow.k
+            change.Change("fixtures") {
+                title = "Fixture", statement = "Test invalid inputs.", base = "HEAD"
+                rationale = "Exercise diagnostics."
+                waivers = [
+                    change.Waiver { rule = "index/manifest-rejected", scope = [ref.Component("api")], reason = "Invalid fixture." },
+                    change.Waiver { rule = "index/source-decoded", scope = [ref.Component("api")], reason = "Legacy fixture." },
+                    change.Waiver { rule = "config/source-root-missing", scope = [ref.Component("api")], reason = "Generated folder." }
+                ]
+            }
+        "#,
+    );
     let after = fixture.check(&accepted_strict_opts());
     assert!(after.passed(), "{:?}", after.diagnostics());
 }

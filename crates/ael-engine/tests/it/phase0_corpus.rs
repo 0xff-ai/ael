@@ -331,11 +331,11 @@ fn owned_barrel_edit_reroutes_gateway_and_ignore_excludes_sources_and_manifests(
         (TS, "import { run } from '../gateway';"),
         (GATE, "export { run } from './allowed/api';"),
     ]);
-    r.spec(
-        "barrel.k",
-        &kcl(
-            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel.", binds = [impl.Bind {code = [impl.Glob("gateway.ts")]}] }"#,
-        ),
+    r.write_fixture(
+        r#"
+            //- .ael/barrel.k
+            ael.Component("gateway") { title = "Gateway", statement = "Public barrel.", binds = [impl.Bind {code = [impl.Glob("gateway.ts")]}] }
+        "#,
     );
     configure(&r, "ignore=['fixtures/**']");
     r.write("fixtures/bad.rs", "fn broken(")
@@ -437,11 +437,11 @@ fn dirty_typescript_edit_clears_drift_and_matches_revision_diff() {
 fn ignore_round_trip() {
     let mut r = node(&[(TS, "import { run } from '../gateway';")]);
     r.write(GATE, "export { run } from './secret/api';");
-    r.spec(
-        "barrel.k",
-        &kcl(
-            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel.", binds = [impl.Bind {code = [impl.Glob("gateway.ts")]}] }"#,
-        ),
+    r.write_fixture(
+        r#"
+            //- .ael/barrel.k
+            ael.Component("gateway") { title = "Gateway", statement = "Public barrel.", binds = [impl.Bind {code = [impl.Glob("gateway.ts")]}] }
+        "#,
     );
     let mut b = commit(&mut r);
     let mut e = open_engine(&r);

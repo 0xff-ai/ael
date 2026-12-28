@@ -978,25 +978,22 @@ ael.Operation("inspect") {
     #[test]
     fn symbols_are_located_by_their_pins_and_left_out_without_them() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("shared", &[]).spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", binds = [impl.Bind {code = [impl.Symbol("Queue")]}] }
-ael.Operation("send") {
-    owner = ref.Component("queue")
-    title = "Send"
-    statement = "Send a job."
-    binds = [
-        impl.Bind {
-            code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
-            verifiers = [impl.Symbol("sends_once")]
-        }
-    ]
-}
-"#,
+        repo.with_kcl_mod("shared", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", binds = [impl.Bind {code = [impl.Symbol("Queue")]}] }
+                ael.Operation("send") {
+                    owner = ref.Component("queue")
+                    title = "Send"
+                    statement = "Send a job."
+                    binds = [
+                        impl.Bind {
+                            code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
+                            verifiers = [impl.Symbol("sends_once")]
+                        }
+                    ]
+                }
+            "#,
         );
         let build = || crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let spec_only = [".ael/system.k"];
@@ -1088,21 +1085,20 @@ ael.Operation("send") {
     #[test]
     fn snapshot_restricts_declared_source_paths() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[]).spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-ael.Component("core") {
-    title = "Core"
-    statement = "Core."
-    binds = [
-        impl.Bind {
-            code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
-                    impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
-        }
-    ]
-}
-"#,
+        repo.with_kcl_mod("demo", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") {
+                    title = "Core"
+                    statement = "Core."
+                    binds = [
+                        impl.Bind {
+                            code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
+                                    impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
+                        }
+                    ]
+                }
+            "#,
         );
         let ws = ael_kcl::load_workspace(repo.root()).unwrap();
         repo.write("secret", "hidden")
@@ -1128,16 +1124,15 @@ ael.Component("core") {
     #[test]
     fn rejected_globs_leave_valid_owners_visible() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[]).spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-ael.Component("core") {
-    title = "Core"
-    statement = "Core."
-    binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]}]
-}
-"#,
+        repo.with_kcl_mod("demo", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") {
+                    title = "Core"
+                    statement = "Core."
+                    binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]}]
+                }
+            "#,
         );
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let [EditContractItem::Ok { contract, .. }] = bundle.files
@@ -1161,22 +1156,21 @@ ael.Component("core") {
     #[test]
     fn wasm_bundle_includes_workspace_context_matching_map_schema() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("ctx_wasm", &[]).spec(
-            "context.k",
-            r#"import ael
+        repo.with_kcl_mod("ctx_wasm", &[]).write_fixture(
+            r#"
+                //- .ael/context.k
+                ael.System {
+                    title = "Gorilla Mux"
+                    statement = "HTTP request router and URL matcher."
+                    description = "Matches incoming requests and builds URLs in reverse."
+                }
 
-ael.System {
-    title = "Gorilla Mux"
-    statement = "HTTP request router and URL matcher."
-    description = "Matches incoming requests and builds URLs in reverse."
-}
-
-ael.Term {
-    title = "Reverse routing"
-    statement = "Building a concrete URL path from a named route."
-    avoid = ["URL formatting"]
-}
-"#,
+                ael.Term {
+                    title = "Reverse routing"
+                    statement = "Building a concrete URL path from a named route."
+                    avoid = ["URL formatting"]
+                }
+            "#,
         );
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         assert_eq!(bundle.map.system, "Gorilla Mux");
@@ -1203,41 +1197,34 @@ ael.Term {
     #[test]
     fn wasm_check_evaluates_challenged_assumptions_and_waivers_once() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[])
-            .spec(
-                "system.k",
-                r#"import ael
+        repo.with_kcl_mod("demo", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { title = "Core", statement = "Core service." }
+                ael.Assumption("addressed") {
+                    title = "Addressed", statement = "Single-node clock."
+                    if_broken = "Clock skew breaks ordering.", status = "challenged"
+                }
+                ael.Assumption("unaddressed") {
+                    title = "Unaddressed", statement = "Disk never stalls."
+                    if_broken = "Tail latency spikes.", status = "challenged"
+                }
 
-ael.Component("core") { title = "Core", statement = "Core service." }
-ael.Assumption("addressed") {
-    title = "Addressed", statement = "Single-node clock."
-    if_broken = "Clock skew breaks ordering.", status = "challenged"
-}
-ael.Assumption("unaddressed") {
-    title = "Unaddressed", statement = "Disk never stalls."
-    if_broken = "Tail latency spikes.", status = "challenged"
-}
-"#,
-            )
-            .spec(
-                "changes/migrate.k",
-                r#"import ael.change
-import ael.ref
-
-change.Change("migrate") {
-    title = "Migrate", statement = "Replace clock assumption."
-    rationale = "Adopt hybrid logical clocks."
-    motivated_by = [ref.Assumption("addressed")]
-    waivers = [
-        change.Waiver {
-            rule = "spec/*"
-            scope = [ref.Component("core")]
-            reason = "Invalid non-waivable category."
-        }
-    ]
-}
-"#,
-            );
+                //- .ael/changes/migrate.k
+                change.Change("migrate") {
+                    title = "Migrate", statement = "Replace clock assumption."
+                    rationale = "Adopt hybrid logical clocks."
+                    motivated_by = [ref.Assumption("addressed")]
+                    waivers = [
+                        change.Waiver {
+                            rule = "spec/*"
+                            scope = [ref.Component("core")]
+                            reason = "Invalid non-waivable category."
+                        }
+                    ]
+                }
+            "#,
+        );
 
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let challenged: Vec<_> = bundle

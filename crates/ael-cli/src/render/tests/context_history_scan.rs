@@ -697,15 +697,13 @@ fn history_follows_verifier_bindings_through_multiple_renames() {
     // The oldest revision still binds the component in a block of its own.
     repo.with_kcl_mod("repo", &[])
         .spec("system.k", &component_spec("first", "Initial store."))
-        .spec(
-            "bindings.k",
-            r#"import ael.impl
-import ael.ref
-
-impl.Bind(ref.Component("first")) {
-    verifiers = [impl.File("tests/store.rs")]
-}
-"#,
+        .write_fixture(
+            r#"
+                //- .ael/bindings.k
+                impl.Bind(ref.Component("first")) {
+                    verifiers = [impl.File("tests/store.rs")]
+                }
+            "#,
         );
     repo.commit("first");
     repo.remove(".ael/bindings.k");

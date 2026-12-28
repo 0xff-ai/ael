@@ -159,17 +159,15 @@ fn ownership_check_and_contract_agree_on_every_repository_file(tc: TestCase) {
 #[test]
 fn warm_engine_revalidates_globs_when_a_lean_file_appears() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-
-ael.Component("spec_core") {
-    title = "Formal specification core"
-    statement = "The specification core defines the contracts that guide changes to the runtime."
-    binds = [impl.Bind {code = [impl.Glob("spec/**")]}]
-}
-"#,
+    repo.with_kcl_mod("repo", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("spec_core") {
+                title = "Formal specification core"
+                statement = "The specification core defines the contracts that guide changes to the runtime."
+                binds = [impl.Bind {code = [impl.Glob("spec/**")]}]
+            }
+        "#,
     );
     repo.write("cmd/main.go", "package main\n\nfunc main() {}\n");
     repo.commit("spec without a Lean file");
