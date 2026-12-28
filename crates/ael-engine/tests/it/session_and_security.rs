@@ -1140,12 +1140,14 @@ fn spec_dir_rejects_symlinked_ael_dir_and_fifo_target() {
 #[test]
 fn greenfield_spec_first_check_validates_pure_model_without_source_files() {
     const MODEL: &str = r#"import ael
+import ael.impl
 import ael.ref
 
 ael.Component("core") {
     title = "Core", statement = "Computes values independently of the API."
     forbids = [ref.Component("api", reason = "The core can run without the API.")]
     preserves = [ref.Invariant("pure_core")]
+    binds = []
 }
 ael.Component("api") {
     title = "API", statement = "Exposes core computations to clients."
@@ -1155,13 +1157,8 @@ ael.Invariant("pure_core") {
     category = "safety", title = "Pure core"
     statement = "The core computes results without calling the API."
     scope = [ref.Component("core")]
+    binds = []
 }
-"#;
-    const BINDINGS: &str = r#"import ael.impl
-import ael.ref
-
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core.rs"), impl.Symbol("double")] }
-impl.Bind(ref.Invariant("pure_core")) { verifiers = [impl.Symbol("computes_without_api")] }
 "#;
     const CORE_RS: &str = r#"pub fn double(value: u8) -> u16 {
     u16::from(value) * 2
@@ -1193,9 +1190,17 @@ fn computes_without_api() {
     assert!(!report.passed(), "{report:?}");
     assert_error(&report, Rule::ArchForbiddenDep, "component.api");
 
-    repo.spec("system.k", MODEL)
-        .write("src/core.rs", CORE_RS)
-        .spec("bindings.k", BINDINGS);
+    let unbound: Vec<_> = MODEL.split("binds = []").collect();
+    let [head, middle, tail] = unbound.as_slice() else {
+        panic!("one `binds` for `core` and one for `pure_core`");
+    };
+    let core = r#"binds = [impl.Bind {code = [impl.Glob("src/core.rs"), impl.Symbol("double")]}]"#;
+    let invariant = r#"binds = [impl.Bind {verifiers = [impl.Symbol("computes_without_api")]}]"#;
+    repo.spec(
+        "system.k",
+        &format!("{head}{core}{middle}{invariant}{tail}"),
+    )
+    .write("src/core.rs", CORE_RS);
     engine.pin().unwrap();
     let report = engine.check(&strict_opts()).unwrap();
     assert!(
@@ -1731,8 +1736,15 @@ change.Change("deprecate_legacy") {
         .write("proofs/invariant.txt", "verified v1\n");
     engine(&repo).pin().unwrap();
 
-    let baseline_spec = kcl(&format!(
-        "{SYSTEM_WITH_CALLER}\nimpl.Bind(ref.Invariant(\"missing_doc\")) {{ verifiers = [impl.File(\"proofs/absent.txt\")] }}\n"
+    let missing = r#"statement = "Pre-existing missing verifier."
+    scope = [ref.Component("core")]"#;
+    assert!(SYSTEM_WITH_CALLER.contains(missing));
+    let baseline_spec = kcl(&SYSTEM_WITH_CALLER.replace(
+        missing,
+        &format!(
+            r#"{missing}
+    binds = [impl.Bind {{verifiers = [impl.File("proofs/absent.txt")]}}]"#
+        ),
     ));
     repo.spec("system.k", &baseline_spec)
         .spec("changes/deprecate.k", &kcl_change(CHANGE_AT_HEAD))

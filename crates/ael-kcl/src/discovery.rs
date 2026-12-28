@@ -2,10 +2,12 @@
 //! and static `id` collision detection.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
-use ael_model::{Diagnostic, EntityId, EntityKey, EntityKind, Rule, SourceLoc};
+use ael_model::{Diagnostic, EntityId, EntityKey, EntityKind, PackId, Rule, SourceLoc};
 use kcl_ast::ast::{CallExpr, ConfigExpr, Expr, SchemaExpr, Stmt};
 
+use crate::binds::{BindIndex, ModuleScope, detached_binds, disabled_pack_imports};
 use crate::edge_args::callee_name;
 use crate::layout::ParsedModule;
 
@@ -144,16 +146,19 @@ impl SchemaHierarchy {
     /// Scan parsed KCL modules for entity declarations, resolving repo-local extension subclasses
     /// through `self`. A second literal `id` within an [`EntityKind`] is a
     /// [`Rule::SpecDuplicateId`] at its own location that names the location of the first.
+    /// Also indexes the `binds` of each declaration.
     #[must_use]
-    pub fn discover_entities(
+    pub(crate) fn discover_entities(
         &self,
         modules: &[ParsedModule],
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Vec<DiscoveredEntity> {
+    ) -> (Vec<DiscoveredEntity>, BindIndex) {
         let mut out = Vec::new();
+        let mut binds = BindIndex::default();
         let mut first_locs: BTreeMap<EntityKey, SourceLoc> = BTreeMap::new();
 
         for parsed in modules {
+            let scope = ModuleScope::new(parsed);
             for stmt in &parsed.module.body {
                 for (schema_expr, line) in stmt_schema_exprs(&stmt.node) {
                     let name = schema_expr.name.node.get_name();
@@ -190,6 +195,7 @@ impl SchemaHierarchy {
                         first_locs.insert(key.clone(), loc.clone());
                     }
 
+                    binds.insert(key.clone(), loc.clone(), schema_expr, &scope);
                     out.push(DiscoveredEntity { key, loc });
                 }
             }
@@ -197,73 +203,45 @@ impl SchemaHierarchy {
 
         out.sort_by(|a, b| a.key.cmp(&b.key));
 
-        out
+        (out, binds)
     }
 
-    /// Scan parsed KCL modules for `impl.Bind(...)` and `security.Label(...)` blocks and capture
-    /// their exact `(file, line)` declaration locations per target [`EntityKey`].
-    #[must_use]
-    pub(crate) fn discover_overlays(&self, modules: &[ParsedModule]) -> DiscoveredOverlays {
-        let mut overlays = DiscoveredOverlays::default();
-
+    /// Reports every `Bind` that stands outside an entity, and every import of a pack that is not
+    /// enabled. Returns the files that have one: evaluating them would add follow-up errors.
+    pub(crate) fn check_bind_placement(
+        modules: &[ParsedModule],
+        packs_path: Option<&Path>,
+        enabled: &BTreeSet<PackId>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> BTreeSet<PathBuf> {
+        let mut files = BTreeSet::new();
         for parsed in modules {
-            let mut ref_vars: BTreeMap<String, EntityKey> = BTreeMap::new();
-            for stmt in &parsed.module.body {
-                if let Stmt::Assign(assign) = &stmt.node
-                    && let Some(target_var) =
-                        assign.targets.first().map(|t| t.node.get_name().to_owned())
-                    && let Some(key) = extract_ref_entity_key(&assign.value.node, &ref_vars)
-                {
-                    ref_vars.insert(target_var, key);
-                }
-
-                for (schema_expr, line) in stmt_schema_exprs(&stmt.node) {
-                    let name = schema_expr.name.node.get_name();
-                    let dest = if name == "Bind" || name.ends_with(".Bind") {
-                        &mut overlays.impl_binds
-                    } else if (name == "Label" || name.ends_with(".Label")) && name != "impl.Label"
-                    {
-                        &mut overlays.security_binds
-                    } else {
-                        continue;
-                    };
-                    let target_expr = schema_expr.args.first().map(|a| &a.node).or_else(|| {
-                        schema_expr.kwargs.iter().find_map(|kw| {
-                            matches!(kw.node.arg.node.get_name().as_str(), "ref" | "target")
-                                .then(|| kw.node.value.as_ref())
-                                .flatten()
-                                .map(|v| &v.node)
-                        })
-                    });
-                    let Some(target_expr) = target_expr else {
-                        continue;
-                    };
-                    let Some(key) = extract_ref_entity_key(target_expr, &ref_vars) else {
-                        continue;
-                    };
-                    dest.entry(key).or_default().push(SourceLoc {
-                        file: parsed.path.clone(),
-                        line,
-                    });
-                }
+            let mut found = disabled_pack_imports(parsed, packs_path, enabled);
+            let ref_vars = ref_variables(parsed);
+            found.extend(detached_binds(parsed, &ModuleScope::new(parsed), |expr| {
+                extract_ref_entity_key(expr, &ref_vars)
+            }));
+            if !found.is_empty() {
+                files.insert(parsed.path.clone());
+                diagnostics.extend(found);
             }
         }
-
-        for map in [&mut overlays.impl_binds, &mut overlays.security_binds] {
-            for locs in map.values_mut() {
-                locs.sort();
-                locs.dedup();
-            }
-        }
-        overlays
+        files
     }
 }
 
-/// Statically discovered `(file, line)` declaration locations for overlay blocks.
-#[derive(Debug, Default)]
-pub(crate) struct DiscoveredOverlays {
-    pub(crate) impl_binds: BTreeMap<EntityKey, Vec<SourceLoc>>,
-    pub(crate) security_binds: BTreeMap<EntityKey, Vec<SourceLoc>>,
+/// References to entities that top-level variables of one module hold.
+fn ref_variables(parsed: &ParsedModule) -> BTreeMap<String, EntityKey> {
+    let mut variables = BTreeMap::new();
+    for stmt in &parsed.module.body {
+        if let Stmt::Assign(assign) = &stmt.node
+            && let Some(target) = assign.targets.first()
+            && let Some(key) = extract_ref_entity_key(&assign.value.node, &variables)
+        {
+            variables.insert(target.node.get_name().to_owned(), key);
+        }
+    }
+    variables
 }
 
 /// Statically discovered entity metadata prior to KCL evaluation.
@@ -430,81 +408,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn discover_impl_binds_resolves_direct_scoped_alias_and_list_refs() {
+    fn entities_in_a_list_are_located_at_their_own_lines() {
         let dir = tempfile::tempdir().unwrap();
-        let ael_dir = dir.path().join(".ael");
-        std::fs::create_dir_all(&ael_dir).unwrap();
-        std::fs::write(
-            ael_dir.join("kcl.mod"),
-            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\nael = { path = \".gen/ael\" }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            ael_dir.join("system.k"),
-            r#"import ael
-import ael.impl
-import ael.ref
-
-core = ref.Component("core")
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation("run") { owner = core, title = "Run", statement = "Run." }
-ael.Operation("stop") { owner = core, title = "Stop", statement = "Stop." }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("run")) { code = [impl.Symbol("run")] }
-impl.Bind(ref.Operation("stop")) { code = [impl.Symbol("stop")] }
-extra = [impl.Bind(core) { code = [impl.File("src/extra.rs")] }]
-"#,
-        )
-        .unwrap();
-        let ws = crate::load_workspace(dir.path()).unwrap();
-        let comp: EntityKey = "component.core".parse().unwrap();
-        let run: EntityKey = "operation.run".parse().unwrap();
-        let stop: EntityKey = "operation.stop".parse().unwrap();
-        let comp_lines: Vec<_> = ws.graph.impl_bindings[&comp]
-            .locs
-            .iter()
-            .map(|l| l.line)
-            .collect();
-        assert_eq!(comp_lines, vec![9, 12]);
-        assert_eq!(ws.graph.impl_bindings[&run].locs[0].line, 10);
-        assert_eq!(ws.graph.impl_bindings[&stop].locs[0].line, 11);
-    }
-
-    #[test]
-    fn discover_list_entities_and_security_label_locs() {
-        let dir = tempfile::tempdir().unwrap();
-        crate::init_workspace_with_ignores(
-            dir.path(),
-            Some("demo"),
-            &[ael_model::PackId::Security],
-            &[],
-        )
-        .unwrap();
+        crate::init_workspace_with_ignores(dir.path(), Some("demo"), &[], &[]).unwrap();
         std::fs::write(
             dir.path().join(".ael/system.k"),
             r#"import ael
-import ael.ref
-import packs.security as security
 
 components = [
     ael.Component("alpha") { title = "Alpha", statement = "Alpha." }
     ael.Component("beta") { title = "Beta", statement = "Beta." }
 ]
-security.Label(ref.Component("missing")) { privilege = "privileged" }
 "#,
         )
         .unwrap();
         let ws = crate::load_workspace(dir.path()).unwrap();
-        let alpha: EntityKey = "component.alpha".parse().unwrap();
-        let beta: EntityKey = "component.beta".parse().unwrap();
-        assert_eq!(ws.graph.entities[&alpha].loc.as_ref().unwrap().line, 6);
-        assert_eq!(ws.graph.entities[&beta].loc.as_ref().unwrap().line, 7);
-        let unresolved = ws
-            .graph
-            .diagnostics
-            .iter()
-            .find(|d| d.rule == Rule::SpecUnresolvedRef)
-            .expect("security.Label unresolved ref");
-        assert_eq!(unresolved.loc.as_ref().unwrap().line, 9);
+        for (key, line) in [("component.alpha", 4), ("component.beta", 5)] {
+            let key: EntityKey = key.parse().unwrap();
+            assert_eq!(ws.graph.entities[&key].loc.as_ref().unwrap().line, line);
+        }
     }
 }

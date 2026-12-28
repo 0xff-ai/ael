@@ -8,7 +8,7 @@ The spec lives in `.ael/` as typed KCL. Context declarations are anonymous and o
 
 Suppose an offline importer needs to post entries without linking an HTTP server. Record that outcome as a `Requirement`. A `Decision` explains why the ledger handles validation and which alternatives the team rejected. The ledger component forbids a dependency on the server. Its posting operation describes what happens when validation fails.
 
-`impl.Bind` connects these claims to the repository.
+An `impl.Bind` in the `binds` of an entity connects its claim to the repository.
 
 - `code` globs assign files to components. If a ledger file imports the server, AEL can identify both owners and report the forbidden dependency.
 - `code` anchors an entity to its implementation. If the posting symbol disappears, its anchor fails to resolve.

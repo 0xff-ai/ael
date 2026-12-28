@@ -1,7 +1,7 @@
 """Intent Facet — Goals and guarantees (`Requirement`, `Invariant`, `Regime`).
 
 Captures what is demanded of the system and the properties it maintains.
-Keep intent free of code paths. Attach tests and proofs via `impl.Bind`.
+Keep code paths out of the prose. Attach tests and proofs with `impl.Bind` in `binds`.
 """
 
 # Classification of an `Invariant` (`safety` and `security` require `verifiers` or `gaps`).
@@ -44,9 +44,7 @@ schema Requirement[slug: str](Entity):
     ael.Requirement("bounded_confirm_latency") {
         title = "Bounded confirm latency"
         statement = "Payment confirmation completes within 400 ms at p99 under peak load."
-    }
-    impl.Bind(ref.Requirement("bounded_confirm_latency")) {
-        verifiers = [impl.Symbol("bench_confirm_p99_peak")]
+        binds = [impl.Bind {verifiers = [impl.Symbol("bench_confirm_p99_peak")]}]
     }
     ```
     """

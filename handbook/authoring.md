@@ -189,6 +189,8 @@ Write a limit in the `statement` of the requirement or invariant that promises i
 
 ## Binding claims to code and tests
 
+An entity lists its bindings in `binds`, after its other fields, with at most one `Bind` per pack. `impl.Bind` holds the code anchors, verifiers and gaps. `security.Bind` holds the security classification and needs the `security` pack.
+
 - Anchor each guard, state mutation or synchronization point that an entity names. There is no quota.
 - In `verifiers`, bind the smallest existing test that would fail if the claim broke. Do not bind a whole test directory when one test or one `@ael-label` section does the work.
 - Read the assertion before writing `purpose`. “Tests settlement” says little. “Submits unequal totals and asserts that the journal length stays unchanged” names a regression the test catches. Even a passing restart test can miss acknowledgment before sync. That needs a test that holds sync pending and checks that no confirmation escapes.

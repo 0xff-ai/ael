@@ -166,7 +166,6 @@ ael.Component("core") {
 ael.Component("root") { title = "Root", statement = "Owns the rest.", uses = [_shared] }
 ael.Component("leaf") { title = "Leaf", statement = "Ends the chain.", uses = [_explained("core", "Through a helper.")] }
 ael.Operation("write") { owner = ref.Component("core", reason = "Owner."), title = "Write", statement = "Appends an entry." }
-impl.Bind(ref.Component("api", reason = "Bound.")) {code = [impl.Glob("src/**")]}
 "#,
     );
     let mut errors = schema_errors(&workspace);
@@ -184,7 +183,6 @@ impl.Bind(ref.Component("api", reason = "Bound.")) {code = [impl.Glob("src/**")]
             (7, not_in("per", "root", "parent", "component.core")),
             (11, not_in("reason", "api", "uses", "component.core")),
             (18, not_in("reason", "core", "owner", "operation.write")),
-            (19, not_in("reason", "api", "target", "impl.Bind")),
         ]
     );
 
@@ -243,6 +241,7 @@ fn purpose_outside_uses_fails_at_the_authored_line() {
 }
 ael.Component("core") {
     title = "Core", statement = "Stores entries.", preserves = [ref.Invariant("layered")]
+    binds = [impl.Bind {code = [impl.Glob("src/**") {purpose = "Another argument."}]}]
     uses = [_explained("sql", "Accepted."), ref.Component("leaf", purpose = "Accepted.")]
     implements = [
         ref.Interface("sql", purpose = "Not here.")
@@ -260,7 +259,6 @@ ael.Operation("write") {
     title = "Write", statement = "Appends an entry."
     exposed_on = ref.Interface("sql", "By position.")
 }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**") {purpose = "Another argument."}] }
 "#
     ));
     let mut errors = schema_errors(&workspace);
@@ -278,19 +276,19 @@ impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**") {purpose = "Anoth
                 not_in("Interface(\"sql\")", "implements", "component.leaf")
             ),
             (
-                9,
+                10,
                 not_in("Interface(\"sql\")", "implements", "component.core")
             ),
             (
-                12,
+                13,
                 not_in("Component(\"api\")", "forbids", "component.core")
             ),
             (
-                20,
+                21,
                 not_in("Component(\"core\")", "owner", "operation.write")
             ),
             (
-                22,
+                23,
                 not_in("Interface(\"sql\")", "exposed_on", "operation.write")
             ),
         ]

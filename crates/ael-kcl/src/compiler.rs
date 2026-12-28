@@ -5,22 +5,21 @@
 //!   `spec/import-isolation`, resolve repo-local extension subclasses, discover entities,
 //!   detect `id` collisions, and materialize `.gen/ael` and `.gen/packs`.
 //! - **Pass 2**: Evaluate live entity directories via `kcl-runner` (`ael_live_bundle` collecting
-//!   `ael.Entity.instances(True)`, `impl.Bind.instances(True)`, and enabled pack bindings), report
-//!   `ref.Component(...)` arguments outside the field they describe, and decode into typed
+//!   `ael.Entity.instances(True)`), split `binds` off each entity, report `ref.Component(...)`
+//!   arguments outside the field they describe, and decode into typed
 //!   [`ael_model`] values.
 //! - **Pass 3**: Separately evaluate `.ael/changes/*.k` (`change.Change.instances(True)`), then
 //!   build [`Graph::build_with_overlays`].
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use ael_model::{
-    Change, Diagnostic, Entity, EntityKey, EntityKind, Graph, ImplBinding, PackId, Rule,
-    SecurityBinding, Severity, SourceLoc, SystemContext, Term, Workspace, WorkspaceContext,
-    normalize_context_key,
+    Change, Diagnostic, Entity, EntityKey, EntityKind, Graph, PackId, Rule, Severity, SourceLoc,
+    SystemContext, Term, Workspace, WorkspaceContext, normalize_context_key,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
@@ -33,11 +32,11 @@ use serde_json::Value;
 
 use crate::KclError;
 use crate::anchors::add_missing_blocks;
+use crate::binds::{BindIndex, DecodedBinds, EvaluatedBind};
 use crate::cache::Snapshot;
 use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
 use crate::discovery::{
-    ContextKind, DiscoveredContext, DiscoveredEntity, DiscoveredOverlays, RegimeField,
-    SchemaHierarchy,
+    ContextKind, DiscoveredContext, DiscoveredEntity, RegimeField, SchemaHierarchy,
 };
 use crate::edge_args::{Declaration, EdgeArgumentIndex};
 use crate::extern_refs::{ExternRefIndex, declared_schemas};
@@ -260,16 +259,14 @@ struct LiveEvalBundle {
     systems: Vec<(Value, PathBuf, SourceLoc)>,
     terms: Vec<(Value, PathBuf, SourceLoc)>,
     entities: Vec<Value>,
-    impl_binds: Vec<(Value, SourceLoc)>,
-    security_binds: Vec<(Value, SourceLoc)>,
+    binds: Vec<EvaluatedBind>,
 }
 
 struct CompiledDeclarations {
     systems: Vec<SystemContext>,
     terms: Vec<Term>,
     entities: Vec<Entity>,
-    impl_binds: Vec<ImplBinding>,
-    security_binds: Vec<SecurityBinding>,
+    binds: DecodedBinds,
 }
 
 const LIVE_BUNDLE_SELECTOR: &str = "ael_live_bundle";
@@ -342,8 +339,8 @@ impl WorkspaceLayout {
                 .iter()
                 .filter(|m| self.live_files.contains(&m.path)),
         );
-        let discovered = hierarchy.discover_entities(&live_and_ext.modules, &mut diagnostics);
-        let discovered_overlays = hierarchy.discover_overlays(&live_and_ext.modules);
+        let (discovered, bind_index) =
+            hierarchy.discover_entities(&live_and_ext.modules, &mut diagnostics);
         let regime_fields = hierarchy.discover_regime_fields(&live_and_ext.modules);
         if diagnostics
             .iter()
@@ -363,6 +360,18 @@ impl WorkspaceLayout {
             .filter(|path| self.live_files.contains(path))
             .map(|path| path.parent().unwrap_or(&self.ael_dir).to_path_buf())
             .collect();
+        let misplaced = SchemaHierarchy::check_bind_placement(
+            &live_and_ext.modules,
+            self.manifest.dep_paths().get("packs").copied(),
+            &self.manifest.enabled_packs()?,
+            &mut diagnostics,
+        );
+        failed_live_dirs.extend(
+            misplaced
+                .iter()
+                .filter(|path| self.live_files.contains(path))
+                .map(|path| path.parent().unwrap_or(&self.ael_dir).to_path_buf()),
+        );
 
         if let Some(snapshot) = &snapshot {
             // Keep the live compiler's editor packages and validation on a miss; skip when
@@ -379,6 +388,8 @@ impl WorkspaceLayout {
         // Pass 2: Evaluate live entity directories (excluding `.gen/**`, `ext/**`, `changes/**`).
         let mut bundle =
             prepared.evaluate_live(&entity_by_loc, &mut failed_live_dirs, &mut diagnostics)?;
+
+        bundle.split_binds(&bind_index, &prepared.layout.ael_dir, &mut diagnostics);
 
         let edge_arguments =
             EdgeArgumentIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
@@ -414,12 +425,8 @@ impl WorkspaceLayout {
                 .collect()
         };
 
-        let declarations = bundle.decode(
-            discovered,
-            discovered_context,
-            discovered_overlays,
-            &prepared.layout.ael_dir,
-        )?;
+        let declarations =
+            bundle.decode(discovered, discovered_context, &prepared.layout.ael_dir)?;
         // A directory that failed to evaluate may hold the only guarantee that uses a field.
         if failed_live_dirs.is_empty() {
             diagnostics.extend(unused_regime_fields(regime_fields, &declarations.entities));
@@ -438,10 +445,11 @@ impl WorkspaceLayout {
 
         dedup_schema_diagnostics(&mut diagnostics);
 
-        let graph = Graph::build_with_overlays(
+        let graph = Graph::build_with_anchor_locs(
             declarations.entities,
-            declarations.impl_binds,
-            declarations.security_binds,
+            declarations.binds.impl_binds,
+            declarations.binds.security_binds,
+            declarations.binds.anchor_locs,
             prepared.enabled_packs,
             diagnostics,
         );
@@ -572,58 +580,28 @@ enum KclExecOutput {
 }
 
 struct Collection {
-    module: &'static str,
     schema: &'static str,
     output: &'static str,
 }
 
 const SYSTEMS: Collection = Collection {
-    module: "ael",
     schema: "ael.System",
     output: "systems",
 };
 const TERMS: Collection = Collection {
-    module: "ael",
     schema: "ael.Term",
     output: "terms",
 };
 const ENTITIES: Collection = Collection {
-    module: "ael",
     schema: "ael.Entity",
     output: "entities",
 };
 /// Ids of every `ael.Extern` in [`ENTITIES`], including instances of repo-local subclasses.
 const EXTERN_IDS: &str = "extern_ids";
-const IMPL_BINDS: Collection = Collection {
-    module: "ael.impl",
-    schema: "impl.Bind",
-    output: "impl_binds",
-};
-const SECURITY_BINDS: Collection = Collection {
-    module: "packs.security as security",
-    schema: "security.Label",
-    output: "security_binds",
-};
 
-fn live_collector(packs: &BTreeSet<PackId>) -> String {
-    let optional = packs.iter().map(|pack| match pack {
-        PackId::Security => SECURITY_BINDS,
-    });
-    let collections = [SYSTEMS, TERMS, ENTITIES, IMPL_BINDS]
-        .into_iter()
-        .chain(optional);
-    let mut seen_imports: BTreeSet<&str> = BTreeSet::new();
-    let mut imports = String::new();
-    let mut bundle = format!("\n{LIVE_BUNDLE_SELECTOR} = {{\n");
-    for Collection {
-        module,
-        schema,
-        output,
-    } in collections
-    {
-        if seen_imports.insert(module) {
-            let _ = writeln!(imports, "import {module}");
-        }
+fn live_collector() -> String {
+    let mut bundle = format!("import ael\n\n{LIVE_BUNDLE_SELECTOR} = {{\n");
+    for Collection { schema, output } in [SYSTEMS, TERMS, ENTITIES] {
         let _ = writeln!(bundle, "    {output} = {schema}.instances(True)");
     }
     let _ = writeln!(
@@ -631,13 +609,13 @@ fn live_collector(packs: &BTreeSet<PackId>) -> String {
         "    {EXTERN_IDS} = [e.id for e in ael.Extern.instances(True)]"
     );
     bundle.push_str("}\n");
-    imports + &bundle
+    bundle
 }
 
 impl PreparedWorkspace {
     fn materialize_live_collector(&self) -> Result<PathBuf> {
         let path = self.gen_dir.join("_collect.k");
-        write_if_changed(&path, &live_collector(&self.enabled_packs))?;
+        write_if_changed(&path, &live_collector())?;
         Ok(path)
     }
 
@@ -812,16 +790,6 @@ impl PreparedWorkspace {
                 mark_externs(&mut arr, &extern_ids, entity_by_loc, &dir_loc, diagnostics);
                 combined.entities.extend(arr);
             }
-            if let Some(Value::Array(arr)) = obj.remove(IMPL_BINDS.output) {
-                combined
-                    .impl_binds
-                    .extend(arr.into_iter().map(|v| (v, dir_loc.clone())));
-            }
-            if let Some(Value::Array(arr)) = obj.remove(SECURITY_BINDS.output) {
-                combined
-                    .security_binds
-                    .extend(arr.into_iter().map(|v| (v, dir_loc.clone())));
-            }
         }
 
         Ok(combined)
@@ -900,8 +868,37 @@ impl PreparedWorkspace {
 }
 
 impl LiveEvalBundle {
+    /// Move `binds` out of every entity, so that no later pass sees them as entity fields.
+    ///
+    /// Skips an entity that repeats an earlier key: [`Graph`] reports and drops it.
+    fn split_binds(
+        &mut self,
+        index: &BindIndex,
+        ael_dir: &Path,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let unknown_loc = SourceLoc {
+            file: ael_dir.to_path_buf(),
+            line: 1,
+        };
+        let mut seen = BTreeSet::new();
+        for value in &mut self.entities {
+            let Ok(key) = EntityKey::deserialize(&*value) else {
+                continue;
+            };
+            if seen.insert(key.clone()) {
+                self.binds
+                    .extend(index.split(value, &key, &unknown_loc, diagnostics));
+            } else if let Some(fields) = value.as_object_mut() {
+                fields.remove("binds");
+            }
+        }
+    }
+
     /// Report arguments of references used outside the field they describe, and references whose
     /// constructor differs from the declaration of their target. Removes what decoding rejects.
+    ///
+    /// Covers entities only: no field of a `Bind` holds a component or interface reference.
     fn check_references(
         &mut self,
         edge_arguments: &EdgeArgumentIndex,
@@ -929,20 +926,6 @@ impl LiveEvalBundle {
             };
             edge_arguments.check(value, &declaration, diagnostics);
             extern_refs.check(value, &declaration, diagnostics);
-        }
-        for (label, binds) in [
-            (IMPL_BINDS.schema, &mut self.impl_binds),
-            (SECURITY_BINDS.schema, &mut self.security_binds),
-        ] {
-            for (value, loc) in binds {
-                let declaration = Declaration {
-                    label: label.to_owned(),
-                    entity: None,
-                    loc,
-                };
-                edge_arguments.check(value, &declaration, diagnostics);
-                extern_refs.check(value, &declaration, diagnostics);
-            }
         }
     }
 
@@ -974,7 +957,6 @@ impl LiveEvalBundle {
         self,
         discovered: Vec<DiscoveredEntity>,
         discovered_context: Vec<DiscoveredContext>,
-        discovered_overlays: DiscoveredOverlays,
         ael_dir: &Path,
     ) -> Result<CompiledDeclarations> {
         let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
@@ -1040,40 +1022,16 @@ impl LiveEvalBundle {
             entities.push(entity);
         }
 
-        let mut bind_locs = build_overlay_loc_pool(discovered_overlays.impl_binds, ael_dir);
-        let mut impl_binds = Vec::with_capacity(self.impl_binds.len());
-        for (val, fallback_loc) in self.impl_binds {
-            let mut bind: ImplBinding = serde_json::from_value(val)
-                .map_err(|err| anyhow!("decoding impl.Bind from KCL output: {err}"))?;
-            bind.loc = Some(claim_overlay_loc(
-                &mut bind_locs,
-                &bind.target,
-                fallback_loc,
-                ael_dir,
-            ));
-            impl_binds.push(bind);
-        }
-
-        let mut sec_locs = build_overlay_loc_pool(discovered_overlays.security_binds, ael_dir);
-        let mut security_binds = Vec::with_capacity(self.security_binds.len());
-        for (val, fallback_loc) in self.security_binds {
-            let mut bind: SecurityBinding = serde_json::from_value(val)
-                .map_err(|err| anyhow!("decoding security.Label from KCL output: {err}"))?;
-            bind.loc = Some(claim_overlay_loc(
-                &mut sec_locs,
-                &bind.target,
-                fallback_loc,
-                ael_dir,
-            ));
-            security_binds.push(bind);
+        let mut binds = DecodedBinds::default();
+        for bind in self.binds {
+            bind.decode_into(&mut binds)?;
         }
 
         Ok(CompiledDeclarations {
             systems,
             terms,
             entities,
-            impl_binds,
-            security_binds,
+            binds,
         })
     }
 }
@@ -1117,44 +1075,6 @@ fn mark_externs(
             diagnostics.push(diag);
         }
     }
-}
-
-type OverlayLocPool = BTreeMap<EntityKey, BTreeMap<PathBuf, VecDeque<SourceLoc>>>;
-
-fn build_overlay_loc_pool(
-    discovered: BTreeMap<EntityKey, Vec<SourceLoc>>,
-    ael_dir: &Path,
-) -> OverlayLocPool {
-    let mut pool: OverlayLocPool = BTreeMap::new();
-    for (key, locs) in discovered {
-        let by_dir = pool.entry(key).or_default();
-        for loc in locs {
-            let dir = loc.file.parent().unwrap_or(ael_dir).to_path_buf();
-            by_dir.entry(dir).or_default().push_back(loc);
-        }
-    }
-    pool
-}
-
-fn claim_overlay_loc(
-    pool: &mut OverlayLocPool,
-    target: &EntityKey,
-    fallback_loc: SourceLoc,
-    ael_dir: &Path,
-) -> SourceLoc {
-    let target_dir = if fallback_loc.file.is_dir() {
-        fallback_loc.file.as_path()
-    } else {
-        fallback_loc.file.parent().unwrap_or(ael_dir)
-    };
-    pool.get_mut(target)
-        .and_then(|by_dir| {
-            by_dir
-                .get_mut(target_dir)
-                .and_then(VecDeque::pop_front)
-                .or_else(|| by_dir.values_mut().find_map(VecDeque::pop_front))
-        })
-        .unwrap_or(fallback_loc)
 }
 
 type ContextLocPool = BTreeMap<(PathBuf, ContextKind), Vec<(Option<String>, SourceLoc)>>;
@@ -1454,6 +1374,11 @@ pub(crate) fn relativize_workspace_locs_against(ws: &mut Workspace, repo_root: &
             strip_repo_root_prefix(&mut loc.file, repo_root);
         }
     }
+    for locs in ws.graph.anchor_locs.values_mut() {
+        for loc in locs.locs_mut() {
+            strip_repo_root_prefix(&mut loc.file, repo_root);
+        }
+    }
     for diag in &mut ws.graph.diagnostics {
         if let Some(loc) = diag.loc.as_mut() {
             strip_repo_root_prefix(&mut loc.file, repo_root);
@@ -1523,17 +1448,22 @@ mod tests {
             if !packs.is_empty() {
                 spec.push_str("import packs.security as security\n");
             }
-            spec.push_str(
+            let label = if packs.is_empty() {
+                ""
+            } else {
+                r#"security.Bind {privilege = "privileged"}"#
+            };
+            spec.push_str(&format!(
                 r#"
-ael.Component("core") { title = "Core", statement = "Runs jobs." }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-"#,
-            );
-            if !packs.is_empty() {
-                spec.push_str(
-                    r#"security.Label(ref.Component("core")) { privilege = "privileged" }"#,
-                );
-            }
+ael.Component("core") {{
+    title = "Core", statement = "Runs jobs."
+    binds = [
+        impl.Bind {{code = [impl.Glob("src/**")]}}
+        {label}
+    ]
+}}
+"#
+            ));
             fs::write(report.ael_dir.join("system.k"), spec).unwrap();
             let compile = || {
                 let layout = WorkspaceLayout::discover(&report.ael_dir).unwrap();

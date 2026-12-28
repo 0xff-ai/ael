@@ -49,16 +49,11 @@ impl.Bind(ref.Component("caller")) {{ code = [impl.Glob(g) for g in {caller:?}] 
     );
     for &(id, ref binding) in targets {
         let schema = schema(binding);
-        writeln!(
-            body,
-            r#"ael.{schema}("{id}") {{ title="Fixture", statement="Dependency." }}"#
-        )
-        .unwrap();
-        let value = match binding {
-            Local(glob) => format!("code = [impl.Glob({glob:?})]"),
-            External([]) => continue,
+        let binds = match binding {
+            Local(glob) => format!("impl.Bind {{code = [impl.Glob({glob:?})]}}"),
+            External([]) => String::new(),
             External(names) => format!(
-                "code = [{}]",
+                "impl.Bind {{code = [{}]}}",
                 names
                     .iter()
                     .map(|name| format!("impl.Package({name:?})"))
@@ -66,7 +61,11 @@ impl.Bind(ref.Component("caller")) {{ code = [impl.Glob(g) for g in {caller:?}] 
                     .join(", ")
             ),
         };
-        writeln!(body, "impl.Bind(ref.{schema}({id:?})) {{ {value} }}").unwrap();
+        writeln!(
+            body,
+            r#"ael.{schema}("{id}") {{ title="Fixture", statement="Dependency.", binds=[{binds}] }}"#
+        )
+        .unwrap();
     }
     repo.spec("system.k", &kcl(&body));
     repo

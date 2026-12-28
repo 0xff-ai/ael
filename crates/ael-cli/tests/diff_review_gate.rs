@@ -52,9 +52,12 @@ fn each_level_fails_its_own_changes() {
 #[test]
 fn review_required_lists_an_added_gap() {
     let repo = pinned_repo();
-    let gap =
-        r#"impl.Bind(ref.Invariant("safe")) { gaps = [impl.Gap { reason = "Crash recovery" }] }"#;
-    repo.spec("system.k", &format!("{SYSTEM_K}{gap}\n"));
+    let verifiers = r#"verifiers = [impl.File("proof.txt")]"#;
+    let gaps = r#"gaps = [impl.Gap { reason = "Crash recovery" }]"#;
+    repo.spec(
+        "system.k",
+        &SYSTEM_K.replace(verifiers, &format!("{verifiers}, {gaps}")),
+    );
 
     let output = ael!(&repo, "diff", "--fail-on=review-required").exits(1);
 

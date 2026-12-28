@@ -40,6 +40,16 @@ impl.Bind(ref.Operation("tick")) {
 }
 "#;
 
+/// `PORTABLE_SYSTEM_K` with `verifiers` on the operation `tick`.
+fn with_tick_verifiers(verifiers: &str) -> String {
+    let code = "            code = [";
+    assert!(PORTABLE_SYSTEM_K.contains(code));
+    PORTABLE_SYSTEM_K.replace(
+        code,
+        &format!("            verifiers = [{verifiers}]\n{code}"),
+    )
+}
+
 fn ael_bin() -> &'static str {
     env!("CARGO_BIN_EXE_ael")
 }
@@ -552,8 +562,12 @@ ael.Extern("standalone") {
     title = "Standalone"
     statement = "Third-party service."
 }
-impl.Bind(ref.Component("adapter")) { code = [impl.Package("node:fs")] }
-impl.Bind(ref.Extern("standalone")) { code = [impl.Glob("src/**")] }
+ael.Component("local") {
+    title = "Local"
+    statement = "Repository code."
+    binds = [impl.Bind {code = [impl.Package("node:fs")]}]
+}
+impl.Bind(ref.Component("standalone")) { code = [impl.Glob("src/**")] }
 "#,
     );
     let result = ael!(&repo, "check", "--allow-spec-edit", "--strict", "--json").exits(1);
@@ -565,7 +579,7 @@ impl.Bind(ref.Extern("standalone")) { code = [impl.Glob("src/**")] }
         .filter(|finding| finding["rule"] == "spec/invalid-bind")
         .map(|finding| finding["entity"]["id"].as_str().unwrap())
         .collect();
-    assert_eq!(invalid_targets, ["adapter", "standalone"]);
+    assert_eq!(invalid_targets, ["standalone", "local"]);
 }
 
 fn ael_with_stdin(root: &Path, args: &[&str], input: &[u8], state: Option<&Path>) -> Output {
@@ -2720,6 +2734,10 @@ fn contract_and_scan_surface_partial_symbols_and_exact_file_owners() {
         .into_stdout();
     assert!(
         exact_anchors.contains("owner: component.auth"),
+        "{exact_anchors}"
+    );
+    assert!(
+        exact_anchors.contains("binds = [impl.Bind {code = [...], verifiers = [...]}]"),
         "{exact_anchors}"
     );
     let partial_anchors = ael!(&repo, "scan", "--anchors", "--path", "src/shared.ts")
@@ -5447,16 +5465,24 @@ fn gap_policy_preserves_verifier_protections() {
         "Run fixture tick.\"",
         "Run fixture tick.\"\n    preserves = [ref.Invariant(\"safe\")]",
     );
-    let base = format!(
-        r#"{spec}
-ael.Invariant("safe") {{ title = "Safe", statement = "Safe tick.", scope = [ref.Component("fixture")] }}
+    let with_binds = |fields: &[&str]| {
+        let binds = match fields {
+            [] => String::new(),
+            _ => format!("impl.Bind {{{}}}", fields.join(", ")),
+        };
+        format!(
+            r#"{spec}
+ael.Invariant("safe") {{
+    title = "Safe", statement = "Safe tick.", scope = [ref.Component("fixture")]
+    binds = [{binds}]
+}}
 "#
-    );
-    let gap =
-        r#"impl.Bind(ref.Invariant("safe")) { gaps = [impl.Gap { reason = "Crash recovery" }] }"#;
-    let proof = r#"impl.Bind(ref.Invariant("safe")) { verifiers = [impl.File("proof.txt")] }"#;
+        )
+    };
+    let gap = r#"gaps = [impl.Gap { reason = "Crash recovery" }]"#;
+    let proof = r#"verifiers = [impl.File("proof.txt")]"#;
     repo.write("proof.txt", "ok")
-        .spec("system.k", &format!("{base}{proof}\n{gap}"));
+        .spec("system.k", &with_binds(&[proof, gap]));
     let path = repo.root().to_owned();
     let root = path.as_path();
     ael!(root, "pin").ok();
@@ -5470,9 +5496,9 @@ ael.Invariant("safe") {{ title = "Safe", statement = "Safe tick.", scope = [ref.
         "impl.File(\"proof.txt\")",
         "impl.File(\"proof.txt\") {purpose = \"Checks tick\"}",
     );
-    repo.spec("system.k", &format!("{base}{reworded}\n{gap}"));
+    repo.spec("system.k", &with_binds(&[&reworded, gap]));
     ael!(root, "diff", "--base", "HEAD", "--fail-on-breaking").ok();
-    repo.spec("system.k", &format!("{base}{proof}\n{gap}"));
+    repo.spec("system.k", &with_binds(&[proof, gap]));
     assert!(
         ael!(root, "contract", "src/lib.rs")
             .ok()
@@ -5494,16 +5520,16 @@ ael.Invariant("safe") {{ title = "Safe", statement = "Safe tick.", scope = [ref.
     assert!(review.contains("verify/rerun-required"), "{review}");
     repo.write("proof.txt", "ok")
         .write("src/lib.rs", "pub fn tick() {}\n")
-        .spec("system.k", &format!("{base}{proof}"));
+        .spec("system.k", &with_binds(&[proof]));
     repo.commit("fully verified");
-    repo.spec("system.k", &format!("{base}{gap}"));
+    repo.spec("system.k", &with_binds(&[gap]));
     assert!(check(&["check", "--allow-spec-edit"]).contains("pin/needs-update"));
     ael!(root, "pin").ok();
     let diff = ael!(root, "diff", "--base", "HEAD", "--fail-on-breaking").exits(1);
     assert!(diff.stdout().contains("impl.verifiers"));
     ael!(root, "check", "--strict", "--allow-spec-edit").ok();
     repo.commit("gap only");
-    repo.spec("system.k", &base);
+    repo.spec("system.k", &with_binds(&[]));
     ael!(root, "check").exits(3);
     assert!(
         ael!(root, "diff", "--base", "HEAD", "--fail-on-breaking")
@@ -5668,19 +5694,23 @@ fn sqlite_fixture_shows_when_a_commit_is_durable() {
 #[test]
 fn contract_keeps_inherited_and_satisfied_gaps_alongside_direct_tests() {
     let repo = portable_repo();
-    let spec = PORTABLE_SYSTEM_K.replace(
-        "Portable fixture.\"",
-        r#"Portable fixture."
+    let spec = PORTABLE_SYSTEM_K
+        .replace(
+            "Portable fixture.\"",
+            r#"Portable fixture."
     parent = ref.Component("parent")
     satisfies = [ref.Requirement("durable")]"#,
-    );
+        )
+        .replace(
+            "            code = [",
+            "            verifiers = [impl.File(\"proof.txt\")]\n            code = [",
+        );
     let extra = r#"
 ael.Component("parent") { title = "Parent", statement = "Parent." }
 ael.Requirement("durable") { title = "Durable", statement = "Durable." }
 ael.Invariant("safe") { title = "Safe", statement = "Safe.", scope = [ref.Component("parent")] }
 impl.Bind(ref.Invariant("safe")) { gaps = [impl.Gap { reason = "Crash" }] }
 impl.Bind(ref.Requirement("durable")) { gaps = [impl.Gap { reason = "Recovery" }] }
-impl.Bind(ref.Operation("tick")) { verifiers = [impl.File("proof.txt")] }
 "#;
     repo.write("proof.txt", "ok")
         .spec("system.k", &format!("{spec}{extra}"));
@@ -5712,12 +5742,7 @@ impl.Bind(ref.Operation("tick")) { verifiers = [impl.File("proof.txt")] }
 fn legacy_lock_fails_closed_across_check_pin_and_doctor() {
     let mut repo = portable_repo();
     repo.write("tests/proof.rs", "#[test]\nfn ok() { assert_eq!(1, 1); }\n")
-        .spec(
-            "system.k",
-            &format!(
-                "{PORTABLE_SYSTEM_K}\nimpl.Bind(ref.Operation(\"tick\")) {{ verifiers = [impl.Symbol(\"ok\")] }}\n"
-            ),
-        );
+        .spec("system.k", &with_tick_verifiers(r#"impl.Symbol("ok")"#));
     repo.commit("add verifier");
     ael!(&repo, "pin").ok();
     repo.commit("add pins");
@@ -6885,8 +6910,8 @@ fn check_review_clean_lifecycle_and_json_schema() {
 
     let spec_path = repo.path(".ael/system.k");
     let with_gap = fs::read_to_string(&spec_path).unwrap().replace(
-        "verifiers = [impl.Symbol(\"test_alpha\")]\n}",
-        "verifiers = [impl.Symbol(\"test_alpha\")]\n    gaps = [impl.Gap { reason = \"Timeout path untested.\" }]\n}",
+        "code = [impl.Symbol(\"alpha\")], ",
+        "code = [impl.Symbol(\"alpha\")], gaps = [impl.Gap { reason = \"Timeout path untested.\" }], ",
     );
     fs::write(&spec_path, with_gap).unwrap();
     ael!(&repo, "pin").ok();
@@ -7013,12 +7038,7 @@ fn vet_defaults_to_actionable_bindings_and_omits_clean_sections() {
         .write("proof.txt", "ok")
         .spec(
             "system.k",
-            &format!(
-                r#"{PORTABLE_SYSTEM_K}
-impl.Bind(ref.Operation("tick")) {{
-    verifiers = [impl.File("tests/check.rs"), impl.File("proof.txt")]
-}}"#
-            ),
+            &with_tick_verifiers(r#"impl.File("tests/check.rs"), impl.File("proof.txt")"#),
         );
     use ael_engine::{BindingAdvisory, VetReport};
     let report: VetReport = ael!(&repo, "vet", "--json").ok().json();

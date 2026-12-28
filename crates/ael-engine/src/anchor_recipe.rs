@@ -868,6 +868,17 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         decls.total
     );
     let _ = writeln!(out, "owner: {owner}");
+    let has_recipe = !report.non_ast_recipes.is_empty()
+        || !report.file_only_recipes.is_empty()
+        || !report.labels.is_empty()
+        || !report.macro_suites.is_empty()
+        || decls.items.iter().any(|row| row.recipe.is_some());
+    if has_recipe {
+        out.push_str(
+            "# Copy an anchor into the entity it realizes (`code`) or proves (`verifiers`): \
+             `binds = [impl.Bind {code = [...], verifiers = [...]}]`\n",
+        );
+    }
     if !report.unbound_symbols.is_empty() {
         let _ = writeln!(
             out,

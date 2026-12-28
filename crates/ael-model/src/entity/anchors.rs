@@ -1,10 +1,12 @@
 //! Typed source-code and verification anchors inside `impl.Bind`.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use super::vocab::VerifierKind;
+use crate::diagnostics::SourceLoc;
 
 /// Repository-relative ownership glob pattern (`impl.Glob("src/storage/**")`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -273,6 +275,52 @@ impl CodeRef {
 /// Typed verification target inside `impl.Bind.verifiers`
 /// (`impl.Symbol(...) | impl.Label(...) | impl.File(...)`).
 pub type VerifierRef = SourceAnchor;
+
+/// Authored lines of the anchors in one `impl.Bind`, for diagnostics.
+///
+/// Provenance only: comparisons, pins and reports do not read it. An anchor that is not written as
+/// a string literal, such as one built in a comprehension, has no entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnchorLocs {
+    /// Keyed by the display form of the [`CodeRef`], such as `symbol:wal::append`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    code: BTreeMap<String, SourceLoc>,
+    /// Keyed by the display form of the [`VerifierRef`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    verifiers: BTreeMap<String, SourceLoc>,
+}
+
+impl AnchorLocs {
+    /// Record the line of a `code` entry. The first line wins if the entry is repeated.
+    pub fn insert_code(&mut self, anchor: &CodeRef, loc: SourceLoc) {
+        self.code.entry(anchor.to_string()).or_insert(loc);
+    }
+
+    /// Record the line of a `verifiers` entry. The first line wins if the entry is repeated.
+    pub fn insert_verifier(&mut self, anchor: &VerifierRef, loc: SourceLoc) {
+        self.verifiers.entry(anchor.to_string()).or_insert(loc);
+    }
+
+    #[must_use]
+    pub fn code(&self, anchor: &CodeRef) -> Option<&SourceLoc> {
+        self.code.get(&anchor.to_string())
+    }
+
+    #[must_use]
+    pub fn verifier(&self, anchor: &VerifierRef) -> Option<&SourceLoc> {
+        self.verifiers.get(&anchor.to_string())
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.code.is_empty() && self.verifiers.is_empty()
+    }
+
+    /// Every recorded location, for path rewriting.
+    pub fn locs_mut(&mut self) -> impl Iterator<Item = &mut SourceLoc> {
+        self.code.values_mut().chain(self.verifiers.values_mut())
+    }
+}
 
 /// Normalized summary record of a single verifier attached via `impl.Bind`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

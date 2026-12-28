@@ -591,8 +591,9 @@ impl.Bind(ref.Component("cli")) { code = [impl.File("src/cli.ts")] }
     repo.write("src/[core]/new.ts", "export const x = 1;");
     repo.spec(
         "system.k",
-        &format!(
-            "{spec}\nimpl.Bind(ref.Component(\"cli\")) {{ code = [impl.Glob(\"**/special.ts\")] }}"
+        &spec.replace(
+            r#"impl.File("src/cli.ts")"#,
+            r#"impl.File("src/cli.ts"), impl.Glob("**/special.ts")"#,
         ),
     );
     repo.write("src/special.ts", "export const special = 1;");

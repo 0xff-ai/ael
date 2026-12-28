@@ -182,15 +182,11 @@ fn diff_json_contract() {
     let key = EntityKey::new(EntityKind::Component, "metrics");
     assert!(has_entity_change(&added, &key, false));
 
-    let removed = TWO_COMPONENT_SPEC
-        .lines()
-        .filter(|line| {
-            !line.starts_with(r#"ael.Component("storage")"#)
-                && !line.starts_with(r#"impl.Bind(ref.Component("storage"))"#)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let report = diff(&removed, true);
+    let (before, storage) = TWO_COMPONENT_SPEC
+        .split_once(r#"ael.Component("storage")"#)
+        .unwrap();
+    let (_, after) = storage.split_once("\n}\n").unwrap();
+    let report = diff(&format!("{before}{after}"), true);
     let key = EntityKey::new(EntityKind::Component, "storage");
     assert!(has_entity_change(&report, &key, true));
     assert!(

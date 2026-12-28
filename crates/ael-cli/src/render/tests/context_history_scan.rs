@@ -704,24 +704,34 @@ ael.Decision("use_wal") {
 #[test]
 fn history_follows_verifier_bindings_through_multiple_renames() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]);
+    // The oldest revision still binds the component in a block of its own.
+    repo.with_kcl_mod("repo", &[])
+        .spec("system.k", &component_spec("first", "Initial store."))
+        .spec(
+            "bindings.k",
+            r#"import ael.impl
+import ael.ref
+
+impl.Bind(ref.Component("first")) {
+    verifiers = [impl.File("tests/store.rs")]
+}
+"#,
+        );
+    repo.commit("first");
+    repo.remove(".ael/bindings.k");
     for (name, statement) in [
-        ("first", "Initial store."),
         ("middle", "Persist records."),
         ("last", "Keep data on disk."),
     ] {
-        repo.spec("system.k", &component_spec(name, statement));
         repo.spec(
-            "bindings.k",
-            &format!(
-                r#"import ael.impl
-import ael.ref
-
-impl.Bind(ref.Component("{name}")) {{
-    verifiers = [impl.File("tests/store.rs")]
+            "system.k",
+            &kcl(&format!(
+                r#"ael.Component("{name}") {{
+    title = "Fixture", statement = "{statement}"
+    binds = [impl.Bind {{verifiers = [impl.File("tests/store.rs")]}}]
 }}
 "#
-            ),
+            )),
         );
         repo.commit(name);
     }

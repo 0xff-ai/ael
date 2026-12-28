@@ -140,7 +140,7 @@ impl BoundWorkspace<'_> {
                                     ),
                                 )
                                 .with_entity(entity.key.clone())
-                                .with_loc(entity.loc.clone()),
+                                .with_loc(graph.code_loc(&entity.key, raw)),
                             );
                         }
                         (
@@ -158,7 +158,7 @@ impl BoundWorkspace<'_> {
                                     ),
                                 )
                                 .with_entity(entity.key.clone())
-                                .with_loc(entity.loc.clone()),
+                                .with_loc(graph.code_loc(&entity.key, raw)),
                             );
                         }
                         (
@@ -185,7 +185,7 @@ impl BoundWorkspace<'_> {
                                     format!("{} symbol anchor `{sym}` {detail}", entity.key),
                                 )
                                 .with_entity(entity.key.clone())
-                                .with_loc(entity.loc.clone()),
+                                .with_loc(graph.code_loc(&entity.key, raw)),
                             );
                         }
                         _ => {}
@@ -222,7 +222,7 @@ impl BoundWorkspace<'_> {
                                     format!("{} symbol anchor `{sym}` {detail}", entity.key),
                                 )
                                 .with_entity(entity.key.clone())
-                                .with_loc(entity.loc.clone()),
+                                .with_loc(graph.code_loc(&entity.key, raw)),
                             );
                         }
                         (CodeRef::File(file), ResolvedCodeAnchor::File { .. }) => {
@@ -241,7 +241,7 @@ impl BoundWorkspace<'_> {
                                         ),
                                     )
                                     .with_entity(entity.key.clone())
-                                    .with_loc(entity.loc.clone()),
+                                    .with_loc(graph.code_loc(&entity.key, raw)),
                                 );
                             }
                         }
@@ -265,7 +265,7 @@ impl BoundWorkspace<'_> {
                                     ),
                                 )
                                 .with_entity(entity.key.clone())
-                                .with_loc(entity.loc.clone()),
+                                .with_loc(graph.code_loc(&entity.key, raw)),
                             );
                         }
                         _ => {}
@@ -275,7 +275,7 @@ impl BoundWorkspace<'_> {
 
             if !entity_bindings.verifiers.is_empty() {
                 let scoped_files = self.verifier_scoped_files(&entity.key);
-                for detail in self.evaluate_binding_checks(
+                for (raw, detail) in self.evaluate_binding_checks(
                     &scoped_files,
                     &bind.verifiers,
                     &entity_bindings.verifiers,
@@ -287,7 +287,7 @@ impl BoundWorkspace<'_> {
                             format!("{} references {detail}", entity.key),
                         )
                         .with_entity(entity.key.clone())
-                        .with_loc(entity.loc.clone()),
+                        .with_loc(graph.verifier_loc(&entity.key, raw)),
                     );
                 }
             }
@@ -364,18 +364,19 @@ impl BoundWorkspace<'_> {
         }
     }
 
-    fn evaluate_binding_checks(
+    /// Every verifier that does not resolve, with what is wrong with it.
+    fn evaluate_binding_checks<'v>(
         &self,
         scoped_files: &BTreeSet<String>,
-        raw_verifiers: &[VerifierRef],
+        raw_verifiers: &'v [VerifierRef],
         verifiers: &[ResolvedVerifier],
         expect_source: bool,
-    ) -> Vec<String> {
+    ) -> Vec<(&'v VerifierRef, String)> {
         let index = self.index();
         let mut missing = Vec::new();
 
         for (raw, item) in raw_verifiers.iter().zip(verifiers) {
-            match (raw, item) {
+            let detail = match (raw, item) {
                 (
                     VerifierRef::Symbol(sym),
                     ResolvedVerifier::Symbol {
@@ -387,7 +388,7 @@ impl BoundWorkspace<'_> {
                         continue;
                     }
                     let scope = AnchorScope::Verification;
-                    missing.push(match resolution {
+                    match resolution {
                         AnchorLoc::Unique(_) => continue,
                         AnchorLoc::Missing => format!(
                             "missing `verifiers` symbol `{sym}`{}",
@@ -397,27 +398,26 @@ impl BoundWorkspace<'_> {
                             "ambiguous `verifiers` symbol `{sym}` ({})",
                             scope.format_ambiguity(index, &self.spans_at(matches))
                         ),
-                    });
+                    }
                 }
                 (VerifierRef::Label(label), ResolvedVerifier::Label { matches })
                     if expect_source && matches.is_empty() =>
                 {
                     let guidance = near_labels(index, scoped_files, label.as_str()).guidance();
-                    missing.push(format!("missing `verifiers` label `{label}`{guidance}"));
+                    format!("missing `verifiers` label `{label}`{guidance}")
                 }
                 (VerifierRef::File(file), ResolvedVerifier::File { .. }) => {
-                    if let Err(detail) = self.check_verifier_file(&file.path) {
-                        let guidance = AnchorScope::Verification
-                            .near_files(index, &file.path)
-                            .guidance();
-                        missing.push(format!(
-                            "`verifiers` file `{}`: {detail}{guidance}",
-                            file.path
-                        ));
-                    }
+                    let Err(detail) = self.check_verifier_file(&file.path) else {
+                        continue;
+                    };
+                    let guidance = AnchorScope::Verification
+                        .near_files(index, &file.path)
+                        .guidance();
+                    format!("`verifiers` file `{}`: {detail}{guidance}", file.path)
                 }
-                _ => {}
-            }
+                _ => continue,
+            };
+            missing.push((raw, detail));
         }
 
         missing

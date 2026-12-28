@@ -284,8 +284,12 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
         "src/http/routes.test.ts",
         "test(\"handles a body\", () => {});\n",
     );
-    let binding = r#"impl.Bind(ref.Component("http")) { verifiers = [impl.File("src/http/routes.test.ts")] }"#;
-    repo.spec("system.k", &format!("{QUICK_START_SYSTEM_K}{binding}"));
+    let code = r#"code = [impl.Glob("src/http/**")]"#;
+    let verifiers = r#"verifiers = [impl.File("src/http/routes.test.ts")]"#;
+    repo.spec(
+        "system.k",
+        &QUICK_START_SYSTEM_K.replace(code, &format!("{code}, {verifiers}")),
+    );
     assert!(run(&repo, ALLOW_STRICT_CHECK, 1).contains("pin/needs-update"));
     run(&repo, "ael pin", 0);
     run(&repo, ALLOW_STRICT_CHECK, 0);

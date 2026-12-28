@@ -84,6 +84,8 @@ Follow five rules while reading the code:
 
 ## 4. Bind public contracts and verify test claims
 
+Write the bindings of an entity in the entity itself, as its last field: `binds = [impl.Bind {code = [...], verifiers = [...], gaps = [...]}]`. An entity has at most one `impl.Bind`, so add new anchors to the one it has.
+
 Find exact anchor names with `ael scan --path <file> --anchors`. Write the short name (`impl.Symbol("append")`, or `Type::method` for a method), and add qualifiers (`impl.Symbol("wal::append")`) only when `ael check` reports an ambiguity.
 
 - **Code anchors:** Bind public entry points and types (or cross-module entry points where nothing is exported publicly). Leave private helpers unbound and describe their role in prose—`ael pin` hashes bound signatures, so binding private helpers turns harmless internal refactors into spurious check failures.

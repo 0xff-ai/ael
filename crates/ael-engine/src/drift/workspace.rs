@@ -797,7 +797,7 @@ impl<'a> BoundWorkspace<'a> {
     pub(super) fn unowned_source(&self, file: &str, prefix: &str) -> Diagnostic {
         let mut message = if crate::anchor_recipe::file_only(self.index(), file) {
             format!(
-                "{prefix}source file `{file}` has no owner and no bindable declarations. Bind by file with `{}`",
+                "{prefix}source file `{file}` has no owner and no bindable declarations. Bind the file in the component that owns it: `binds = [impl.Bind {{code = [{}]}}]`",
                 crate::anchor_recipe::file_recipe(file)
             )
         } else {

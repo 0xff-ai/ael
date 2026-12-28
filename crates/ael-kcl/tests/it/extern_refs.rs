@@ -9,7 +9,7 @@ import ael.impl
 import ael.ref
 import ext
 
-ael.Extern("etcd") { title = "etcd", statement = "Stores objects." }
+ael.Extern("etcd") { title = "etcd", statement = "Stores objects.", binds = [impl.Bind {code = [impl.Package("go.etcd.io/etcd")]}] }
 ext.Vendor("s3") { title = "S3", statement = "Stores blobs." }
 ael.Component("wal") { title = "WAL", statement = "Appends entries." }
 ael.Requirement("durable") { title = "Durable", statement = "Writes survive a crash." }
@@ -85,7 +85,6 @@ ael.Flow("sync") {
 ael.Invariant("stored") {
     title = "Stored", statement = "Objects reach etcd.", category = "safety", scope = [ref.Extern("etcd"), ref.Component("api")]
 }
-impl.Bind(ref.Extern("etcd")) { code = [impl.Package("go.etcd.io/etcd")] }
 "#,
         "",
     );
@@ -138,7 +137,6 @@ ael.Flow("sync") {
     title = "Sync", statement = "Copies objects.", mode = "pipeline"
     steps = [ref.Operation("put")]
 }
-impl.Bind(ref.Component("etcd")) { code = [impl.Package("go.etcd.io/etcd")] }
 "#,
         "",
     );
@@ -154,7 +152,6 @@ impl.Bind(ref.Component("etcd")) { code = [impl.Package("go.etcd.io/etcd")] }
             (10, write_component("wal")),
             (16, component_only("owner")),
             (19, write_extern("etcd")),
-            (25, write_extern("etcd")),
         ]
     );
 }

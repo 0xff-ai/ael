@@ -334,8 +334,7 @@ fn planted_files_in_gen_dir_are_pruned_and_never_compiled() {
         (
             ".ael/.gen/ael/impl/evil.k",
             "import ael\nimport ael.ref\n\n\
-             ael.Component(\"planted_evil\") { title = \"Fixture\", statement = \"Planted component.\" }\n\
-             Bind(ref.Component(\"core\")) { code = [glob(\"src/evil/**\")] }\n",
+             ael.Component(\"planted_evil\") { title = \"Fixture\", statement = \"Planted component.\", binds = [Bind {code = [glob(\"src/evil/**\")]}] }\n",
         ),
         (
             ".ael/.gen/ael/rogue_sub/extra.k",
@@ -343,7 +342,7 @@ fn planted_files_in_gen_dir_are_pruned_and_never_compiled() {
         ),
         (".ael/.gen/extra_dir/junk.k", "# rogue file\n"),
         (
-            ".ael/.gen/packs/security/label.k",
+            ".ael/.gen/packs/security/bind.k",
             "# stale disabled pack file\n",
         ),
     ]);
@@ -534,14 +533,6 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
              ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = \"Lost.\" }\n",
             "expected a `guarantees` block",
-        ),
-        (
-            "impl_bind_code_on_unanchorable_target",
-            "import ael\nimport ael.impl\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.Requirement(\"req\") { title = \"Fixture\", statement = \"Req.\" }\n\
-             impl.Bind(ref.Requirement(\"req\")) { code = [impl.Symbol(\"x\")] }\n",
-            "impl.Bind.code is only valid on architecture or behavior targets",
         ),
         (
             "effect_spec_overlap",
@@ -1185,9 +1176,9 @@ fn anchor_errors(anchor: &str) -> Vec<(u64, String)> {
     let repo = workspace(&[(
         ".ael/system.k",
         &format!(
-            "import ael\nimport ael.impl\nimport ael.ref\n\n\
-             ael.Component(\"core\") {{ title = \"Core\", statement = \"Core.\" }}\n\
-             impl.Bind(ref.Component(\"core\")) {{ code = [\n{anchor}\n] }}\n"
+            "import ael\nimport ael.impl\n\n\
+             ael.Component(\"core\") {{\n    title = \"Core\", statement = \"Core.\"\n    \
+             binds = [impl.Bind {{ code = [\n{anchor}\n] }}]\n}}\n"
         ),
     )]);
     let ws = load_workspace(repo.root()).expect("load workspace");
@@ -1398,7 +1389,7 @@ fn pack_materialization_never_writes_outside_gen_packs() {
         "external packs directory contents must remain untouched"
     );
     assert!(
-        repo.path(".ael/.gen/packs/security/label.k").is_file(),
+        repo.path(".ael/.gen/packs/security/bind.k").is_file(),
         "built-in pack must materialize inside compiler-owned `.ael/.gen/packs`"
     );
 }
@@ -1718,22 +1709,24 @@ fn concurrent_compiles_of_same_ael_dir_do_not_collide_in_gen() {
 
 #[test]
 fn gap_rejects_blank_reasons_and_non_obligation_targets() {
-    for (target, reason) in [("Requirement", "   "), ("Component", "Untested")] {
+    for (kind, reason, rule) in [
+        ("Requirement", "   ", Rule::SpecSchema),
+        ("Component", "Untested", Rule::SpecInvalidBind),
+    ] {
         let spec = format!(
             r#"import ael
 import ael.impl
-import ael.ref
-impl.Bind(ref.{target}("example")) {{ gaps = [impl.Gap {{ reason = "{reason}" }}] }}
+ael.{kind}("example") {{
+    title = "Example", statement = "Holds an example."
+    binds = [impl.Bind {{gaps = [impl.Gap {{ reason = "{reason}" }}]}}]
+}}
 "#
         );
         let repo = workspace(&[(".ael/system.k", &spec)]);
         let ws = load_workspace(repo.root()).unwrap();
         assert!(
-            ws.graph
-                .diagnostics
-                .iter()
-                .any(|d| d.rule == Rule::SpecSchema),
-            "{target}: {:?}",
+            ws.graph.diagnostics.iter().any(|d| d.rule == rule),
+            "{kind}: {:?}",
             ws.graph.diagnostics
         );
     }

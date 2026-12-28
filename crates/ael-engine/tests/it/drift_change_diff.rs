@@ -828,11 +828,18 @@ fn modifying_bound_checks_symbol_or_file_triggers_drift_check_modified(
 
 /// A spec body binding `core.work`'s signature through `code_expr`.
 fn relocation_body(code_expr: &str) -> String {
-    let core = r#"ael.Component("core") { title = "Fixture", statement = "Core." }"#;
-    let work = r#"ael.Operation("work") { owner = ref.Component("core"), title = "Fixture", statement = "Work." }"#;
-    let owns = r#"impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }"#;
-    let code = format!(r#"impl.Bind(ref.Operation("work")) {{ code = {code_expr} }}"#);
-    kcl(&format!("{core}\n{work}\n{owns}\n{code}\n"))
+    kcl(&format!(
+        r#"ael.Component("core") {{
+    title = "Fixture", statement = "Core."
+    binds = [impl.Bind {{code = [impl.Glob("src/**")]}}]
+}}
+ael.Operation("work") {{
+    owner = ref.Component("core")
+    title = "Fixture", statement = "Work."
+    binds = [impl.Bind {{code = {code_expr}}}]
+}}
+"#
+    ))
 }
 
 const RELOCATION_FILES: &[(&str, &str)] = &[
@@ -1898,10 +1905,10 @@ fn pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
 #[test]
 fn stale_pin_entries_warn_until_repinned() {
     let mut fixture = pin_fixture();
-    let bind = "impl.Bind(ref.Operation(\"run\"))";
-    let bind = format!("{bind} {{ code = [impl.Symbol(\"run\")] }}\n");
+    let bind = "    binds = [impl.Bind {code = [impl.Symbol(\"run\")]}]\n";
     let proof = "impl.File(\"proofs/safe.tla\"), ";
-    fixture.spec(&PIN_SPEC.replace(&bind, "").replace(proof, ""));
+    assert!(PIN_SPEC.contains(bind) && PIN_SPEC.contains(proof));
+    fixture.spec(&PIN_SPEC.replace(bind, "").replace(proof, ""));
 
     // The spec edit and the repin are `.ael/` changes, accepted as a spec owner would.
     let report = fixture.check(&accepted_opts());
@@ -1966,14 +1973,14 @@ fn ambiguous_anchor_suggests_only_its_own_declarations_never_a_near_name() {
         "src/app.py",
         "def render():\n    pass\n\ndef render():\n    return 1\n\ndef render_x():\n    pass\n",
     );
+    let mut bind = bind_code("core", &["src/**"]);
+    bind.code
+        .extend(bind_symbols(EntityKind::Component, "core", &["render"]).code);
     let graph = graph(
         vec![entity(
             json!({"kind": "component", "id": "core", "statement": "Core component."}),
         )],
-        vec![
-            bind_code("core", &["src/**"]),
-            bind_symbols(EntityKind::Component, "core", &["render"]),
-        ],
+        vec![bind],
     );
     let ignore = ael_ast::IgnoreFilter::default();
     let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());

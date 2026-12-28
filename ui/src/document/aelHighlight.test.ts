@@ -8,9 +8,10 @@ const SPEC = [
   'ael.Component("vdbe") {',
   '    uses = [ref.Component("btree", purpose = "Cursors.")]',
   '    forbids = [ref.Component("wal", reason = "No direct WAL.")]',
-  '}',
-  'impl.Bind(ref.Component("vdbe")) {',
-  '    code = [impl.Glob("src/vdbe.c") {purpose = "Interpreter"}]',
+  '    binds = [',
+  '        impl.Bind {code = [impl.Glob("src/vdbe.c") {purpose = "Interpreter"}]}',
+  '        security.Bind {privilege = "internal"}',
+  '    ]',
   '}',
 ].join('\n');
 
@@ -25,6 +26,16 @@ describe('tokenizeAel', () => {
         off += tok.content.length;
       }
     }
+  });
+
+  it('gives the `Bind` of every pack the color of a binding', () => {
+    const binds = tokenizeAel(SPEC)
+      .flat()
+      .filter((token) => token.content === 'Bind');
+    expect(binds).toHaveLength(2);
+    expect(new Set(binds.map((token) => token.color))).toEqual(new Set(['var(--ael-binding)']));
+    const field = tokenizeAel('    binds = [')[0]?.find((token) => token.content === 'binds');
+    expect(field?.color).toBe('var(--ael-field)');
   });
 });
 
@@ -57,14 +68,24 @@ describe('analyzeAelLines', () => {
       'ael.Component("vdbe") {',
       '    calls = [ref.Operation("get_page")]',
       '    forbids = [ref.Component("wal")]',
+      '    binds = [',
+      '        impl.Bind {code = [impl.Glob("src/vdbe.c"), impl.Glob("src/vdbe*.c")]}',
+      '    ]',
       '}',
-      'impl.Bind(ref.Component("vdbe")) {',
-      '    code = [impl.Glob("src/vdbe.c"), impl.Glob("src/vdbe*.c")]',
-      '}',
+      'ael.Component("wal") {title = "WAL"}',
     ];
     const meta = analyzeAelLines(lines);
-    expect(meta[0]?.blockStart).toBe(false);
-    expect(meta[4]?.blockStart).toBe(true);
+    // Only an entity starts a block: a `Bind` belongs to the one around it.
+    expect(meta.map((line) => line.blockStart)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ]);
     expect(meta[2]?.forbid).toBe(true);
     expect([...(meta[1]?.links.values() ?? [])]).toEqual([
       { kind: 'entity', key: 'operation.get_page' },
@@ -73,7 +94,7 @@ describe('analyzeAelLines', () => {
       { kind: 'entity', key: 'component.wal' },
     ]);
     // Concrete file links are clickable; wildcard globs are not.
-    expect([...(meta[5]?.links.values() ?? [])]).toEqual([{ kind: 'file', path: 'src/vdbe.c' }]);
+    expect([...(meta[4]?.links.values() ?? [])]).toEqual([{ kind: 'file', path: 'src/vdbe.c' }]);
   });
 
   it('links the operation of a transition but not its phases', () => {

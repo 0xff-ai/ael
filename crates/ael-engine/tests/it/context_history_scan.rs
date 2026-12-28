@@ -42,7 +42,7 @@ fn ctx_with(bound: &BoundWorkspace<'_>, query: &str, options: ContextOptions) ->
     build_context(bound, &[query.to_owned()], &options)
 }
 
-/// `security.Label` overlay granting `privilege` to `target`.
+/// `security.Bind` granting `privilege` to `target`.
 fn security_bind(target: EntityKey, privilege: Privilege) -> SecurityBinding {
     SecurityBinding {
         target,
