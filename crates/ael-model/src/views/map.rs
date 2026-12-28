@@ -114,7 +114,7 @@ pub struct MapMatchedEntity {
     pub loc: Option<String>,
 }
 
-/// Counts cover all compiled entities, independent of the navigation limit.
+/// Counts and IDs over all compiled entities, independent of the keyword filter.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -128,12 +128,12 @@ pub struct MapFacets {
     pub flows: MapIds,
 }
 
+/// Every entity ID of one kind, without the kind prefix, in ascending order.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MapIds {
     pub ids: Vec<String>,
-    pub omitted: usize,
 }
 
 impl MapFacets {
@@ -151,11 +151,7 @@ impl MapFacets {
             _ => return,
         };
         // The graph iterates in key order.
-        if list.ids.len() < 12 {
-            list.ids.push(key.id.to_string());
-        } else {
-            list.omitted += 1;
-        }
+        list.ids.push(key.id.to_string());
     }
 }
 

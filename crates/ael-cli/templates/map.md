@@ -1,6 +1,6 @@
 {% macro ids(label, list) -%}
 {%- if !list.ids.is_empty() %}
-{{ label }}: {{ list.ids.join(", ") }}{% if list.omitted > 0 %} (+{{ list.omitted }} more){% endif %}
+{{ label }}: {{ list.ids.join(", ") }}
 {%- endif %}
 {%- endmacro -%}
 {% import "rules.md" as facts -%}
