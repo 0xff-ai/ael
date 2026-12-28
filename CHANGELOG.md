@@ -258,6 +258,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the reference, not at the start of the declaration. Errors in a `change.Change`
   point to the reference, the waiver or the Change, and an effect that is both
   declared and forbidden points to its operation or flow, instead of line 1 of the file.
+- `ael check` and `ael pin` accept a pin file with entries for a kind of entity
+  that AEL no longer has, such as `constraint.wal_only`. `ael check` warns about them and
+  `ael pin` removes and lists them. Before, both stopped with an error, and the
+  entries had to be deleted by hand.
 
 ## [0.3.0] - 2026-12-16
 
