@@ -36,7 +36,7 @@ fn open_engine(repo: &TestRepo) -> ael_engine::Engine {
 }
 
 pub fn fixture_path(rel: &str) -> std::path::PathBuf {
-    ael_testkit::fixture_path!(rel)
+    ael_testkit::fixture!(rel)
 }
 
 pub fn fixture_repo(rel: &str) -> TestRepo {

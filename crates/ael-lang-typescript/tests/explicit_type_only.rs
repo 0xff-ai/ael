@@ -1,22 +1,19 @@
-use ael_ast::core::{ImportFlags, RegistryBuilder};
+use ael_ast::core::ImportFlags;
 use ael_ast::resolve::LookupMode;
-use ael_ast::{Registry, SymbolIndex};
+use ael_ast::{Registry, test_support::TestIndex};
 use std::sync::LazyLock;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut builder = RegistryBuilder::new();
-    ael_lang_typescript::register(&mut builder);
-    builder.build()
-});
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_typescript::register));
 
-fn index_with(source: &str) -> SymbolIndex {
-    let mut index = SymbolIndex::new(&REGISTRY);
-    index.insert("app.ts", source);
-    index.insert(
-        "target.ts",
-        "export type Secret = string; export const value = 1;",
-    );
-    index
+fn index_with(source: &str) -> TestIndex {
+    REGISTRY.test_index(&[
+        ("app.ts", source),
+        (
+            "target.ts",
+            "export type Secret = string; export const value = 1;",
+        ),
+    ])
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Execute the command and file examples embedded in the README and handbook.
 
-use ael_testkit::{TestRepo, fixture_path};
+use ael_testkit::{TestRepo, fixture};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -175,7 +175,7 @@ const QUICK_START_COMMIT: &str =
     "ael vet && ael pin && ael check --strict && git add .ael && git commit -m 'Add AEL spec'";
 fn repo_with_committed_sources() -> TestRepo {
     let mut repo = TestRepo::new();
-    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start_sources"));
+    repo.copy_dir(fixture!("doc_examples/shared/quick_start_sources"));
     repo.commit("add sources");
     repo
 }
@@ -194,7 +194,7 @@ fn repo_after_quick_start() -> TestRepo {
         assert!(quick_start.contains(command), "missing `{command}`");
     }
     run(&repo, QUICK_START_SETUP, 0);
-    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start"));
+    repo.copy_dir(fixture!("doc_examples/shared/quick_start"));
     run(&repo, QUICK_START_COMMIT, 0);
     repo
 }
@@ -231,7 +231,7 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
         assert!(hooks.contains(installed), "{hooks}");
     }
     let repo = repo_after_quick_start();
-    let scenario = fixture_path!("doc_examples/quick_start_behaviors_remain_documented_and_pinned");
+    let scenario = fixture!("doc_examples/quick_start_behaviors_remain_documented_and_pinned");
     repo.copy_dir(scenario.join("unreviewed_edit"));
     run(&repo, CHECK, 3);
     run(&repo, ALLOW_CHECK, 0);
@@ -240,7 +240,7 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
 
     let repo = repo_with_committed_sources();
     run(&repo, "ael init", 0);
-    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start"));
+    repo.copy_dir(fixture!("doc_examples/shared/quick_start"));
     run(&repo, CHECK, 0);
     assert_pin_needed(&run(&repo, STRICT_CHECK, 1));
     run(&repo, "ael pin && ael check --strict", 0);
@@ -255,10 +255,10 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
 #[test]
 fn workflow_guide_and_source_changes_require_updated_pins() {
     let repo = repo_after_quick_start();
-    repo.copy_dir(fixture_path!("doc_examples/shared/weakened_test"));
+    repo.copy_dir(fixture!("doc_examples/shared/weakened_test"));
     assert_eq!(assert_example(&repo, WORKFLOW_GUIDE), (0, 1));
     let repo = repo_after_quick_start();
-    repo.copy_dir(fixture_path!("doc_examples/shared/weakened_test"));
+    repo.copy_dir(fixture!("doc_examples/shared/weakened_test"));
     for (command, code) in [
         (CHECK, 1),
         (ALLOW_CHECK, 1),
@@ -282,13 +282,13 @@ fn workflow_guide_and_source_changes_require_updated_pins() {
 fn repo_upgrading_past_a_renamed_field() -> (TestRepo, String) {
     let mut repo = repo_with_committed_sources();
     run(&repo, "ael init", 0);
-    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start"));
+    repo.copy_dir(fixture!("doc_examples/shared/quick_start"));
     run(&repo, "ael pin", 0);
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "doc_examples/repo_upgrading_past_a_renamed_field/obsolete"
     ));
     let old = repo.commit("add a spec in the old spelling");
-    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start"));
+    repo.copy_dir(fixture!("doc_examples/shared/quick_start"));
     (repo, old)
 }
 

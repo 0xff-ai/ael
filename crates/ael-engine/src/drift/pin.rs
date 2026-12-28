@@ -1042,7 +1042,7 @@ impl BoundWorkspace<'_> {
     /// memoized component ownership tables. Use [`crate::Engine::pin`] to validate
     /// that every binding has complete, unambiguous evidence before writing.
     #[must_use]
-    #[cfg(any(test, feature = "testkit"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn compute_pins(&self) -> Pinfile {
         self.live_pins(CURRENT_PIN_SCHEME).pin
     }
@@ -1221,7 +1221,7 @@ mod tests {
     fn verifier_repo() -> TestRepo {
         let repo = TestRepo::non_git();
         repo.with_kcl_mod("repo", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!("unit_pin/shared/verifier_repo"));
+        repo.copy_dir(ael_testkit::fixture!("unit_pin/shared/verifier_repo"));
         repo
     }
 

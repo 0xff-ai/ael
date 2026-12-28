@@ -1773,15 +1773,11 @@ mod tests {
     }
 
     #[test]
-    fn find_unquoted_hash_ignores_hashes_inside_strings() {
-        let line = r#"pattern: str = "foo#bar" # Real inline comment."#;
-        let idx = find_unquoted_hash(line).expect("inline comment hash");
-        assert_eq!(&line[idx..], "# Real inline comment.");
-    }
-
-    #[test]
     fn extract_item_comment_combines_leading_and_inline() {
-        let lines = vec!["# Leading context.", "field: str # Inline detail."];
+        let lines = vec![
+            "# Leading context.",
+            r#"pattern: str = "foo#bar" # Inline detail."#,
+        ];
         assert_eq!(
             extract_item_comment(&lines, 2).as_deref(),
             Some("Leading context. Inline detail.")

@@ -1025,14 +1025,14 @@ impl VetReport {
 
 #[cfg(test)]
 mod tests {
-    use ael_testkit::{TestRepo, fixture_path};
+    use ael_testkit::{TestRepo, fixture};
 
     use crate::{Engine, EngineConfig, VetOptions, init_workspace_with_auto_ignores};
 
     #[test]
     fn vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity() {
         let repo = TestRepo::non_git();
-        let scenario = fixture_path!(
+        let scenario = fixture!(
             "unit_vet/vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity"
         );
         // `app/main.c` includes `umbrella/server.h`, which includes `base/ae.h`.
@@ -1072,9 +1072,8 @@ mod tests {
     #[test]
     fn vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges() {
         let repo = TestRepo::non_git();
-        let scenario = fixture_path!(
-            "unit_vet/vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges"
-        );
+        let scenario =
+            fixture!("unit_vet/vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges");
         repo.copy_dir(scenario.join("files"));
         init_workspace_with_auto_ignores(repo.root(), Some("oneway_demo"), &[], &[]).unwrap();
         repo.copy_dir(scenario.join("spec"));
@@ -1122,7 +1121,7 @@ mod tests {
     fn vet_supports_partial_draft_component_focus_and_section_paging() {
         let repo = TestRepo::non_git();
         let scenario =
-            fixture_path!("unit_vet/vet_supports_partial_draft_component_focus_and_section_paging");
+            fixture!("unit_vet/vet_supports_partial_draft_component_focus_and_section_paging");
         repo.copy_dir(scenario.join("files"));
         init_workspace_with_auto_ignores(repo.root(), Some("partial_demo"), &[], &[]).unwrap();
         repo.copy_dir(scenario.join("spec"));
@@ -1161,8 +1160,7 @@ mod tests {
     #[test]
     fn vet_honors_active_change_waivers_on_failing_forbids() {
         let mut repo = TestRepo::new();
-        let scenario =
-            fixture_path!("unit_vet/vet_honors_active_change_waivers_on_failing_forbids");
+        let scenario = fixture!("unit_vet/vet_honors_active_change_waivers_on_failing_forbids");
         repo.copy_dir(scenario.join("files"));
         init_workspace_with_auto_ignores(repo.root(), Some("waiver_demo"), &[], &[]).unwrap();
         repo.copy_dir(scenario.join("spec"));
@@ -1187,7 +1185,7 @@ mod tests {
     fn vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision() {
         let repo = TestRepo::new();
         repo.with_kcl_mod("mixed_repo", &[]);
-        repo.copy_dir(fixture_path!(
+        repo.copy_dir(fixture!(
             "unit_vet/vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision"
         ));
 
@@ -1246,7 +1244,7 @@ mod tests {
             format!("{kcl_mod}\n[ael]\nignore = [\"src/other.c\"]\n"),
         )
         .unwrap();
-        repo.copy_dir(fixture_path!(
+        repo.copy_dir(fixture!(
             "unit_vet/vet_and_anchors_exclude_ignored_prod_files_and_include_non_indexed_tcl_tests"
         ));
         for i in 0..6 {

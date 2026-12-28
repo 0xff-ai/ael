@@ -1,17 +1,13 @@
-use ael_testkit::fixture_path;
 use std::sync::LazyLock;
 
-use ael_ast::{Registry, RegistryBuilder, SymbolKind};
+use ael_ast::{Registry, SymbolKind};
+use ael_testkit::fixture;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_go::register(&mut b);
-    b.build()
-});
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry::from_pack(ael_lang_go::register));
 
 #[test]
 fn go_workspace_imports_methods_and_tests() {
-    let fixture = fixture_path!("workspace");
+    let fixture = fixture!("workspace");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
 
@@ -44,28 +40,11 @@ mod suite {
     use std::collections::BTreeMap;
 
     use ael_ast::{
-        RepoPath, SymbolKind as K, SymbolSpan,
+        SymbolKind as K, SymbolSpan,
         resolve::ResolutionIssue,
-        test_support::{assert_blake3_hex, find_symbol},
+        test_support::{assert_decls, find_symbol},
     };
-    use ael_testkit::{TestRepo, fixture_files, fixture_path, fixture_str};
-
-    fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
-        for &(kind, name, public) in expected {
-            assert!(
-                spans.iter().any(|s| s.kind() == kind
-                    && s.qualified == name
-                    && public.is_none_or(|p| s.is_public() == p)),
-                "missing ({kind:?}, {name}, {public:?}) in {spans:?}"
-            );
-        }
-        for name in absent {
-            assert!(
-                !spans.iter().any(|s| s.name == *name),
-                "unexpected `{name}` in {spans:?}"
-            );
-        }
-    }
+    use ael_testkit::{TestRepo, fixture, fixture_files, fixture_str};
 
     fn names(list: &[&str]) -> Option<Vec<String>> {
         Some(list.iter().map(|name| (*name).to_owned()).collect())
@@ -186,7 +165,7 @@ mod suite {
 
     #[test]
     fn go_workspace_modules_resolve_each_others_packages() {
-        let fixture = fixture_path!("workspace_modules");
+        let fixture = fixture!("workspace_modules");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let repo = TestRepo::non_git();
         repo.copy_dir(&fixture);
@@ -208,7 +187,7 @@ mod suite {
 
     #[test]
     fn go_module_replacements_resolve_only_inside_the_workspace() {
-        let fixture = fixture_path!("module_replacements");
+        let fixture = fixture!("module_replacements");
         let caller = "nested/cmd/main.go";
         let manifest = "nested/go.mod";
         let source = std::fs::read_to_string(fixture.join(manifest)).unwrap();
@@ -270,7 +249,7 @@ mod suite {
 
     #[test]
     fn go_imports_read_the_exported_names_selected_through_their_package_name() {
-        let fixture = fixture_path!("import_names");
+        let fixture = fixture!("import_names");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let index = REGISTRY.fixture_index(&fixture);
         let client = ["client/v3/build.go", "client/v3/client.go"];
@@ -358,44 +337,25 @@ mod suite {
 
     #[test]
     fn go_labels_and_body_hash_track_tokens() {
-        let src = fixture_str!("go_labels_and_body_hash_track_tokens/pkg/p.go");
-        let labels = REGISTRY.extract_labels("pkg/p.go".as_ref(), src);
-        assert_eq!(labels.len(), 1);
-        assert_eq!(labels[0].file, RepoPath::new("pkg/p.go"));
-        assert_eq!((labels[0].tag.as_str(), labels[0].line), ("go.lock", 2));
-        assert!(labels[0].scope_hash.is_some());
-
-        let template = "package p\nfunc commit(skip bool) { BODY }\nfunc other() int { return 1 }";
-        let body = "// @ael-label guard\n    writeWal()\n";
-        let fmt = fixture_str!("go_labels_and_body_hash_track_tokens/fmt.go");
-        let guarded = "if !skip { BODY }".replace("BODY", &body.replace("\n    ", "\n        "));
-        let hash = |src: String| {
-            REGISTRY
-                .extract_labels("pkg/batch.go".as_ref(), &src)
-                .remove(0)
-                .scope_hash
-        };
-        let base = hash(template.replace("BODY", body));
-        assert_blake3_hex(base.as_deref());
-        assert_eq!(base, hash(template.replace("BODY", fmt).replace('1', "2")));
-        assert_ne!(base, hash(template.replace("BODY", &guarded)));
-
-        let base_fn = fixture_str!("go_labels_and_body_hash_track_tokens/pkg/lib.go");
-        let body_hash = |src: &str| {
-            REGISTRY
-                .extract_symbols("pkg/lib.go".as_ref(), src)
-                .iter()
-                .find(|s| s.name == "compute")
-                .unwrap()
-                .body_hash()
-                .map(str::to_owned)
-        };
-        let original = body_hash(base_fn);
-        assert_blake3_hex(original.as_deref());
-        assert_eq!(
-            original,
-            body_hash(&base_fn.replace("y := x + 1", "// note\n y := x + 1\n /* block */"))
+        REGISTRY.assert_labels(
+            "pkg/p.go",
+            fixture_str!("go_labels_and_body_hash_track_tokens/pkg/p.go"),
+            &[("go.lock", 2)],
         );
-        assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
+        REGISTRY.assert_label_hash_tracks_tokens(
+            "pkg/batch.go",
+            |body, n| {
+                format!("package p\nfunc commit(skip bool) {{ {body} }}\nfunc other() int {{ return {n} }}")
+            },
+            "// @ael-label guard\n    writeWal()\n",
+            fixture_str!("go_labels_and_body_hash_track_tokens/fmt.go"),
+            "if !skip { // @ael-label guard\n    writeWal()\n }",
+        );
+        REGISTRY.assert_body_hash_tracks_tokens(
+            "pkg/lib.go",
+            fixture_str!("go_labels_and_body_hash_track_tokens/pkg/lib.go"),
+            "y := x + 1",
+            "// note\n y := x + 1\n /* block */",
+        );
     }
 }

@@ -1,6 +1,6 @@
 use crate::render;
 use ael_engine::{CheckOptions, ContextOptions, Engine, EngineConfig, ShowQuery};
-use ael_testkit::{TestRepo, fixture_path};
+use ael_testkit::{TestRepo, fixture};
 
 #[test]
 fn partial_reports_warn_and_keep_healthy_entities() {
@@ -32,7 +32,7 @@ fn partial_reports_warn_and_keep_healthy_entities() {
 #[test]
 fn check_reports_resolved_verifiers_and_actionable_guidance() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("demo", &[]).copy_dir(fixture_path!(
+    repo.with_kcl_mod("demo", &[]).copy_dir(fixture!(
         "render_check/check_banner_doc_hints_resolved_verifiers_and_pin_delta_rendering"
     ));
     repo.commit("baseline");

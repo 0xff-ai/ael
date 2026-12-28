@@ -27,10 +27,18 @@ Tooling is pinned by `mise.toml` and `rust-toolchain.toml` (`mise install` once;
 - **UI tests:** `mise run ui-test` (builds `ael` first)
 - **CI checks:** `mise run ci` (pass `-- --no-e2e` while iterating, or `-- --spec-only` for spec and pin checks)
 
+## Before and after pushing a pull request
+
+1. **Before every push, run `mise run ci` on the commit you are pushing** and fix what it reports. It includes the UI and browser checks, which Rust-only changes also break: report types generate the UI schema, and the UI tests run the `ael` binary. Do not push with a step skipped or failing. For changes to prose only, `mise run ci -- --spec-only` is enough (run `mise run build-ael` first).
+2. **After pushing, run `gh pr checks <N> --watch`.** The pull request is yours until every check passes.
+3. **When a check fails, read its log before acting.** If `gh run view <run-id>` reports `not acquired by Runner`, GitHub had no machine free: run `gh run rerun <run-id> --failed`. Otherwise reproduce the failure and fix it. If the cause is outside your change, say so in the pull request with the evidence.
+4. **If the change touches Windows- or macOS-specific code,** also run `gh workflow run cli-tests.yml --ref <branch>`. Pull requests run on Linux only, `main` adds Windows, and releases test every platform.
+5. **In a stack, fix the lowest failing pull request first**, then rebase the ones above it. Do not stack on a failing pull request.
+
 ## Testing rules
 
 - **Test public APIs and end-to-end flows**, not private helpers; assert typed data, structural invariants, and exit codes rather than brittle strings.
-- **Keep multi-line fixtures on disk:** put test input files longer than a few lines under `crates/<crate>/tests/fixtures/<suite>/<test>/` and load them with `TestRepo::copy_dir(fixture_path!(..))` or `fixture_str!(..)`. Expected output, runtime-generated text and byte-level edge cases (CRLF, non-UTF-8) stay inline.
+- **Keep multi-line fixtures on disk:** put test input files longer than a few lines under `crates/<crate>/tests/fixtures/<suite>/<test>/` and load them with `TestRepo::copy_dir(fixture!(..))` or `fixture_str!(..)`. Expected output, runtime-generated text and byte-level edge cases (CRLF, non-UTF-8) stay inline.
 - **Keep Rust tests hermetic:** never compile checked-in `.ael/` fixtures in place—copy them to a `TempDir` first.
 - **Set `AEL_NO_DAEMON=1`** in tests and scripts that invoke `ael` against temporary repositories (except daemon lifecycle tests).
 

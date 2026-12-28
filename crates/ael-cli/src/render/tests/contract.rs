@@ -1,16 +1,11 @@
+use super::diff::engine;
 use crate::render;
-use ael_engine::{
-    EditContract, EditContractItem, Engine, EngineConfig, HistoryBatch, HistoryBatchItem,
-};
+use ael_engine::{EditContract, EditContractItem, Engine, HistoryBatch, HistoryBatchItem};
 use ael_model::views::{FileKind, ItemError, ItemErrorCode};
 use ael_testkit::{
-    TestRepo, fixture_path,
+    TestRepo, fixture,
     middleware::{AUTH, HMAC, middleware_repo, scope_repo},
 };
-
-fn engine(repo: &TestRepo) -> Engine {
-    Engine::new(EngineConfig::new(repo.root())).unwrap()
-}
 
 fn scope_contract(engine: &mut Engine, path: &str) -> (EditContract, String) {
     let batch = engine.edit_contracts(&[path.to_owned()]).unwrap();
@@ -79,10 +74,9 @@ fn contract_verify_section_and_also_in_scope_cover_file_component_and_unowned_sc
 #[test]
 fn contract_of_a_non_code_check_file_lists_its_own_check() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("other_fixture", &[])
-        .copy_dir(fixture_path!(
-            "render_contract/contract_of_a_non_code_check_file_lists_its_own_check"
-        ));
+    repo.with_kcl_mod("other_fixture", &[]).copy_dir(fixture!(
+        "render_contract/contract_of_a_non_code_check_file_lists_its_own_check"
+    ));
     let (proof, md) = scope_contract(&mut engine(&repo), "proofs/api.tla");
     assert_eq!(proof.kind, FileKind::Other);
     assert_eq!(

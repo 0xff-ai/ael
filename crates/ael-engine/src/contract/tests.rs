@@ -2,7 +2,7 @@ use super::*;
 
 use ael_model::views::{ImportAvailability, ScopeLevel};
 use ael_testkit::middleware::{AUTH, AUTH_TEST, HMAC, middleware_repo};
-use ael_testkit::{TestRepo, fixture_path};
+use ael_testkit::{TestRepo, fixture};
 
 /// Prefix a spec body with only the `ael` import.
 fn kcl_core(body: &str) -> String {
@@ -35,7 +35,7 @@ ael.Component("broken") { unknown_field = true }
 }
 
 #[test]
-fn contract_component_anchor_keeps_sibling_invariant_at_component_scope() {
+fn contract_of_an_owned_file_scopes_component_rules_and_forbids() {
     let repo = middleware_repo();
     let contract = scope_contract(&repo, AUTH);
     assert!(
@@ -56,13 +56,22 @@ fn contract_component_anchor_keeps_sibling_invariant_at_component_scope() {
             .iter()
             .any(|verifier| verifier.entity == jwt.entity)
     );
+
+    // A forbid on a parent component is listed once, not once for each child.
+    let jsx_targets: Vec<_> = contract
+        .forbids
+        .iter()
+        .filter(|rule| rule.target.starts_with("component.jsx"))
+        .map(|rule| rule.target.as_str())
+        .collect();
+    assert_eq!(jsx_targets, ["component.jsx"]);
 }
 
 #[test]
 fn contract_test_file_lists_only_verifiers_in_that_file() {
     let repo = middleware_repo();
     let file = "src/utils/buffer.test.ts";
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "unit_contract/contract_test_file_lists_only_verifiers_in_that_file"
     ));
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
@@ -121,7 +130,7 @@ fn contract_directory_uses_glob_ownership() {
 fn contract_directory_matches_extension_globs_even_before_children_are_indexed() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("directory_contract", &[]);
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "unit_contract/contract_directory_matches_extension_globs_even_before_children_are_indexed"
     ));
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
@@ -183,19 +192,6 @@ fn contract_does_not_repeat_listed_entities_in_scope() {
         );
     }
     assert!(contract.also_in_scope.operations.is_empty(), "{contract:?}");
-}
-
-#[test]
-fn contract_forbid_reports_the_declared_subtree_once() {
-    let repo = middleware_repo();
-    let contract = scope_contract(&repo, AUTH);
-    let jsx_targets: Vec<_> = contract
-        .forbids
-        .iter()
-        .filter(|rule| rule.target.starts_with("component.jsx"))
-        .map(|rule| rule.target.as_str())
-        .collect();
-    assert_eq!(jsx_targets, ["component.jsx"]);
 }
 
 #[test]
@@ -341,7 +337,7 @@ fn scope_contract(repo: &TestRepo, path: &str) -> EditContract {
 fn contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("shared_symbols", &[]);
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "unit_contract/contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner"
     ));
     let contract = scope_contract(&repo, "src/queue.rs");
@@ -389,7 +385,7 @@ fn contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner() {
 fn contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_symbols() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("sections", &[]);
-    repo.copy_dir(fixture_path!("unit_contract/contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_symbols"));
+    repo.copy_dir(fixture!("unit_contract/contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_symbols"));
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     assert!(workspace.compile_error_messages().is_empty());
     let index = ael_langs::builtins().build_index(repo.root(), &[]);
@@ -437,7 +433,7 @@ fn contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_sy
 fn contract_keeps_component_checks_when_the_same_rule_applies_through_a_file_binding() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("module", &[]);
-    repo.copy_dir(fixture_path!("unit_contract/contract_keeps_component_checks_when_the_same_rule_applies_through_a_file_binding"));
+    repo.copy_dir(fixture!("unit_contract/contract_keeps_component_checks_when_the_same_rule_applies_through_a_file_binding"));
     let contract = scope_contract(&repo, "src/module.h");
     let [rule] = contract.invariants.as_slice() else {
         panic!("one rule expected: {contract:?}");
@@ -455,7 +451,7 @@ fn contract_keeps_component_checks_when_the_same_rule_applies_through_a_file_bin
 fn contract_lists_verifiers_for_an_interface_bound_directly_to_a_file() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("wire", &[]);
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "unit_contract/contract_lists_verifiers_for_an_interface_bound_directly_to_a_file"
     ));
     let contract = scope_contract(&repo, "wire.txt");
@@ -470,7 +466,7 @@ fn contract_lists_verifiers_for_an_interface_bound_directly_to_a_file() {
 fn task_rules() -> TestRepo {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("qualifications", &[]);
-    repo.copy_dir(fixture_path!("unit_contract/task_rules"));
+    repo.copy_dir(fixture!("unit_contract/task_rules"));
     repo
 }
 
@@ -533,7 +529,7 @@ fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
 fn contract_separates_declared_parts_calls_and_routes_from_imports() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("compact_fidelity", &[]);
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "unit_contract/contract_separates_declared_parts_calls_and_routes_from_imports"
     ));
 
@@ -564,9 +560,7 @@ fn contract_separates_declared_parts_calls_and_routes_from_imports() {
 fn protection_and_symbol_repo() -> TestRepo {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("protection", &[]);
-    repo.copy_dir(fixture_path!(
-        "unit_contract/shared/protection_and_symbol_repo"
-    ));
+    repo.copy_dir(fixture!("unit_contract/shared/protection_and_symbol_repo"));
     repo
 }
 

@@ -6,17 +6,14 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::{
-    DirSource, IndexConfig, LabelSpan, PinScheme, Registry, RegistryBuilder, Role, SymbolIndex,
-    SymbolKind, SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
+    DirSource, IndexConfig, LabelSpan, PinScheme, Registry, Role, SymbolIndex, SymbolKind,
+    SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
 };
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_solidity::register(&mut b);
-    b.build()
-});
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_solidity::register));
 
-use ael_testkit::{TestRepo, fixture_path, fixture_str};
+use ael_testkit::{TestRepo, fixture, fixture_str};
 
 fn extract_symbols(path: &Path, source: &str) -> Vec<SymbolSpan> {
     REGISTRY.extract_symbols(path, source)
@@ -360,7 +357,7 @@ type Rows<'a> = &'a [(&'a str, &'a str)];
     ] as Rows),
 ])]
 fn project_imports(#[case] name: &str, #[case] callers: &[(&str, Rows<'_>)]) {
-    let dir = fixture_path!(name);
+    let dir = fixture!(name);
     if matches!(name, "precedence" | "nested" | "npm" | "pnpm") {
         REGISTRY.assert_cold_matches_incremental(&dir);
     }
@@ -397,7 +394,7 @@ fn autodetection(#[case] profile: &str, #[case] expected: [&str; 3]) {
 #[test]
 fn manifest_snapshots() {
     let repo = TestRepo::non_git();
-    repo.copy_dir(fixture_path!("manifest_snapshots"));
+    repo.copy_dir(fixture!("manifest_snapshots"));
     let app = "src/App.sol";
     let toml = "foundry.toml";
     let txt = "remappings.txt";
@@ -662,7 +659,7 @@ fn body_and_label_hashes_include_literal_contents() {
 
 #[test]
 fn vendored_manifests_do_not_change_context_precedence() {
-    let index = REGISTRY.fixture_index(&fixture_path!("vendored_precedence"));
+    let index = REGISTRY.fixture_index(&fixture!("vendored_precedence"));
     assert_eq!(targets(&index, "dependencies/d/A.sol"), ["src/sub/X.sol"]);
 }
 
@@ -670,16 +667,4 @@ fn vendored_manifests_do_not_change_context_precedence() {
 fn malformed_foundry_manifest_reports_issue() {
     let index = REGISTRY.test_index(&[("foundry.toml", "[profile.default]\nlibs=5")]);
     assert!(index.manifest_issues().any(|i| i.path == "foundry.toml"));
-}
-
-#[test]
-fn foundry_workspace_units_track_nested_projects_with_sources() {
-    let index = REGISTRY.fixture_index(&fixture_path!("workspace_units"));
-    let mut roots: Vec<_> = index
-        .build_units()
-        .into_iter()
-        .map(|u| u.root.to_string())
-        .collect();
-    roots.sort();
-    assert_eq!(roots, ["", "member"]);
 }

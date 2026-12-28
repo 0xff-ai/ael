@@ -36,7 +36,7 @@ pub(crate) fn suggested_ignore_for_path(file: &str, index: &SymbolIndex) -> Opti
 }
 
 /// Combine explicit ignores with directories and source files suggested by this checkout.
-#[cfg(any(test, feature = "testkit"))]
+#[cfg(any(test, feature = "test-support"))]
 pub fn collect_auto_ignores(repo_root: &Path, extra_ignores: &[String]) -> Result<Vec<String>> {
     discover(repo_root, extra_ignores).map(|(ignores, _)| ignores)
 }

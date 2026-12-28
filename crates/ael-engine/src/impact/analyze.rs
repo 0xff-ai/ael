@@ -1332,7 +1332,7 @@ fn collect_touched_entities(
 #[cfg(test)]
 mod tests {
     use crate::{DiffTarget, Engine, EngineConfig, GitRev};
-    use ael_testkit::{TestRepo, fixture_path};
+    use ael_testkit::{TestRepo, fixture};
 
     fn diff_impact(repo: &TestRepo) -> crate::DiffImpactReport {
         Engine::new(EngineConfig::new(repo.root()))
@@ -1344,9 +1344,8 @@ mod tests {
     #[test]
     fn distinguishes_annotations_bodies_and_merged_property_setters() {
         let mut repo = TestRepo::new();
-        let scenario = fixture_path!(
-            "unit_analyze/distinguishes_annotations_bodies_and_merged_property_setters"
-        );
+        let scenario =
+            fixture!("unit_analyze/distinguishes_annotations_bodies_and_merged_property_setters");
         repo.copy_dir(scenario.join("baseline"));
         repo.commit("baseline");
 
@@ -1376,7 +1375,7 @@ mod tests {
     #[test]
     fn pairs_exact_moves_but_not_shared_boilerplate() {
         let mut repo = TestRepo::new();
-        let scenario = fixture_path!("unit_analyze/pairs_exact_moves_but_not_shared_boilerplate");
+        let scenario = fixture!("unit_analyze/pairs_exact_moves_but_not_shared_boilerplate");
         repo.copy_dir(scenario.join("baseline"));
         let base = repo.commit("baseline");
         repo.remove("src/billing.rs")
@@ -1421,8 +1420,7 @@ mod tests {
     #[test]
     fn seeds_only_the_edited_label_body_in_a_shared_file() {
         let mut repo = TestRepo::new();
-        let scenario =
-            fixture_path!("unit_analyze/seeds_only_the_edited_label_body_in_a_shared_file");
+        let scenario = fixture!("unit_analyze/seeds_only_the_edited_label_body_in_a_shared_file");
         repo.copy_dir(scenario.join("base"))
             .with_kcl_mod("labels", &[]);
         repo.commit("two labeled bodies");
@@ -1443,7 +1441,7 @@ mod tests {
     #[test]
     fn propagates_symbol_claimed_ownership_shifts_to_unchanged_importers_without_spec_edits() {
         let mut repo = TestRepo::new();
-        repo.copy_dir(fixture_path!("unit_analyze/propagates_symbol_claimed_ownership_shifts_to_unchanged_importers_without_spec_edits/base")).with_kcl_mod("owner_shift", &[]);
+        repo.copy_dir(fixture!("unit_analyze/propagates_symbol_claimed_ownership_shifts_to_unchanged_importers_without_spec_edits/base")).with_kcl_mod("owner_shift", &[]);
         repo.commit("baseline");
 
         // Move `special_hook` from `a.rs` into `b.rs` with zero `.ael/` edits and zero edits to

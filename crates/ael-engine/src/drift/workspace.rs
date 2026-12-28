@@ -683,7 +683,7 @@ impl<'a> BoundWorkspace<'a> {
     /// Verify workspace source anchors, `.ael/ael.pins`, ownership/drift rules, forbidden source
     /// imports, and signature/label drift relative to `base`.
     #[must_use]
-    #[cfg(any(test, feature = "testkit"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn verify_code(&self, base: &DriftBase<'_>, ignore: &IgnoreFilter) -> Vec<Diagnostic> {
         let pins = self.spec_dir().map_or(Ok(None), |dir| dir.read_pins());
         let mut outcome = self.verify_code_detailed(base, ignore, pins, false, None);
@@ -1128,7 +1128,7 @@ impl<'a> BoundWorkspace<'a> {
     /// Find a production import in the source component's family that uses the same named
     /// symbol through a permitted dependency. Eligible files are considered in path order.
     #[must_use]
-    #[cfg(any(test, feature = "testkit"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn forbidden_dep_precedent(&self, diagnostic: &Diagnostic) -> Option<String> {
         if diagnostic.rule != Rule::ArchForbiddenDep {
             return None;

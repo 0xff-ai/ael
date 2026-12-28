@@ -412,7 +412,7 @@ mod tests {
 
         let mut repo = TestRepo::new();
         repo.with_kcl_mod("repo", &[]);
-        repo.copy_dir(ael_testkit::fixture_path!(
+        repo.copy_dir(ael_testkit::fixture!(
             "unit_schema/schemas_match_live_workbench_reports"
         ));
         let base = GitRev::parse(repo.commit("add store")).unwrap();

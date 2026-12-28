@@ -97,7 +97,7 @@ pub use crate::history::{
     DEFAULT_HISTORY_COMMIT_LIMIT, HistoryBatch, HistoryBatchItem, HistoryGitProvenance,
     HistoryReport, ProvenanceEvent,
 };
-#[cfg(any(test, feature = "testkit"))]
+#[cfg(any(test, feature = "test-support"))]
 pub use crate::ignore::collect_auto_ignores;
 pub use crate::ignore::init_workspace_with_auto_ignores;
 pub use crate::impact::{
@@ -166,8 +166,7 @@ impl<T> FromIterator<T> for Findings<T> {
     }
 }
 
-/// Directory names always excluded from repository walking, file watching, and indexing.
-pub const EXCLUDED_DIRS: [&str; 6] = ael_ast::EXCLUDED_DIRS;
+pub use ael_ast::EXCLUDED_DIRS;
 
 /// Resolve a Markdown fenced-code language tag from a repository file path using built-in adapters.
 #[must_use]

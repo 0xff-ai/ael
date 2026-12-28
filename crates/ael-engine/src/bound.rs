@@ -12,7 +12,7 @@ use ael_ast::{
     ByteSpan, CompiledGlobSet, IgnoreFilter, ImportFlags, LabelSpan, RepoFiles, RepoPath,
     ResolvedImportTarget, SymbolIndex, SymbolSpan, glob_specificity, normalize_repo_path,
 };
-#[cfg(any(test, feature = "testkit"))]
+#[cfg(any(test, feature = "test-support"))]
 use ael_model::EdgeRel;
 use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
 use ael_model::{CodeRef, Entity, EntityKey, EntityKind, Graph, Pinfile, SymbolRef, VerifierRef};
@@ -57,7 +57,7 @@ impl<'a> AnchorResolution<'a> {
     /// implementation in `db.c`, or a static forward declaration plus definition in the same
     /// file), prefer a unique concrete definition (`span.is_definition()`).
     #[must_use]
-    #[cfg(any(test, feature = "testkit"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn resolve_scoped(
         index: &'a SymbolIndex,
         owned_files: &BTreeSet<String>,
@@ -414,7 +414,7 @@ impl<'a> BoundWorkspace<'a> {
     /// # Panics
     /// Panics if discovery fails or indexed files no longer match the checkout.
     #[must_use]
-    #[cfg(any(test, feature = "testkit"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(repo_root: &'a Path, graph: &'a Graph, index: &'a SymbolIndex) -> Self {
         Self::try_new(repo_root, graph, index).expect("enumerating repository files")
     }
@@ -1898,7 +1898,7 @@ impl<'a> BoundWorkspace<'a> {
 
     /// Find owners of a path and the invariants those owners preserve or fall under.
     #[must_use]
-    #[cfg(any(test, feature = "testkit"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn entities_for_path(&self, path: &str) -> Vec<&'a Entity> {
         let mut keys = self.path_root_keys(path);
         let invariants: Vec<_> = keys

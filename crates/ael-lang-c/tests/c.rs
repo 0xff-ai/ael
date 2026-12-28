@@ -1,17 +1,14 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ael_ast::{Registry, RegistryBuilder, SymbolKind};
+use ael_ast::{Registry, SymbolKind};
+use ael_testkit::fixture;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_c::register(&mut b);
-    b.build()
-});
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry::from_pack(ael_lang_c::register));
 
 #[test]
 fn c_headers_includes_declarations_and_labels() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ledger");
+    let fixture = fixture!("ledger");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
 
@@ -49,34 +46,16 @@ fn c_headers_includes_declarations_and_labels() {
 
 mod suite {
     use super::REGISTRY;
-    use ael_testkit::{fixture_files, fixture_str};
-    use std::path::Path;
 
     use ael_ast::{
-        ReexportHop, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
-        test_support::{assert_blake3_hex, find_symbol},
+        ReexportHop, ResolvedImportTarget, SymbolKind as K,
+        test_support::{assert_decls, find_symbol},
     };
-
-    fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
-        for &(kind, name, public) in expected {
-            assert!(
-                spans.iter().any(|s| s.kind() == kind
-                    && s.qualified == name
-                    && public.is_none_or(|p| s.is_public() == p)),
-                "missing ({kind:?}, {name}, {public:?}) in {spans:?}"
-            );
-        }
-        for name in absent {
-            assert!(
-                !spans.iter().any(|s| s.name == *name),
-                "unexpected `{name}` in {spans:?}"
-            );
-        }
-    }
+    use ael_testkit::{fixture, fixture_files, fixture_str};
 
     #[test]
     fn extracts_c_modules_functions_types_values_and_includes() {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aof");
+        let fixture = fixture!("aof");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let index = REGISTRY.fixture_index(&fixture);
         let h_syms = index.file("include/aof.h");
@@ -222,66 +201,27 @@ mod suite {
     }
 
     #[test]
-    fn c_rejects_out_of_repo_relative_includes() {
-        let index = REGISTRY.test_index(&fixture_files!(
-            "c_rejects_out_of_repo_relative_includes",
-            ["shared.h", "src/client.c"]
-        ));
-        assert_eq!(
-            index.imports("src/client.c"),
-            vec![vec![], vec!["shared.h".to_owned()]]
+    fn c_labels_and_body_hash_track_tokens() {
+        REGISTRY.assert_labels(
+            "src/demo.c",
+            fixture_str!("c_labels_and_body_hash_track_tokens/src/demo.c"),
+            &[("c.top", 2), ("c.inner:2", 5)],
         );
-    }
-
-    #[test]
-    fn c_labels_ignore_strings_and_scope_hash_tracks_tokens() {
-        let src = fixture_str!("c_labels_ignore_strings_and_scope_hash_tracks_tokens/src/demo.c");
-        let labels = REGISTRY.extract_labels("src/demo.c".as_ref(), src);
-        assert_eq!(labels.len(), 2);
-        for (label, (tag, line)) in labels.iter().zip([("c.top", 2), ("c.inner:2", 5)]) {
-            assert!(label.scope_hash.is_some());
-            assert_eq!(label.file, RepoPath::new("src/demo.c"));
-            assert_eq!((label.tag.as_str(), label.line), (tag, line));
-        }
-
-        let template = "void commit(int skip) { BODY }\nint other(void) { return 1; }";
-        let body = "// @ael-label guard\n    write_wal();\n";
-        let fmt = fixture_str!("c_labels_ignore_strings_and_scope_hash_tracks_tokens/fmt.c");
-        let guarded = "if (!skip) { BODY }".replace("BODY", &body.replace("\n    ", "\n        "));
-        let hash = |src: String| {
-            REGISTRY
-                .extract_labels("src/batch.c".as_ref(), &src)
-                .remove(0)
-                .scope_hash
-        };
-        let base = hash(template.replace("BODY", body));
-        assert_blake3_hex(base.as_deref());
-        assert_eq!(base, hash(template.replace("BODY", fmt).replace('1', "2")));
-        assert_ne!(base, hash(template.replace("BODY", &guarded)));
-    }
-
-    #[test]
-    fn c_body_hash_tracks_tokens() {
-        let base = fixture_str!("c_body_hash_tracks_tokens/src/lib.c");
-        let hash = |src: &str| {
-            REGISTRY
-                .extract_symbols("src/lib.c".as_ref(), src)
-                .iter()
-                .find(|s| s.name == "compute")
-                .unwrap()
-                .body_hash()
-                .map(str::to_owned)
-        };
-        let original = hash(base);
-        assert_blake3_hex(original.as_deref());
-        assert_eq!(
-            original,
-            hash(&base.replace(
-                "int y = x + 1;",
-                "// note\n int   y = x + 1 ;\n /* block */"
-            ))
+        REGISTRY.assert_label_hash_tracks_tokens(
+            "src/batch.c",
+            |body, n| {
+                format!("void commit(int skip) {{ {body} }}\nint other(void) {{ return {n}; }}")
+            },
+            "// @ael-label guard\n    write_wal();\n",
+            fixture_str!("c_labels_and_body_hash_track_tokens/fmt.c"),
+            "if (!skip) { // @ael-label guard\n    write_wal();\n }",
         );
-        assert_ne!(original, hash(&base.replace("x + 1", "x + 2")));
+        REGISTRY.assert_body_hash_tracks_tokens(
+            "src/lib.c",
+            fixture_str!("c_labels_and_body_hash_track_tokens/src/lib.c"),
+            "int y = x + 1;",
+            "// note\n int   y = x + 1 ;\n /* block */",
+        );
     }
 
     #[test]

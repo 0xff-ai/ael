@@ -1,30 +1,19 @@
 //! `ael diff --fail-on`, kept apart from `cli_e2e` so it also builds off Unix.
 
 use std::path::Path;
-use std::process::{Command, Output};
 
-use ael_testkit::{TestRepo, fixture_path};
+use ael_testkit::{TestRepo, ael, fixture};
 
-fn run_ael(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ael"))
-        .current_dir(root)
-        .env("AEL_NO_DAEMON", "1")
-        .env_remove("AEL_BASE")
-        .args(args)
-        .output()
-        .expect("spawn ael")
-}
-
-fn exit_code(root: &Path, args: &[&str]) -> Option<i32> {
-    run_ael(root, args).status.code()
+fn exit_code(root: &Path, args: &[&str]) -> i32 {
+    ael!(root).args(args).run().code()
 }
 
 /// A committed spec with one pinned verifier file.
 fn pinned_repo() -> TestRepo {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
-        .copy_dir(fixture_path!("diff_review_gate/shared/pinned_repo"));
-    assert_eq!(exit_code(repo.root(), &["pin"]), Some(0));
+        .copy_dir(fixture!("diff_review_gate/shared/pinned_repo"));
+    ael!(&repo, "pin").ok();
     repo.commit("pinned fixture");
     repo
 }
@@ -39,39 +28,32 @@ fn each_level_fails_its_own_changes() {
             "--fail-on=breaking",
             "--fail-on=review-required",
         ]
-        .map(|level| exit_code(root, &["diff", level]).unwrap())
+        .map(|level| exit_code(root, &["diff", level]))
     };
     assert_eq!(codes(), [0, 0, 0]);
 
     repo.write("proof.txt", "changed");
     assert_eq!(codes(), [1, 1, 1], "a changed verifier without a new pin");
 
-    assert_eq!(exit_code(root, &["pin"]), Some(0));
+    ael!(root, "pin").ok();
     assert_eq!(codes(), [0, 0, 1], "a re-pinned verifier");
 }
 
 #[test]
 fn review_required_lists_an_added_gap() {
     let repo = pinned_repo();
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "diff_review_gate/review_required_lists_an_added_gap/gapped"
     ));
 
-    let output = run_ael(repo.root(), &["diff", "--fail-on=review-required"]);
+    let output = ael!(&repo, "diff", "--fail-on=review-required").exits(1);
 
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let markdown = String::from_utf8_lossy(&output.stdout);
-    assert!(markdown.contains("Crash recovery"), "{markdown}");
+    assert!(output.stdout().contains("Crash recovery"), "{output}");
 }
 
 #[test]
 fn review_required_rejects_impact() {
     let repo = pinned_repo();
 
-    let code = exit_code(
-        repo.root(),
-        &["diff", "--impact", "--fail-on=review-required"],
-    );
-
-    assert_eq!(code, Some(2));
+    ael!(&repo, "diff", "--impact", "--fail-on=review-required").exits(2);
 }

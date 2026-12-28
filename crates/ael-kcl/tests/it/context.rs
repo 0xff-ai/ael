@@ -6,12 +6,12 @@ use std::path::Path;
 
 use ael_kcl::{load_ontology_reference, load_workspace};
 use ael_model::{Rule, Severity};
-use ael_testkit::{TestRepo, fixture_path};
+use ael_testkit::{TestRepo, fixture};
 
 #[test]
 fn standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly() {
     let sys_repo = TestRepo::non_git();
-    let scenario = fixture_path!(
+    let scenario = fixture!(
         "context/standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly"
     );
     sys_repo
@@ -64,7 +64,7 @@ fn standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly()
 fn duplicate_system_and_duplicate_or_conflicting_terms_produce_deterministic_diagnostics() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("dups", &[])
-        .copy_dir(fixture_path!("context/duplicate_system_and_duplicate_or_conflicting_terms_produce_deterministic_diagnostics"));
+        .copy_dir(fixture!("context/duplicate_system_and_duplicate_or_conflicting_terms_produce_deterministic_diagnostics"));
 
     let ws = load_workspace(repo.root()).expect("workspace compiles with diagnostics");
     assert!(ws.graph.has_errors());
@@ -96,7 +96,7 @@ fn duplicate_system_and_duplicate_or_conflicting_terms_produce_deterministic_dia
 
 #[test]
 fn malformed_blank_context_fields_fail_schema_checks() {
-    let scenarios = fixture_path!("context/malformed_blank_context_fields_fail_schema_checks");
+    let scenarios = fixture!("context/malformed_blank_context_fields_fail_schema_checks");
     for name in [
         "blank_system_title",
         "blank_term_avoid",
@@ -120,10 +120,9 @@ fn malformed_blank_context_fields_fail_schema_checks() {
 #[test]
 fn partial_compilation_preserves_context_from_healthy_directories() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("partial_ctx", &[])
-        .copy_dir(fixture_path!(
-            "context/partial_compilation_preserves_context_from_healthy_directories"
-        ));
+    repo.with_kcl_mod("partial_ctx", &[]).copy_dir(fixture!(
+        "context/partial_compilation_preserves_context_from_healthy_directories"
+    ));
 
     let ws = load_workspace(repo.root()).expect("partial compile succeeds");
     assert!(!ws.compile_errors().is_empty());
@@ -135,7 +134,7 @@ fn partial_compilation_preserves_context_from_healthy_directories() {
 #[test]
 fn context_survives_extension_subclasses_and_cache_round_trip() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("ext_ctx", &[]).copy_dir(fixture_path!(
+    repo.with_kcl_mod("ext_ctx", &[]).copy_dir(fixture!(
         "context/context_survives_extension_subclasses_and_cache_round_trip"
     ));
 

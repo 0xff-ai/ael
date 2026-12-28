@@ -12,8 +12,8 @@ use ael_testkit::{TestRepo, fixture_str, kcl};
 use rstest::rstest;
 
 use crate::{
-    accepted_opts, assert_diag, assert_no_rule, fixture_path, frozen_head_opts, strict_opts,
-    write_minimal_workspace,
+    accepted_opts, assert_diag, assert_no_rule, fixture_path, frozen_head_opts,
+    open_engine as engine, strict_opts, write_minimal_workspace,
 };
 
 /// A Git repo with `.ael/kcl.mod` (package `repo`) and the files of the `scenario` directory.
@@ -29,10 +29,6 @@ fn committed_engine(scenario: &Path) -> (TestRepo, Engine) {
     repo.commit("baseline");
     let engine = engine(&repo);
     (repo, engine)
-}
-
-fn engine(repo: &TestRepo) -> Engine {
-    Engine::new(EngineConfig::new(repo.root())).unwrap()
 }
 
 /// Check `repo` with a fresh engine, as a cold CLI run would.
@@ -580,6 +576,10 @@ fn working_tree_dirty_lines_reports_modified_and_ignores_untracked_and_deleted()
     assert_eq!(tracked, Some(vec![2]), "{dirty:?}");
     // Untracked and deleted files have no committed lines to call dirty.
     assert!(!dirty.contains_key("src/untracked.rs") && !dirty.contains_key("src/deleted.rs"));
+
+    let outside_git = TestRepo::non_git();
+    let dirty = GitRepo::new(outside_git.root()).working_tree_dirty_lines(&["src/lib.rs"]);
+    assert!(dirty.is_empty(), "{dirty:?}");
 }
 
 #[test]

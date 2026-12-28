@@ -9,7 +9,7 @@ use ael_model::{
     Confidentiality, DataIntegrity, EntityKey, EntityKind, Graph, InvariantRef, Privilege,
     Workspace,
 };
-use ael_testkit::{TestRepo, fixture_path, fixture_str};
+use ael_testkit::{TestRepo, fixture, fixture_str};
 use rstest::rstest;
 
 use crate::render;
@@ -34,7 +34,7 @@ fn inspect(engine: &mut Engine, queries: &[&str], options: ContextOptions) -> Co
 fn engine_with_packs(scenario: &str, packs: &[&str]) -> (TestRepo, Engine) {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", packs)
-        .copy_dir(fixture_path!("render_context_history_scan").join(scenario));
+        .copy_dir(fixture!("render_context_history_scan").join(scenario));
     let engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
     (repo, engine)
 }
@@ -423,7 +423,7 @@ fn history_follows_verifier_bindings_through_multiple_renames() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[]);
     for name in ["first", "middle", "last"] {
-        repo.copy_dir(fixture_path!("render_context_history_scan/history_follows_verifier_bindings_through_multiple_renames").join(name));
+        repo.copy_dir(fixture!("render_context_history_scan/history_follows_verifier_bindings_through_multiple_renames").join(name));
         repo.commit(name);
     }
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -449,7 +449,7 @@ fn history_follows_verifier_bindings_through_multiple_renames() {
 #[test]
 fn history_leaves_ambiguous_replacements_unmatched() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).copy_dir(fixture_path!(
+    repo.with_kcl_mod("repo", &[]).copy_dir(fixture!(
         "render_context_history_scan/history_leaves_ambiguous_replacements_unmatched"
     ));
     repo.commit("two stores");
@@ -484,7 +484,7 @@ fn history_orders_commits_by_utc_time_and_skips_per_file_treesame_merges() {
         1_767_265_200,
         0,
     );
-    repo.copy_dir(fixture_path!("render_context_history_scan/history_orders_commits_by_utc_time_and_skips_per_file_treesame_merges/add_neighbor"))
+    repo.copy_dir(fixture!("render_context_history_scan/history_orders_commits_by_utc_time_and_skips_per_file_treesame_merges/add_neighbor"))
     .remove(".ael/z_obsolete.k");
     repo.commit_at("add neighbor and delete obsolete", 1_767_267_000, 0);
 
@@ -553,7 +553,7 @@ fn history_orders_commits_by_utc_time_and_skips_per_file_treesame_merges() {
 #[test]
 fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     let repo = TestRepo::new();
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "render_context_history_scan/scan_report_scopes_sections_and_renders_anchor_recipes"
     ));
 

@@ -16,7 +16,7 @@ use ael_model::{
     Confidentiality, DataIntegrity, Effect, EntityKey, EntityKind, FileRef, LabelRef, PackId,
     Privilege, Rule, Severity, SymbolRef, VerifierAnchor, VerifierKind, WaiverRule,
 };
-use ael_testkit::{TestRepo, fixture_path, fixture_str};
+use ael_testkit::{TestRepo, fixture, fixture_str};
 
 const PORTABLE_KCL_MOD: &str = fixture_str!("compiler_pipeline/shared/portable/.ael/kcl.mod");
 
@@ -68,7 +68,7 @@ fn compiler_diagnostics_and_rejections() {
     use ExpectedRejection::{Diag, DiagN, Err};
     use Rule::{SpecDuplicateId, SpecImportIsolation, SpecInvalidWaiver, SpecSchema};
 
-    let scenarios = fixture_path!("compiler_pipeline/compiler_diagnostics_and_rejections");
+    let scenarios = fixture!("compiler_pipeline/compiler_diagnostics_and_rejections");
     let cases: [(&str, ExpectedRejection); 13] = [
         (
             "sibling_subsystem_dir_import",
@@ -186,29 +186,8 @@ fn assert_rejection(name: &str, repo: &TestRepo, expected: &ExpectedRejection) {
 }
 
 #[test]
-fn symlinked_kcl_file_inside_ael_dir_is_rejected() {
-    use std::os::unix::fs::symlink;
-
-    let outside = TestRepo::non_git();
-    outside.write(
-        "outside.k",
-        "import ael\nael.Component(\"escaped\") { title = \"Fixture\", statement = \"Outside.\" }\n",
-    );
-
-    let repo = workspace(&[]);
-    symlink(outside.path("outside.k"), repo.path(".ael/linked.k")).unwrap();
-
-    let err = load_workspace(repo.root()).unwrap_err();
-    let msg = format!("{err:#}");
-    assert!(
-        msg.contains("symlink"),
-        "expected symlink rejection for `.ael/linked.k`, got: {msg}"
-    );
-}
-
-#[test]
 fn planted_files_in_gen_dir_are_pruned_and_never_compiled() {
-    let repo = scenario(&fixture_path!(
+    let repo = scenario(&fixture!(
         "compiler_pipeline/planted_files_in_gen_dir_are_pruned_and_never_compiled"
     ));
 
@@ -389,8 +368,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
         ),
     ];
 
-    let scenarios =
-        fixture_path!("compiler_pipeline/ontology_kcl_checks_reject_invalid_declarations");
+    let scenarios = fixture!("compiler_pipeline/ontology_kcl_checks_reject_invalid_declarations");
     for (name, expected_msg) in cases {
         let repo = scenario(&scenarios.join(name));
         let ws = load_workspace(repo.root()).unwrap_or_else(|e| {
@@ -443,7 +421,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
 
 #[test]
 fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() {
-    let repo = scenario(&fixture_path!(
+    let repo = scenario(&fixture!(
         "compiler_pipeline/kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade"
     ));
 
@@ -520,7 +498,7 @@ fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() 
 
 #[test]
 fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
-    let repo = scenario(&fixture_path!(
+    let repo = scenario(&fixture!(
         "compiler_pipeline/three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores"
     ));
 
@@ -582,7 +560,7 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
 
 #[test]
 fn change_rejects_the_old_base_rev_field() {
-    let repo = scenario(&fixture_path!(
+    let repo = scenario(&fixture!(
         "compiler_pipeline/change_rejects_the_old_base_rev_field"
     ));
 
@@ -603,7 +581,7 @@ fn change_rejects_the_old_base_rev_field() {
 
 #[test]
 fn ext_and_stdlib_imports_are_permitted() {
-    let repo = scenario(&fixture_path!(
+    let repo = scenario(&fixture!(
         "compiler_pipeline/ext_and_stdlib_imports_are_permitted"
     ));
 
@@ -629,7 +607,7 @@ fn load_ignore_patterns_works_without_ael_dir_and_without_touching_gen() {
     assert!(!empty.path(".ael").exists());
 
     let repo = TestRepo::non_git();
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "compiler_pipeline/load_ignore_patterns_works_without_ael_dir_and_without_touching_gen"
     ));
     let ignores = load_ignore_patterns(&repo.path(".ael")).unwrap();
@@ -639,9 +617,8 @@ fn load_ignore_patterns_works_without_ael_dir_and_without_touching_gen() {
 
 #[test]
 fn multilevel_extension_inheritance_and_root_import_isolation() {
-    let scenarios = fixture_path!(
-        "compiler_pipeline/multilevel_extension_inheritance_and_root_import_isolation"
-    );
+    let scenarios =
+        fixture!("compiler_pipeline/multilevel_extension_inheritance_and_root_import_isolation");
     // 1. Multi-level extension hierarchy (`ChildOp` -> `BaseOp` -> `ael.Operation`) in `.ael/ext/`,
     //    plus 2-arg `State` and `Config` extension subclasses inheriting `id` and `component` automatically.
     let repo = scenario(&scenarios.join("inheritance"));
@@ -693,7 +670,7 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
 
 #[test]
 fn ref_constructors_and_impl_bind_slots() {
-    let repo = scenario(&fixture_path!(
+    let repo = scenario(&fixture!(
         "compiler_pipeline/ref_constructors_and_impl_bind_slots"
     ));
 
@@ -761,7 +738,7 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     assert!(init_workspace_with_ignores(repo.root(), None, &[], &[]).is_err());
 
     // 2. Two files attaching `impl.Bind` and `security.Label` to the same entities.
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "compiler_pipeline/multi_bind_security_pack_effects_and_init_workspace_e2e"
     ));
 
@@ -815,7 +792,7 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
 
 #[test]
 fn pack_materialization_never_writes_outside_gen_packs() {
-    let repo = scenario(&fixture_path!(
+    let repo = scenario(&fixture!(
         "compiler_pipeline/pack_materialization_never_writes_outside_gen_packs"
     ));
 
@@ -838,7 +815,7 @@ fn pack_materialization_never_writes_outside_gen_packs() {
 
 #[test]
 fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() {
-    let repo = scenario(&fixture_path!(
+    let repo = scenario(&fixture!(
         "compiler_pipeline/main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered"
     ));
 
@@ -867,7 +844,7 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
 
 #[test]
 fn component_use_compiles_with_bare_refs_and_enforces_dependency_checks() {
-    let scenarios = fixture_path!(
+    let scenarios = fixture!(
         "compiler_pipeline/component_use_compiles_with_bare_refs_and_enforces_dependency_checks"
     );
     let repo = scenario(&scenarios.join("valid"));
@@ -913,7 +890,7 @@ fn component_use_compiles_with_bare_refs_and_enforces_dependency_checks() {
 
 #[test]
 fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
-    let scenarios = fixture_path!(
+    let scenarios = fixture!(
         "compiler_pipeline/component_forbid_and_simplified_flow_steps_compile_and_enforce_checks"
     );
     let repo = scenario(&scenarios.join("valid"));
@@ -1103,8 +1080,8 @@ impl.Bind(ref.{target}("example")) {{ gaps = [impl.Gap {{ reason = "{reason}" }}
 
 #[test]
 fn pass_one_errors_preserve_manifest_settings() {
-    let manifest = fixture_path!("compiler_pipeline/shared/pass_one_manifest");
-    let scenarios = fixture_path!("compiler_pipeline/pass_one_errors_preserve_manifest_settings");
+    let manifest = fixture!("compiler_pipeline/shared/pass_one_manifest");
+    let scenarios = fixture!("compiler_pipeline/pass_one_errors_preserve_manifest_settings");
     for (case, rule) in [
         ("import_isolation", Rule::SpecImportIsolation),
         ("duplicate_entity_id", Rule::SpecDuplicateId),

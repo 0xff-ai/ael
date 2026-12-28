@@ -2897,18 +2897,23 @@ fn deprecated_caller_ignores_forbids_and_affects_edges_but_flags_new_callers() {
 }
 
 #[test]
-fn pin_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
-    for rule in [
-        Rule::DriftVerifierModified,
-        Rule::DriftLabelModified,
-        Rule::PinInvalid,
-        Rule::PinNeedsUpdate,
+fn pin_rules_have_fixed_severity_and_waivability() {
+    for (rule, severity, waivable) in [
+        (Rule::DriftSignatureChanged, Severity::Error, true),
+        (Rule::DriftLabelModified, Severity::Error, false),
+        (Rule::DriftVerifierModified, Severity::Error, false),
+        (Rule::PinInvalid, Severity::Error, false),
+        (Rule::PinNeedsUpdate, Severity::Warning, false),
+        (Rule::VerifyRerunRequired, Severity::Warning, true),
     ] {
-        assert!(!rule.is_waivable(), "{rule} must be non-waivable");
-        let (_, escalate) = rule.guidance();
+        assert_eq!(rule.default_severity(), severity, "{rule}");
+        assert_eq!(rule.is_waivable(), waivable, "{rule}");
+        if waivable {
+            continue;
+        }
+        let escalate = rule.guidance().1.to_ascii_lowercase();
         assert!(
-            !escalate.to_ascii_lowercase().contains("add a scoped")
-                && !escalate.to_ascii_lowercase().contains("add a waiver"),
+            !escalate.contains("add a scoped") && !escalate.contains("add a waiver"),
             "{rule} escalate hint must not suggest adding a waiver: {escalate}"
         );
         let parsed: WaiverRule = rule.as_str().parse().unwrap();
@@ -2917,25 +2922,6 @@ fn pin_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
             .expect("waiving a non-waivable pin rule must fail spec/invalid-waiver");
         assert_eq!(diag.rule, Rule::SpecInvalidWaiver);
     }
-    assert!(Rule::DriftSignatureChanged.is_waivable());
-    assert!(Rule::VerifyRerunRequired.is_waivable());
-}
-
-#[test]
-fn pin_mismatch_rules_default_to_error_and_needs_pin_to_warning() {
-    for rule in [
-        Rule::DriftSignatureChanged,
-        Rule::DriftLabelModified,
-        Rule::DriftVerifierModified,
-        Rule::PinInvalid,
-    ] {
-        assert_eq!(rule.default_severity(), Severity::Error, "{rule}");
-    }
-    assert_eq!(Rule::PinNeedsUpdate.default_severity(), Severity::Warning);
-    assert_eq!(
-        Rule::VerifyRerunRequired.default_severity(),
-        Severity::Warning
-    );
     assert!("drift/stale-anchor".parse::<Rule>().is_err());
 }
 

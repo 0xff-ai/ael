@@ -1,35 +1,18 @@
 mod support;
-use ael_testkit::{TestRepo, fixture_path, fixture_str};
+use ael_testkit::{TestRepo, ael, fixture, fixture_str};
 use serde_json::Value;
-use std::process::Command;
-fn command(repo: &TestRepo) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ael"));
-    cmd.current_dir(repo.root())
-        .env("AEL_NO_DAEMON", "1")
-        .env_remove("AEL_BASE")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null");
-    cmd
-}
-
-fn text(cmd: &mut Command, code: i32) -> String {
-    let output = cmd.output().unwrap();
-    assert_eq!(output.status.code(), Some(code), "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
-
 fn run(repo: &TestRepo, args: &[&str]) -> String {
-    text(command(repo).args(args), 0)
+    ael!(repo).args(args).ok().stdout().to_owned()
 }
 
 fn check(repo: &TestRepo) -> Value {
-    let output = command(repo).args(["check", "--json"]).output().unwrap();
-    serde_json::from_slice(&output.stdout).unwrap()
+    ael!(repo, "check", "--json").run().json()
 }
 
 fn portable_repo() -> TestRepo {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
-        .copy_dir(fixture_path!("guidance/shared/portable_repo"));
+        .copy_dir(fixture!("guidance/shared/portable_repo"));
     repo.commit("fixture");
     repo
 }
@@ -41,12 +24,16 @@ fn assert_contains(text: &str, needles: &[&str]) {
 }
 
 fn doctor_checks(repo: &TestRepo, code: i32) -> Value {
-    let mut cmd = command(repo);
-    cmd.env("GIT_CONFIG_GLOBAL", repo.path("global"));
-    let report: Value = serde_json::from_str(&text(cmd.args(["doctor", "--json"]), code)).unwrap();
+    let report: Value = ael!(repo, "doctor", "--json")
+        .env("GIT_CONFIG_GLOBAL", repo.path("global"))
+        .exits(code)
+        .json();
+    assert_eq!(report["ok"], code == 0);
     let checks = report["checks"].as_array().unwrap();
     let check = |id: &str| checks.iter().find(|c| c["id"] == id);
     let fix = |id| check(id).unwrap()["fix"].as_str().unwrap();
+    // The repository has no commit yet.
+    assert_eq!(check("git").unwrap()["status"], "warn");
     assert_eq!(fix("skill"), "ael skill install --all");
     assert_eq!(
         fix("git_pre_commit"),
@@ -74,8 +61,7 @@ fn incremental_header_counts_suppressed_errors() {
 #[test]
 fn typescript_verifier_requires_registration_in_test_files() {
     let mut repo = portable_repo();
-    let scenario =
-        fixture_path!("guidance/typescript_verifier_requires_registration_in_test_files");
+    let scenario = fixture!("guidance/typescript_verifier_requires_registration_in_test_files");
     repo.copy_dir(scenario.join("base"));
     for (name, resolved) in [("replacer", 0), ("works", 1)] {
         repo.copy_dir(scenario.join(name));
@@ -106,9 +92,9 @@ fn readonly_review_distinguishes_committed_changes() {
         if base == "HEAD~1" {
             repo.commit("extra");
         }
-        let output = text(command(&repo).args(["check", "--base", base]), 3);
-        assert!(output.contains(state), "{output}");
-        support::assert_human_review(&output);
+        let output = ael!(&repo, "check", "--base", base).exits(3);
+        assert!(output.stdout().contains(state), "{output}");
+        support::assert_human_review(output.stdout());
     }
     for args in [&["check", "--help"][..], &["hook", "install", "--help"]] {
         support::assert_no_acceptance_hints(&run(&repo, args));
@@ -140,12 +126,13 @@ fn code_remedies_leave_binding_changes_for_review() {
 #[test]
 fn routed_import_repairs_match_for_one_or_many_callers() {
     let repo = TestRepo::new();
-    repo.with_kcl_mod("fixture", &[]).copy_dir(fixture_path!(
+    repo.with_kcl_mod("fixture", &[]).copy_dir(fixture!(
         "guidance/routed_import_repairs_match_for_one_or_many_callers"
     ));
     for file in ["caller/a.c", "caller/b.c"] {
         repo.write(file, "#include \"server.h\"\n");
-        let text = text(command(&repo).arg("check"), 1);
+        let output = ael!(&repo, "check").exits(1);
+        let text = output.stdout();
         assert_eq!(text.matches("why: decision.isolation").count(), 1);
         let remedy = "Narrow the imports or re-exports in `caller/server.h`";
         assert_eq!(text.matches(remedy).count(), 1);
@@ -155,12 +142,11 @@ fn routed_import_repairs_match_for_one_or_many_callers() {
 #[test]
 fn readonly_summary_locates_changes_and_names_pin_entries() {
     let repo = portable_repo();
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "guidance/readonly_summary_locates_changes_and_names_pin_entries/edited"
     ));
     repo.spec("ael.pins", r#"{"entities":{"component.fixture":{"verifier_files":{"proof.txt":{"content_hash":"new"}}}}}"#);
-    let output = text(command(&repo).args(["check", "--json"]), 3);
-    let report: Value = serde_json::from_str(&output).unwrap();
+    let report: Value = ael!(&repo, "check", "--json").exits(3).json();
     let message = |path: &str, line: u64| {
         let diag = report["diagnostics"]
             .as_array()
@@ -181,13 +167,19 @@ fn doctor_guides_each_stage_before_commit() {
     let repo = TestRepo::new();
     let inspect = |code| doctor_checks(&repo, code);
     repo.write("global", "[core]\n hooksPath = /tmp/shared-hooks\n");
-    assert_eq!(inspect(1)["fix"], "ael setup");
+    let missing = inspect(1);
+    assert_eq!(missing["status"], "fail");
+    assert_eq!(missing["fix"], "ael setup");
+    assert!(!repo.path(".ael").exists());
     repo.with_kcl_mod("fixture", &[]);
     let empty = inspect(1);
     assert_eq!(empty["fix"], "ael doc authoring");
     assert!(empty["detail"].as_str().unwrap().contains(".ael/system.k"));
     repo.spec("system.k", "x = {");
-    assert_eq!(inspect(1)["fix"], "ael check");
+    let broken = inspect(1);
+    assert_eq!(broken["status"], "fail");
+    assert_eq!(broken["fix"], "ael check");
+    assert_contains(broken["detail"].as_str().unwrap(), &["compile", "system.k"]);
     repo.spec("system.k", "x = 1");
     let empty = inspect(1);
     assert_eq!(empty["fix"], "ael doc authoring");
@@ -266,7 +258,7 @@ fn check_distinguishes_a_spec_only_workspace_from_deleted_sources() {
 #[test]
 fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
     let repo = portable_repo();
-    repo.copy_dir(fixture_path!(
+    repo.copy_dir(fixture!(
         "guidance/inspect_retains_whole_file_purposes_and_shared_test_claims/with_claims"
     ));
     let inspect = run(&repo, &["inspect", "operation.fixture::tick"]);

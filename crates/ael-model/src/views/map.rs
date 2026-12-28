@@ -826,27 +826,24 @@ mod tests {
     }
 
     #[test]
-    fn map_filter_requires_all_tokens_and_falls_back_when_and_is_empty() {
+    fn map_filter_matches_tokens_across_fields_and_bindings() {
         let ws = scheduler_workspace();
+        // Every token must match.
         let all = filtered(&ws, "scheduler poll");
         assert_eq!(matched_ids(&all), ["operation.poll_tasks"]);
         assert_eq!(comp_ids(&all), ["runtime", "scheduler"]);
+        // No entity matches both tokens, so either one is enough.
         assert_eq!(
             matched_ids(&filtered(&ws, "poll fairness")),
             ["requirement.fairness", "operation.poll_tasks"]
         );
-    }
-
-    #[test]
-    fn map_filter_searches_structured_fields_and_impl_bindings() {
-        let ws = scheduler_workspace();
-        assert_eq!(
-            comp_ids(&filtered(&ws, "task-pool")),
-            ["runtime", "scheduler"]
-        );
-        assert_eq!(
-            comp_ids(&filtered(&ws, "reactor")),
-            ["runtime", "scheduler"]
-        );
+        // Structured fields and `impl.Bind` globs are searched too.
+        for query in ["task-pool", "reactor"] {
+            assert_eq!(
+                comp_ids(&filtered(&ws, query)),
+                ["runtime", "scheduler"],
+                "{query}"
+            );
+        }
     }
 }

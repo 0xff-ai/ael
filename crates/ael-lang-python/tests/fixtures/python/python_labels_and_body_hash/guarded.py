@@ -1,2 +1,0 @@
-if not skip:
-        BODY

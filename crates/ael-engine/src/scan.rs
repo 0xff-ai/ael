@@ -1284,7 +1284,7 @@ mod tests {
     #[test]
     fn rust_imports_count_packages_without_local_or_std_aliases() {
         let repo = TestRepo::non_git();
-        repo.copy_dir(ael_testkit::fixture_path!(
+        repo.copy_dir(ael_testkit::fixture!(
             "unit_scan/rust_imports_count_packages_without_local_or_std_aliases"
         ));
         let mut index = ael_langs::builtins().build_index(repo.root(), &[]);

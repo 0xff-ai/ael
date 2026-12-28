@@ -1,6 +1,3 @@
-use std::path::Path;
-use std::process::{Command, Output};
-
 use ael_engine::{
     BreakingChange, CheckReport, DiffReport, EditContractBatch, EditContractItem, EntityChange,
     MapReport,
@@ -8,32 +5,12 @@ use ael_engine::{
 use ael_model::{
     CorpusStatus, EntityKey, EntityKind, FileKind, ItemErrorCode, MapPinStatus, PinState, Rule,
 };
-use ael_testkit::{TestRepo, fixture_path, fixture_str};
-use serde::de::DeserializeOwned;
+use ael_testkit::{TestRepo, ael, fixture, fixture_str};
 
 const TWO_COMPONENT_SPEC: &str = fixture_str!("cli_contracts/shared/fixture_repo/.ael/system.k");
 
 const SHARED_FACTS: &str = "Excludes recovery.\nconfig.api::mode\nsync\nassumption.local\nmeasure.lag` <= 20 ms (workload: single writer)";
 const DEPENDENCY_FACTS: &str = "via interface.store\nUse.parts operation.storage::list\nOperation.calls operation.api::handle → operation.storage::persist\nobserved import lines 1";
-
-fn run_ael(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ael"))
-        .current_dir(root)
-        .env("AEL_NO_DAEMON", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("AEL_BASE")
-        .args(args)
-        .output()
-        .expect("spawn ael")
-}
-
-fn json<T: DeserializeOwned>(root: &Path, args: &[&str], expected_exit: i32) -> (Output, T) {
-    let output = run_ael(root, args);
-    assert_eq!(output.status.code(), Some(expected_exit), "{output:?}");
-    let value = serde_json::from_slice(&output.stdout).expect("valid JSON DTO");
-    (output, value)
-}
 
 fn assert_map_report(report: MapReport, pin_status: MapPinStatus) {
     assert_eq!(report.corpus_status, CorpusStatus::Complete);
@@ -67,11 +44,8 @@ fn has_entity_change(report: &DiffReport, key: &EntityKey, removed: bool) -> boo
 fn fixture_repo() -> TestRepo {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("contract_fixture", &[])
-        .copy_dir(fixture_path!("cli_contracts/shared/fixture_repo"));
-    assert!(
-        run_ael(repo.root(), &["pin"]).status.success(),
-        "initial pin failed"
-    );
+        .copy_dir(fixture!("cli_contracts/shared/fixture_repo"));
+    ael!(&repo, "pin").ok();
     repo.commit("feat: baseline fixture");
     repo
 }
@@ -96,7 +70,7 @@ fn check_json_contract() {
         if let Some((path, content)) = edit {
             repo.write(path, content);
         }
-        let (_, report) = json::<CheckReport>(repo.root(), args, exit);
+        let report: CheckReport = ael!(&repo).args(args).exits(exit).json();
         assert_eq!(report.is_readonly_spec_violation(), exit == 3);
         if let Some(expected) = rule {
             assert!(
@@ -113,17 +87,16 @@ fn check_json_contract() {
 
 #[test]
 fn map_json_contract() {
-    let args = ["map", "--json"];
     let repo = fixture_repo();
     for status in [MapPinStatus::Present, MapPinStatus::Missing] {
         if status == MapPinStatus::Missing {
             repo.remove(".ael/ael.pins");
         }
-        let (_, report) = json::<MapReport>(repo.root(), &args, 0);
-        assert_map_report(report, status);
+        let map = ael!(&repo, "map", "--json").ok();
+        assert_eq!(map.stdout().lines().count(), 1, "{map}");
+        assert_map_report(map.json(), status);
     }
-    let output = run_ael(TestRepo::new().root(), &args);
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    ael!(&TestRepo::new(), "map", "--json").exits(2);
 }
 
 fn diff(spec: &str, breaking: bool) -> DiffReport {
@@ -133,15 +106,10 @@ fn diff(spec: &str, breaking: bool) -> DiffReport {
         repo.spec("system.k", spec);
         repo.commit("fixture change");
     }
-    let args = [
-        "diff",
-        "--base",
-        &base,
-        "HEAD",
-        "--fail-on-breaking",
-        "--json",
-    ];
-    let (_, report) = json::<DiffReport>(repo.root(), &args, i32::from(breaking));
+    let report: DiffReport = ael!(&repo, "diff", "--base", &base, "HEAD")
+        .args(["--fail-on-breaking", "--json"])
+        .exits(i32::from(breaking))
+        .json();
     assert_eq!(report.has_breaking_changes(), breaking);
     report
 }
@@ -186,9 +154,10 @@ fn edit_contract_json_contract() {
         (&["src/api.rs", "../outside.rs"][..], 4, true, true),
     ] {
         let repo = fixture_repo();
-        let mut args = vec!["contract", "--json"];
-        args.extend_from_slice(targets);
-        let (output, batch) = json::<EditContractBatch>(repo.root(), &args, expected_exit);
+        let output = ael!(&repo, "contract", "--json")
+            .args(targets)
+            .exits(expected_exit);
+        let batch: EditContractBatch = output.json();
         assert_eq!(batch.corpus_status, CorpusStatus::Complete);
         assert_eq!(batch.items.len(), targets.len());
         let EditContractItem::Ok { file, contract } = &batch.items[0] else {
@@ -205,7 +174,7 @@ fn edit_contract_json_contract() {
                 .any(|f| f.target == "component.storage")
         );
         if expect_first_exists {
-            let wire: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let wire: serde_json::Value = output.json();
             let item = &wire["items"][0]["contract"];
             let id = "operation.api::handle";
             assert_eq!(item["operations"][id]["title"], "Handle");
@@ -231,14 +200,10 @@ fn edit_contract_json_contract() {
 #[test]
 fn compact_views_keep_inherited_conditions_and_dependency_origins() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("views", &[]).copy_dir(fixture_path!(
+    repo.with_kcl_mod("views", &[]).copy_dir(fixture!(
         "cli_contracts/compact_views_keep_inherited_conditions_and_dependency_origins"
     ));
-    let render = |args: &[&str]| {
-        let out = run_ael(repo.root(), args);
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap()
-    };
+    let render = |args: &[&str]| ael!(&repo).args(args).ok().stdout().to_owned();
     let compact = render(&["contract", "src/api.rs"]);
     let full = render(&["contract", "--full", "src/api.rs"]);
     let inherited = render(&["contract", "src/storage.rs"]);

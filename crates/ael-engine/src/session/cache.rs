@@ -1022,7 +1022,7 @@ impl GitRevCache {
 
 #[cfg(test)]
 mod tests {
-    use ael_testkit::fixture_path;
+    use ael_testkit::fixture;
     use std::os::unix::fs::symlink;
 
     use super::*;
@@ -1309,7 +1309,7 @@ mod tests {
     #[test]
     fn shared_engine_cache_reuses_workspace_index_and_propagates_edits() {
         let mut repo = ael_testkit::TestRepo::new();
-        repo.with_kcl_mod("shared", &[]).copy_dir(fixture_path!(
+        repo.with_kcl_mod("shared", &[]).copy_dir(fixture!(
             "unit_session_cache/shared_engine_cache_reuses_workspace_index_and_propagates_edits"
         ));
         repo.commit("baseline");
@@ -1375,7 +1375,7 @@ mod tests {
     #[test]
     fn shared_cache_advances_workspace_generation_and_invalidates_clean_sources() {
         let mut repo = ael_testkit::TestRepo::new();
-        let scenario = fixture_path!(
+        let scenario = fixture!(
             "unit_session_cache/shared_cache_advances_workspace_generation_and_invalidates_clean_sources"
         );
         repo.copy_dir(scenario.join("base"))
@@ -1421,7 +1421,7 @@ mod tests {
     #[test]
     fn concurrent_vet_and_map_with_spec_toggling_never_panics() {
         let mut repo = ael_testkit::TestRepo::new();
-        repo.copy_dir(fixture_path!(
+        repo.copy_dir(fixture!(
             "unit_session_cache/concurrent_vet_and_map_with_spec_toggling_never_panics"
         ))
         .with_kcl_mod("vet_race", &[]);

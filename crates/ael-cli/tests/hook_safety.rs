@@ -5,7 +5,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Output};
 
-use ael_testkit::{TestRepo, fixture_path, fixture_str};
+use ael_testkit::{TestRepo, fixture, fixture_str};
 
 const AEL: &str = env!("CARGO_BIN_EXE_ael");
 const CALLER: &str = "src/caller/index.ts";
@@ -18,7 +18,7 @@ const HOOK: &str = ".git/hooks/pre-commit";
 fn boundary_repo() -> TestRepo {
     let repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
-        .copy_dir(fixture_path!("hook_safety/shared/boundary_repo"));
+        .copy_dir(fixture!("hook_safety/shared/boundary_repo"));
     repo
 }
 

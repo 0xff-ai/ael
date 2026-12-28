@@ -1,7 +1,7 @@
 use crate::render::{render_check_sarif, render_check_sarif_string};
 use ael_engine::{CheckOutcome::*, *};
 use ael_model::{Diagnostic, Rule::*, SourceLoc};
-use ael_testkit::{TestRepo, fixture_path};
+use ael_testkit::{TestRepo, fixture};
 use serde_json::{Value, json};
 
 const SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
@@ -63,9 +63,8 @@ fn validate(report: &CheckReport, repo: &TestRepo) -> Vec<Value> {
 fn sarif_findings_across_commits() {
     let mut repo = TestRepo::new();
 
-    repo.with_kcl_mod("repo", &[]).copy_dir(fixture_path!(
-        "render_sarif/sarif_findings_across_commits/base"
-    ));
+    repo.with_kcl_mod("repo", &[])
+        .copy_dir(fixture!("render_sarif/sarif_findings_across_commits/base"));
     repo.commit("initial architecture");
     let engine = |r: &TestRepo| Engine::new(EngineConfig::new(r.root())).unwrap();
     let clean = engine(&repo).check(&Default::default()).unwrap();
@@ -73,7 +72,7 @@ fn sarif_findings_across_commits() {
     assert!(validate(&clean, &repo).is_empty());
 
     let [first, moved] = [("plain", 1), ("header", 3)].map(|(step, line)| {
-        repo.copy_dir(fixture_path!("render_sarif/sarif_findings_across_commits").join(step));
+        repo.copy_dir(fixture!("render_sarif/sarif_findings_across_commits").join(step));
         repo.commit("forbidden import");
         let report = engine(&repo).check(&Default::default()).unwrap();
         let results = validate(&report, &repo);

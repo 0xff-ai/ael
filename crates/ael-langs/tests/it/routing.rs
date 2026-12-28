@@ -34,6 +34,6 @@ fn checkout_policy() {
     i.apply_batch(&edits);
     assert!(i.parsed_files().eq(["lib.rs"]));
     assert!(!i.verification_files().any(|f| f == "app.py"));
-    let raw = index_with!["app.py" => py];
+    let raw = ael_langs::builtins().test_index(&[("app.py", py)]);
     assert!(raw.contains_file("app.py"));
 }

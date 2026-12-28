@@ -1,1 +1,1 @@
-crates/app/lib.rs
+pub mod inner; pub struct Root;

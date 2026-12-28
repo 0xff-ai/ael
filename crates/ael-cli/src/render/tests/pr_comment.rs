@@ -1,7 +1,7 @@
 use super::diff::{engine, worktree_diff};
 use ael_engine::{DiffReport, DiffTarget, GitRev};
 use ael_model::{Diagnostic, Graph, Rule, SourceLoc};
-use ael_testkit::{TestRepo, fixture_path, kcl};
+use ael_testkit::{TestRepo, fixture, kcl};
 
 const CORE: &str = r#"ael.Component("core") { title = "Core", statement = "Core." }"#;
 const REQUIREMENT: &str =
@@ -103,7 +103,7 @@ fn verification_file_modified() {
 
 #[test]
 fn promise_and_proof_changes() {
-    let scenario = fixture_path!("render_pr_comment/promise_and_proof_changes");
+    let scenario = fixture!("render_pr_comment/promise_and_proof_changes");
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
         .copy_dir(scenario.join("base"));
@@ -137,7 +137,7 @@ fn promise_and_proof_changes() {
 fn new_gap_and_waiver() {
     let mut repo = fixture("system.k", CORE);
     repo.commit("baseline");
-    repo.copy_dir(fixture_path!("render_pr_comment/new_gap_and_waiver"));
+    repo.copy_dir(fixture!("render_pr_comment/new_gap_and_waiver"));
 
     let comment = comment_for(&repo);
     includes(

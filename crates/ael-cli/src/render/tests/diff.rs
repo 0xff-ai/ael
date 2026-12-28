@@ -3,7 +3,7 @@ use ael_engine::{
     BreakingChange, CheckOptions, CheckReport, DiffReport, DiffTarget, Engine, EngineConfig, GitRev,
 };
 use ael_model::{Rule, Severity};
-use ael_testkit::{TestRepo, fixture_path};
+use ael_testkit::{TestRepo, fixture};
 
 pub(super) fn engine(repo: &TestRepo) -> Engine {
     Engine::new(EngineConfig::new(repo.root())).unwrap()
@@ -80,7 +80,7 @@ ael.Component("extra_comp") { title = "Fixture", statement = "Pure structural ad
 
 #[test]
 fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_banner() {
-    let scenario = fixture_path!(
+    let scenario = fixture!(
         "render_diff/diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_banner"
     );
     let mut repo = TestRepo::new();
@@ -153,7 +153,7 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
 
 #[test]
 fn non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_applies_in_both() {
-    let scenario = fixture_path!(
+    let scenario = fixture!(
         "render_diff/non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_applies_in_both"
     );
     let mut repo = TestRepo::new();
@@ -200,7 +200,7 @@ fn non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_appl
 
 #[test]
 fn diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breaking() {
-    let scenario = fixture_path!(
+    let scenario = fixture!(
         "render_diff/diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breaking"
     );
     let mut repo = TestRepo::new();

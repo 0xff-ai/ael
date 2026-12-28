@@ -2,8 +2,11 @@
 //!
 //! Avoids developer `~/.gitconfig` interference (`commit.gpgsign`, `status.showUntrackedFiles`,
 //! `core.autocrlf`) and eliminates duplicated `run_git` / `init_git_repo` preambles across crates.
+//! [`AelCommand`] runs the `ael` binary with the same isolation.
 
+mod cli;
 mod git;
+pub use cli::{AelCommand, CliOutput, DaemonGuard};
 pub use git::git_cmd;
 use serde_json::Value;
 pub mod middleware;
@@ -27,15 +30,16 @@ pub fn kcl_change(body: &str) -> String {
     format!("{KCL_CHANGE_IMPORTS}\n\n{body}")
 }
 
-/// Absolute path of `tests/fixtures/<rel>` in the calling crate.
+/// The path of `$name` under the calling crate's `tests/fixtures/`.
 ///
-/// Pass a scenario directory to [`TestRepo::copy_dir`]; never compile or index-and-edit it in place.
+/// This is a macro because `CARGO_MANIFEST_DIR` must expand in the calling crate. Pass a scenario
+/// directory to [`TestRepo::copy_dir`]; never compile or index-and-edit it in place.
 #[macro_export]
-macro_rules! fixture_path {
-    ($rel:expr) => {
+macro_rules! fixture {
+    ($name:expr) => {
         ::std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
-            .join($rel)
+            .join($name)
     };
 }
 
@@ -93,6 +97,12 @@ pub struct TestRepo {
     /// to `/private/var`, and `ael` reports resolved paths.
     root: PathBuf,
     commit_seq: i64,
+}
+
+impl AsRef<Path> for TestRepo {
+    fn as_ref(&self) -> &Path {
+        &self.root
+    }
 }
 
 impl TestRepo {
