@@ -1273,9 +1273,8 @@ fn authoring_examples_pass_strict_check_and_enforce_endpoint_constraints() {
             .split('`')
             .find_map(|s| s.strip_prefix(".ael/").filter(|p| p.ends_with(".k")))
             .expect(intro);
-        let path = SpecPath::parse(file).unwrap();
-        assert!(!repo.path(&path.display_path()).exists(), "{file}");
-        repo.spec(path.as_str(), body);
+        assert!(!repo.path(&format!(".ael/{file}")).exists(), "{file}");
+        repo.spec(file, body);
     }
     repo.commit("init authoring guide workspace");
     let mut pinned = engine(&repo);
