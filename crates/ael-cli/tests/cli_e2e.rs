@@ -2173,6 +2173,28 @@ impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 }
 
 #[test]
+fn inspect_names_the_owner_of_code_anchored_in_another_components_file() {
+    let repo = portable_repo();
+    repo.write("src/lib.rs", "pub fn other() {}\n")
+        .write("engine/clock.rs", "pub fn tick() {}\n")
+        .spec(
+            "system.k",
+            &(PORTABLE_SYSTEM_K.replace(r#", file = "src/lib.rs""#, "")
+                + r#"
+ael.Component("engine") { title = "Engine", statement = "Owns the clock." }
+impl.Bind(ref.component("engine")) { code = [impl.glob("engine/**")] }
+"#),
+        );
+    let inspected = ael!(&repo, "inspect", "operation.fixture::tick")
+        .ok()
+        .into_stdout();
+    assert!(
+        inspected.contains("`engine/clock.rs:1-1` (owned by `component.engine`)"),
+        "{inspected}"
+    );
+}
+
+#[test]
 fn check_binding_suggestions_are_capped_and_respect_anchor_scope() {
     let repo = portable_repo();
     repo.write(

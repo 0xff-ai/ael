@@ -20,6 +20,7 @@ mod session_and_security;
 mod solidity;
 mod source_set_git;
 mod stateful_engine;
+mod symbol_anchors;
 mod symbol_roles;
 mod vet;
 

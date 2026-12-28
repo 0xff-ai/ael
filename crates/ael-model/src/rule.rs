@@ -281,7 +281,7 @@ define_rules! {
     BindBrokenAnchor => {
         slug: "bind/broken-anchor",
         category: Bind,
-        statement: "Fires when a `code` glob matches no source file, or a `code` anchor (`impl.symbol`, `impl.file` or `impl.label`) matches nothing in the owning component's files or, for a symbol, more than one declaration.",
+        statement: "Fires when a `code` glob matches no source file, or a `code` anchor (`impl.symbol`, `impl.file` or `impl.label`) matches nothing or, for a symbol, more than one declaration, looked up in the owning component's files first and in every production file when nothing matches there.",
         fix: "Restore the expected file, symbol or label and make its name unambiguous.",
         escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `code = [...]` binding if the target intentionally moved.",
     },

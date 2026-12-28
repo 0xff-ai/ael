@@ -60,6 +60,7 @@ impl ContextBuilder<'_> {
                                         span,
                                         pinned,
                                         sym.purpose.clone(),
+                                        self.bound.foreign_owners(&entity.key, span),
                                     ));
                                 }
                                 AnchorLoc::Missing | AnchorLoc::Ambiguous => {
@@ -120,6 +121,7 @@ impl ContextBuilder<'_> {
                                     span,
                                     pinned,
                                     sym.purpose.clone(),
+                                    Vec::new(),
                                 ));
                             }
                             AnchorLoc::Missing | AnchorLoc::Ambiguous => {
@@ -161,7 +163,7 @@ impl ContextBuilder<'_> {
 
         let unique_files: BTreeSet<&str> = matched_spans
             .iter()
-            .map(|(_, _, span, _, _)| span.file.as_str())
+            .map(|(_, _, span, ..)| span.file.as_str())
             .chain(
                 matched_labels
                     .iter()
@@ -176,7 +178,7 @@ impl ContextBuilder<'_> {
             .unwrap_or_default();
 
         let mut resolved = BTreeSet::new();
-        for (entity_key, anchor, span, pinned, purpose) in matched_spans {
+        for (entity_key, anchor, span, pinned, purpose, foreign_owners) in matched_spans {
             let dirty = dirty_by_file
                 .get(span.file.as_str())
                 .is_some_and(|lines| span.intersects_lines(lines));
@@ -190,6 +192,7 @@ impl ContextBuilder<'_> {
                 dirty,
                 pinned,
                 purpose,
+                foreign_owners,
             });
         }
         for (entity_key, label_span, pinned, purpose) in matched_labels {
@@ -207,6 +210,7 @@ impl ContextBuilder<'_> {
                 dirty,
                 pinned,
                 purpose,
+                foreign_owners: Vec::new(),
             });
         }
 
