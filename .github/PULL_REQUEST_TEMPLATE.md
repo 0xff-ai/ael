@@ -1,13 +1,10 @@
-## Summary
+<!--
+Explain why, not what: the diff already shows what changed.
 
-<!-- What changed and why? Link any issue this resolves (e.g., Fixes #123). -->
+- What problem does this solve, and why does it matter?
+- Why this approach? Mention an alternative if a reviewer would ask about it.
+- What does the reviewer accept by merging: trade-offs, breaking changes, known gaps?
+- If `.ael/` or a pinned verifier changed, why is that right?
 
-## Verification
-
-- [ ] `mise run ci` (or `-- --no-e2e` noted below) passes locally
-- [ ] If `.ael/` or pinned verifiers changed, the architectural rationale is explained above
-- [ ] If serialized report types or `ael_model::Rule` changed, UI schema was regenerated (`mise run schema`)
-
-## Notes for reviewers
-
-<!-- Highlight any spec/contract changes, trade-offs, or follow-ups. -->
+Link the issue it resolves (Fixes #123). Leave out headings that only fill space, and lists of checks you ran.
+-->
