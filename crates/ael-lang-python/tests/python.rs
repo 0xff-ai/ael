@@ -366,12 +366,28 @@ mod suite {
         assert!(is_test(&prod, "test_override"));
         assert_decls(&prod, &[(K::Method, "Flask::test_client", Some(true))], &[]);
 
-        let fixtures = REGISTRY.extract_symbols(
-            "tests/conftest.py".as_ref(),
-            fixture_str!("python/python_nested_classes_tests_enums_and_protocols/conftest.py"),
-        );
-        assert!(!is_test(&fixtures, "app"));
-        assert!(is_test(&fixtures, "test_ok"));
+        let conftest_src =
+            fixture_str!("python/python_nested_classes_tests_enums_and_protocols/conftest.py");
+        for path in ["tests/conftest.py", "conftest.py", "src/pkg/conftest.py"] {
+            let fixtures = REGISTRY.extract_symbols(path.as_ref(), conftest_src);
+            assert_decls(
+                &fixtures,
+                &[
+                    (K::Function, "app", Some(false)),
+                    (K::Function, "helper", Some(false)),
+                    (K::Function, "test_ok", Some(false)),
+                    (K::Class, "Helper", Some(false)),
+                    (K::Method, "Helper::build", Some(false)),
+                    (K::Method, "Helper::test_smoke", Some(false)),
+                ],
+                &[],
+            );
+            assert!(!is_test(&fixtures, "app"), "{path}");
+            assert!(!is_test(&fixtures, "helper"), "{path}");
+            assert!(!is_test(&fixtures, "Helper::build"), "{path}");
+            assert!(is_test(&fixtures, "test_ok"), "{path}");
+            assert!(is_test(&fixtures, "Helper::test_smoke"), "{path}");
+        }
 
         let kinds = REGISTRY.extract_symbols(
             "pkg/kinds.py".as_ref(),
