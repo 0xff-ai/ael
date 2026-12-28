@@ -2228,28 +2228,18 @@ mod tests {
     }
 
     #[test]
-    fn non_git_directory_returns_empty_dirty_lines() {
-        let dir = TempDir::new().unwrap();
-        let repo = GitRepo::new(dir.path());
-        assert!(repo.working_tree_dirty_lines(&["src/lib.rs"]).is_empty());
-    }
-
-    #[test]
-    fn byte_lines_distinguish_invalid_utf8() {
-        let ChangedLines { old, new } = diff_optional_bytes(Some(b"\xfe"), Some(b"\xff"));
-        assert_eq!((old, new), (BTreeSet::from([1]), BTreeSet::from([1])));
-    }
-
-    #[test]
-    fn diff_optional_bytes_handles_latin1_non_utf8_files() {
-        let old = b"line 1\ncaf\xe9 = 1\nline 3\n";
-        let new = b"line 1\ncaf\xe9 = 2\nline 3\n";
-        let ChangedLines {
-            old: before,
-            new: after,
-        } = diff_optional_bytes(Some(old), Some(new));
-        assert_eq!(before, BTreeSet::from([2]));
-        assert_eq!(after, BTreeSet::from([2]));
+    fn diff_optional_bytes_compares_lines_that_are_not_utf8() {
+        for (before, after, line) in [
+            (&b"\xfe"[..], &b"\xff"[..], 1),
+            (
+                b"line 1\ncaf\xe9 = 1\nline 3\n",
+                b"line 1\ncaf\xe9 = 2\nline 3\n",
+                2,
+            ),
+        ] {
+            let ChangedLines { old, new } = diff_optional_bytes(Some(before), Some(after));
+            assert_eq!((old, new), (BTreeSet::from([line]), BTreeSet::from([line])));
+        }
     }
 
     use ael_testkit::git_cmd;

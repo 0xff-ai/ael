@@ -432,25 +432,25 @@ fn workspace_members_cannot_escape_the_repository() {
     );
 }
 
-#[cfg(unix)]
 #[test]
-fn codeowners_skips_links() {
-    let repo = TestRepo::new();
-    repo.write("outside", "* @outside\n");
-    let root = repo.root().join("inside");
-    for path in [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] {
-        let link = root.join(path);
-        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(repo.root().join("outside"), link).unwrap();
-    }
-    assert_eq!(ManifestFacts::discover(&root), ManifestFacts::default());
-}
-#[test]
-fn unreadable_codeowners_blocks_fallback() {
+fn unusable_codeowners_are_skipped() {
+    // An unreadable file still blocks the fallback locations.
     let repo = TestRepo::new();
     repo.write_bytes(".github/CODEOWNERS", b"\xff")
         .write("CODEOWNERS", "* @unexpected");
     assert!(ManifestFacts::discover(repo.root()).codeowners.is_empty());
+
+    #[cfg(unix)]
+    {
+        repo.write("outside", "* @outside\n");
+        let root = repo.root().join("inside");
+        for path in [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] {
+            let link = root.join(path);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(repo.root().join("outside"), link).unwrap();
+        }
+        assert_eq!(ManifestFacts::discover(&root), ManifestFacts::default());
+    }
 }
 
 #[test]

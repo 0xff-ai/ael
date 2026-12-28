@@ -35,7 +35,7 @@ ael.Component("broken") { unknown_field = true }
 }
 
 #[test]
-fn contract_component_anchor_keeps_sibling_invariant_at_component_scope() {
+fn contract_of_an_owned_file_scopes_component_rules_and_forbids() {
     let repo = middleware_repo();
     let contract = scope_contract(&repo, AUTH);
     assert!(
@@ -56,6 +56,15 @@ fn contract_component_anchor_keeps_sibling_invariant_at_component_scope() {
             .iter()
             .any(|verifier| verifier.entity == jwt.entity)
     );
+
+    // A forbid on a parent component is listed once, not once for each child.
+    let jsx_targets: Vec<_> = contract
+        .forbids
+        .iter()
+        .filter(|rule| rule.target.starts_with("component.jsx"))
+        .map(|rule| rule.target.as_str())
+        .collect();
+    assert_eq!(jsx_targets, ["component.jsx"]);
 }
 
 #[test]
@@ -204,19 +213,6 @@ fn contract_does_not_repeat_listed_entities_in_scope() {
         );
     }
     assert!(contract.also_in_scope.operations.is_empty(), "{contract:?}");
-}
-
-#[test]
-fn contract_forbid_reports_the_declared_subtree_once() {
-    let repo = middleware_repo();
-    let contract = scope_contract(&repo, AUTH);
-    let jsx_targets: Vec<_> = contract
-        .forbids
-        .iter()
-        .filter(|rule| rule.target.starts_with("component.jsx"))
-        .map(|rule| rule.target.as_str())
-        .collect();
-    assert_eq!(jsx_targets, ["component.jsx"]);
 }
 
 #[test]

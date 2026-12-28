@@ -735,6 +735,10 @@ fn working_tree_dirty_lines_reports_modified_and_ignores_untracked_and_deleted()
     assert_eq!(tracked, Some(vec![2]), "{dirty:?}");
     // Untracked and deleted files have no committed lines to call dirty.
     assert!(!dirty.contains_key("src/untracked.rs") && !dirty.contains_key("src/deleted.rs"));
+
+    let outside_git = TestRepo::non_git();
+    let dirty = GitRepo::new(outside_git.root()).working_tree_dirty_lines(&["src/lib.rs"]);
+    assert!(dirty.is_empty(), "{dirty:?}");
 }
 
 #[test]

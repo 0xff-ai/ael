@@ -1445,9 +1445,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn http_router_serves_existing_and_prospective_edit_contracts() {
+    async fn http_router_serves_edit_contracts_only_inside_the_workspace() {
         let repo = fixture_repo();
         repo.write("crates/ael-model/src/lib.rs", "pub fn model() {}\n");
+        let outside = tempfile::TempDir::new().unwrap();
+        std::os::unix::fs::symlink(outside.path(), repo.root().join("outside")).unwrap();
         let (addr, server) = workspace_api(&repo).await;
         for (file, exists) in [
             ("crates/ael-model/src/lib.rs", true),
@@ -1467,19 +1469,10 @@ mod tests {
             assert_eq!(reported, file);
             assert_eq!(contract.exists, exists);
         }
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn http_router_rejects_contract_paths_outside_the_workspace() {
-        let repo = fixture_repo();
-        let outside = tempfile::TempDir::new().unwrap();
-        std::os::unix::fs::symlink(outside.path(), repo.root().join("outside")).unwrap();
-        let (addr, server) = workspace_api(&repo).await;
         for file in ["../etc/passwd", "outside/prospective.rs"] {
             let body: Value =
                 get_api_json(addr, &format!("/api/w/self/contract?file={file}"), 400).await;
-            assert_eq!(body["error"]["code"], "bad_request");
+            assert_eq!(body["error"]["code"], "bad_request", "{file}");
         }
         server.abort();
     }
@@ -1519,7 +1512,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_context_by_key_serves_the_envelope_and_optional_markdown() {
+    async fn api_context_serves_one_or_several_required_keys() {
         let repo = fixture_repo();
         let server = serve_uds(&repo);
 
@@ -1546,41 +1539,29 @@ mod tests {
             markdown.starts_with("# Component `component.fixture`"),
             "{markdown}"
         );
-    }
 
-    #[tokio::test]
-    async fn api_context_requires_entity_keys() {
-        let repo = fixture_repo();
-        let server = serve_uds(&repo);
-        for query in [
-            "context?path=src/lib.rs&format=markdown",
-            "context?scope=full",
-        ] {
-            let err = server
-                .client
-                .get_json::<Value>(&format!("/api/w/self/{query}"))
-                .await
-                .unwrap_err();
-            assert!(format!("{err:#}").contains("key required"), "{err:#}");
-        }
-    }
-
-    #[tokio::test]
-    async fn api_context_accepts_several_entity_keys() {
-        let repo = fixture_repo();
-        let server = serve_uds(&repo);
-        let resp: Value = server
+        let several: Value = server
             .client
             .get_json(
                 "/api/w/self/context?key=component.fixture&key=operation.fixture::tick&snippets=false",
             )
             .await
             .unwrap();
-        assert_eq!(resp["roots"].as_array().map(Vec::len), Some(2));
+        assert_eq!(several["roots"].as_array().map(Vec::len), Some(2));
         assert!(
-            resp.get("snippets")
+            several
+                .get("snippets")
                 .is_none_or(|s| s.as_array().is_some_and(Vec::is_empty))
         );
+
+        for query in ["path=src/lib.rs&format=markdown", "scope=full"] {
+            let err = server
+                .client
+                .get_json::<Value>(&format!("/api/w/self/context?{query}"))
+                .await
+                .unwrap_err();
+            assert!(format!("{err:#}").contains("key required"), "{err:#}");
+        }
     }
 
     #[tokio::test]

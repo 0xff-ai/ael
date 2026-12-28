@@ -40,9 +40,12 @@ fn doctor_checks(repo: &TestRepo, code: i32) -> Value {
         .env("GIT_CONFIG_GLOBAL", repo.path("global"))
         .exits(code)
         .json();
+    assert_eq!(report["ok"], code == 0);
     let checks = report["checks"].as_array().unwrap();
     let check = |id: &str| checks.iter().find(|c| c["id"] == id);
     let fix = |id| check(id).unwrap()["fix"].as_str().unwrap();
+    // The repository has no commit yet.
+    assert_eq!(check("git").unwrap()["status"], "warn");
     assert_eq!(fix("skill"), "ael skill install --all");
     assert_eq!(
         fix("git_pre_commit"),
@@ -206,13 +209,19 @@ fn doctor_guides_each_stage_before_commit() {
     let repo = TestRepo::new();
     let inspect = |code| doctor_checks(&repo, code);
     repo.write("global", "[core]\n hooksPath = /tmp/shared-hooks\n");
-    assert_eq!(inspect(1)["fix"], "ael setup");
+    let missing = inspect(1);
+    assert_eq!(missing["status"], "fail");
+    assert_eq!(missing["fix"], "ael setup");
+    assert!(!repo.path(".ael").exists());
     repo.with_kcl_mod("fixture", &[]);
     let empty = inspect(1);
     assert_eq!(empty["fix"], "ael doc authoring");
     assert!(empty["detail"].as_str().unwrap().contains(".ael/system.k"));
     repo.spec("system.k", "x = {");
-    assert_eq!(inspect(1)["fix"], "ael check");
+    let broken = inspect(1);
+    assert_eq!(broken["status"], "fail");
+    assert_eq!(broken["fix"], "ael check");
+    assert_contains(broken["detail"].as_str().unwrap(), &["compile", "system.k"]);
     repo.spec("system.k", "x = 1");
     let empty = inspect(1);
     assert_eq!(empty["fix"], "ael doc authoring");
