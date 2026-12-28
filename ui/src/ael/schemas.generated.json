@@ -1710,7 +1710,7 @@
       },
       "ComponentSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Component` entity (`schema/ael/arch.k`).",
+        "description": "Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).",
         "properties": {
           "consumes": {
             "items": {
@@ -1720,6 +1720,7 @@
           },
           "external": {
             "default": false,
+            "description": "Declared with `ael.Extern`. Set by the compiler; no schema has a field of this name.",
             "type": "boolean"
           },
           "forbids": {
@@ -8229,7 +8230,7 @@
       },
       "ComponentSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Component` entity (`schema/ael/arch.k`).",
+        "description": "Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).",
         "properties": {
           "consumes": {
             "items": {
@@ -8239,6 +8240,7 @@
           },
           "external": {
             "default": false,
+            "description": "Declared with `ael.Extern`. Set by the compiler; no schema has a field of this name.",
             "type": "boolean"
           },
           "forbids": {
@@ -11708,7 +11710,7 @@
       },
       "ComponentSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Component` entity (`schema/ael/arch.k`).",
+        "description": "Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).",
         "properties": {
           "consumes": {
             "items": {
@@ -11718,6 +11720,7 @@
           },
           "external": {
             "default": false,
+            "description": "Declared with `ael.Extern`. Set by the compiler; no schema has a field of this name.",
             "type": "boolean"
           },
           "forbids": {

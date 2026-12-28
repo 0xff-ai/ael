@@ -54,7 +54,7 @@ schema AssumptionRef(Ref):
     kind = "assumption"
 
 schema ComponentRef(Ref):
-    """Ref to `Component` (`ref.component`) with `.operation()` and `.state()` builders.
+    """Ref to `Component` or `Extern` (`ref.component`) with `.operation()` and `.state()` builders.
 
     `per` and `reason` describe one `Component.forbids` entry. AEL rejects
     them on a reference in any other field, and `.operation()` and `.state()` do not carry them over.

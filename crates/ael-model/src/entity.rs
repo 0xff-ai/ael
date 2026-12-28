@@ -190,11 +190,14 @@ macro_rules! define_entities {
             }
 
             /// Resolve a core KCL schema name (e.g. `"Component"`) to an [`EntityKind`].
+            ///
+            /// `Extern` is the second schema of [`EntityKind::Component`]; every other kind has one.
             #[must_use]
             pub fn from_schema_name(name: &str) -> Option<Self> {
                 let leaf = name.rsplit('.').next().unwrap_or(name);
                 match leaf {
                     $($schema => Some(Self::$variant),)+
+                    "Extern" => Some(Self::Component),
                     _ => None,
                 }
             }
@@ -1228,7 +1231,7 @@ fn non_blank_reason<'de, D: Deserializer<'de>>(
     Ok(reason)
 }
 
-/// Typed body of a `Component` entity (`schema/ael/arch.k`).
+/// Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1236,6 +1239,7 @@ pub struct ComponentSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub parent: Option<ComponentRef>,
+    /// Declared with `ael.Extern`. Set by the compiler; no schema has a field of this name.
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub external: bool,
@@ -1266,7 +1270,7 @@ pub struct ComponentSpec {
 }
 
 impl ComponentSpec {
-    /// True if this component is an external dependency (`external = true`).
+    /// True if this component is a dependency outside the repository, declared with `ael.Extern`.
     #[must_use]
     pub const fn is_external(&self) -> bool {
         self.external

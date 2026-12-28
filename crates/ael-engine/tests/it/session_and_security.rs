@@ -1461,8 +1461,8 @@ ael.Component("core") {
     title = "Fixture", statement = "Core."
     forbids = [ref.component("gix"), ref.component("runtime")]
 }
-ael.Component("gix") { title = "Fixture", statement = "Git library.", external = True }
-ael.Component("runtime") { title = "Fixture", statement = "External runtime.", external = True }
+ael.Extern("gix") { title = "Fixture", statement = "Git library." }
+ael.Extern("runtime") { title = "Fixture", statement = "External runtime." }
 impl.Bind(ref.component("runtime")) { code = [impl.package("kcl-lang")] }
 impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 "#;
@@ -1631,7 +1631,7 @@ fn warm_baseline_check_reuses_diagnostics_without_reading_exported_blobs() {
 #[test]
 fn warm_baseline_check_invalidates_when_a_change_base_ref_moves() {
     const LEGACY: &str = r#"
-ael.Component("legacy") { title = "Fixture", statement = "Legacy API.", external = True }
+ael.Extern("legacy") { title = "Fixture", statement = "Legacy API." }
 "#;
     const CALLER: &str = r#"
 ael.Component("caller") {
@@ -1695,7 +1695,7 @@ change.Change("migration") {
 #[test]
 fn incremental_check_evaluates_file_verifiers_and_head_relative_change_bases_in_memory() {
     const SYSTEM_WITH_CALLER: &str = r#"
-ael.Component("legacy") { title = "Fixture", statement = "Legacy API.", external = True }
+ael.Extern("legacy") { title = "Fixture", statement = "Legacy API." }
 ael.Component("core") {
     title = "Fixture", statement = "Core."
     preserves = [ref.invariant("proof_intact"), ref.invariant("missing_doc")]
@@ -1849,7 +1849,7 @@ ael.Component("core") {
     title = "Fixture", statement = "Core."
     forbids = [ref.component("gix")]
 }
-ael.Component("gix") { title = "Fixture", statement = "Git library.", external = True }
+ael.Extern("gix") { title = "Fixture", statement = "Git library." }
 impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 "#;
 

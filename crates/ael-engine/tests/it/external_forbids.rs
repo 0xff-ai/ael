@@ -40,14 +40,13 @@ impl.Bind(ref.component("caller")) {{ code = [impl.glob(g) for g in {caller:?}] 
 "#
     );
     for &(id, ref binding) in targets {
-        let external = if matches!(binding, External(_)) {
-            ", external=True"
-        } else {
-            ""
+        let schema = match binding {
+            Local(_) => "Component",
+            External(_) => "Extern",
         };
         writeln!(
             body,
-            r#"ael.Component("{id}") {{ title="Fixture", statement="Dependency."{external} }}"#
+            r#"ael.{schema}("{id}") {{ title="Fixture", statement="Dependency." }}"#
         )
         .unwrap();
         let value = match binding {
@@ -501,7 +500,7 @@ fn go_replacement_repo(forbidden: &str) -> TestRepo {
         r#"ael.Component("caller") {{ title="Fixture", statement="Caller.", forbids=[ref.component("{forbidden}"),ref.component("external")] }}
 ael.Component("secret") {{ title="Fixture", statement="Secret." }}
 ael.Component("provider") {{ title="Fixture", statement="Provider." }}
-ael.Component("external") {{ title="Fixture", statement="Remote dependency.", external=True }}
+ael.Extern("external") {{ title="Fixture", statement="Remote dependency." }}
 impl.Bind(ref.component("external")) {{ code = [impl.package("example.com/new")] }}
 impl.Bind(ref.component("caller")) {{ code = [impl.glob("cmd/**")] }}
 impl.Bind(ref.component("secret")) {{ code = [impl.glob("private/**")] }}
@@ -722,7 +721,7 @@ fn tools_repo() -> TestRepo {
     let repo = repo_ignoring("ignored/**");
     repo.spec("system.k", &kcl(r#"ael.Component("caller") { title="Fixture", statement="Caller.", forbids=[ref.component("external")] }
 ael.Component("tools") { title="Fixture", statement="Tools." }
-ael.Component("external") { title="Fixture", statement="External dependency.", external=True }
+ael.Extern("external") { title="Fixture", statement="External dependency." }
 impl.Bind(ref.component("external")) { code = [impl.package("subprocess")] }
 impl.Bind(ref.component("caller")) { code = [impl.glob("app/**")] }
 impl.Bind(ref.component("tools")) { code = [impl.glob("tools/**")] }"#));
@@ -929,8 +928,8 @@ fn cargo_registry_packages_take_precedence_over_siblings() {
         &repo,
         r#"ael.Component("app") { title="App", statement="Caller.", forbids=[ref.component("sibling"),ref.component("http"),ref.component("serialization")] }
 ael.Component("sibling") { title="Sibling", statement="Local client." }
-ael.Component("http") { title="HTTP", statement="Remote client.", external=True }
-ael.Component("serialization") { title="Serialization", statement="Encoding.", external=True }
+ael.Extern("http") { title="HTTP", statement="Remote client." }
+ael.Extern("serialization") { title="Serialization", statement="Encoding." }
 impl.Bind(ref.component("app")) { code = [impl.glob("crates/app/**")] }
 impl.Bind(ref.component("sibling")) { code = [impl.glob("crates/http_util/**")] }
 impl.Bind(ref.component("http")) { code = [impl.package("http_util")] }
@@ -1041,7 +1040,7 @@ fn nested_primary_owner_imports_are_not_parent_forbidden_deps() {
         &repo,
         r#"ael.Component("modules") { title="Modules", statement="Optional features.", forbids=[ref.component("vault"),ref.component("external")] }
 ael.Component("vault") { title="Vault", statement="Holds the credential.", parent=ref.component("modules") }
-ael.Component("external") { title="External", statement="External dependency.", external=True }
+ael.Extern("external") { title="External", statement="External dependency." }
 impl.Bind(ref.component("external")) { code = [impl.package("node:fs")] }
 impl.Bind(ref.component("modules")) { code = [impl.glob("src/modules/**")] }
 impl.Bind(ref.component("vault")) { code = [impl.glob("src/modules/vault/**")] }"#,

@@ -60,15 +60,13 @@ ael.Invariant("pod_sandbox_isolation") {
 
 # --- Components, Interfaces & State ---
 
-ael.Component("etcd") {
-    external = True
+ael.Extern("etcd") {
     runtime = "distributed_raft_cluster"
     title = "etcd"
     statement = "External Raft-backed MVCC key-value store serving as the sole durable backing store for cluster objects."
 }
 
-ael.Component("container_runtime") {
-    external = True
+ael.Extern("container_runtime") {
     runtime = "sandboxed_node_runtime"
     title = "Container runtime"
     statement = "External OCI/CRI runtime (e.g. containerd, CRI-O) executing untrusted workload containers."

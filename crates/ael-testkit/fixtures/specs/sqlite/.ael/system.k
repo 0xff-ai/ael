@@ -74,8 +74,7 @@ ael.Invariant("wal_snapshot_isolation") {
 
 # --- Components, Interfaces & State ---
 
-ael.Component("os_vfs") {
-    external = True
+ael.Extern("os_vfs") {
     runtime = "os_kernel_filesystem"
     title = "OS VFS"
     statement = "Operating system filesystem, advisory file locks, shared memory, and fsync barriers."

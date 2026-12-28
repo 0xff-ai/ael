@@ -508,44 +508,39 @@ impl.Bind(ref.component("theme")) {
     code = [impl.glob("ui/src/theme/**")]
 }
 
-ael.Component("gix") {
+ael.Extern("gix") {
     title = "Git object access"
     statement = "Resolves repository revisions and reads Git objects for native analysis and historical comparisons."
-    external = True
 }
 
 impl.Bind(ref.component("gix")) {code = [impl.package("gix")]}
 
-ael.Component("tree_sitter") {
+ael.Extern("tree_sitter") {
     title = "Tree-sitter parsers"
     statement = "Parses supported languages into syntax trees for the native source index."
-    external = True
 }
 
 impl.Bind(ref.component("tree_sitter")) {
     code = [impl.package("tree-sitter"), impl.package("tree-sitter-c"), impl.package("tree-sitter-cuda"), impl.package("tree-sitter-c-sharp"), impl.package("tree-sitter-gdscript"), impl.package("tree-sitter-go"), impl.package("tree-sitter-java"), impl.package("tree-sitter-luau"), impl.package("tree-sitter-python"), impl.package("tree-sitter-rust"), impl.package("tree-sitter-solidity"), impl.package("tree-sitter-typescript")]
 }
 
-ael.Component("kcl_runner") {
+ael.Extern("kcl_runner") {
     title = "KCL runtime"
     statement = "Evaluates workspace packages against the schemas supplied by the compiler."
-    external = True
 }
 
 impl.Bind(ref.component("kcl_runner")) {code = [impl.package("kcl-runner"), impl.package("kcl-parser"), impl.package("kcl-ast"), impl.package("kcl-error")]}
 
-ael.Component("node_fs") {
+ael.Extern("node_fs") {
     title = "Node filesystem"
     statement = "Provides host file access for build scripts and command-line tooling."
-    external = True
 }
 
 impl.Bind(ref.component("node_fs")) {code = [impl.package("node:fs")]}
 
-ael.Component("node_processes") {
+ael.Extern("node_processes") {
     title = "Node subprocesses"
     statement = "Runs local executables for packaging, schema generation and integration tests."
-    external = True
 }
 
 impl.Bind(ref.component("node_processes")) {code = [impl.package("node:child_process"), impl.package("child_process")]}
