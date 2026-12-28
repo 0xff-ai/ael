@@ -1,4 +1,5 @@
-//! Pins and history written while the ID of an operation or state held its component.
+//! Pins and history written by earlier versions: the ID of an operation or state held its
+//! component, and some kinds of entity no longer exist.
 
 use std::fs;
 
@@ -83,6 +84,44 @@ fn check_reports_old_pin_keys_once_and_pin_renames_them_without_changing_a_hash(
     assert_eq!(written, current);
     let report = engine.check(&accepted_opts()).unwrap();
     assert!(needs_update(report.diagnostics()).is_empty());
+}
+
+#[test]
+fn an_entry_for_a_removed_kind_is_reported_and_dropped_by_pin() {
+    let (mut repo, current) = repo_with_old_pins();
+    let entry = r#""entities": {
+    "constraint.wal_only": {"verifier_files": {"tests/wal.rs": {"content_hash": "00"}}},"#;
+    repo.write(
+        PINS_REL_PATH,
+        &current.replacen("\"entities\": {", entry, 1),
+    );
+    repo.commit("pins of an older version");
+    let mut engine = open_engine(&repo);
+
+    let report = engine.check(&accepted_opts()).unwrap();
+    let warnings = needs_update(report.diagnostics());
+    let [warning] = warnings.as_slice() else {
+        panic!("{warnings:#?}")
+    };
+    assert_eq!(warning.severity, Severity::Warning);
+    assert!(
+        warning.message.contains("`constraint.wal_only`"),
+        "{warning:?}"
+    );
+    assert!(!engine.pins_are_current().unwrap());
+    engine.migrate_pins().unwrap_err();
+
+    let delta = engine.pin().unwrap().delta.unwrap();
+    let [removed] = delta.items.as_slice() else {
+        panic!("{delta:?}")
+    };
+    assert!(
+        removed.contains("`constraint.wal_only` (removed"),
+        "{removed}"
+    );
+    let written = fs::read_to_string(repo.path(PINS_REL_PATH)).unwrap();
+    assert_eq!(written, current);
+    assert!(engine.pins_are_current().unwrap());
 }
 
 #[test]
