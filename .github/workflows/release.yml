@@ -63,8 +63,8 @@ jobs:
 
   # Pull requests and main do not test macOS, so a release must.
   macos:
-    name: macOS
-    uses: ./.github/workflows/platform.yml
+    name: CLI tests
+    uses: ./.github/workflows/cli-tests.yml
     with:
       targets: '["aarch64-apple-darwin","x86_64-apple-darwin"]'
 

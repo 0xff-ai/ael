@@ -1,4 +1,4 @@
-name: Platform
+name: CLI tests
 
 # Tests the CLI on hosts other than Linux. ci.yml calls it for Windows and release.yml for macOS.
 # A manual run tests macOS on any branch.
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   workbench:
-    name: Build Workbench for platform checks
+    name: Build Workbench
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -36,13 +36,13 @@ jobs:
       - run: mise run ui-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: workbench_platform
+          name: workbench_cli_tests
           path: ui/dist/
           if-no-files-found: error
           retention-days: 1
 
-  platform:
-    name: Build CLI (${{ matrix.target }})
+  test:
+    name: ${{ matrix.target }}
     needs: workbench
     runs-on: ${{ fromJSON('{"aarch64-apple-darwin":"macos-15","x86_64-apple-darwin":"macos-15-intel","x86_64-pc-windows-msvc":"windows-2025"}')[matrix.target] }}
     permissions:
@@ -64,7 +64,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: workbench_platform
+          name: workbench_cli_tests
           path: ui/dist/
       - run: rustup target add "$TARGET"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

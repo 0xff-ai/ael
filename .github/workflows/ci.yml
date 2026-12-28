@@ -183,11 +183,11 @@ jobs:
           fi
 
   # macOS is optional here: GitHub often has no macOS runner free and fails the job after 15 minutes.
-  # Run it with `gh workflow run platform.yml --ref <branch>`. release.yml requires it.
-  platform:
-    name: Platform
+  # Run it with `gh workflow run cli-tests.yml --ref <branch>`. release.yml requires it.
+  cli-tests:
+    name: CLI tests
     permissions:
       contents: read
-    uses: ./.github/workflows/platform.yml
+    uses: ./.github/workflows/cli-tests.yml
     with:
       targets: '["x86_64-pc-windows-msvc"]'
