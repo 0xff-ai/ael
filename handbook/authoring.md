@@ -49,6 +49,22 @@ Choose the depth of each component by the cost of a wrong edit. A small storage 
 | **R3** Concurrency, durability or security | Replication, locks, authentication | Transitions, conditional invariants, assumptions, forbidden effects and recovery paths. |
 | **R4** Lasting compatibility commitment | Disk format, wire protocol, plugin ABI | A named interface, compatibility rules and behavior on corruption or abort. |
 
+## Requirement, invariant or external fact
+
+Ask these questions of each claim, in order. The first yes decides.
+
+| Question | Where it goes | Example |
+| --- | --- | --- |
+| Is it a fact about a system we do not own, true whatever our code does? | The `statement` of the `Extern` that declares the system | "The bank feed can deliver a settlement file twice." |
+| Could a single state or step of the running system break it? | `Invariant` | "Debits equal credits in every posting." One unbalanced write breaks it. |
+| Is it an outcome or condition that users, a platform or a policy demand? | `Requirement` | "The importer builds for Windows, which branch offices run." |
+
+Who imposes a claim does not decide its kind. An auditor may demand balanced postings, but one write can still break them, so they are an `Invariant`. A claim that gets no yes may be a `Decision`.
+
+The kind decides what AEL checks. An `Invariant` needs a `scope` and an entity in that scope that `preserves` it, and in the `safety` or `security` category it also needs a verifier or an `impl.Gap`. A `Requirement` needs a component, operation or flow that `satisfies` it, which is also how it reaches `ael contract <file>`. It has no `scope`. Say in the `statement` who imposes it, because nothing else marks it as non-negotiable.
+
+An external fact often has a consequence for your code. Record that separately: "Loading the same settlement file twice posts it once" is an `Invariant`.
+
 ## Choose entities and fields
 
 Give a `Component` a distinct responsibility or dependency boundary. A logical parent can leave ownership to its children. They inherit its `forbids` and can use `visibility = "internal"` to stay private to that parent. A broad glob like `src/plugins/**` suits a subsystem that grows by adding siblings. A catch-all owner for leftover files hides missing boundaries.
@@ -58,7 +74,7 @@ Group operations that share preconditions, effects, failure behavior and orderin
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
 - Name the interface a dependency crosses in `Use.via` and the target's operations or state it relies on in `Use.parts`. An import alone establishes neither.
-- Link a prohibition to its governing constraint, invariant or decision with `Forbid.per`. Use `reason` for a local explanation. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
+- Link a prohibition to its governing requirement, invariant or decision with `Forbid.per`. Use `reason` for a local explanation. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
 - Declare `effects = { forbids = ["blocking", "io"] }` alongside positive `effects` when an event-loop, async or real-time hot-path operation must stay free of synchronous I/O or blocking calls.
 - Trace a `Flow` when ordering across operations matters. Point `Step.on_error` to the operation or flow that handles failure.
 
@@ -81,7 +97,7 @@ A regime is a set of conditions under which a guarantee holds. Declare your repo
         journal_mode?: ["DELETE" | "TRUNCATE" | "PERSIST" | "MEMORY" | "WAL" | "OFF"]
         synchronous?: ["OFF" | "NORMAL" | "FULL" | "EXTRA"]
 
-Then list the regimes in `holds_in` on an `Invariant` or a `Constraint`.
+Then list the regimes in `holds_in` on an `Invariant`. A `Requirement` has no `holds_in`.
 
     ael.Invariant("wal_commit_durable") {
         title = "WAL commit durable"
@@ -100,7 +116,7 @@ Then list the regimes in `holds_in` on an `Invariant` or a `Constraint`.
 
 ## Numeric limits
 
-Write a limit in the `statement` of the requirement, constraint or invariant that promises it. Give the number, its unit or percentile, and the load it applies to. Bind the benchmark that exercises the limit to the same entity.
+Write a limit in the `statement` of the requirement or invariant that promises it. Give the number, its unit or percentile, and the load it applies to. Bind the benchmark that exercises the limit to the same entity.
 
     ael.Requirement("bounded_confirm_latency") {
         title = "Bounded confirm latency"
@@ -126,7 +142,7 @@ Write a limit in the `statement` of the requirement, constraint or invariant tha
 - Anchor each guard, state mutation or synchronization point that an entity names. There is no quota.
 - In `verifiers`, bind the smallest existing test that would fail if the claim broke. Do not bind a whole test directory when one test or one `@ael-label` section does the work.
 - Read the assertion before writing `purpose`. “Tests settlement” says little. “Submits unequal totals and asserts that the journal length stays unchanged” names a regression the test catches. Even a passing restart test can miss acknowledgment before sync. That needs a test that holds sync pending and checks that no confirmation escapes.
-- For a requirement, constraint, invariant or operation, put an `impl.Gap` in `impl.Bind.gaps` to name an untested regression. Keep any `verifiers` entries that cover other parts of the claim.
+- For a requirement, invariant or operation, put an `impl.Gap` in `impl.Bind.gaps` to name an untested regression. Keep any `verifiers` entries that cover other parts of the claim.
 
 ## A worked slice
 
