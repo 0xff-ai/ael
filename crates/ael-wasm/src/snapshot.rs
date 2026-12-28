@@ -657,8 +657,8 @@ import ael.ref
 
 core = ref.component("core")
 ael.Component("core") { title = "Core", statement = "Reads data." }
-ael.State(core, "index") { title = "Index", statement = "Lookup keys.", form = "model" }
-ael.State(core, "data") { title = "Data", statement = "Records.", form = "model" }
+ael.State(core, "index") { title = "Index", statement = "Lookup keys.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
+ael.State(core, "data") { title = "Data", statement = "Records.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
 ael.Operation(core, "lookup") {
     title = "Lookup", statement = "Find a record."
     reads = [core.state("index")]

@@ -72,7 +72,7 @@ fn context_builds_transitive_footprints_snippets() {
                 "kind": "state",
                 "id": "core::ledger",
                 "component": {"kind": "component", "id": "core"},
-                "form": "log",
+                "guarantees": {"durability": "Entries survive a restart.", "isolation": "Readers see whole entries."},
                 "statement": "Append-only ledger."
             })),
             entity(json!({
@@ -262,7 +262,7 @@ fn context_projection_preserves_roots_and_invariants() {
             "kind": "state",
             "id": format!("root::state_{i:02}"),
             "component": { "kind": "component", "id": "root" },
-            "form": "store",
+            "guarantees": {"durability": "None. Lost on exit.", "isolation": "Readers see whole entries."},
             "statement": format!("Detailed architectural state store #{i}.")
         })));
     }

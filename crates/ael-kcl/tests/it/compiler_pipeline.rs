@@ -1047,7 +1047,7 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
             ".ael/system.k",
             "import ael\nimport ael.ref\nimport ext\n\n\
              ael.Component(\"svc\") { title = \"Fixture\", statement = \"Core service.\" }\n\
-             ext.DomainState(ref.component(\"svc\"), \"store\") { form = \"store\", title = \"Fixture\", statement = \"Sharded state store.\" }\n\
+             ext.DomainState(ref.component(\"svc\"), \"store\") { title = \"Fixture\", statement = \"Sharded state store.\", guarantees = { durability = \"None.\", isolation = \"Readers see whole entries.\" } }\n\
              ext.ChildOp(ref.component(\"svc\"), \"handle\") {\n    \
                  title = \"Fixture\", statement = \"Handle inbound request.\"\n    \
                  reads = [ref.component(\"svc\").state(\"store\")]\n    \

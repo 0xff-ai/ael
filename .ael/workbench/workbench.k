@@ -48,8 +48,11 @@ impl.Bind(ref.component("ael_wasm").operation("compile_bundle")) {
 ael.State(ref.component("workspace_data"), "bundle_cache") {
     title = "Browser bundle cache"
     statement = "The browser shares one pending or resolved compilation promise per GitHub workspace identifier."
-    form = "cache"
-    invalidation = "Failure removes the entry so another request can retry. A different commit receives a different workspace key."
+    description = "Failure removes the entry so another request can retry. A different commit receives a different workspace key."
+    guarantees = {
+        durability = "None. Lost when the page closes or reloads."
+        isolation = "Concurrent requests for the same workspace share one result, and each sees a complete bundle or an error."
+    }
 }
 
 ael.Operation(ref.component("workspace_data"), "load_github_workspace") {

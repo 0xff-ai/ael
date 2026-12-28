@@ -11,9 +11,11 @@ ael.Interface("engine_api") {
 ael.State(ref.component("ael_engine"), "engine_session") {
     title = "Engine session"
     statement = "A session retains compiled declarations, source facts and revision snapshots for successive requests against one worktree."
-    form = "cache"
-    concurrency = "single_owner"
-    invalidation = "Source changes refresh the index. Spec edits refresh the workspace and changed ignores also invalidate source selection. Resolve moving Git names before reusing snapshots by object ID."
+    description = "Source changes refresh the index. Spec edits refresh the workspace and changed ignores also invalidate source selection. Resolve moving Git names before reusing snapshots by object ID."
+    guarantees = {
+        durability = "None. Lost when the process exits and rebuilt from the worktree and Git."
+        isolation = "One request uses the session at a time, so none sees data that another is still refreshing."
+    }
     phases = ["cold", "loaded"]
     transitions = [
         ael.Transition {
@@ -73,9 +75,11 @@ impl.Bind(ref.invariant("protected_spec")) {
 ael.State(ref.component("ael_engine"), "pins") {
     title = "Accepted evidence hashes"
     statement = "The versioned .ael/ael.pins file stores signature, verifier and label hashes keyed by the bound entity."
-    form = "store"
-    persistence = "disk"
     access = "owner_only"
+    guarantees = {
+        durability = "Pins outlive the process. A crash or power loss while they are written leaves the previous file or the new one, never part of one."
+        isolation = "A reader sees the previous file or the new one, never part of one."
+    }
     description = "The engine replaces this file on explicit request. Acceptance of that change belongs to the repository review process."
 }
 
