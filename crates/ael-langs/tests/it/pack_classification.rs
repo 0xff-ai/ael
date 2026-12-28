@@ -313,3 +313,24 @@ rgtest!(generated_case, { assert_eq!(1, 1); });
     assert!(index.test_role_files().any(|f| f == "tests/macro_only.rs"));
     assert!(index.file_test_entries("tests/macro_only.rs").is_empty());
 }
+
+#[test]
+fn python_classification_recognizes_conftest_at_any_path() {
+    let index = ael_langs::builtins().new_index();
+
+    for (path, expected) in [
+        ("src/app/__init__.py", Role::Production),
+        ("my_conftest.py", Role::Production),
+        ("conftest_helper.py", Role::Production),
+        ("conftest/foo.py", Role::Production),
+        ("src/pkg/conftest_utils.py", Role::Production),
+        ("Conftest.py", Role::Production),
+        ("conftest.py", Role::Test),
+        ("src/pkg/conftest.py", Role::Test),
+        ("unit/conftest.py", Role::Test),
+        ("tests/conftest.py", Role::Test),
+        (r"src\pkg\conftest.py", Role::Test),
+    ] {
+        assert_eq!(index.classify_path(path), expected, "{path}");
+    }
+}

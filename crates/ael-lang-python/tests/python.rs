@@ -383,12 +383,30 @@ mod suite {
         assert!(is_test(&prod, "test_override"));
         assert_decls(&prod, &[(K::Method, "Flask::test_client", Some(true))], &[]);
 
-        let fixtures = REGISTRY.extract_symbols(
-            "tests/conftest.py".as_ref(),
-            "import pytest\n\n@pytest.fixture\ndef app():\n    return 1\n\ndef test_ok(app):\n    pass\n",
-        );
-        assert!(!is_test(&fixtures, "app"));
-        assert!(is_test(&fixtures, "test_ok"));
+        let conftest_src = "import pytest\n\n@pytest.fixture\ndef app():\n    return 1\n\n\
+             def helper():\n    return 2\n\n\
+             def test_ok(app):\n    pass\n\n\
+             class Helper:\n    def build(self):\n        pass\n    def test_smoke(self):\n        pass\n";
+        for path in ["tests/conftest.py", "conftest.py", "src/pkg/conftest.py"] {
+            let fixtures = REGISTRY.extract_symbols(path.as_ref(), conftest_src);
+            assert_decls(
+                &fixtures,
+                &[
+                    (K::Function, "app", Some(false)),
+                    (K::Function, "helper", Some(false)),
+                    (K::Function, "test_ok", Some(false)),
+                    (K::Class, "Helper", Some(false)),
+                    (K::Method, "Helper::build", Some(false)),
+                    (K::Method, "Helper::test_smoke", Some(false)),
+                ],
+                &[],
+            );
+            assert!(!is_test(&fixtures, "app"), "{path}");
+            assert!(!is_test(&fixtures, "helper"), "{path}");
+            assert!(!is_test(&fixtures, "Helper::build"), "{path}");
+            assert!(is_test(&fixtures, "test_ok"), "{path}");
+            assert!(is_test(&fixtures, "Helper::test_smoke"), "{path}");
+        }
 
         let kinds = REGISTRY.extract_symbols(
             "pkg/kinds.py".as_ref(),

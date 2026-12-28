@@ -124,3 +124,27 @@ fn non_source_assets_are_not_reported_as_unowned_files() {
         "assets without a language adapter are outside the bind/unbound-file rule: {check}"
     );
 }
+
+#[test]
+fn python_conftest_at_repo_root_is_not_reported_as_unowned() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            "import ael\nimport ael.impl\nimport ael.ref\n\n\
+             ael.Component(\"app\") {\n    title = \"App\"\n    statement = \"Python app.\"\n}\n\
+             impl.Bind(ref.component(\"app\")) { code = [impl.glob(\"src/app/**\")] }\n",
+        )
+        .write("src/app/__init__.py", "def run():\n    return 1\n")
+        .write(
+            "conftest.py",
+            "import pytest\n\n@pytest.fixture\ndef client():\n    return 1\n",
+        );
+    repo.commit("python repo with root conftest");
+
+    let check: Value = ael!(&repo, "check", "--strict", "--json").ok().json();
+    assert!(
+        !rules(&check).contains(&UNBOUND_FILE),
+        "conftest.py should not trigger bind/unbound-file: {check}"
+    );
+}
