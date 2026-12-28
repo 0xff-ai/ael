@@ -109,7 +109,8 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
       for (const part of parts) {
         const kind = part[1];
         const id = part[2];
-        if (kind === undefined || id === undefined) continue;
+        // A phase belongs to its state: it is not an entity and has no page.
+        if (kind === undefined || id === undefined || kind === 'phase') continue;
         ids.push(id);
         const key = `${kind}.${ids.join('::')}`;
         const idText = `"${id}"`;

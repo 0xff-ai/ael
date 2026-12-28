@@ -94,3 +94,19 @@ test('jump palette opens entity pages and mobile shell navigates cleanly', async
 
   assertNoErrors();
 });
+
+test('a state says what its phases mean, under the rail and on each station', async ({ page }) => {
+  const assertNoErrors = trackErrors(page);
+  // The rail needs a wide column beside the docked source pane.
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await page.goto('/w/stripe/e/state.payment_intents::payment_intent?theme=light');
+  const statement = page.getByText('The acquirer has not answered.', { exact: true });
+  await expect(statement).toHaveCount(1);
+  await expect(statement).toBeVisible();
+
+  await page.getByRole('button', { name: 'processing', exact: true }).hover();
+  await expect(statement).toHaveCount(2);
+  // A phase without a statement has nothing to peek.
+  await expect(page.getByRole('button', { name: 'canceled', exact: true })).toHaveCount(0);
+  assertNoErrors();
+});

@@ -54,6 +54,16 @@ describe('analyzeAelLines', () => {
     expect([...(meta[5]?.links.values() ?? [])]).toEqual([{ kind: 'file', path: 'src/vdbe.c' }]);
   });
 
+  it('links the operation of a transition but not its phases', () => {
+    const [meta] = analyzeAelLines([
+      'ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), via = [ref.component("log").operation("seal")]}',
+    ]);
+    expect([...(meta?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.log' },
+      { kind: 'entity', key: 'operation.log::seal' },
+    ]);
+  });
+
   it('keeps links and forbid marks on references with arguments', () => {
     const meta = analyzeAelLines([
       '    uses = [ref.component("btree")]',
