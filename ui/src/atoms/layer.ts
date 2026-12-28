@@ -3,7 +3,6 @@ import { TONE } from './tone';
 
 const KIND_TITLE: Record<EntityKind, [singular: string, plural: string]> = {
   requirement: ['Requirement', 'Requirements'],
-  constraint: ['Constraint', 'Constraints'],
   invariant: ['Invariant', 'Invariants'],
   component: ['Component', 'Components'],
   interface: ['Interface', 'Interfaces'],

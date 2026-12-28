@@ -29,7 +29,6 @@ const KIND_COLOR: Record<string, string> = {
   System: C.ink,
   Term: C.ink,
   Requirement: C.intent,
-  Constraint: C.intent,
   Invariant: C.intent,
   Component: C.architecture,
   Interface: C.architecture,
@@ -48,7 +47,6 @@ const KIND_COLOR: Record<string, string> = {
 
 const REF_KIND_COLOR: Record<string, string> = {
   requirement: C.intent,
-  constraint: C.intent,
   invariant: C.intent,
   component: C.architecture,
   interface: C.architecture,

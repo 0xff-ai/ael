@@ -154,8 +154,6 @@ function stubBody(kind: EntityKind): EntityBody {
   switch (kind) {
     case 'requirement':
       return { Requirement: {} };
-    case 'constraint':
-      return { Constraint: { category: 'policy' } };
     case 'invariant':
       return { Invariant: { category: 'safety' } };
     case 'component':
