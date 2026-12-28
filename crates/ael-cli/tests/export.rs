@@ -15,10 +15,13 @@ fn fixture() -> TestRepo {
 import ael.impl
 import ael.ref
 
-ael.Component("fixture") { title = "Fixture", statement = "Fixture." }
-ael.Operation("tick") { owner = ref.Component("fixture"), title = "Tick", statement = "Tick." }
-impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("tick")) { code = [impl.Symbol("tick")] }
+ael.Component("fixture") { title = "Fixture", statement = "Fixture.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("tick") {
+    owner = ref.Component("fixture")
+    title = "Tick"
+    statement = "Tick."
+    binds = [impl.Bind {code = [impl.Symbol("tick")]}]
+}
 "#,
         )
         .write(

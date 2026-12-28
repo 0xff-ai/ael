@@ -80,12 +80,12 @@ fn contract_of_a_non_code_check_file_lists_its_own_check() {
         .spec(
             "system.k",
             &kcl(r#"
-ael.Component("api") { title = "Fixture", statement = "API." }
-impl.Bind(ref.Component("api")) { code = [impl.Glob("src/**")] }
-ael.Operation("serve") { owner = ref.Component("api"), title = "Fixture", statement = "Serve." }
-impl.Bind(ref.Operation("serve")) {
-    code = [impl.Symbol("serve")]
-    verifiers = [impl.File("proofs/api.tla")]
+ael.Component("api") { title = "Fixture", statement = "API.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("serve") {
+    owner = ref.Component("api")
+    title = "Fixture"
+    statement = "Serve."
+    binds = [impl.Bind {code = [impl.Symbol("serve")], verifiers = [impl.File("proofs/api.tla")]}]
 }
 "#),
         );

@@ -834,15 +834,12 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
              ael.Component(\"worker\") {\n    \
                  title = \"Fixture\", statement = \"Background worker.\"\n    \
                  satisfies = [ref.Requirement(\"fast\")]\n    \
-                 preserves = [ref.Invariant(\"safe\")]\n\
-             }\n\n\
+                 preserves = [ref.Invariant(\"safe\")]\n    \
+             binds = [impl.Bind {code = [impl.Glob(\"src/core/**\")]}]\n}\n\n\
              ext.WorkerOp(\"dispatch\") {\n    \
                  owner = ref.Component(\"worker\")\n    \
                  title = \"Fixture\", statement = \"Dispatch queued worker task.\"\n    \
                  retries = 3\n\
-             }\n\n\
-             impl.Bind(ref.Component(\"worker\")) {\n    \
-                 code = [impl.Glob(\"src/core/**\")]\n\
              }\n",
         ),
         (
@@ -1096,32 +1093,38 @@ fn ref_constructors_and_impl_bind_slots() {
         ".ael/system.k",
         "import ael\nimport ael.impl\nimport ael.ref\n\n\
          ael.Requirement(\"req_1\") { title = \"Fixture\", statement = \"Req 1.\" }\n\
-         ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.Component(\"auth\")]\n}\n\
+         ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.Component(\"auth\")]\n    \
+         binds = [\n        \
+         impl.Bind {\n            \
+         verifiers = [\n                \
+         impl.Label(\"token-expiry\"),\n                \
+         impl.Label(\"jwt-alg\"),\n                \
+         impl.Symbol(\"test_issue_token\"),\n                \
+         impl.Symbol(\"test_ttl\"),\n                \
+         impl.File(\"fuzz/corpus/jwt.bin\"),\n            \
+         ]\n        \
+         }\n    \
+         ]\n}\n\
          ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.Requirement(\"req_1\")]\n    preserves = [ref.Invariant(\"inv_1\")]\n}\n\
-         ael.Extern(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n}\n\
+         ael.Extern(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n    \
+         binds = [\n        \
+         impl.Bind {\n            \
+         code = [impl.Package(\"@tanstack/react-query\") {purpose = \"Client data cache\"}]\n        \
+         }\n    \
+         ]\n}\n\
          ael.State(\"tokens\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Token store.\"\n    guarantees = { durability = \"None.\", isolation = \"None.\" }\n}\n\
-         ael.Operation(\"issue\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.State(\"tokens\")]\n}\n\n\
-         impl.Bind(ref.Operation(\"issue\")) {\n    \
-             code = [\n        \
-                 impl.File(\"src/auth/issue.rs\"),\n        \
-                 impl.File(\"src/auth/mod.rs\"),\n        \
-                 impl.Symbol(\"issue_token\"),\n        \
-                 impl.Symbol(\"sign_jwt\"),\n        \
-                 impl.Label(\"issue-entry\"),\n    \
-             ]\n\
-         }\n\n\
-         impl.Bind(ref.Extern(\"tanstack\")) {\n    \
-             code = [impl.Package(\"@tanstack/react-query\") {purpose = \"Client data cache\"}]\n\
-         }\n\n\
-         impl.Bind(ref.Invariant(\"inv_1\")) {\n    \
-             verifiers = [\n        \
-                 impl.Label(\"token-expiry\"),\n        \
-                 impl.Label(\"jwt-alg\"),\n        \
-                 impl.Symbol(\"test_issue_token\"),\n        \
-                 impl.Symbol(\"test_ttl\"),\n        \
-                 impl.File(\"fuzz/corpus/jwt.bin\"),\n    \
-             ]\n\
-         }\n",
+         ael.Operation(\"issue\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.State(\"tokens\")]\n    \
+         binds = [\n        \
+         impl.Bind {\n            \
+         code = [\n                \
+         impl.File(\"src/auth/issue.rs\"),\n                \
+         impl.File(\"src/auth/mod.rs\"),\n                \
+         impl.Symbol(\"issue_token\"),\n                \
+         impl.Symbol(\"sign_jwt\"),\n                \
+         impl.Label(\"issue-entry\"),\n            \
+         ]\n        \
+         }\n    \
+         ]\n}\n",
     )]);
 
     let ws = load_workspace(repo.root()).expect("load workspace with ael.ref and impl.Bind slots");
@@ -1371,9 +1374,8 @@ fn pack_materialization_never_writes_outside_gen_packs() {
         ),
         (
             ".ael/system.k",
-            "import ael\nimport ael.ref\nimport packs.security as security\n\n\
-             ael.Component(\"api\") { title = \"Fixture\", statement = \"API.\" }\n\
-             security.Label(ref.Component(\"api\")) { privilege = \"untrusted\" }\n",
+            "import ael\nimport packs.security as security\n\n\
+             ael.Component(\"api\") { title = \"Fixture\", statement = \"API.\", binds = [security.Bind {privilege = \"untrusted\"}] }\n",
         ),
     ]);
 

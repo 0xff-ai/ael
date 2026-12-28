@@ -1313,10 +1313,8 @@ mod tests {
             "system.k",
             r#"import ael
 import ael.impl
-import ael.ref
 
-ael.Component("core") { title = "Core", statement = "Core module." }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+ael.Component("core") { title = "Core", statement = "Core module.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
 "#,
         );
         repo.write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");
@@ -1392,10 +1390,13 @@ impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
             "system.k",
             &ael_testkit::kcl(
                 r#"
-ael.Component("a") { title = "A", statement = "A.", uses = [ref.Component("b")] }
-ael.Component("b") { title = "B", statement = "B." }
-impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a.rs"), impl.File("src/lib.rs")] }
-impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b.rs")] }
+ael.Component("a") {
+    title = "A"
+    statement = "A."
+    uses = [ref.Component("b")]
+    binds = [impl.Bind {code = [impl.Glob("src/a.rs"), impl.File("src/lib.rs")]}]
+}
+ael.Component("b") { title = "B", statement = "B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
 "#,
             ),
         )
@@ -1424,10 +1425,13 @@ impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b.rs")] }
             "system.k",
             &ael_testkit::kcl(
                 r#"
-ael.Component("a") { title = "A", statement = "A v2.", uses = [ref.Component("b")] }
-ael.Component("b") { title = "B", statement = "B." }
-impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a.rs"), impl.File("src/lib.rs")] }
-impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b.rs")] }
+ael.Component("a") {
+    title = "A"
+    statement = "A v2."
+    uses = [ref.Component("b")]
+    binds = [impl.Bind {code = [impl.Glob("src/a.rs"), impl.File("src/lib.rs")]}]
+}
+ael.Component("b") { title = "B", statement = "B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
 "#,
             ),
         );
@@ -1439,10 +1443,13 @@ impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b.rs")] }
             "system.k",
             &ael_testkit::kcl(
                 r#"
-ael.Component("a") { title = "A", statement = "A v3.", forbids = [ref.Component("b")] }
-ael.Component("b") { title = "B", statement = "B." }
-impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a.rs"), impl.File("src/lib.rs")] }
-impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b.rs")] }
+ael.Component("a") {
+    title = "A"
+    statement = "A v3."
+    forbids = [ref.Component("b")]
+    binds = [impl.Bind {code = [impl.Glob("src/a.rs"), impl.File("src/lib.rs")]}]
+}
+ael.Component("b") { title = "B", statement = "B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
 "#,
             ),
         );
@@ -1475,8 +1482,7 @@ impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b.rs")] }
             "system.k",
             &ael_testkit::kcl(
                 r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
 "#,
             ),
         )

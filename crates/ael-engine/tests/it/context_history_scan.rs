@@ -921,17 +921,17 @@ fn relocated_pinned_symbols_retain_pin_kind_badges_in_context() {
 ael.Component("core") {
     title = "Core", statement = "Core."
     preserves = [ref.Invariant("safe")]
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
 ael.Operation("run") {
     owner = ref.Component("core")
     title = "Run", statement = "Run.", preserves = [ref.Invariant("safe")]
+    binds = [impl.Bind {code = [impl.Symbol("run_task")]}]
 }
 ael.Invariant("safe") {
     category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("core")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("verifies_run_task")]}]
 }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("run")) { code = [impl.Symbol("run_task")] }
-impl.Bind(ref.Invariant("safe")) { verifiers = [impl.Symbol("verifies_run_task")] }
 "#,
         ),
     )
@@ -994,12 +994,21 @@ fn symbol_focused_contract_on_test_file_scopes_verifiers_to_focus() {
         "system.k",
         &ael_testkit::kcl(
             r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Invariant("inv_a") { category = "safety", title = "A", statement = "A.", scope = [ref.Component("core")] }
-ael.Invariant("inv_b") { category = "safety", title = "B", statement = "B.", scope = [ref.Component("core")] }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Invariant("inv_a")) { verifiers = [impl.Symbol("test_a")] }
-impl.Bind(ref.Invariant("inv_b")) { verifiers = [impl.Symbol("test_b")] }
+ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Invariant("inv_a") {
+    category = "safety"
+    title = "A"
+    statement = "A."
+    scope = [ref.Component("core")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("test_a")]}]
+}
+ael.Invariant("inv_b") {
+    category = "safety"
+    title = "B"
+    statement = "B."
+    scope = [ref.Component("core")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("test_b")]}]
+}
 "#,
         ),
     )
@@ -1039,9 +1048,13 @@ fn flow_code_label_anchor_scopes_to_participating_components_in_context() {
         "system.k",
         &ael_testkit::kcl(
             r#"
-ael.Component("cart") { title = "Cart", statement = "Cart." }
-ael.Component("billing") { title = "Billing", statement = "Billing." }
-ael.Component("admin") { title = "Admin", statement = "Unrelated admin." }
+ael.Component("cart") {
+    title = "Cart"
+    statement = "Cart."
+    binds = [impl.Bind {code = [impl.Glob("src/cart.rs"), impl.File("src/lib.rs")]}]
+}
+ael.Component("billing") { title = "Billing", statement = "Billing.", binds = [impl.Bind {code = [impl.Glob("src/billing.rs")]}] }
+ael.Component("admin") { title = "Admin", statement = "Unrelated admin.", binds = [impl.Bind {code = [impl.Glob("src/admin.rs")]}] }
 ael.Operation("start") { owner = ref.Component("cart"), title = "Start", statement = "Start." }
 ael.Operation("charge") { owner = ref.Component("billing"), title = "Charge", statement = "Charge." }
 ael.Flow("checkout") {
@@ -1052,11 +1065,8 @@ ael.Flow("checkout") {
         ref.Operation("start")
         ref.Operation("charge")
     ]
+    binds = [impl.Bind {code = [impl.Label("tx")]}]
 }
-impl.Bind(ref.Component("cart")) { code = [impl.Glob("src/cart.rs"), impl.File("src/lib.rs")] }
-impl.Bind(ref.Component("billing")) { code = [impl.Glob("src/billing.rs")] }
-impl.Bind(ref.Component("admin")) { code = [impl.Glob("src/admin.rs")] }
-impl.Bind(ref.Flow("checkout")) { code = [impl.Label("tx")] }
 "#,
         ),
     )
@@ -1103,10 +1113,8 @@ fn incremental_check_baseline_matches_directory_file_anchor_and_classifies_compi
         "system.k",
         &ael_testkit::kcl(
             r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation("op") { owner = ref.Component("core"), title = "Op", statement = "Op." }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("op")) { code = [impl.File("src")] }
+ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("op") { owner = ref.Component("core"), title = "Op", statement = "Op.", binds = [impl.Bind {code = [impl.File("src")]}] }
 "#,
         ),
     )
@@ -1155,10 +1163,13 @@ impl.Bind(ref.Operation("op")) { code = [impl.File("src")] }
         "system.k",
         &ael_testkit::kcl(
             r#"
-ael.Component("c") { title = "C", statement = "C." }
-impl.Bind(ref.Component("c")) { code = [impl.Glob("src/**")] }
-ael.Operation("op") { owner = ref.Component("c"), title = "Op", statement = "Op." }
-impl.Bind(ref.Operation("op")) { code = [impl.Symbol("missing_sym")] }
+ael.Component("c") { title = "C", statement = "C.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("op") {
+    owner = ref.Component("c")
+    title = "Op"
+    statement = "Op."
+    binds = [impl.Bind {code = [impl.Symbol("missing_sym")]}]
+}
 "#,
         ),
     );

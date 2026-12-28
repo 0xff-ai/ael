@@ -101,40 +101,36 @@ import ael.ref
 ael.Component("server") {
     title = "Server"
     statement = "Serves commands."
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
 
 ael.Invariant("purposed_tcl") {
     title = "Purposed Tcl"
     statement = "Expired keys disappear before reads."
     scope = [ref.Component("server")]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.File("tests/unit/expire.tcl") {purpose = "Asserts GET returns nil after PEXPIRE elapses."}]
+        }
+    ]
 }
 
 ael.Invariant("unpurposed_tcl") {
     title = "Unpurposed Tcl"
     statement = "Replica DEL propagates on expiry."
     scope = [ref.Component("server")]
+    binds = [impl.Bind {verifiers = [impl.File("tests/unit/raw.tcl")]}]
 }
 
 ael.Invariant("purposed_c") {
     title = "Purposed C"
     statement = "C unit suite checks timer wheel bounds."
     scope = [ref.Component("server")]
-}
-
-impl.Bind(ref.Component("server")) {
-    code = [impl.Glob("src/**")]
-}
-
-impl.Bind(ref.Invariant("purposed_tcl")) {
-    verifiers = [impl.File("tests/unit/expire.tcl") {purpose = "Asserts GET returns nil after PEXPIRE elapses."}]
-}
-
-impl.Bind(ref.Invariant("unpurposed_tcl")) {
-    verifiers = [impl.File("tests/unit/raw.tcl")]
-}
-
-impl.Bind(ref.Invariant("purposed_c")) {
-    verifiers = [impl.File("tests/unit/ast_suite.c") {purpose = "Runs all timer wheel assertions."}]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.File("tests/unit/ast_suite.c") {purpose = "Runs all timer wheel assertions."}]
+        }
+    ]
 }
 "#,
         );

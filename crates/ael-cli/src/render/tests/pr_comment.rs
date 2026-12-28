@@ -112,8 +112,11 @@ fn verification_file_modified() {
 fn promise_and_proof_changes() {
     let spec = r#"ael.Component("core") { title = "Core", statement = "Core." }
 ael.Operation("save") { owner = ref.Component("core"), title = "Save records", statement = "Save.", post = ["Persisted"] }
-ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
-impl.Bind(ref.Requirement("safe")) { verifiers = [impl.Symbol("check_records"), impl.Symbol("check_backup")] }
+ael.Requirement("safe") {
+    title = "Durability"
+    statement = "Keep records."
+    binds = [impl.Bind {verifiers = [impl.Symbol("check_records"), impl.Symbol("check_backup")]}]
+}
 "#;
     let mut repo = fixture("system.k", spec);
     let old = r#"ael.Requirement("old") { title = "Offline mode", statement = "Work offline." }"#;

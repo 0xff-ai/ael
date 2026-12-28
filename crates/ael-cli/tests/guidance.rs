@@ -12,11 +12,12 @@ fn check(repo: &TestRepo) -> Value {
 const PORTABLE_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
-ael.Operation("tick") { owner = ref.Component("fixture"), title = "Tick", statement = "Run a tick." }
-impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("tick")) {
-    code = [impl.File("src/lib.rs")]
+ael.Component("fixture") { title = "Fixture", statement = "Runs ticks.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("tick") {
+    owner = ref.Component("fixture")
+    title = "Tick"
+    statement = "Run a tick."
+    binds = [impl.Bind {code = [impl.File("src/lib.rs")]}]
 }
 "#;
 
@@ -147,11 +148,12 @@ fn code_remedies_leave_binding_changes_for_review() {
 fn routed_import_repairs_match_for_one_or_many_callers() {
     let repo = TestRepo::new();
     let spec = ael_testkit::kcl(
-        r#"ael.Component("legacy") { title = "Legacy", statement = "Legacy services." }
+        r#"ael.Component("legacy") { title = "Legacy", statement = "Legacy services.", binds = [impl.Bind {code = [impl.Glob("legacy/**")]}] }
 ael.Component("caller") {
     title = "Caller", statement = "Independent caller."
     forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
     satisfies = [ref.Requirement("standalone")]
+    binds = [impl.Bind {code = [impl.Glob("caller/**")]}]
 }
 ael.Requirement("standalone") { title = "Standalone", statement = "Use standalone services." }
 ael.Decision("isolation") {
@@ -159,8 +161,6 @@ ael.Decision("isolation") {
     rationale = "Avoid coupling."
     affects = [ref.Requirement("standalone")]
 }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("caller/**")] }
-impl.Bind(ref.Component("legacy")) { code = [impl.Glob("legacy/**")] }
 "#,
     );
     repo.with_kcl_mod("fixture", &[])
@@ -321,8 +321,8 @@ fn reports_name_the_owner_that_the_id_of_an_operation_does_not() {
 ael.Operation("tock") {
     owner = ref.Component("fixture")
     title = "Tock", statement = "Runs after a tick."
+    binds = [impl.Bind {code = [impl.Symbol("tock")]}]
 }
-impl.Bind(ref.Operation("tock")) { code = [impl.Symbol("tock")] }
 "#;
     repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{tock}"));
 

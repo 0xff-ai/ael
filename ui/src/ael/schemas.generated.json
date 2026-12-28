@@ -2292,7 +2292,7 @@
       },
       "MergedImplBinding": {
         "additionalProperties": false,
-        "description": "Deterministic merged implementation binding attached to an entity in [`crate::Graph`].",
+        "description": "`impl.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.",
         "properties": {
           "code": {
             "items": {
@@ -2307,7 +2307,7 @@
             "type": "array"
           },
           "locs": {
-            "description": "Declaration source locations (`file:line`) of `impl.Bind` blocks merged into this binding.",
+            "description": "Location of the `impl.Bind`. Empty when it is unknown, and never more than one.",
             "items": {
               "$ref": "#/$defs/SourceLoc"
             },
@@ -2324,20 +2324,20 @@
       },
       "MergedSecurityBinding": {
         "additionalProperties": false,
-        "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
+        "description": "`security.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.",
         "properties": {
           "confidentiality": {
-            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.",
+            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.",
             "enum": ["public", "internal", "secret"],
             "type": "string"
           },
           "integrity": {
-            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.",
+            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.",
             "enum": ["trusted", "validated", "untrusted"],
             "type": "string"
           },
           "privilege": {
-            "description": "Component execution privilege level matching `schema/packs/security/label.k`.",
+            "description": "Component execution privilege level matching `schema/packs/security/bind.k`.",
             "enum": ["privileged", "internal", "untrusted"],
             "type": "string"
           },
@@ -8917,7 +8917,7 @@
       },
       "MergedImplBinding": {
         "additionalProperties": false,
-        "description": "Deterministic merged implementation binding attached to an entity in [`crate::Graph`].",
+        "description": "`impl.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.",
         "properties": {
           "code": {
             "items": {
@@ -8932,7 +8932,7 @@
             "type": "array"
           },
           "locs": {
-            "description": "Declaration source locations (`file:line`) of `impl.Bind` blocks merged into this binding.",
+            "description": "Location of the `impl.Bind`. Empty when it is unknown, and never more than one.",
             "items": {
               "$ref": "#/$defs/SourceLoc"
             },
@@ -8949,20 +8949,20 @@
       },
       "MergedSecurityBinding": {
         "additionalProperties": false,
-        "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
+        "description": "`security.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.",
         "properties": {
           "confidentiality": {
-            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.",
+            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.",
             "enum": ["public", "internal", "secret"],
             "type": "string"
           },
           "integrity": {
-            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.",
+            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.",
             "enum": ["trusted", "validated", "untrusted"],
             "type": "string"
           },
           "privilege": {
-            "description": "Component execution privilege level matching `schema/packs/security/label.k`.",
+            "description": "Component execution privilege level matching `schema/packs/security/bind.k`.",
             "enum": ["privileged", "internal", "untrusted"],
             "type": "string"
           },
@@ -12554,7 +12554,7 @@
           },
           "impl_binding": {
             "additionalProperties": false,
-            "description": "Deterministic merged implementation binding attached to an entity in [`crate::Graph`].",
+            "description": "`impl.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.",
             "properties": {
               "code": {
                 "items": {
@@ -12569,7 +12569,7 @@
                 "type": "array"
               },
               "locs": {
-                "description": "Declaration source locations (`file:line`) of `impl.Bind` blocks merged into this binding.",
+                "description": "Location of the `impl.Bind`. Empty when it is unknown, and never more than one.",
                 "items": {
                   "$ref": "#/$defs/SourceLoc"
                 },
@@ -12598,20 +12598,20 @@
           },
           "security_binding": {
             "additionalProperties": false,
-            "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
+            "description": "`security.Bind` of one entity in [`crate::Graph`], with sorted and deduplicated entries.",
             "properties": {
               "confidentiality": {
-                "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.",
+                "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.",
                 "enum": ["public", "internal", "secret"],
                 "type": "string"
               },
               "integrity": {
-                "description": "Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.",
+                "description": "Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.",
                 "enum": ["trusted", "validated", "untrusted"],
                 "type": "string"
               },
               "privilege": {
-                "description": "Component execution privilege level matching `schema/packs/security/label.k`.",
+                "description": "Component execution privilege level matching `schema/packs/security/bind.k`.",
                 "enum": ["privileged", "internal", "untrusted"],
                 "type": "string"
               },

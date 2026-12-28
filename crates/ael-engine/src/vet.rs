@@ -1050,20 +1050,19 @@ ael.Component("app") {
     statement = "Application entrypoint."
     uses = [ref.Component("umbrella")]
     forbids = [ref.Component("base")]
+    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
 }
 ael.Component("umbrella") {
     title = "Umbrella"
     statement = "Shared umbrella header."
     uses = [ref.Component("base")]
+    binds = [impl.Bind {code = [impl.Glob("src/umbrella/**")]}]
 }
 ael.Component("base") {
     title = "Base"
     statement = "Low-level base."
+    binds = [impl.Bind {code = [impl.Glob("src/base/**")]}]
 }
-
-impl.Bind(ref.Component("app")) { code = [impl.Glob("src/app/**")] }
-impl.Bind(ref.Component("umbrella")) { code = [impl.Glob("src/umbrella/**")] }
-impl.Bind(ref.Component("base")) { code = [impl.Glob("src/base/**")] }
 "#),
         );
 
@@ -1098,20 +1097,19 @@ ael.Component("app") {
     statement = "Updated statement."
     uses = [ref.Component("umbrella")]
     forbids = [ref.Component("base")]
+    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
 }
 ael.Component("umbrella") {
     title = "Umbrella"
     statement = "Shared umbrella header."
     uses = [ref.Component("base")]
+    binds = [impl.Bind {code = [impl.Glob("src/umbrella/**")]}]
 }
 ael.Component("base") {
     title = "Base"
     statement = "Low-level base."
+    binds = [impl.Bind {code = [impl.Glob("src/base/**")]}]
 }
-
-impl.Bind(ref.Component("app")) { code = [impl.Glob("src/app/**")] }
-impl.Bind(ref.Component("umbrella")) { code = [impl.Glob("src/umbrella/**")] }
-impl.Bind(ref.Component("base")) { code = [impl.Glob("src/base/**")] }
 "#),
         );
         let second = engine.vet(&VetOptions::default()).unwrap();
@@ -1135,13 +1133,10 @@ ael.Component("a") {
     title = "A"
     statement = "Declares use of B only."
     uses = [ref.Component("b")]
+    binds = [impl.Bind {code = [impl.Glob("src/a/**")]}]
 }
-ael.Component("b") { title = "B", statement = "B module." }
-ael.Component("c") { title = "C", statement = "C module." }
-
-impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a/**")] }
-impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b/**")] }
-impl.Bind(ref.Component("c")) { code = [impl.Glob("src/c/**")] }
+ael.Component("b") { title = "B", statement = "B module.", binds = [impl.Bind {code = [impl.Glob("src/b/**")]}] }
+ael.Component("c") { title = "C", statement = "C module.", binds = [impl.Bind {code = [impl.Glob("src/c/**")]}] }
 "#),
         );
 
@@ -1198,13 +1193,9 @@ impl.Bind(ref.Component("c")) { code = [impl.Glob("src/c/**")] }
         repo.spec(
             "system.k",
             &kcl(r#"
-ael.Component("api") { title = "API", statement = "HTTP layer." }
-ael.Component("core") { title = "Core", statement = "Core domain." }
-ael.Component("util") { title = "Util", statement = "Helpers." }
-
-impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api/**")] }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
-impl.Bind(ref.Component("util")) { code = [impl.Glob("src/util/**")] }
+ael.Component("api") { title = "API", statement = "HTTP layer.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
+ael.Component("core") { title = "Core", statement = "Core domain.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+ael.Component("util") { title = "Util", statement = "Helpers.", binds = [impl.Bind {code = [impl.Glob("src/util/**")]}] }
 "#),
         );
 
@@ -1255,14 +1246,13 @@ ael.Component("app") {
     title = "App"
     statement = "Application layer."
     forbids = [ref.Component("db")]
+    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
 }
 ael.Component("db") {
     title = "DB"
     statement = "Database layer."
+    binds = [impl.Bind {code = [impl.Glob("src/db/**")]}]
 }
-
-impl.Bind(ref.Component("app")) { code = [impl.Glob("src/app/**")] }
-impl.Bind(ref.Component("db")) { code = [impl.Glob("src/db/**")] }
 "#),
         );
         repo.commit("initial");
@@ -1390,8 +1380,7 @@ impl.Bind(ref.Component("native_b")) { code = [impl.Glob("native/b.h")] }
         repo.spec(
             "system.k",
             &kcl(r#"
-ael.Component("comp_a") { title = "A", statement = "A component." }
-impl.Bind(ref.Component("comp_a")) { code = [impl.Glob("src/a.c")] }
+ael.Component("comp_a") { title = "A", statement = "A component.", binds = [impl.Bind {code = [impl.Glob("src/a.c")]}] }
 "#),
         );
         for i in 0..6 {

@@ -68,15 +68,14 @@ ael.Component("middleware") {
     title="Middleware", statement="Portable."
     forbids=[ref.Component("adapter", per=ref.Requirement("portable_core"))]
     satisfies=[ref.Requirement("portable_core")]
+    binds = [impl.Bind {code = [impl.Glob("src/middleware.ts")]}]
 }
-ael.Component("adapter") { title="Adapter", statement="Host." }
+ael.Component("adapter") { title="Adapter", statement="Host.", binds = [impl.Bind {code = [impl.Glob("src/adapter.ts")]}] }
 ael.Decision("adapter_boundary") {
     title="Boundary", statement="Host types stay in adapters."
     rationale="Middleware should run on every host."
     motivated_by=[ref.Requirement("portable_core")], affects = [ref.Component("adapter")]
 }
-impl.Bind(ref.Component("middleware")) { code = [impl.Glob("src/middleware.ts")] }
-impl.Bind(ref.Component("adapter")) { code = [impl.Glob("src/adapter.ts")] }
 "#,
     );
     repo.with_kcl_mod("repo", &[])

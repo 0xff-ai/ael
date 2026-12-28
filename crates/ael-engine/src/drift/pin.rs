@@ -1250,8 +1250,8 @@ mod tests {
 ael.Component("api") { title = "API", statement = "Serves requests." }
 ael.Invariant("safe") {
     category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("api")]
+    binds = [impl.Bind {verifiers = [impl.File("proof.txt")]}]
 }
-impl.Bind(ref.Invariant("safe")) { verifiers = [impl.File("proof.txt")] }
 "#),
             )
             .write("proof.txt", "original");

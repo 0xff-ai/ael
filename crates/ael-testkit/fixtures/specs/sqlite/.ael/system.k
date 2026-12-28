@@ -26,6 +26,11 @@ ael.Invariant("no_daemon_process") {
     title = "No daemon process"
     statement = "No background server process; multi-process coordination uses OS file locking and shared memory via VFS."
     scope = [ref.Component("pager"), ref.Component("wal"), ref.Extern("os_vfs")]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap { reason = "No test is bound to this claim. A coordinator process started when a database opens would escape." }]
+        }
+    ]
 }
 
 ael.Invariant("backward_compat_file_format") {
@@ -33,6 +38,11 @@ ael.Invariant("backward_compat_file_format") {
     title = "Backward compat file format"
     statement = "SQLite3 database files remain readable and writable across releases without migration (stable through 2050)."
     scope = [ref.Interface("db_file_v3")]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap { reason = "No test is bound that opens files written by another release. A page layout change that older releases cannot read would escape." }]
+        }
+    ]
 }
 
 ael.Invariant("atomic_commit_on_power_loss") {
@@ -45,6 +55,15 @@ ael.Invariant("atomic_commit_on_power_loss") {
         ext.Regime {journal_mode = ["DELETE", "TRUNCATE", "PERSIST"], synchronous = ["FULL", "EXTRA"]}
     ]
     assumes = [ref.Assumption("fsync_is_durable")]
+    binds = [
+        impl.Bind {
+            verifiers = [
+                impl.Symbol("crash::test_crash_recovery")
+                impl.Symbol("crash8::test_crash_8k_pages")
+                impl.Symbol("crash::test_power_loss_atomic_commit")
+            ]
+        }
+    ]
 }
 
 ael.Invariant("wal_commit_durable") {
@@ -54,6 +73,7 @@ ael.Invariant("wal_commit_durable") {
     scope = [ref.Component("wal"), ref.State("wal_file")]
     holds_in = [ext.Regime {journal_mode = ["WAL"], synchronous = ["FULL", "EXTRA"]}]
     assumes = [ref.Assumption("fsync_is_durable")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("walcrash::test_wal_commit_survives_power_loss")]}]
 }
 
 ael.Invariant("single_writer_serialization") {
@@ -62,6 +82,14 @@ ael.Invariant("single_writer_serialization") {
     statement = "At most one connection across all OS processes mutates the database file or WAL at any moment."
     scope = [ref.State("file_lock"), ref.Component("pager"), ref.Component("wal")]
     assumes = [ref.Assumption("posix_locks_honored")]
+    binds = [
+        impl.Bind {
+            verifiers = [
+                impl.Symbol("lock::test_single_writer_lock")
+                impl.Symbol("wal::test_wal_writer_serialization")
+            ]
+        }
+    ]
 }
 
 ael.Invariant("wal_snapshot_isolation") {
@@ -70,6 +98,14 @@ ael.Invariant("wal_snapshot_isolation") {
     statement = "A WAL reader sees a consistent point-in-time snapshot pinned at its read-mark frame; checkpoints never overwrite frames needed by active readers."
     scope = [ref.Component("wal"), ref.State("wal_file")]
     holds_in = [ext.Regime {journal_mode = ["WAL"]}]
+    binds = [
+        impl.Bind {
+            verifiers = [
+                impl.Symbol("wal2::test_wal_snapshot_isolation")
+                impl.Symbol("walcksum::test_wal_frame_checksums")
+            ]
+        }
+    ]
 }
 
 # --- Components, Interfaces & State ---
@@ -245,6 +281,15 @@ ael.Operation("sql_prepare_step") {
         SQLITE_FULL = "disk full during page/WAL write; transaction rolled back safely"
     }
     satisfies = [ref.Requirement("acid_transactions"), ref.Requirement("zero_config_embedded")]
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("prepare::sqlite3_prepare_v2")
+                impl.Symbol("vdbeapi::sqlite3_step")
+                impl.Symbol("vdbeapi::sqlite3_finalize")
+            ]
+        }
+    ]
 }
 
 ael.Operation("pager_commit") {
@@ -260,6 +305,14 @@ ael.Operation("pager_commit") {
         SQLITE_IOERR = "I/O failure mid-commit; rollback journal or uncommitted WAL frames leave prior state intact"
     }
     preserves = [ref.Invariant("atomic_commit_on_power_loss"), ref.Invariant("wal_commit_durable"), ref.Invariant("single_writer_serialization")]
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("pager::sqlite3PagerCommitPhaseOne")
+                impl.Symbol("pager::sqlite3PagerCommitPhaseTwo")
+            ]
+        }
+    ]
 }
 
 ael.Operation("wal_checkpoint") {
@@ -275,6 +328,14 @@ ael.Operation("wal_checkpoint") {
         SQLITE_BUSY = "active reader holds read mark preventing full/truncate checkpoint"
     }
     preserves = [ref.Invariant("wal_snapshot_isolation"), ref.Invariant("wal_commit_durable"), ref.Invariant("atomic_commit_on_power_loss")]
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("wal::sqlite3WalCheckpoint")
+                impl.Symbol("wal::walCheckpoint")
+            ]
+        }
+    ]
 }
 
 ael.Flow("sql_execution_pipeline") {
@@ -331,59 +392,3 @@ ael.Assumption("posix_locks_honored") {
 }
 
 # --- Implementation Bindings ---
-
-impl.Bind(ref.Invariant("no_daemon_process")) {
-    gaps = [impl.Gap { reason = "No test is bound to this claim. A coordinator process started when a database opens would escape." }]
-}
-
-impl.Bind(ref.Invariant("backward_compat_file_format")) {
-    gaps = [impl.Gap { reason = "No test is bound that opens files written by another release. A page layout change that older releases cannot read would escape." }]
-}
-
-impl.Bind(ref.Invariant("atomic_commit_on_power_loss")) {
-    verifiers = [
-        impl.Symbol("crash::test_crash_recovery")
-        impl.Symbol("crash8::test_crash_8k_pages")
-        impl.Symbol("crash::test_power_loss_atomic_commit")
-    ]
-}
-
-impl.Bind(ref.Invariant("wal_commit_durable")) {
-    verifiers = [impl.Symbol("walcrash::test_wal_commit_survives_power_loss")]
-}
-
-impl.Bind(ref.Invariant("single_writer_serialization")) {
-    verifiers = [
-        impl.Symbol("lock::test_single_writer_lock")
-        impl.Symbol("wal::test_wal_writer_serialization")
-    ]
-}
-
-impl.Bind(ref.Invariant("wal_snapshot_isolation")) {
-    verifiers = [
-        impl.Symbol("wal2::test_wal_snapshot_isolation")
-        impl.Symbol("walcksum::test_wal_frame_checksums")
-    ]
-}
-
-impl.Bind(ref.Operation("sql_prepare_step")) {
-    code = [
-        impl.Symbol("prepare::sqlite3_prepare_v2")
-        impl.Symbol("vdbeapi::sqlite3_step")
-        impl.Symbol("vdbeapi::sqlite3_finalize")
-    ]
-}
-
-impl.Bind(ref.Operation("pager_commit")) {
-    code = [
-        impl.Symbol("pager::sqlite3PagerCommitPhaseOne")
-        impl.Symbol("pager::sqlite3PagerCommitPhaseTwo")
-    ]
-}
-
-impl.Bind(ref.Operation("wal_checkpoint")) {
-    code = [
-        impl.Symbol("wal::sqlite3WalCheckpoint")
-        impl.Symbol("wal::walCheckpoint")
-    ]
-}

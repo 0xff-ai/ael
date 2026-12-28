@@ -972,12 +972,17 @@ impl.Bind(ref.Operation("inspect")) {
 import ael.impl
 import ael.ref
 
-ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
-ael.Operation("send") { owner = ref.Component("queue"), title = "Send", statement = "Send a job." }
-impl.Bind(ref.Component("queue")) { code = [impl.Symbol("Queue")] }
-impl.Bind(ref.Operation("send")) {
-    code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
-    verifiers = [impl.Symbol("sends_once")]
+ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", binds = [impl.Bind {code = [impl.Symbol("Queue")]}] }
+ael.Operation("send") {
+    owner = ref.Component("queue")
+    title = "Send"
+    statement = "Send a job."
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
+            verifiers = [impl.Symbol("sends_once")]
+        }
+    ]
 }
 "#,
         );
@@ -1075,11 +1080,15 @@ impl.Bind(ref.Operation("send")) {
             "system.k",
             r#"import ael
 import ael.impl
-import ael.ref
-ael.Component("core") { title = "Core", statement = "Core." }
-impl.Bind(ref.Component("core")) {
-    code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
-            impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
+ael.Component("core") {
+    title = "Core"
+    statement = "Core."
+    binds = [
+        impl.Bind {
+            code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
+                    impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
+        }
+    ]
 }
 "#,
         );
@@ -1111,10 +1120,10 @@ impl.Bind(ref.Component("core")) {
             "system.k",
             r#"import ael
 import ael.impl
-import ael.ref
-ael.Component("core") { title = "Core", statement = "Core." }
-impl.Bind(ref.Component("core")) {
-    code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]
+ael.Component("core") {
+    title = "Core"
+    statement = "Core."
+    binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]}]
 }
 "#,
         );

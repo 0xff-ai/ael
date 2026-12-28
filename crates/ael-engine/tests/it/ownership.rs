@@ -566,10 +566,13 @@ fn sibling_hint_respects_boundaries_and_literal_directories() {
     let spec = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("core") { title = "Core", statement = "Core.", forbids = [ref.Component("cli")] }
-ael.Component("cli") { title = "Cli", statement = "Cli." }
-impl.Bind(ref.Component("core")) { code = [impl.File("src/[core]/owned.ts")] }
-impl.Bind(ref.Component("cli")) { code = [impl.File("src/cli.ts")] }
+ael.Component("core") {
+    title = "Core"
+    statement = "Core."
+    forbids = [ref.Component("cli")]
+    binds = [impl.Bind {code = [impl.File("src/[core]/owned.ts")]}]
+}
+ael.Component("cli") { title = "Cli", statement = "Cli.", binds = [impl.Bind {code = [impl.File("src/cli.ts")]}] }
 "#;
     let message = || {
         let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();

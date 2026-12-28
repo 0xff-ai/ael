@@ -10,24 +10,44 @@ use ael_testkit::{TestRepo, ael};
 const TWO_COMPONENT_SPEC: &str = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("api") { title = "API", statement = "Handles incoming requests.", forbids = [ref.Component("storage")] }
-ael.Component("storage") { title = "Storage", statement = "Persists durable records." }
-ael.Invariant("isolated_storage") { title = "Isolated storage", statement = "API never imports storage directly.", scope = [ref.Component("api")] }
-ael.Operation("handle") { owner = ref.Component("api"), title = "Handle", statement = "Serve one API request.", preserves = [ref.Invariant("isolated_storage")] }
-impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api*.rs"), impl.Glob("src/lib.rs")] }
-impl.Bind(ref.Component("storage")) { code = [impl.Glob("src/storage*.rs")] }
-impl.Bind(ref.Operation("handle")) { code = [impl.Symbol("handle") {purpose = "Request handler."}] }
-impl.Bind(ref.Invariant("isolated_storage")) { verifiers = [impl.File("src/api.rs")] }
+ael.Component("api") {
+    title = "API"
+    statement = "Handles incoming requests."
+    forbids = [ref.Component("storage")]
+    binds = [impl.Bind {code = [impl.Glob("src/api*.rs"), impl.Glob("src/lib.rs")]}]
+}
+ael.Component("storage") {
+    title = "Storage"
+    statement = "Persists durable records."
+    binds = [impl.Bind {code = [impl.Glob("src/storage*.rs")]}]
+}
+ael.Invariant("isolated_storage") {
+    title = "Isolated storage"
+    statement = "API never imports storage directly."
+    scope = [ref.Component("api")]
+    binds = [impl.Bind {verifiers = [impl.File("src/api.rs")]}]
+}
+ael.Operation("handle") {
+    owner = ref.Component("api")
+    title = "Handle"
+    statement = "Serve one API request."
+    preserves = [ref.Invariant("isolated_storage")]
+    binds = [impl.Bind {code = [impl.Symbol("handle") {purpose = "Request handler."}]}]
+}
 "#;
 
 const VIEWS_SPEC: &str = r#"ael.Interface("store") { title = "Store", statement = "Write records.", mechanism = "api" }
-ael.Component("storage") { title = "Storage", statement = "Store records.", implements = [ref.Interface("store")] }
+ael.Component("storage") {
+    title = "Storage"
+    statement = "Store records."
+    implements = [ref.Interface("store")]
+    binds = [impl.Bind {code = [impl.Glob("src/storage.rs")]}]
+}
 ael.Component("api") {
     title = "API", statement = "Handle requests."
     uses = [ref.Component("storage"), ref.Interface("store")]
+    binds = [impl.Bind {code = [impl.Glob("src/api.rs")]}]
 }
-impl.Bind(ref.Component("storage")) { code = [impl.Glob("src/storage.rs")] }
-impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api.rs")] }
 ael.Operation("persist") { owner = ref.Component("storage"), title = "Persist", statement = "Write." }
 ael.Operation("list") { owner = ref.Component("storage"), title = "List", statement = "Read." }
 ael.Operation("handle") {
@@ -35,8 +55,8 @@ ael.Operation("handle") {
     title = "Handle", statement = "Accept requests."
     calls = [ref.Operation("persist")], preserves = [ref.Invariant("latency")]
     rationale = "Clients time out."
+    binds = [impl.Bind {code = [impl.Symbol("handle")]}]
 }
-impl.Bind(ref.Operation("handle")) { code = [impl.Symbol("handle")] }
 schema Regime(ael.Regime):
     mode?: ["sync" | "async"]
 

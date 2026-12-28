@@ -198,12 +198,12 @@ fn a_missing_symbol_stays_with_the_file_it_was_pinned_in() {
 import ael.impl
 import ael.ref
 
-ael.Component("a") { title = "A", statement = "Owns a." }
-ael.Operation("run") { owner = ref.Component("a"), title = "Run", statement = "Runs." }
-impl.Bind(ref.Component("a")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("run")) {
-    code = [impl.Symbol("go")]
-    verifiers = [impl.Symbol("goes")]
+ael.Component("a") { title = "A", statement = "Owns a.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("run") {
+    owner = ref.Component("a")
+    title = "Run"
+    statement = "Runs."
+    binds = [impl.Bind {code = [impl.Symbol("go")], verifiers = [impl.Symbol("goes")]}]
 }
 "#,
         )
@@ -317,14 +317,15 @@ fn an_anchor_in_another_components_file_reports_the_owner_and_changes_no_ownersh
 import ael.impl
 import ael.ref
 
-ael.Component("a") { title = "A", statement = "Owns a." }
-ael.Component("b") { title = "B", statement = "Owns b." }
-ael.Operation("run") { owner = ref.Component("a"), title = "Run", statement = "Runs." }
-ael.Operation("stop") { owner = ref.Component("a"), title = "Stop", statement = "Stops." }
-impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a/**")] }
-impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b/**")] }
-impl.Bind(ref.Operation("run")) { code = [impl.Symbol("go")] }
-impl.Bind(ref.Operation("stop")) { code = [impl.Symbol("halt")] }
+ael.Component("a") { title = "A", statement = "Owns a.", binds = [impl.Bind {code = [impl.Glob("src/a/**")]}] }
+ael.Component("b") { title = "B", statement = "Owns b.", binds = [impl.Bind {code = [impl.Glob("src/b/**")]}] }
+ael.Operation("run") { owner = ref.Component("a"), title = "Run", statement = "Runs.", binds = [impl.Bind {code = [impl.Symbol("go")]}] }
+ael.Operation("stop") {
+    owner = ref.Component("a")
+    title = "Stop"
+    statement = "Stops."
+    binds = [impl.Bind {code = [impl.Symbol("halt")]}]
+}
 "#,
         )
         .write("src/a/io.rs", "pub fn halt() {}\n")

@@ -9,8 +9,12 @@ import ael.impl
 import ael.ref
 
 ael.Component("ledger") { title = "Ledger", statement = "Keeps balances." }
-ael.Invariant("safe") { title = "Safe", statement = "Stays positive.", scope = [ref.Component("ledger")] }
-impl.Bind(ref.Invariant("safe")) { verifiers = [impl.File("proof.txt")] }
+ael.Invariant("safe") {
+    title = "Safe"
+    statement = "Stays positive."
+    scope = [ref.Component("ledger")]
+    binds = [impl.Bind {verifiers = [impl.File("proof.txt")]}]
+}
 "#;
 
 fn exit_code(root: &Path, args: &[&str]) -> i32 {

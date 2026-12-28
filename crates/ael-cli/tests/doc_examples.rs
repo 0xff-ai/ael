@@ -190,14 +190,28 @@ const QUICK_START_COMMIT: &str =
 const QUICK_START_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("http") { title = "HTTP", statement = "HTTP request handling.", uses = [ref.Component("storage")] }
-ael.Component("storage") { title = "Storage", statement = "Write-ahead log storage.", forbids = [ref.Component("http")] }
-ael.Operation("append") { owner = ref.Component("storage"), title = "Append", statement = "Append an entry to the WAL." }
-impl.Bind(ref.Component("http")) { code = [impl.Glob("src/http/**")] }
-impl.Bind(ref.Component("storage")) { code = [impl.Glob("src/storage/**")] }
-impl.Bind(ref.Operation("append")) {
-    code = [impl.Symbol("append")]
-    verifiers = [impl.File("src/storage/wal.test.ts")]
+ael.Component("http") {
+    title = "HTTP"
+    statement = "HTTP request handling."
+    uses = [ref.Component("storage")]
+    binds = [impl.Bind {code = [impl.Glob("src/http/**")]}]
+}
+ael.Component("storage") {
+    title = "Storage"
+    statement = "Write-ahead log storage."
+    forbids = [ref.Component("http")]
+    binds = [impl.Bind {code = [impl.Glob("src/storage/**")]}]
+}
+ael.Operation("append") {
+    owner = ref.Component("storage")
+    title = "Append"
+    statement = "Append an entry to the WAL."
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("append")]
+            verifiers = [impl.File("src/storage/wal.test.ts")]
+        }
+    ]
 }
 "#;
 
