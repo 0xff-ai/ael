@@ -474,15 +474,15 @@ fn ignore_round_trip() {
     ("caller/api.ts","export interface Job { id: string }"),("caller/code.ts","export type Code = \"a\" | \"c\";")])]
 fn contract_signatures(#[case] changes: Files) {
     let mut r = TestRepo::new();
-    let spec = kcl(
-        r#"ael.Component("caller") { title="Caller",statement="Task contracts.", binds = [impl.Bind {code = [impl.Glob("caller/**")]}] }
-ael.Operation("contracts") {
-    owner = ref.Component("caller")
-    title="Contracts"
-    statement="Type contracts."
-    binds = [impl.Bind {code = [impl.Symbol("Task"), impl.Symbol("Job"), impl.Symbol("Code")]}]
-}"#,
-    );
+    let spec = kcl(r#"
+            ael.Component("caller") { title="Caller",statement="Task contracts.", binds = [impl.Bind {code = [impl.Glob("caller/**")]}] }
+            ael.Operation("contracts") {
+                owner = ref.Component("caller")
+                title="Contracts"
+                statement="Type contracts."
+                binds = [impl.Bind {code = [impl.Symbol("Task"), impl.Symbol("Job"), impl.Symbol("Code")]}]
+            }
+        "#);
     r.with_kcl_mod("corpus", &[]).spec("system.k", &spec);
     r.write("caller/api.rs", "pub trait Task { fn id(&self) -> u32; }");
     r.write("caller/api.ts", "export interface Job { id: number }");

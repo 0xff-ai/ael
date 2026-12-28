@@ -102,45 +102,47 @@ fn requirement(text: &str) -> String {
 }
 
 fn ledger_spec() -> String {
-    kcl(
-        r#"ael.Component("ledger") { title = "Fixture", statement = "Ledger component.", binds = [impl.Bind {code = [impl.Glob("src/ledger/**")]}] }
-ael.Invariant("wal_before_balance") {
-    category = "safety"
-    title = "Fixture"
-    statement = "WAL must flush before balance update."
-    scope = [ref.Component("ledger")]
-    binds = [
-        impl.Bind {
-            verifiers = [impl.Symbol("test_wal_before_balance"), impl.Label("wal_barrier")]
-        }
-    ]
-}
-ael.Operation("transfer") {
-    owner = ref.Component("ledger")
-    title = "Fixture"
-    statement = "Transfer funds."
-    preserves = [ref.Invariant("wal_before_balance")]
-    binds = [impl.Bind {code = [impl.Symbol("Ledger::transfer_count")]}]
-}"#,
-    )
+    kcl(r#"
+            ael.Component("ledger") { title = "Fixture", statement = "Ledger component.", binds = [impl.Bind {code = [impl.Glob("src/ledger/**")]}] }
+            ael.Invariant("wal_before_balance") {
+                category = "safety"
+                title = "Fixture"
+                statement = "WAL must flush before balance update."
+                scope = [ref.Component("ledger")]
+                binds = [
+                    impl.Bind {
+                        verifiers = [impl.Symbol("test_wal_before_balance"), impl.Label("wal_barrier")]
+                    }
+                ]
+            }
+            ael.Operation("transfer") {
+                owner = ref.Component("ledger")
+                title = "Fixture"
+                statement = "Transfer funds."
+                preserves = [ref.Invariant("wal_before_balance")]
+                binds = [impl.Bind {code = [impl.Symbol("Ledger::transfer_count")]}]
+            }
+        "#)
 }
 
 fn waiver_fixture_spec() -> String {
-    kcl(r#"ael.Component("a") {
-    title = "Fixture"
-    statement = "Component A."
-    forbids = [ref.Component("b")]
-    preserves = [ref.Invariant("checked")]
-    binds = [impl.Bind {code = [impl.Glob("src/a.rs")]}]
-}
-ael.Component("b") { title = "Fixture", statement = "Component B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
-ael.Invariant("checked") {
-    category = "safety"
-    title = "Fixture"
-    statement = "Checked invariant."
-    scope = [ref.Component("a")]
-    binds = [impl.Bind {verifiers = [impl.Symbol("test_checked")]}]
-}"#)
+    kcl(r#"
+        ael.Component("a") {
+            title = "Fixture"
+            statement = "Component A."
+            forbids = [ref.Component("b")]
+            preserves = [ref.Invariant("checked")]
+            binds = [impl.Bind {code = [impl.Glob("src/a.rs")]}]
+        }
+        ael.Component("b") { title = "Fixture", statement = "Component B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
+        ael.Invariant("checked") {
+            category = "safety"
+            title = "Fixture"
+            statement = "Checked invariant."
+            scope = [ref.Component("a")]
+            binds = [impl.Bind {verifiers = [impl.Symbol("test_checked")]}]
+        }
+    "#)
 }
 
 #[test]

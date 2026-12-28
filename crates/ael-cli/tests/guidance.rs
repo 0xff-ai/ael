@@ -148,20 +148,21 @@ fn code_remedies_leave_binding_changes_for_review() {
 fn routed_import_repairs_match_for_one_or_many_callers() {
     let repo = TestRepo::new();
     let spec = ael_testkit::kcl(
-        r#"ael.Component("legacy") { title = "Legacy", statement = "Legacy services.", binds = [impl.Bind {code = [impl.Glob("legacy/**")]}] }
-ael.Component("caller") {
-    title = "Caller", statement = "Independent caller."
-    forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
-    satisfies = [ref.Requirement("standalone")]
-    binds = [impl.Bind {code = [impl.Glob("caller/**")]}]
-}
-ael.Requirement("standalone") { title = "Standalone", statement = "Use standalone services." }
-ael.Decision("isolation") {
-    title = "Isolation", statement = "Keep services separate."
-    rationale = "Avoid coupling."
-    affects = [ref.Requirement("standalone")]
-}
-"#,
+        r#"
+            ael.Component("legacy") { title = "Legacy", statement = "Legacy services.", binds = [impl.Bind {code = [impl.Glob("legacy/**")]}] }
+            ael.Component("caller") {
+                title = "Caller", statement = "Independent caller."
+                forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
+                satisfies = [ref.Requirement("standalone")]
+                binds = [impl.Bind {code = [impl.Glob("caller/**")]}]
+            }
+            ael.Requirement("standalone") { title = "Standalone", statement = "Use standalone services." }
+            ael.Decision("isolation") {
+                title = "Isolation", statement = "Keep services separate."
+                rationale = "Avoid coupling."
+                affects = [ref.Requirement("standalone")]
+            }
+        "#,
     );
     repo.with_kcl_mod("fixture", &[])
         .spec("system.k", &spec)
