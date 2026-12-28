@@ -2,8 +2,11 @@
 //!
 //! Avoids developer `~/.gitconfig` interference (`commit.gpgsign`, `status.showUntrackedFiles`,
 //! `core.autocrlf`) and eliminates duplicated `run_git` / `init_git_repo` preambles across crates.
+//! [`AelCommand`] runs the `ael` binary with the same isolation.
 
+mod cli;
 mod git;
+pub use cli::{AelCommand, CliOutput, DaemonGuard};
 pub use git::git_cmd;
 use serde_json::Value;
 pub mod middleware;
@@ -46,6 +49,12 @@ pub struct TestRepo {
     /// to `/private/var`, and `ael` reports resolved paths.
     root: PathBuf,
     commit_seq: i64,
+}
+
+impl AsRef<Path> for TestRepo {
+    fn as_ref(&self) -> &Path {
+        &self.root
+    }
 }
 
 impl TestRepo {
