@@ -1202,14 +1202,6 @@ pub struct ComponentForbid {
     )]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub reason: Option<String>,
-    /// Ignore explicit TypeScript `import type` / `export type` declarations at this boundary.
-    /// Value imports and inline type specifiers still count.
-    #[serde(
-        default,
-        deserialize_with = "null_as_false",
-        skip_serializing_if = "is_false"
-    )]
-    pub allow_explicit_type_only_imports: bool,
 }
 
 impl ComponentForbid {
@@ -1219,10 +1211,10 @@ impl ComponentForbid {
         self.target.key()
     }
 
-    /// True if this entry carries `per`, `reason`, or import-mode context.
+    /// True if this entry carries `per` or `reason`.
     #[must_use]
     pub const fn has_context(&self) -> bool {
-        self.per.is_some() || self.reason.is_some() || self.allow_explicit_type_only_imports
+        self.per.is_some() || self.reason.is_some()
     }
 }
 
@@ -1234,15 +1226,6 @@ fn non_blank_reason<'de, D: Deserializer<'de>>(
         return Err(de::Error::custom("`reason` must be non-empty when set"));
     }
     Ok(reason)
-}
-
-fn null_as_false<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or_default())
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)] // Serde omission predicates take references.
-pub(crate) fn is_false(value: &bool) -> bool {
-    !value
 }
 
 /// Typed body of a `Component` entity (`schema/ael/arch.k`).

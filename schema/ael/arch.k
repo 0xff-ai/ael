@@ -49,12 +49,11 @@ schema Component[slug: str](Entity):
 
     Bind repo files to internal components via `impl.Bind.code` globs; set `external = True` for third-party deps outside this repo and bind their packages via `impl.Bind.code`.
 
-    `allow_explicit_type_only_imports` on a `forbids` entry applies only to whole TypeScript workspace
-    `import type` / `export type` declarations, including `export type *` and
-    `export type * as X`. Inline `{ type T }` specifiers and dynamic `import()`
-    remain strict. Nearest declarations override inherited boundary options.
-    External TypeScript package resolution already excludes type-only references,
-    including inline type specifiers, independently of this workspace-boundary flag.
+    `forbids` covers dependencies that exist when the program runs, for files in this repo and for external
+    packages. An import that is certain to be erased never counts: TypeScript `import type` and `export type`
+    declarations, TypeScript `import("x").T` types, and Python imports under `if TYPE_CHECKING:`. An inline
+    `import { type T }` counts, because the module can still be loaded. When a type-only dependency across a
+    boundary matters, give the shared types a component of their own that both sides use.
 
     Examples
     --------

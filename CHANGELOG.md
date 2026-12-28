@@ -74,6 +74,15 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a `forbids` entry is the reference itself with `per` and `reason` beside its
   `id`, and `per` is one value. `ael diff` cannot compare against a revision
   that still declares a `Forbid`.
+- **Breaking:** `allow_explicit_type_only_imports` is gone, and one rule replaces
+  it. `forbids` covers dependencies that exist when the program runs, so
+  `import type`, `export type` and `import("x").T` in TypeScript never count, as
+  imports under `if TYPE_CHECKING:` in Python already did not. A spec can no
+  longer forbid a type-only import; give shared types their own component
+  instead. An inline `import { type T }` can still load its module, so it now
+  counts for external packages as it does for files in the repository. Write
+  `import type { T }` to avoid the finding. `ael vet` no longer lists an
+  undeclared edge that has only type-only imports.
 - **Breaking:** the `Config` kind, `ConfigGate` and the `when` gates on
   constraints, invariants, operations and flows are gone, along with
   `spec/config-gate` and `vet/unconditioned-config-ref`. State the condition

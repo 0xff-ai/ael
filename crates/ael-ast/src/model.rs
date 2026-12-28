@@ -982,6 +982,12 @@ impl SymbolSpan {
             |c| c.mentions(name),
         )
     }
+    /// Whether this is an import that is certain to be erased before the program runs
+    /// ([`ImportRef::is_erased`](crate::ImportRef::is_erased)). False for other spans.
+    pub fn is_erased_import(&self) -> bool {
+        self.import_ref().is_some_and(crate::ImportRef::is_erased)
+    }
+
     pub fn is_inline_import(&self) -> bool {
         self.import_ref()
             .is_some_and(|c| c.flags.contains(crate::core::ImportFlags::INLINE))

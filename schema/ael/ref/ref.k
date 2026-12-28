@@ -11,8 +11,8 @@ requirement = lambda slug: str -> ael.RequirementRef { ael.RequirementRef { id =
 invariant = lambda slug: str -> ael.InvariantRef { ael.InvariantRef { id = slug } }
 
 # Build a typed `ComponentRef` for `ael.Component("<slug>")` (exposes `.operation()`, `.state()`). In `Component.forbids` only, say why the dependency is prohibited: `per` when it follows from a recorded `Requirement`, `Invariant` or `Decision`, `reason` for a local explanation, or both.
-component = lambda slug: str, reason: str = Undefined, per: ael.RequirementRef | ael.InvariantRef | ael.DecisionRef = Undefined, allow_explicit_type_only_imports: bool = Undefined -> ael.ComponentRef {
-    ael.ComponentRef { id = slug, reason = reason, per = per, allow_explicit_type_only_imports = allow_explicit_type_only_imports }
+component = lambda slug: str, reason: str = Undefined, per: ael.RequirementRef | ael.InvariantRef | ael.DecisionRef = Undefined -> ael.ComponentRef {
+    ael.ComponentRef { id = slug, reason = reason, per = per }
 }
 
 # Build a typed `InterfaceRef` for `ael.Interface("<slug>")`.

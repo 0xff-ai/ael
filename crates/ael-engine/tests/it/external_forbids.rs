@@ -105,80 +105,94 @@ fn assert_drift(findings: &[ael_model::Diagnostic], file: &str, line: u64, messa
     assert_eq!(loc.file, std::path::Path::new(file), "{finding:?}");
     assert_eq!(loc.line, line);
 }
+/// Every `arch/forbidden-dep` finding as `(file, line, target component)`, sorted.
+fn forbidden_imports(engine: &mut Engine) -> Vec<(String, u64, String)> {
+    let report = engine.check(&CheckOptions::default()).unwrap();
+    let mut findings: Vec<_> = report
+        .diagnostics()
+        .iter()
+        .map(|diag| {
+            assert_eq!(diag.rule, Rule::ArchForbiddenDep, "{report:?}");
+            let loc = diag.loc.as_ref().unwrap();
+            // "`file` (component.caller) imports `x` (component.target), which ..."
+            let target = diag.message.split("(component.").nth(2).unwrap();
+            let target = target.split([')', ',']).next().unwrap();
+            let file = loc.file.to_string_lossy().replace('\\', "/");
+            (file, loc.line, target.to_owned())
+        })
+        .collect();
+    findings.sort();
+    findings
+}
+/// `forbids` covers dependencies that exist when the program runs. An import that is certain to be
+/// erased never counts, whatever its language and wherever its target lives.
 #[test]
-fn internal_forbid_can_skip_explicit_type_only_import_export_declarations() {
-    let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("caller") {
-    title = "Fixture", statement = "Caller."
-    forbids = [ref.component("private", reason = "Keep implementation details private.", allow_explicit_type_only_imports = True)]
-}
-ael.Component("private") { title = "Fixture", statement = "Private implementation." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("app/**")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
-"#),
-        )
-        .write(
-            "private/private.ts",
-            "export type Secret = string; export const value = 'secret';",
-        )
-        .write(
-            "app/main.ts",
-            r#"import type { Secret } from '../private/private';
-import { type Secret } from '../private/private';
-export type { Secret } from '../private/private';
-import { value } from '../private/private';
-"#,
-        );
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert_forbidden_imports(
-        &mut engine,
-        "app/main.ts",
-        &[(2, "private", ""), (4, "private", "")],
-    );
-}
-
-#[test]
-fn internal_forbid_counts_type_only_imports_by_default() {
-    let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("caller") {
-    title = "Fixture", statement = "Caller."
-    forbids = [ref.component("private", reason = "Keep implementation details private.")]
-}
-ael.Component("private") { title = "Fixture", statement = "Private implementation." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("app/**")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
-"#),
-        )
-        .write(
-            "private/private.ts",
-            "export type Secret = string; export const value = 'secret';",
-        )
-        .write(
-            "app/main.ts",
-            r#"import type { Secret } from '../private/private';
-import { type Secret } from '../private/private';
-export type { Secret } from '../private/private';
-import { value } from '../private/private';
-"#,
-        );
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert_forbidden_imports(
-        &mut engine,
-        "app/main.ts",
+fn forbids_ignore_erased_imports_of_repo_files_and_external_packages() {
+    let repo = forbidden_repo(
+        None,
+        &["app/**"],
         &[
-            (1, "private", ""),
-            (2, "private", ""),
-            (3, "private", ""),
-            (4, "private", ""),
+            ("private", Local("private/**")),
+            ("fs", External(&["node:fs"])),
+            ("subprocess", External(&[])),
         ],
+    );
+    fixture!(repo,
+        "private/api.ts" => "export type Secret = string;\nexport class Vault {}\n",
+        "private/secret.py" => "class Task: ...\n",
+        // Lines 2 and 5 name a class, so only the syntax says that the import is erased.
+        "app/erased.ts" => "import type { Secret } from '../private/api';
+import type { Vault } from '../private/api';
+import type * as Api from '../private/api';
+export type { Secret } from '../private/api';
+export type { Vault } from '../private/api';
+type Q = typeof import('../private/api');
+type I = import('../private/api').Vault;
+import type { Stats } from 'node:fs';
+import type * as Fs from 'node:fs';
+export type { Stats } from 'node:fs';
+type F = typeof import('node:fs');
+type S = import('node:fs').Stats;
+import type Legacy = require('node:fs');
+",
+        "app/erased.py" => "from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from private.secret import Task
+    import subprocess
+",
+        // `import { type T }` is emitted as `import {}` under `verbatimModuleSyntax`.
+        "app/inline.ts" => "import { type Secret } from '../private/api';
+export { type Secret } from '../private/api';
+import { type Stats } from 'node:fs';
+export { type Stats } from 'node:fs';
+",
+        "app/value.ts" => "import { Vault } from '../private/api';
+import { readFile } from 'node:fs';
+const kind = typeof import('node:fs');
+",
+        "app/value.py" => "from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    pass
+else:
+    import subprocess
+from private.secret import Task
+",
+    );
+    let mut engine = open_engine(&repo);
+    assert_eq!(
+        forbidden_imports(&mut engine),
+        [
+            ("app/inline.ts", 1, "private"),
+            ("app/inline.ts", 2, "private"),
+            ("app/inline.ts", 3, "fs"),
+            ("app/inline.ts", 4, "fs"),
+            ("app/value.py", 5, "subprocess"),
+            ("app/value.py", 6, "private"),
+            ("app/value.ts", 1, "private"),
+            ("app/value.ts", 2, "fs"),
+            ("app/value.ts", 3, "fs"),
+        ]
+        .map(|(file, line, target)| (file.to_owned(), line, target.to_owned()))
     );
 }
 
@@ -246,6 +260,7 @@ import 'former_fs';
             (10, "@aws-sdk/client-s3", ""),
             (11, "@aws-sdk/client-s3", ""),
             (12, "express", ""),
+            (19, "node_fs", ""),
             (26, "secret", ""),
         ],
     );
@@ -598,19 +613,17 @@ fn typescript_reexports_keep_external_origins_for_runtime_requests() {
     let repo = forwarding_repo("gateway/**", "node:fs");
     let mut engine = open_engine(&repo);
 
-    // A star re-export keeps every package origin, so the value import is forbidden.
+    // A star re-export keeps every package origin. An inline `type` specifier counts like any
+    // other, as it does when the barrel forwards a repo file.
     fixture!(repo,
         "gateway/index.ts" => "export * from 'node:path';\nexport * from 'node:fs';\nexport const local = 1;\n",
-        "app/main.ts" => "import { readFile } from '../gateway';\nimport { local, type Stats } from '../gateway';\n",
+        "app/main.ts" => "import { readFile } from '../gateway';\nimport { local, type Stats } from '../gateway';\nimport { local as other } from '../gateway';\n",
     );
+    let route = ", re-exported at `gateway/index.ts:2` from `node:fs`";
     assert_forwarded_forbids(
         &mut engine,
         "app/main.ts",
-        &[(
-            1,
-            "external",
-            ", re-exported at `gateway/index.ts:2` from `node:fs`",
-        )],
+        &[(1, "external", route), (2, "external", route)],
     );
 
     // Both requests are runtime imports, even though Stats is forwarded as a type.
@@ -1001,7 +1014,7 @@ impl.Bind(ref.component("types")) { code = [impl.glob("packages/pkg/types.d.ts")
         "packages/pkg/runtime.ts" => "export const T = 1;",
         "gateway/index.ts" => "export * from './next';",
         "gateway/next.ts" => "export * from './index';\nexport type { T } from '../packages/pkg/runtime';",
-        "app/main.ts" => "import type { T } from 'pkg';\n\
+        "app/main.ts" => "import { type T } from 'pkg';\n\
          import { T as Value } from 'pkg';\n\
          import { T as Forwarded } from '../gateway';",
     );
@@ -1062,7 +1075,7 @@ fn explicit_type_only_star_exports_and_mixed_barrel_chains_preserve_value_checks
     repo.with_kcl_mod("repo", &[]).spec("system.k", &kcl(r#"
 ael.Component("caller") {
     title = "Caller", statement = "Caller."
-    forbids = [ref.component("private", reason = "Rank", allow_explicit_type_only_imports = True)]
+    forbids = [ref.component("private", reason = "Rank")]
 }
 ael.Component("strict") {title = "Strict", statement = "Strict.", forbids = [ref.component("private")]}
 ael.Component("private") {title = "Private", statement = "Private."}
@@ -1095,9 +1108,6 @@ impl.Bind(ref.component("allowed")) {code = [impl.glob("allowed/**")]}
         ("app/main.ts", 4),
         ("app/main.ts", 7),
         ("app/value-barrel.ts", 1),
-        ("strict/main.ts", 1),
-        ("strict/main.ts", 2),
-        ("strict/main.ts", 3),
     ];
     assert_eq!(
         actual,
@@ -1107,7 +1117,7 @@ impl.Bind(ref.component("allowed")) {code = [impl.glob("allowed/**")]}
 }
 
 #[test]
-fn exempt_type_import_on_a_value_violation_line_is_not_a_precedent_request() {
+fn erased_import_on_a_value_violation_line_is_not_a_precedent_request() {
     use ael_engine::BoundWorkspace;
     let repo = TestRepo::new();
     repo.write(
@@ -1132,7 +1142,7 @@ fn exempt_type_import_on_a_value_violation_line_is_not_a_precedent_request() {
     let graph = super::graph(
         vec![
             entity(
-                serde_json::json!({"kind":"component","id":"caller","title":"Caller","statement":"Caller.","forbids":[{"kind":"component","id":"private","reason":"Rank","allow_explicit_type_only_imports":true}]}),
+                serde_json::json!({"kind":"component","id":"caller","title":"Caller","statement":"Caller.","forbids":[{"kind":"component","id":"private","reason":"Rank"}]}),
             ),
             super::entity(serde_json::json!({"kind":"component","id":"private"})),
             super::entity(serde_json::json!({"kind":"component","id":"allowed"})),

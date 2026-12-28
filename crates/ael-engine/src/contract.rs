@@ -518,7 +518,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         let observed_imports = || {
             let mut imports = BTreeMap::<String, BTreeSet<usize>>::new();
             for span in bound.index().file_imports(file) {
-                for target in bound.import_components(span).keys() {
+                for target in bound.observed_import_components(span).keys() {
                     imports
                         .entry(target.to_string())
                         .or_default()

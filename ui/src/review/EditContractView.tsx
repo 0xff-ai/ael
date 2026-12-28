@@ -173,30 +173,25 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           <ByOwner items={contract.forbids} owner={(f) => f.declared_by}>
             {(forbids) => (
               <ul className="flex flex-col gap-1.5">
-                {forbids.map(
-                  ({ target, declared_by, per, reason, allow_explicit_type_only_imports }) => (
-                    <li key={`${target}:${declared_by}`} className="flex flex-col gap-1.5">
-                      <ContractRefs keys={[target]} tone="forbid" />
-                      {allow_explicit_type_only_imports && (
-                        <span className="t-note">Allows explicit type-only imports/exports.</span>
-                      )}
-                      {(per || reason) && (
-                        <dl className="flex flex-col gap-1.5">
-                          {per && (
-                            <ContractField label="Rules">
-                              <Stamp tone="direct">{per}</Stamp>
-                            </ContractField>
-                          )}
-                          {reason && (
-                            <ContractField label="Reason">
-                              <Prose text={reason} />
-                            </ContractField>
-                          )}
-                        </dl>
-                      )}
-                    </li>
-                  ),
-                )}
+                {forbids.map(({ target, declared_by, per, reason }) => (
+                  <li key={`${target}:${declared_by}`} className="flex flex-col gap-1.5">
+                    <ContractRefs keys={[target]} tone="forbid" />
+                    {(per || reason) && (
+                      <dl className="flex flex-col gap-1.5">
+                        {per && (
+                          <ContractField label="Rules">
+                            <Stamp tone="direct">{per}</Stamp>
+                          </ContractField>
+                        )}
+                        {reason && (
+                          <ContractField label="Reason">
+                            <Prose text={reason} />
+                          </ContractField>
+                        )}
+                      </dl>
+                    )}
+                  </li>
+                ))}
               </ul>
             )}
           </ByOwner>

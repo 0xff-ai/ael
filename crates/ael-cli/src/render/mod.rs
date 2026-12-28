@@ -316,9 +316,6 @@ fn format_ref_list<T: fmt::Display>(items: &[T], backtick: bool) -> String {
 #[must_use]
 fn format_component_forbid_context(entry: &ComponentForbid, backtick: bool) -> String {
     let mut out = String::new();
-    if entry.allow_explicit_type_only_imports {
-        out.push_str(" [allows explicit type-only imports/exports]");
-    }
     if let Some(rule) = &entry.per {
         let rule = format_ref_list(std::slice::from_ref(rule), backtick);
         let _ = write!(out, " [per: {rule}]");

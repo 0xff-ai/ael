@@ -611,7 +611,8 @@ mod suite {
                 ),
                 (spec, mode, origin)
             );
-            if mode == Type {
+            if span.is_erased_import() {
+                assert_eq!(mode, Type);
                 let r = ext.resolve_import(span);
                 assert!(r.files.is_empty() && r.external.is_empty());
             } else {
