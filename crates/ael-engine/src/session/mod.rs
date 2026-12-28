@@ -1856,7 +1856,7 @@ impl Engine {
 
     /// Resolve and confine `file` to a regular, non-hidden file inside this workspace root
     /// (allowing `.ael/`).
-    fn confine_workspace_file(&self, file: &str) -> EngineResult<ael_ast::RepoPath> {
+    pub fn confine_workspace_file(&self, file: &str) -> EngineResult<ael_ast::RepoPath> {
         let path = RepoPath::parse_normalized(file)
             .map_err(|_| EngineError::InvalidInput("file escapes the workspace".into()))?;
         if path
