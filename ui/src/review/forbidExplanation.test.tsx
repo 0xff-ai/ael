@@ -7,17 +7,18 @@ import { WorkspaceScope } from '../atoms';
 import { FieldValue } from '../document/FieldValue';
 import { EditContractView } from './EditContractView';
 
-it('shows the exemption on declared and effective Workbench boundaries', () => {
+it('shows `per` and `reason` on declared and effective boundaries', () => {
   const graph = buildGraph({ view: 'query', query: '', matches: [] });
   const render = (children: ReturnType<typeof createElement>) =>
     renderToStaticMarkup(
       createElement(WorkspaceScope, { ws: 'self', graph, links: 'inert', children }),
     );
-  const target = { kind: 'component' as const, id: 'target' };
-  const option = { ...target, reason: 'Rank', allow_explicit_type_only_imports: true };
-  expect(render(createElement(FieldValue, { field: 'forbids', value: [option] }))).toContain(
-    'Allows explicit type-only imports/exports.',
-  );
+  const forbid = {
+    kind: 'component' as const,
+    id: 'target',
+    per: { kind: 'decision' as const, id: 'log_first' },
+    reason: 'Rank',
+  };
   const batch: EditContractBatch = {
     corpus_status: 'complete',
     items: [
@@ -36,15 +37,20 @@ it('shows the exemption on declared and effective Workbench boundaries', () => {
               target: 'component.target',
               declared_by: 'component.parent',
               reason: 'Rank',
-              per: null,
-              allow_explicit_type_only_imports: true,
+              per: 'decision.log_first',
             },
           ],
         },
       },
     ],
   };
-  expect(render(createElement(EditContractView, { batch }))).toContain(
-    'Allows explicit type-only imports/exports.',
-  );
+  for (const view of [
+    createElement(FieldValue, { field: 'forbids', value: [forbid] }),
+    createElement(EditContractView, { batch }),
+  ]) {
+    const html = render(view);
+    expect(html).toContain('target');
+    expect(html).toContain('log_first');
+    expect(html).toContain('Rank');
+  }
 });

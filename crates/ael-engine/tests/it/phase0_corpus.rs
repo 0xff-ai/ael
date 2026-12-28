@@ -196,7 +196,7 @@ const CALLER: (&str, &str) = (
     &[(2,"caller"),(3,"secret")],"crates/caller/tests/check.rs","use secret::hidden;\n#[test] fn works() { hidden(); }",
     &[WORKSPACE,CALLER,(MANIFEST,PROVIDER),(LIB,"pub fn hidden() {}"),(TASK,"pub trait Task { fn id(&self) -> u32; }\npub(crate) fn run() {}")])]
 #[case::typescript_node(TS,"export {};","import type { Task } from '@api';\nimport { Task as Value } from '@api';",
-    &[(1,"secret"),(2,"secret")],"caller/main.test.ts","import { Task } from '../secret/core.js';\ntest('works', () => new Task());",
+    &[(2,"secret")],"caller/main.test.ts","import { Task } from '../secret/core.js';\ntest('works', () => new Task());",
     &[("package.json",r#"{"type":"module"}"#),("tsconfig.json",r#"{"compilerOptions":{"baseUrl":".","paths":{"@api":["./allowed/index.ts"]}}}"#),
       ("secret/core.js","export class Task {}"),("secret/core.d.ts","export declare class Task {}"),("allowed/index.ts","export { Task } from '../secret/core.js';")])]
 #[case::go_module("caller/main.go","package main","package main\nimport _ \"example.com/app/allowed\"\nimport _ \"example.com/lib\"\n",
