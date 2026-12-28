@@ -47,7 +47,7 @@ pub(crate) enum RefOrStr {
     Str(String),
 }
 
-/// Validated non-empty canonical entity slug (`Entity.id`).
+/// Validated non-empty canonical entity ID (`Entity.id`).
 #[derive(
     Debug,
     Clone,
@@ -83,7 +83,7 @@ impl EntityId {
         Ok(Self(SmolStr::new(id)))
     }
 
-    /// Borrow the underlying slug string slice.
+    /// Borrow the underlying string slice.
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()

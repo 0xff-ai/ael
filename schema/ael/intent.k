@@ -29,7 +29,7 @@ schema Regime:
     ```
     """
 
-schema Requirement[slug: str](Entity):
+schema Requirement[_id: str](Entity):
     """Outcome or condition that users, a platform or a policy demand, and the system meets today. Link via `satisfies`.
 
     Say in `statement` who imposes it, unless it is the system's users. A property that a single state or step of the
@@ -48,10 +48,10 @@ schema Requirement[slug: str](Entity):
     }
     ```
     """
-    id = slug
+    id = _id
     kind = "requirement"
 
-schema Invariant[slug: str](Entity):
+schema Invariant[_id: str](Entity):
     """Property that holds always, or in every regime listed in `holds_in`. A single state or step of the running system could break it. Must be preserved by an in-scope entity (`arch/invariant-coverage`).
 
     Examples
@@ -65,7 +65,7 @@ schema Invariant[slug: str](Entity):
     }
     ```
     """
-    id = slug
+    id = _id
     kind = "invariant"
     category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verifiers` or `gaps`).
     scope: [Ref] # Non-empty list of entities over which this invariant holds.

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import semver from 'semver';
 
-const REPO_SLUG = '0xff-ai/ael';
+const REPO = '0xff-ai/ael';
 
 export function extractReferencedIssues(texts: string[]): number[] {
   const ids = new Set<number>();
@@ -91,10 +91,10 @@ export function validateReleaseFiles(params: {
   if (!headingRe.test(changelog)) {
     errors.push(`Missing release heading "## [${version}] - YYYY-MM-DD" in CHANGELOG.md`);
   }
-  if (!changelog.includes(`[${version}]: https://github.com/${REPO_SLUG}/compare/`)) {
-    errors.push(`Missing compare link "[${version}]: https://github.com/${REPO_SLUG}/compare/..." in CHANGELOG.md`);
+  if (!changelog.includes(`[${version}]: https://github.com/${REPO}/compare/`)) {
+    errors.push(`Missing compare link "[${version}]: https://github.com/${REPO}/compare/..." in CHANGELOG.md`);
   }
-  if (!changelog.includes(`[Unreleased]: https://github.com/${REPO_SLUG}/compare/v${version}...HEAD`)) {
+  if (!changelog.includes(`[Unreleased]: https://github.com/${REPO}/compare/v${version}...HEAD`)) {
     errors.push(`Missing updated [Unreleased] compare link for v${version}...HEAD in CHANGELOG.md`);
   }
 
@@ -192,7 +192,7 @@ function prepareRelease(root: string): void {
     console.log('\n## Referenced issues (REST-verified reporters)');
     for (const id of issueIds) {
       const res = capture(
-        ['gh', 'api', `repos/${REPO_SLUG}/issues/${id}`, '--jq', '{number, title, reporter: .user.login, url: .html_url}'],
+        ['gh', 'api', `repos/${REPO}/issues/${id}`, '--jq', '{number, title, reporter: .user.login, url: .html_url}'],
         root
       );
       if (res.exitCode === 0) console.log(res.stdout.trim());

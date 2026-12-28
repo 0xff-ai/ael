@@ -25,7 +25,7 @@ fn validate(report: &CheckReport, repo: &TestRepo) -> Vec<Value> {
     let rules = driver["rules"].as_array().unwrap();
     let docs = rules_reference(None).unwrap();
     for rule in rules {
-        let doc = docs.rules.iter().find(|d| rule["id"] == d.slug).unwrap();
+        let doc = docs.rules.iter().find(|d| rule["id"] == d.id).unwrap();
         for field in ["shortDescription", "fullDescription"] {
             assert!(!string(&rule[field]["text"]).is_empty());
         }

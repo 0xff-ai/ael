@@ -46,7 +46,7 @@ enum Topic<'a> {
     Languages,
     Manifest,
     Chapter {
-        slug: String,
+        id: String,
         markdown: &'static str,
     },
     Schema,
@@ -63,8 +63,8 @@ enum Topic<'a> {
 
 impl<'a> Topic<'a> {
     fn resolve(name: &'a str, ontology: &LazyCell<OntologyReference>) -> EngineResult<Self> {
-        let slug = name.to_ascii_lowercase();
-        match slug.as_str() {
+        let id = name.to_ascii_lowercase();
+        match id.as_str() {
             "commands" => return Ok(Self::Commands),
             "languages" => return Ok(Self::Languages),
             "kcl.mod" => return Ok(Self::Manifest),
@@ -72,18 +72,18 @@ impl<'a> Topic<'a> {
             "rules" => return Ok(Self::Rules(rules_reference(None)?)),
             _ => {}
         }
-        if let Some(markdown) = handbook::chapter(&slug) {
-            return Ok(Self::Chapter { slug, markdown });
+        if let Some(markdown) = handbook::chapter(&id) {
+            return Ok(Self::Chapter { id, markdown });
         }
-        if let Some(statement) = advisory(&slug) {
+        if let Some(statement) = advisory(&id) {
             let data = RulesReference {
                 rules: Vec::new(),
                 advisories: vec![DepthAdvisoryDoc {
-                    slug: slug.clone(),
+                    id: id.clone(),
                     statement: statement.into(),
                 }],
             };
-            return Ok(Self::RuleSelection { name: slug, data });
+            return Ok(Self::RuleSelection { name: id, data });
         }
         // Exact schema spelling wins over case-insensitive categories (Bind vs bind).
         if let Ok(data) = rules_reference(Some(name))
@@ -94,8 +94,8 @@ impl<'a> Topic<'a> {
                     .any(|m| m.schemas.iter().any(|s| s.name == name)))
         {
             let name = match data.rules.as_slice() {
-                [rule] => rule.slug.clone(),
-                _ => slug,
+                [rule] => rule.id.clone(),
+                _ => id,
             };
             return Ok(Self::RuleSelection { name, data });
         }
@@ -138,7 +138,7 @@ impl<'a> Topic<'a> {
             Self::Commands => section("commands", "commands", commands::render_commands_markdown()),
             Self::Languages => section("languages", "languages", render_languages()),
             Self::Manifest => section("kcl.mod", "guide", manifest::render()),
-            Self::Chapter { slug, markdown } => section(&slug, "guide", markdown.into()),
+            Self::Chapter { id, markdown } => section(&id, "guide", markdown.into()),
             Self::Schema => {
                 let markdown = if full {
                     ontology.render_markdown()
@@ -161,12 +161,12 @@ impl<'a> Topic<'a> {
     }
 }
 
-fn advisory(slug: &str) -> Option<&'static str> {
+fn advisory(id: &str) -> Option<&'static str> {
     // JSON questions use vet/ for the two state advisories shown under depth/ in Markdown.
-    let key = match slug {
+    let key = match id {
         "vet/no-transitions" => "depth/no-transitions",
         "vet/isolated-phase" => "depth/isolated-phase",
-        _ => slug,
+        _ => id,
     };
     Some(match key {
         "vet/missing-file-purpose" => {

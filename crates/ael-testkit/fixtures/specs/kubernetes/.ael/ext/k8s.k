@@ -1,9 +1,9 @@
 """Kubernetes-specific AEL extensions and compile-time checks."""
 import ael
 
-schema Controller[slug: str](ael.Component):
+schema Controller[_id: str](ael.Component):
     """A level-triggered Kubernetes control loop watching and converging API resources."""
-    id = slug
+    id = _id
     subtype: str = "controller"
     watches: [ael.StateRef]
     owns_resources: [ael.StateRef] = []

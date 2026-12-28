@@ -1,9 +1,9 @@
 """SQLite-specific AEL extensions."""
 import ael
 
-schema FileFormat[slug: str](ael.Interface):
+schema FileFormat[_id: str](ael.Interface):
     """On-disk binary format with strict cross-version backward compatibility."""
-    id = slug
+    id = _id
     subtype: str = "file_format"
     mechanism = "format"
     min_reader_version: str

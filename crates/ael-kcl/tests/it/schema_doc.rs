@@ -85,7 +85,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     let actual = functions.iter().map(|f| f.name.as_str());
     assert!(actual.eq(names.split_whitespace()));
     let decision = functions.iter().find(|f| f.name == "Decision").unwrap();
-    assert_eq!(decision.signature, "(slug: str) -> ael.DecisionRef");
+    assert_eq!(decision.signature, "(id: str) -> ael.DecisionRef");
     assert!(module(&reference, "ael.impl").functions.is_empty());
     for (name, argument) in [
         ("Symbol", "symbol: str"),
@@ -170,7 +170,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     );
 }
 
-/// Splits `(slug: str, purpose: str = Undefined) -> ael.InterfaceRef` into its parameters and result.
+/// Splits `(id: str, purpose: str = Undefined) -> ael.InterfaceRef` into its parameters and result.
 fn signature_parts(signature: &str) -> (Vec<&str>, &str) {
     let (parameters, result) = signature.rsplit_once(" -> ").unwrap();
     let parameters = parameters
@@ -344,7 +344,7 @@ fn render_markdown_is_deterministic_and_free_of_broken_placeholders() {
     assert!(state.contains("| `access` | `StateAccess` | default |"));
     let ref_md = reference.filter("ael.ref").unwrap().render_markdown();
     assert!(ref_md.contains("### Functions"));
-    assert!(ref_md.contains("| `Decision` | `(slug: str) -> ael.DecisionRef` |"));
+    assert!(ref_md.contains("| `Decision` | `(id: str) -> ael.DecisionRef` |"));
     assert!(!ref_md.contains("## Module `ael.base`"));
     assert!(!first.contains("Attributes\n----------"));
 }

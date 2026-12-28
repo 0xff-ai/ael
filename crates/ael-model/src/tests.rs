@@ -338,29 +338,26 @@ fn breaking_field_set(diff: &GraphDiff) -> BTreeSet<(String, String)> {
 
 #[test]
 fn rule_registry_parsing_waivability_severity_and_guidance() {
-    for slug in [
+    for id in [
         "index/manifest-rejected",
         "index/source-decoded",
         "config/source-root-missing",
     ] {
-        let rule = Rule::from_str(slug).unwrap();
+        let rule = Rule::from_str(id).unwrap();
         assert!(rule.is_waivable());
         assert_eq!(rule.default_severity(), Severity::Warning);
     }
-    let mut seen_slugs = BTreeSet::new();
+    let mut seen_ids = BTreeSet::new();
     for rule in Rule::ALL {
-        let slug = rule.as_str();
-        assert!(seen_slugs.insert(slug), "duplicate slug {slug}");
-        assert_eq!(Rule::from_str(slug).unwrap(), rule);
+        let id = rule.as_str();
+        assert!(seen_ids.insert(id), "duplicate id {id}");
+        assert_eq!(Rule::from_str(id).unwrap(), rule);
         let prefix = format!("{}/", rule.category());
-        assert!(
-            slug.starts_with(&prefix),
-            "{slug} should start with {prefix}"
-        );
+        assert!(id.starts_with(&prefix), "{id} should start with {prefix}");
         let (fix, escalate) = rule.guidance();
         assert!(
             !fix.is_empty() && !escalate.is_empty(),
-            "empty guidance for {slug}"
+            "empty guidance for {id}"
         );
     }
     assert_eq!(Rule::VerifyRerunRequired.as_str(), "verify/rerun-required");
@@ -774,7 +771,7 @@ fn reverse_indices_and_exact_resolution() {
             "migrate_req",
             json!({ "statement": "Replace old_worker with worker pool" }),
         )
-        .cmp("shared_slug")
+        .cmp("shared_id")
         .cmp("legacy_name")
         .iface("legacy_name", "wire")
         .build();
@@ -794,7 +791,7 @@ fn reverse_indices_and_exact_resolution() {
             "interface.legacy_name",
             Some(key(K::Interface, "legacy_name")),
         ),
-        ("shared_slug", Some(key(K::Component, "shared_slug"))),
+        ("shared_id", Some(key(K::Component, "shared_id"))),
         ("legacy_name", None),
     ] {
         assert_eq!(
@@ -2033,7 +2030,7 @@ fn diff_ignores_reordered_regimes_and_values() {
 }
 
 #[test]
-fn waiver_rule_is_strict_explicit_slug_only() {
+fn waiver_rule_is_strict_explicit_id_only() {
     use WaiverRule as WR;
     let g = Scn::new().cmp("core").build();
     let core_k = key(K::Component, "core");

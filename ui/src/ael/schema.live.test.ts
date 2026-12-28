@@ -178,8 +178,8 @@ describe('strictness', () => {
     expect(res.code, res.stderr).toBe(0);
     const report = JSON.parse(res.stdout) as { sections: { markdown: string }[] };
     const markdown = report.sections[0]?.markdown ?? '';
-    const liveSlugs = [...markdown.matchAll(/^\| `([a-z]+\/[a-z-]+)` \|/gm)].map((m) => m[1]);
-    expect(liveSlugs).toEqual([...Rule.options]);
+    const liveIds = [...markdown.matchAll(/^\| `([a-z]+\/[a-z-]+)` \|/gm)].map((m) => m[1]);
+    expect(liveIds).toEqual([...Rule.options]);
   });
 });
 

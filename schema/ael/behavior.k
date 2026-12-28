@@ -62,9 +62,9 @@ schema Step[exec: OperationRef | FlowRef | ComponentRef | ExternRef]:
         len(action.strip()) > 0 if action is not Undefined and action is not None, "Step action must be non-empty when set"
         (action and len(action.strip()) > 0) or on_error, "Step must declare at least one of action or on_error"
 
-schema Flow[slug: str](Entity):
+schema Flow[_id: str](Entity):
     """Multi-component pipeline, reconciliation loop, periodic loop, or crash-recovery path."""
-    id = slug
+    id = _id
     kind = "flow"
     mode: FlowMode # Topology (`pipeline`, `reconcile`, `loop`, or `recovery`, which requires `recovers`).
     trigger?: OperationRef | str # Entry `Operation` or external event initiating the flow.

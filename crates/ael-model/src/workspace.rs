@@ -23,7 +23,7 @@ fn deserialize_null_base<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::E
     Ok(Option::<String>::deserialize(d)?.unwrap_or_else(default_base))
 }
 
-/// Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.
+/// Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] ID.
 ///
 /// Unrecognized strings (including category names like `"drift"` or wildcards like `"*"`) are
 /// preserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`
@@ -64,7 +64,7 @@ impl WaiverRule {
                 Diagnostic::new(
                     Rule::SpecInvalidWaiver,
                     format!(
-                        "{change_id} declares waiver for unknown or overly broad rule `{raw}` (waivers must name a single explicit waivable rule slug)"
+                        "{change_id} declares waiver for unknown or overly broad rule `{raw}` (waivers must name a single explicit waivable rule ID)"
                     ),
                 )
                 .with_loc(loc),
@@ -98,7 +98,7 @@ pub struct Waiver {
     pub reason: String,
 }
 
-/// Active multi-PR migration envelope loaded from `.ael/changes/<slug>.k`.
+/// Active multi-PR migration envelope loaded from `.ael/changes/<id>.k`.
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

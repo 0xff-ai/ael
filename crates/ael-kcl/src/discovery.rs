@@ -321,7 +321,7 @@ fn extract_entity_id(schema_expr: &SchemaExpr) -> Option<String> {
         return Some(lit.value.clone());
     }
     for kw in &schema_expr.kwargs {
-        if matches!(kw.node.arg.node.get_name().as_str(), "slug" | "_id")
+        if kw.node.arg.node.get_name() == "_id"
             && let Some(val) = &kw.node.value
             && let Expr::StringLit(lit) = &val.node
         {
@@ -340,7 +340,7 @@ fn call_string_arg(call: &CallExpr) -> Option<&str> {
         })
         .or_else(|| {
             call.keywords.iter().find_map(|kw| {
-                matches!(kw.node.arg.node.get_name().as_str(), "slug" | "id")
+                matches!(kw.node.arg.node.get_name().as_str(), "id" | "_id")
                     .then(|| kw.node.value.as_ref())
                     .flatten()
                     .and_then(|val| match &val.node {
