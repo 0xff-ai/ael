@@ -1,6 +1,6 @@
-"""Intent Facet — Goals and guarantees (`Requirement`, `Constraint`, `Invariant`, `Regime`, `Measure`).
+"""Intent Facet — Goals and guarantees (`Requirement`, `Constraint`, `Invariant`, `Regime`).
 
-Captures what the system delivers, external limits, safety/correctness properties, and measured quantities.
+Captures what the system delivers, external limits, and safety/correctness properties.
 Keep intent free of code paths. Attach tests and proofs via `impl.Bind`.
 """
 
@@ -33,10 +33,25 @@ schema Regime:
     """
 
 schema Requirement[slug: str](Entity):
-    """Capability or outcome the system delivers today. Link via `satisfies`."""
+    """Capability or outcome the system delivers today. Link via `satisfies`.
+
+    State a numeric limit in `statement`, with its unit or percentile and the load it applies to, and attach the
+    benchmark through `verifiers` in `impl.Bind`. The same applies to `Constraint` and `Invariant`.
+
+    Examples
+    --------
+    ```kcl
+    ael.Requirement("bounded_confirm_latency") {
+        title = "Bounded confirm latency"
+        statement = "Payment confirmation completes within 400 ms at p99 under peak load."
+    }
+    impl.Bind(ref.requirement("bounded_confirm_latency")) {
+        verifiers = [impl.symbol("latency_benches::bench_confirm_p99_peak")]
+    }
+    ```
+    """
     id = slug
     kind = "requirement"
-    bounds?: [Bound] # Quantitative SLOs or target thresholds referencing a `Measure`.
 
 schema Constraint[slug: str](Entity):
     """Hard external, platform, resource, compatibility, or policy boundary in force today."""
@@ -45,7 +60,6 @@ schema Constraint[slug: str](Entity):
     category: ConstraintCategory # Limit class (`platform`, `resource`, `security`, `compatibility`, or `policy`).
     scope: [Ref] # Non-empty list of entities bound by this constraint.
     holds_in?: [Regime] # Regimes in which this constraint applies; any one is enough. Omit it if the constraint always applies.
-    bounds?: [Bound] # Quantitative ceilings or floors enforced by this constraint.
 
     check:
         len(scope) > 0, "Constraints must declare a non-empty scope"
@@ -78,7 +92,6 @@ schema Invariant[slug: str](Entity):
     category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verifiers` or `gaps`).
     scope: [Ref] # Non-empty list of entities over which this invariant holds.
     holds_in?: [Regime] # Regimes in which this invariant holds; any one is enough. Omit it if the invariant always holds.
-    bounds?: [Bound] # Quantitative thresholds backing this invariant.
     assumes?: [AssumptionRef] # Unverified `Assumption`s this guarantee depends on.
 
     check:
@@ -92,14 +105,3 @@ schema Invariant[slug: str](Entity):
                 values is None or values is Undefined or (typeof(values) == "list" and len(values) > 0 and all_true([typeof(value) == "str" for value in values]))
             }
         } if holds_in, "every regime field must be a non-empty list of strings"
-
-schema Measure[slug: str](Entity):
-    """Named comparable quantity referenced by `Bound` or `TradeoffSide.measures`. Never place in `TradeoffSide.item`."""
-    id = slug
-    kind = "measure"
-    scope: [Ref] # Non-empty list of entities where this quantity is observed or benchmarked.
-    unit: str # Non-empty unit used by all `Bound.limit` values (e.g. `"ms"`, `"bytes"`, `"ops/s"`).
-
-    check:
-        len(scope) > 0, "Measure must declare a non-empty scope"
-        len(unit) > 0, "Measure unit must be non-empty"

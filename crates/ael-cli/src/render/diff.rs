@@ -106,7 +106,6 @@ fn field_delta(field: &FieldChange) -> String {
     let label = match field.field.as_str() {
         "pre" => format!("Precondition {verb}"),
         "post" => format!("Postcondition {verb}"),
-        "bounds" => "Bound loosened or removed".into(),
         "preserves" => "Invariant no longer preserved".into(),
         "satisfies" => "Requirement no longer satisfied".into(),
         "scope" | "impl.code" => "Scope narrowed".into(),

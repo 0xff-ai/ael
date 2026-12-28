@@ -9,7 +9,7 @@ use serde_with::{DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as}
 
 use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity};
 use crate::entity::{
-    Bound, CodeRef, ComponentForbid, Confidentiality, DataIntegrity, Effect, Entity, EntityBody,
+    CodeRef, ComponentForbid, Confidentiality, DataIntegrity, Effect, Entity, EntityBody,
     EntityKey, EntityKind, FileRef, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
     LabelRef, MergedImplBinding, MergedSecurityBinding, PackId, PackageRef, Privilege,
     SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
@@ -37,7 +37,6 @@ use crate::rules::RuleRunner;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(schema_with = "edge_rel_schema"))]
 pub enum EdgeRel {
-    Bounds,
     Scope,
     Assumes,
     Parent,
@@ -84,7 +83,6 @@ impl EdgeRel {
     #[must_use]
     pub const fn inverse_label(&self) -> Option<&'static str> {
         match self {
-            Self::Bounds => Some("bounded by"),
             Self::Scope => Some("in scope of"),
             Self::Assumes => Some("assumed by"),
             Self::Parent => Some("parent of"),
@@ -295,18 +293,6 @@ pub struct OpTransitiveClosure {
     pub direct_effects: BTreeSet<Effect>,
     pub effects: BTreeSet<Effect>,
     pub has_cycle: bool,
-}
-
-/// Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ParsedBound {
-    pub owner: EntityKey,
-    /// Unit of the referenced measure, when it resolves in this graph.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unit: Option<String>,
-    #[serde(flatten)]
-    pub bound: Bound,
 }
 
 /// Structured projection of a timeless `Tradeoff` preserving grouped side bindings and citing decisions.
@@ -1105,54 +1091,6 @@ impl Graph {
             .collect()
     }
 
-    /// Return quantitative [`ParsedBound`] thresholds declared directly on `key`.
-    #[must_use]
-    pub fn bounds_for_entity(&self, key: &EntityKey) -> Vec<ParsedBound> {
-        let Some(entity) = self.entities.get(key) else {
-            return Vec::new();
-        };
-        entity
-            .bounds()
-            .iter()
-            .map(|b| ParsedBound {
-                owner: key.clone(),
-                unit: self
-                    .entities
-                    .get(&b.measure.key())
-                    .and_then(Entity::as_measure)
-                    .map(|measure| measure.unit.clone()),
-                bound: b.clone(),
-            })
-            .collect()
-    }
-
-    /// Return all [`ParsedBound`] thresholds across the graph that reference `msr_key`.
-    #[must_use]
-    pub fn bounds_for_measure(&self, msr_key: &EntityKey) -> Vec<ParsedBound> {
-        let mut out = Vec::new();
-        for edge in self.incoming(msr_key) {
-            if edge.rel != EdgeRel::Bounds {
-                continue;
-            }
-            for bound in self.bounds_for_entity(&edge.src) {
-                if bound.bound.measure == *msr_key {
-                    out.push(bound);
-                }
-            }
-        }
-        out
-    }
-
-    /// Return relevant [`ParsedBound`]s for `key` (inbound bounds for `Measure`, direct bounds otherwise).
-    #[must_use]
-    pub fn bounds_for(&self, key: &EntityKey) -> Vec<ParsedBound> {
-        if key.kind == EntityKind::Measure {
-            self.bounds_for_measure(key)
-        } else {
-            self.bounds_for_entity(key)
-        }
-    }
-
     /// Return the grouped [`ParsedTradeoff`] projection for a `Tradeoff` entity.
     #[must_use]
     pub fn tradeoff(&self, trd_key: &EntityKey) -> Option<ParsedTradeoff> {
@@ -1177,8 +1115,7 @@ impl Graph {
         })
     }
 
-    /// Return all [`ParsedTradeoff`]s where `target` appears in `via`, any `side.item`,
-    /// or any `side.measures`.
+    /// Return all [`ParsedTradeoff`]s where `target` appears in `via` or any `side.item`.
     #[must_use]
     pub fn tradeoffs_involving(&self, target: &EntityKey) -> Vec<ParsedTradeoff> {
         let trd_keys: BTreeSet<&EntityKey> = self

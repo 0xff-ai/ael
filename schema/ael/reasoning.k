@@ -24,11 +24,10 @@ schema Decision[slug: str](Entity):
         len(affects) > 0, "Decisions must declare affected entities"
 
 schema TradeoffSide:
-    """One commitment improved or degraded along a `Tradeoff`. Put `MeasureRef`s in `measures`, never `item`."""
+    """One commitment improved or degraded along a `Tradeoff`."""
     item: RequirementRef | ConstraintRef | InvariantRef # Distinct commitment (`Requirement`, `Constraint`, or `Invariant`) affected on this side.
     direction: TradeoffDirection # `"improves"` or `"degrades"`.
     explanation: str # Concrete explanation of how the design improves or degrades `item`.
-    measures?: [MeasureRef] # `Measure`s quantifying this side's magnitude.
 
     check:
         len(explanation) > 0, "TradeoffSide explanation must be non-empty"
@@ -44,7 +43,7 @@ schema Tradeoff[slug: str](Entity):
         rationale = "Zero acknowledged data loss outweighs single-writer latency."
         sides = [
             ael.TradeoffSide { item = ref.invariant("wal_before_ack"), direction = "improves", explanation = "Survives power loss." }
-            ael.TradeoffSide { item = ref.requirement("low_latency"), direction = "degrades", explanation = "Adds fsync latency.", measures = [ref.measure("p99_commit")] }
+            ael.TradeoffSide { item = ref.requirement("low_latency"), direction = "degrades", explanation = "Adds fsync latency." }
         ]
     }
     ```

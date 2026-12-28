@@ -37,7 +37,7 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::path::Path;
 
-use ael_model::{ComponentForbid, ComponentUse, EntityKind, ParsedBound, ParsedTradeoff, Regime};
+use ael_model::{ComponentForbid, ComponentUse, EntityKind, ParsedTradeoff, Regime};
 use askama::Template;
 use itertools::Itertools as _;
 
@@ -50,7 +50,6 @@ pub(crate) const fn kind_label(kind: EntityKind) -> &'static str {
         EntityKind::Requirement => "Requirement",
         EntityKind::Constraint => "Constraint",
         EntityKind::Invariant => "Invariant",
-        EntityKind::Measure => "Measure",
         EntityKind::Component => "Component",
         EntityKind::Interface => "Interface",
         EntityKind::State => "State",
@@ -116,30 +115,6 @@ fn holds_in_detail(regimes: &BTreeSet<Regime>) -> Option<DetailItem> {
             conditions,
         )),
     }
-}
-
-fn threshold(bound: &ParsedBound) -> String {
-    let mut text = format!("{} {}", bound.bound.op, bound.bound.limit);
-    if let Some(unit) = &bound.unit {
-        let _ = write!(text, " {unit}");
-    }
-    if let Some(workload) = &bound.bound.workload {
-        let _ = write!(text, " (workload: {workload})");
-    }
-    text
-}
-
-fn format_bound_inline(bound: &ParsedBound, show_owner: bool) -> String {
-    let expression = format!("`{}` {}", bound.bound.measure, threshold(bound));
-    if show_owner {
-        format!("`{}` bounds {expression}", bound.owner)
-    } else {
-        expression
-    }
-}
-
-fn format_measure_bound_inline(bound: &ParsedBound) -> String {
-    format!("`{}` {}", bound.owner, threshold(bound))
 }
 
 /// Format a set of items distinguishing direct members from transitive members.
@@ -215,18 +190,10 @@ pub(super) fn tradeoff_details(trd: &ParsedTradeoff) -> Vec<DetailItem> {
         )));
     }
     for side in &trd.spec.sides {
-        let children = if side.measures.is_empty() {
-            Vec::new()
-        } else {
-            vec![format!("measures: {}", code_list(&side.measures))]
-        };
-        details.push(DetailItem::unordered(
-            format!(
-                "side `{}` [{}]: {}",
-                side.item, side.direction, side.explanation
-            ),
-            children,
-        ));
+        details.push(DetailItem::line(format!(
+            "side `{}` [{}]: {}",
+            side.item, side.direction, side.explanation
+        )));
     }
     if !trd.spec.assumes.is_empty() {
         details.push(DetailItem::line(format!(
@@ -280,9 +247,6 @@ pub(super) fn render_tradeoff_body(
             "  - `{}` (**{}**): {}",
             side.item, side.direction, side.explanation
         );
-        if !side.measures.is_empty() {
-            let _ = writeln!(out, "    - **Measures:** {}", code_list(&side.measures));
-        }
     }
     if !trd.spec.assumes.is_empty() {
         let _ = writeln!(out, "- **Assumes:** {}", code_list(&trd.spec.assumes));

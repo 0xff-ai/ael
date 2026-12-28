@@ -40,7 +40,6 @@ schema Regime(ael.Regime):
     mode?: ["sync" | "async"]
 
 ael.Assumption("local") { title = "Local", statement = "Storage is local.", if_broken = "Remote writes may stall." }
-ael.Measure("lag") { title = "Lag", statement = "Write delay.", unit = "ms", scope = [ref.component("api")] }
 ael.Constraint("local_storage") {
     title = "Storage location", category = "platform", statement = "Use local storage."
     description = "Except during migration."
@@ -49,16 +48,15 @@ ael.Constraint("local_storage") {
     rationale = "Network partitions interrupt writes."
 }
 ael.Invariant("latency") {
-    title = "Latency", statement = "Bound write delay."
+    title = "Latency", statement = "A single writer waits at most 20 ms for a write."
     description = "Excludes recovery."
     scope = [ref.component("api"), ref.component("storage")]
     holds_in = [Regime {mode = ["sync"]}]
     assumes = [ref.assumption("local")]
-    bounds = [ael.Bound { measure = ref.measure("lag"), op = "<=", limit = 20, workload = "single writer" }]
 }
 "#;
 
-const SHARED_FACTS: &str = "Excludes recovery.\nonly when `mode` is `sync`\nassumption.local\nmeasure.lag` <= 20 ms (workload: single writer)";
+const SHARED_FACTS: &str = "Excludes recovery.\nonly when `mode` is `sync`\nassumption.local\nA single writer waits at most 20 ms for a write.";
 const DEPENDENCY_FACTS: &str = "via interface.store\nUse.parts operation.storage::list\nOperation.calls operation.api::handle → operation.storage::persist\nobserved import lines 1";
 
 fn assert_map_report(report: MapReport, pin_status: MapPinStatus) {

@@ -98,6 +98,23 @@ Then list the regimes in `holds_in` on an `Invariant` or a `Constraint`.
 
 `ael diff` treats a narrower `holds_in` as a breaking change, because the guarantee now covers less.
 
+## Numeric limits
+
+Write a limit in the `statement` of the requirement, constraint or invariant that promises it. Give the number, its unit or percentile, and the load it applies to. Bind the benchmark that exercises the limit to the same entity.
+
+    ael.Requirement("bounded_confirm_latency") {
+        title = "Bounded confirm latency"
+        statement = "Payment confirmation completes within 400 ms at p99 under peak load."
+    }
+
+    impl.Bind(ref.requirement("bounded_confirm_latency")) {
+        verifiers = [impl.symbol("latency_benches::bench_confirm_p99_peak")]
+    }
+
+- Copy the number from a source such as an SLO, a quota or a benchmark threshold. "Completes quickly" gives a reader nothing to check a change against.
+- Put two limits that can fail separately in two entities, each with its own benchmark.
+- AEL does not run the benchmark or compare its result with the limit. `ael diff` lists a changed limit as a reworded `statement` for review, whether it became looser or tighter.
+
 ## Checked, pinned or reviewed
 
 - **Checked.** `ael doc rules` lists everything the engine compares with the code. Schema `check:` blocks, including those in `.ael/ext/`, validate declarations without reading source code.

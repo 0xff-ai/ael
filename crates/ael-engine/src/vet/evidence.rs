@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ael_ast::normalize_repo_path;
 use ael_model::views::contract::UnverifiedGap;
-use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, ParsedBound, Regime, VerifierRef};
+use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, Regime, VerifierRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +42,6 @@ pub struct FileClaim {
     /// Regimes in which the guarantee holds; any one is enough. Empty means it always holds.
     pub holds_in: BTreeSet<Regime>,
     pub assumes: Vec<EntityKey>,
-    pub bounds: Vec<ParsedBound>,
     pub pre: Vec<String>,
     pub post: Vec<String>,
     pub errors: BTreeMap<String, String>,
@@ -272,7 +271,6 @@ fn file_claim(
             scope: targets(EdgeRel::Scope),
             holds_in: entity.holds_in().clone(),
             assumes: targets(EdgeRel::Assumes),
-            bounds: graph.bounds_for_entity(key),
             pre,
             post,
             errors,

@@ -35,7 +35,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(ael)\\.(Requirement|Constraint|Invariant|Measure)\\b",
+          "match": "\\b(ael)\\.(Requirement|Constraint|Invariant)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
             "2": { "name": "entity.name.type.intent.ael" }
@@ -94,7 +94,7 @@
       ]
     },
     "relations": {
-      "match": "\\b(ael)\\.(Use|Step|Side|Bound|Change|Transition|Effect|Regime)\\b",
+      "match": "\\b(ael)\\.(Use|Step|Side|Change|Transition|Effect|Regime)\\b",
       "captures": {
         "1": { "name": "support.namespace.ael" },
         "2": { "name": "entity.name.type.constructor.ael" }
@@ -103,7 +103,7 @@
     "refs": {
       "patterns": [
         {
-          "match": "(?:\\bref)?\\.(requirement|constraint|invariant|measure)(\\()(\"[^\"]*\")(\\))",
+          "match": "(?:\\bref)?\\.(requirement|constraint|invariant)(\\()(\"[^\"]*\")(\\))",
           "captures": {
             "1": { "name": "entity.name.type.ref.intent.ael" },
             "2": { "name": "punctuation.separator.ael" },

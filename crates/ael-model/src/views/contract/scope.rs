@@ -133,7 +133,6 @@ impl<'a> ScopedRules<'a> {
                         via,
                         holds_in: entity.holds_in().clone(),
                         assumes: reference_ids(premises),
-                        bounds: graph.bounds_for_entity(&entity.key),
                     }
                 });
             }

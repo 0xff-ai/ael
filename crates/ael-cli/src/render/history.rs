@@ -3,9 +3,7 @@ use ael_model::EntityKind;
 use askama::Template;
 use itertools::Itertools as _;
 
-use super::{
-    format_bound_inline, join_items, kind_label, render_tradeoff_body, render_tradeoff_heading,
-};
+use super::{join_items, kind_label, render_tradeoff_body, render_tradeoff_heading};
 
 /// Render every item in request order. `full` adds whole commit messages.
 #[must_use]
@@ -22,11 +20,6 @@ pub fn history(batch: &HistoryBatch, full: bool) -> String {
 /// `full` is true.
 #[must_use]
 pub(super) fn item(report: &HistoryReport, full: bool) -> String {
-    let bounds: Vec<String> = report
-        .bounds
-        .iter()
-        .map(|b| format_bound_inline(b, true))
-        .collect();
     let mut self_tradeoff_body = None;
     let mut tradeoff_blocks = Vec::new();
     for trd in &report.tradeoffs {
@@ -102,7 +95,6 @@ pub(super) fn item(report: &HistoryReport, full: bool) -> String {
         compile_errors: &report.compile_errors,
         kind: kind_label(report.entity.kind),
         report,
-        bounds,
         self_tradeoff_body,
         tradeoff_blocks,
         active_changes,
@@ -119,7 +111,6 @@ struct HistoryTemplate<'a> {
     compile_errors: &'a [String],
     kind: &'static str,
     report: &'a HistoryReport,
-    bounds: Vec<String>,
     self_tradeoff_body: Option<String>,
     tradeoff_blocks: Vec<String>,
     active_changes: Vec<HistoryChangeView<'a>>,
