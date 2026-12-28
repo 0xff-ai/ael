@@ -146,7 +146,9 @@ fn map_json_contract() {
         if status == MapPinStatus::Missing {
             repo.remove(".ael/ael.pins");
         }
-        assert_map_report(ael!(&repo, "map", "--json").ok().json(), status);
+        let map = ael!(&repo, "map", "--json").ok();
+        assert_eq!(map.stdout().lines().count(), 1, "{map}");
+        assert_map_report(map.json(), status);
     }
     ael!(&TestRepo::new(), "map", "--json").exits(2);
 }

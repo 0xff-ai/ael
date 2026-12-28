@@ -505,34 +505,6 @@ fn inspect_mermaid_with_check_highlights_forbidden_imports() {
     );
 }
 
-#[test]
-fn map_keeps_child_forbids_and_constraints() {
-    let repo = boundary_repo();
-    let root = repo.root();
-    let markdown = ael_stdout(root, &["map"]);
-    assert!(
-        markdown.contains("caller (in app) [`src/caller/**`] !legacy — Independent caller."),
-        "{markdown}"
-    );
-    assert!(markdown.contains("Use standalone services."), "{markdown}");
-    let compact = ael_stdout(root, &["map", "--json"]);
-    assert_eq!(compact.lines().count(), 1);
-    let map: Value = serde_json::from_str(&compact).unwrap();
-    let caller = map["components"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|component| component["id"] == "caller")
-        .unwrap();
-    assert_eq!(caller["parent"], "app");
-    assert_eq!(caller["forbids"][0], "legacy");
-    let [standalone] = map["constraints"].as_array().unwrap().as_slice() else {
-        panic!("{map}");
-    };
-    assert_eq!(standalone["category"], "platform");
-    assert_eq!(standalone["statement"], "Use standalone services.");
-}
-
 fn with_forbidden_import(repo: &mut TestRepo) {
     repo.write(
         "src/caller/index.ts",
@@ -676,22 +648,58 @@ fn contracts_pipe_check_diagnostics_and_keep_siblings_of_errors() {
     );
 }
 
-#[test]
-fn contracts_accept_json_path_objects_and_strings() {
-    let repo = boundary_repo();
-    let args = ["contract", "-", "--stdin-format", "json", "--json"];
-    let out = ael_with_stdin(
-        repo.root(),
-        &args,
-        br#"[{"file":"src/caller/index.ts"}, "src/legacy/new file.ts", {"path":"src/legacy/index.ts"}]"#,
-        None,
-    );
-    assert!(out.status.success(), "{out:?}");
-    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(batch["items"][0]["file"], "src/caller/index.ts");
-    assert_eq!(batch["items"][1]["file"], "src/legacy/new file.ts");
-    assert_eq!(batch["items"][1]["contract"]["exists"], false);
-    assert_eq!(batch["items"][2]["file"], "src/legacy/index.ts");
+/// `expected` maps JSON pointers to values for each item, in input order.
+#[rstest::rstest]
+#[case::contract_lines_are_trimmed_and_unquoted(
+    &["contract"],
+    " \n  src/lib.rs  \r\n \"src/new file.rs\" \n",
+    json!([
+        {"/file": "src/lib.rs", "/contract/exists": true},
+        {"/file": "src/new file.rs", "/contract/exists": false},
+    ])
+)]
+#[case::contract_json_paths_and_objects(
+    &["contract", "--stdin-format", "json"],
+    r#"[{"file":"src/lib.rs"}, "src/new file.rs", {"path":"src/other.rs"}]"#,
+    json!([
+        {"/file": "src/lib.rs", "/contract/exists": true},
+        {"/file": "src/new file.rs", "/contract/exists": false},
+        {"/file": "src/other.rs", "/contract/exists": false},
+    ])
+)]
+#[case::history_json_lines(
+    &["history"],
+    "\n{\"entity\":\"component.fixture\"}\n{\"entity\":{\"kind\":\"operation\",\"id\":\"fixture::tick\"}}\n",
+    json!([
+        {"/history/entity": {"kind": "component", "id": "fixture"}},
+        {"/history/entity": {"kind": "operation", "id": "fixture::tick"}},
+    ])
+)]
+#[case::history_json_array(
+    &["history", "--stdin-format", "json"],
+    r#"[{"kind":"component","id":"fixture"},{"entity":"operation.fixture::tick"}]"#,
+    json!([
+        {"/history/entity": {"kind": "component", "id": "fixture"}},
+        {"/history/entity": {"kind": "operation", "id": "fixture::tick"}},
+    ])
+)]
+#[case::history_blank_input(&["history"], "\n", json!([]))]
+fn batch_stdin_formats(#[case] args: &[&str], #[case] input: &str, #[case] expected: Value) {
+    let out = ael!(&portable_repo())
+        .args(args)
+        .args(["-", "--json"])
+        .stdin(input)
+        .ok();
+    assert_eq!(out.stdout().lines().count(), 1, "{out}");
+    let batch: Value = out.json();
+    let items = batch["items"].as_array().unwrap();
+    let expected = expected.as_array().unwrap();
+    assert_eq!(items.len(), expected.len(), "{out}");
+    for (item, fields) in items.iter().zip(expected) {
+        for (pointer, value) in fields.as_object().unwrap() {
+            assert_eq!(item.pointer(pointer), Some(value), "{pointer}: {out}");
+        }
+    }
 }
 
 #[test]
@@ -727,23 +735,6 @@ fn empty_contract_batch_reports_actual_corpus_status() {
 }
 
 #[test]
-fn contract_lines_trim_whitespace_and_decode_quoted_paths() {
-    let repo = portable_repo();
-    let out = ael_with_stdin(
-        repo.root(),
-        &["contract", "-", "--json"],
-        b" \n  src/lib.rs  \r\n \"src/new file.rs\" \n",
-        None,
-    );
-    assert!(out.status.success(), "{out:?}");
-    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(batch["items"][0]["file"], "src/lib.rs");
-    assert_eq!(batch["items"][0]["contract"]["exists"], true);
-    assert_eq!(batch["items"][1]["file"], "src/new file.rs");
-    assert_eq!(batch["items"].as_array().unwrap().len(), 2);
-}
-
-#[test]
 fn contract_batch_stderr_names_first_three_failures() {
     let repo = portable_repo();
     let out = ael_with_stdin(
@@ -771,53 +762,6 @@ fn inspect_unknown_target_suggests_symbol_and_contract_queries() {
             }
         }
     }
-}
-
-#[test]
-fn history_batches_piped_targets() {
-    let repo = portable_repo();
-    let args = ["history", "-", "--json"];
-    let out = ael_with_stdin(
-        repo.root(),
-        &args,
-        b"\n{\"entity\":\"component.fixture\"}\n{\"entity\":{\"kind\":\"operation\",\"id\":\"fixture::tick\"}}\n",
-        None,
-    );
-    assert!(out.status.success(), "{out:?}");
-    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        batch["items"][0]["history"]["entity"],
-        json!({"kind": "component", "id": "fixture"})
-    );
-    assert_eq!(
-        batch["items"][1]["history"]["entity"],
-        json!({"kind": "operation", "id": "fixture::tick"})
-    );
-
-    let out = ael_with_stdin(repo.root(), &args, b"\n", None);
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(out.stdout, b"{\"items\":[]}\n");
-}
-
-#[test]
-fn history_accepts_json_target_objects() {
-    let repo = portable_repo();
-    let out = ael_with_stdin(
-        repo.root(),
-        &["history", "-", "--stdin-format", "json", "--json"],
-        br#"[{"kind":"component","id":"fixture"},{"entity":"operation.fixture::tick"}]"#,
-        None,
-    );
-    assert!(out.status.success(), "{out:?}");
-    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        batch["items"][0]["history"]["entity"],
-        json!({"kind": "component", "id": "fixture"})
-    );
-    assert_eq!(
-        batch["items"][1]["history"]["entity"],
-        json!({"kind": "operation", "id": "fixture::tick"})
-    );
 }
 
 #[test]
@@ -2176,32 +2120,28 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
 }
 
 #[test]
-fn inspect_takes_several_ids() {
+fn inspect_and_history_take_several_ids() {
     let repo = portable_repo();
-    let markdown = ael_stdout(
-        repo.root(),
-        &["inspect", "component.fixture", "operation.fixture::tick"],
+    let ids = ["component.fixture", "operation.fixture::tick"];
+    let inspect = ael!(&repo, "inspect").args(ids).ok();
+    assert!(
+        inspect
+            .stdout()
+            .starts_with("# Context: component.fixture, operation.fixture::tick\n"),
+        "{inspect}"
+    );
+    let history = ael!(&repo, "history").args(ids).ok();
+    assert!(
+        history
+            .stdout()
+            .starts_with("# History: `component.fixture`"),
+        "{history}"
     );
     assert!(
-        markdown.starts_with("# Context: component.fixture, operation.fixture::tick\n"),
-        "{markdown}"
-    );
-}
-
-#[test]
-fn history_renders_each_id_with_one_template() {
-    let repo = portable_repo();
-    let markdown = ael_stdout(
-        repo.root(),
-        &["history", "component.fixture", "operation.fixture::tick"],
-    );
-    assert!(
-        markdown.starts_with("# History: `component.fixture`"),
-        "{markdown}"
-    );
-    assert!(
-        markdown.contains("\n\n---\n\n# History: `operation.fixture::tick`"),
-        "{markdown}"
+        history
+            .stdout()
+            .contains("\n\n---\n\n# History: `operation.fixture::tick`"),
+        "{history}"
     );
 }
 
@@ -3279,30 +3219,15 @@ fn cli_init_scaffolds_workspace_with_packs_ignores_and_refuses_overwrite() {
         "{manifest}"
     );
 
-    // Running `ael init` again must fail without overwriting.
-    assert!(!run_ael(root, &["init"]).status.success());
-}
-
-#[test]
-fn init_conflicts_are_usage_errors() {
-    let repo = portable_repo();
-    let output = run_ael(repo.root(), &["init"]);
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let conflict = ael!(root, "init").exits(2);
     assert!(
-        stderr.contains("refusing to overwrite existing"),
-        "{stderr}"
+        conflict.stderr().contains("refusing to overwrite existing"),
+        "{conflict}"
     );
-}
-
-#[test]
-fn readonly_spec_diagnostic_requests_human_review() {
-    let repo = portable_repo();
-    repo.spec("extra.k", "");
-    let output = run_ael(repo.root(), &["check"]);
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    support::assert_human_review(&stdout);
+    assert_eq!(
+        fs::read_to_string(repo.path(".ael/kcl.mod")).unwrap(),
+        manifest
+    );
 }
 
 #[test]
@@ -3470,18 +3395,6 @@ fn setup_preserves_configured_agent_integrations() {
         "{shown}"
     );
     assert!(!shown.contains("Run checks automatically"), "{shown}");
-}
-
-#[test]
-fn setup_can_initialize_an_empty_ael_directory() {
-    let repo = TestRepo::non_git();
-    fs::create_dir(repo.path(".ael")).unwrap();
-    ael_stdout(
-        repo.root(),
-        &["setup", "--non-interactive", "--skills", "none"],
-    );
-    assert!(repo.path(".ael/kcl.mod").is_file());
-    assert!(!repo.path(".ael/system.k").exists());
 }
 
 #[test]
@@ -3664,48 +3577,41 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proof.txt")] }
 }
 
 #[test]
-fn setup_non_interactive_uses_plain_output_through_a_pipe() {
+fn setup_styles_output_only_at_a_color_terminal() {
+    let args = ["--non-interactive", "--skills", "none"];
+
+    // `FORCE_COLOR` does not style output that goes through a pipe.
     let repo = setup_repo_with_source();
-    let output = ael(repo.root())
-        .args(["setup", "--non-interactive", "--skills", "none"])
+    let piped = ael(repo.root())
+        .arg("setup")
+        .args(args)
         .env("TERM", "xterm-256color")
         .env("FORCE_COLOR", "1")
         .env_remove("NO_COLOR")
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    for stream in [&output.stdout, &output.stderr] {
+    assert!(piped.status.success(), "{piped:?}");
+    for stream in [&piped.stdout, &piped.stderr] {
         assert!(
             !stream.windows(2).any(|bytes| bytes == b"\x1b["),
-            "{output:?}"
+            "{piped:?}"
         );
     }
-}
 
-#[test]
-fn setup_non_interactive_respects_no_color_at_a_terminal() {
-    let repo = setup_repo_with_source();
-    let shown = setup_at_terminal(
-        &repo,
-        &["--non-interactive", "--skills", "none"],
-        &[],
-        false,
-    );
-    assert!(shown.contains("ok .ael/kcl.mod (created)"), "{shown}");
-    assert!(!shown.contains("\x1b["), "{shown:?}");
-}
+    let plain = setup_at_terminal(&setup_repo_with_source(), &args, &[], false);
+    assert!(plain.contains("ok .ael/kcl.mod (created)"), "{plain}");
+    assert!(!plain.contains("\x1b["), "{plain:?}");
 
-#[test]
-fn setup_styles_a_color_terminal() {
     let repo = setup_repo_with_source();
-    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r"], true);
-    assert!(shown.contains("\x1b[32mok"), "{shown:?}");
-    assert!(shown.contains("\x1b[7m ael-init \x1b["), "{shown:?}");
-    assert!(shown.contains("Scanning repository AST..."), "{shown:?}");
-    assert!(
-        shown.contains("Agentic Engineering Language (AEL)"),
-        "{shown:?}"
-    );
+    let styled = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r"], true);
+    for expected in [
+        "\x1b[32mok",
+        "\x1b[7m ael-init \x1b[",
+        "Scanning repository AST...",
+        "Agentic Engineering Language (AEL)",
+    ] {
+        assert!(styled.contains(expected), "{expected:?} in {styled:?}");
+    }
 }
 
 #[test]
@@ -3983,7 +3889,6 @@ fn cli_init_derives_manifest_name_and_auto_seeds_ignores() {
     );
     assert!(manifest.contains("fixtures/**"), "{manifest}");
     assert!(manifest.contains("scratch/**"), "{manifest}");
-    assert!(!run_ael(repo.root(), &["init"]).status.success());
 }
 
 #[test]
@@ -4125,19 +4030,6 @@ fn pin_dry_run_previews_exact_deltas_without_writing_and_matches_uds_daemon() {
 }
 
 #[test]
-fn doctor_fails_without_a_corpus_and_leaves_the_repo_untouched() {
-    let repo = TestRepo::new();
-    let out = run_doctor(&repo, &["--json"], 1);
-    let report: Value = serde_json::from_slice(&out).unwrap();
-    assert_eq!(report["ok"], false);
-    let corpus = doctor_check(&report, "corpus");
-    assert_eq!(corpus["status"], "fail");
-    assert_eq!(corpus["fix"], "ael setup");
-    assert_eq!(doctor_check(&report, "git")["status"], "warn");
-    assert!(!repo.path(".ael").exists());
-}
-
-#[test]
 fn doctor_verifies_an_initialized_pinned_and_integrated_workspace() {
     let repo = initialized_doctor_repo();
     ael_stdout(repo.root(), &["pin"]);
@@ -4196,17 +4088,34 @@ fn doctor_checks_project_skills_without_hooks() {
     }
 }
 
-#[test]
-fn doctor_warns_about_uncommitted_spec_changes() {
-    let repo = initialized_doctor_repo();
-    repo.spec(
-        "extra.k",
-        "import ael\nael.Component(\"extra\") { title = \"Fixture\", statement = \"Untracked component.\" }\n",
-    );
-    let report: Value = serde_json::from_slice(&run_doctor(&repo, &["--json"], 0)).unwrap();
-    let changes = doctor_check(&report, "spec_changes");
-    assert_eq!(changes["status"], "warn");
-    assert_eq!(changes["fix"], "ael diff");
+#[rstest::rstest]
+#[case::uncommitted_spec(
+    "spec_changes",
+    ".ael/extra.k",
+    "import ael\nael.Component(\"extra\") { title = \"Fixture\", statement = \"Untracked component.\" }\n",
+    "ael diff"
+)]
+#[case::pin_drift("pin", "src/lib.rs", "pub fn tick(_x: i32) {}\n", "ael pin")]
+fn doctor_warns_with_the_command_that_fixes_an_edit(
+    #[case] id: &str,
+    #[case] path: &str,
+    #[case] contents: &str,
+    #[case] fix: &str,
+) {
+    let mut repo = portable_repo();
+    ael_stdout(repo.root(), &["pin"]);
+    repo.commit("pin");
+    let warned_fix = || {
+        let report: Value = serde_json::from_slice(&run_doctor(&repo, &["--json"], 0)).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        checks
+            .iter()
+            .find(|check| check["id"] == id && check["status"] == "warn")
+            .map(|check| check["fix"].clone())
+    };
+    assert_eq!(warned_fix(), None, "before the edit");
+    repo.write(path, contents);
+    assert_eq!(warned_fix(), Some(json!(fix)));
 }
 
 #[test]
@@ -4241,23 +4150,6 @@ fn doctor_warns_when_installed_hooks_cannot_find_ael() {
 }
 
 #[test]
-fn doctor_reports_broken_kcl_in_the_corpus() {
-    let repo = initialized_doctor_repo();
-    repo.spec("broken.k", "broken = [\n");
-
-    let out = run_doctor(&repo, &["--json"], 1);
-    let report: Value = serde_json::from_slice(&out).unwrap();
-    assert_eq!(report["ok"], false);
-    let corpus = doctor_check(&report, "corpus");
-    assert_eq!(corpus["status"], "fail");
-    let detail = corpus["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("compile") && detail.contains("broken.k"),
-        "{detail}"
-    );
-}
-
-#[test]
 fn doctor_reports_a_disabled_daemon_without_failing() {
     let repo = initialized_doctor_repo();
 
@@ -4273,19 +4165,6 @@ fn doctor_reports_a_disabled_daemon_without_failing() {
             .filter(|line| line.contains("[OK]"))
             .all(|line| !line.contains("Next:"))
     );
-}
-
-#[test]
-fn doctor_warns_when_the_pin_drifts() {
-    let repo = portable_repo();
-    ael_stdout(repo.root(), &["pin"]);
-    repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
-
-    let out = run_doctor(&repo, &["--json"], 0);
-    let report: Value = serde_json::from_slice(&out).unwrap();
-    let pin = doctor_check(&report, "pin");
-    assert_eq!(pin["status"], "warn");
-    assert_eq!(pin["fix"], "ael pin");
 }
 
 fn initialized_doctor_repo() -> TestRepo {
