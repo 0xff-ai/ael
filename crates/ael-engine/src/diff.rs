@@ -256,11 +256,6 @@ impl DiffReport {
             .iter()
             .filter(|d| d.rule == Rule::SpecInvalidWaiver)
             .cloned()
-            .chain(
-                ws_b.validate_changes()
-                    .into_iter()
-                    .filter(|d| d.rule == Rule::SpecInvalidWaiver),
-            )
         {
             if seen_invalid.insert((diag.entity.clone(), diag.message.clone())) {
                 drift_findings.push(diag);

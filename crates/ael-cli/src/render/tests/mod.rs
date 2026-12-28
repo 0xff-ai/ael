@@ -4,4 +4,3 @@ mod contract;
 mod diff;
 mod pr_comment;
 mod sarif;
-mod vet;

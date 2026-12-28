@@ -8,11 +8,19 @@ use std::ops::{Deref, DerefMut};
 use std::path::Path;
 
 use crate::{
-    DirSource, PinScheme, Registry, ResolvedImportTarget, SourceSet as _, SymbolIndex, SymbolKind,
-    SymbolSpan,
+    DirSource, PinScheme, Registry, RegistryBuilder, ResolvedImportTarget, SourceSet as _,
+    SymbolIndex, SymbolKind, SymbolSpan,
 };
 
 impl Registry {
+    /// Build a registry holding only what `register`, a language crate's entry point, adds.
+    #[must_use]
+    pub fn from_pack(register: impl FnOnce(&mut RegistryBuilder)) -> Self {
+        let mut builder = RegistryBuilder::new();
+        register(&mut builder);
+        builder.build()
+    }
+
     /// Build an in-memory [`TestIndex`] containing `files`.
     #[must_use]
     pub fn test_index(&'static self, files: &[(&str, &str)]) -> TestIndex {
@@ -62,6 +70,79 @@ impl Registry {
         write_files(root, files);
         let config = self.all_registered_config(exclude);
         TestIndex(SymbolIndex::build_with_registry(root, &config, self))
+    }
+
+    /// Assert that `source` yields exactly the `expected` `(tag, line)` labels in order, each in
+    /// `file` and with a scope hash.
+    #[track_caller]
+    pub fn assert_labels(&self, file: &str, source: &str, expected: &[(&str, usize)]) {
+        let labels = self.extract_labels(Path::new(file), source);
+        let found: Vec<_> = labels
+            .iter()
+            .map(|label| (label.tag.as_str(), label.line))
+            .collect();
+        assert_eq!(found, expected);
+        for label in &labels {
+            assert_eq!(label.file.as_str(), file);
+            assert_blake3_hex(label.scope_hash.as_deref());
+        }
+    }
+
+    /// Assert that the first label's scope hash covers the tokens of its own callable and nothing
+    /// else.
+    ///
+    /// `source(body, n)` renders the labelled callable around `body`, and a sibling that contains
+    /// `n`. `reformatted` differs from `body` only in comments and whitespace; `guarded` adds a
+    /// condition around it.
+    #[track_caller]
+    pub fn assert_label_hash_tracks_tokens(
+        &self,
+        file: &str,
+        source: impl Fn(&str, u32) -> String,
+        body: &str,
+        reformatted: &str,
+        guarded: &str,
+    ) {
+        let hash = |source: String| {
+            self.extract_labels(Path::new(file), &source)
+                .swap_remove(0)
+                .scope_hash
+        };
+        let base = hash(source(body, 1));
+        assert_blake3_hex(base.as_deref());
+        assert_eq!(base, hash(source(reformatted, 2)), "comments or a sibling");
+        assert_ne!(base, hash(source(guarded, 1)), "added condition");
+    }
+
+    /// Assert that the body hash of the function `compute` ignores comments and whitespace but
+    /// covers its tokens.
+    ///
+    /// `source` must contain `x + 1` and `statement`; `reformatted` differs from `statement` only
+    /// in comments and whitespace.
+    #[track_caller]
+    pub fn assert_body_hash_tracks_tokens(
+        &self,
+        file: &str,
+        source: &str,
+        statement: &str,
+        reformatted: &str,
+    ) {
+        let hash = |source: &str| {
+            self.extract_symbols(Path::new(file), source)
+                .iter()
+                .find(|span| span.name == "compute")
+                .expect("function `compute`")
+                .body_hash()
+                .map(str::to_owned)
+        };
+        let edit = |from: &str, to: &str| {
+            assert!(source.contains(from), "`{from}` is not in the source");
+            hash(&source.replace(from, to))
+        };
+        let base = hash(source);
+        assert_blake3_hex(base.as_deref());
+        assert_eq!(base, edit(statement, reformatted), "comments");
+        assert_ne!(base, edit("x + 1", "x + 2"), "changed token");
     }
 
     /// Assert that building `root` cold matches sequentially inserting every non-excluded file
@@ -151,6 +232,30 @@ pub fn find_symbol<'a>(spans: &'a [SymbolSpan], kind: SymbolKind, name: &str) ->
         .iter()
         .find(|s| s.kind() == kind && s.name == name)
         .unwrap_or_else(|| panic!("missing ({kind:?}, {name}) in {spans:?}"))
+}
+
+/// Assert that `spans` contains every `expected` `(kind, qualified name, is_public)` and no span
+/// whose short name is in `absent`. A visibility of `None` is not checked.
+#[track_caller]
+pub fn assert_decls(
+    spans: &[SymbolSpan],
+    expected: &[(SymbolKind, &str, Option<bool>)],
+    absent: &[&str],
+) {
+    for &(kind, name, public) in expected {
+        assert!(
+            spans.iter().any(|s| s.kind() == kind
+                && s.qualified == name
+                && public.is_none_or(|p| s.is_public() == p)),
+            "missing ({kind:?}, {name}, {public:?}) in {spans:?}"
+        );
+    }
+    for name in absent {
+        assert!(
+            !spans.iter().any(|s| s.name == *name),
+            "unexpected `{name}` in {spans:?}"
+        );
+    }
 }
 
 /// Contract-scheme signature hash hex digest for the first declaration named `name`.

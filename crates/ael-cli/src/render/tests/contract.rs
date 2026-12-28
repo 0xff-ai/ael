@@ -1,16 +1,11 @@
+use super::diff::engine;
 use crate::render;
-use ael_engine::{
-    EditContract, EditContractItem, Engine, EngineConfig, HistoryBatch, HistoryBatchItem,
-};
+use ael_engine::{EditContract, EditContractItem, Engine, HistoryBatch, HistoryBatchItem};
 use ael_model::views::{FileKind, ItemError, ItemErrorCode};
 use ael_testkit::{
     TestRepo, kcl,
     middleware::{AUTH, HMAC, middleware_repo, scope_repo},
 };
-
-fn engine(repo: &TestRepo) -> Engine {
-    Engine::new(EngineConfig::new(repo.root())).unwrap()
-}
 
 fn scope_contract(engine: &mut Engine, path: &str) -> (EditContract, String) {
     let batch = engine.edit_contracts(&[path.to_owned()]).unwrap();

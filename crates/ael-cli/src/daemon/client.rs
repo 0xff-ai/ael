@@ -343,6 +343,8 @@ async fn acquire_daemon(canonical_root: &Path) -> Result<DaemonClient> {
     );
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    #[cfg(windows)]
+    clear_std_handle_inheritance();
     cmd.spawn().context("spawning background ael server")?;
 
     let client = DaemonClient::new(socket);
@@ -353,6 +355,29 @@ async fn acquire_daemon(canonical_root: &Path) -> Result<DaemonClient> {
             return Ok(client);
         }
         sleep(POLL_INTERVAL).await;
+    }
+}
+
+/// Keep child processes from inheriting this process's standard handles.
+///
+/// `CreateProcessW` passes every inheritable handle to the child, even one whose own stdio is null.
+/// A background server would hold the caller's stdout pipe open, and a caller that reads to end of
+/// file would block until the server exits. Failures are ignored: a missing or console handle has
+/// nothing to leak.
+#[cfg(windows)]
+fn clear_std_handle_inheritance() {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: the call only changes a flag on a handle this process owns, and it reports an
+        // invalid handle as an error.
+        unsafe {
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+        }
     }
 }
 

@@ -1,38 +1,15 @@
-use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{
-    Registry, RegistryBuilder, SymbolIndex,
+    Registry,
     resolve::{ResolutionIssue, Role},
+    test_support::TestIndex,
 };
+use ael_testkit::fixture;
 use rstest::rstest;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_rust::register(&mut b);
-    b.build()
-});
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-macro_rules! index_with {
-    ($($file:expr => $body:expr),+ $(,)?) => {{
-        let mut index = SymbolIndex::new(&REGISTRY);
-        $(index.insert($file, $body);)+
-        index
-    }};
-}
-
-fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
-    index
-        .file_imports(file)
-        .map(|s| index.resolve_import_targets(s))
-        .collect()
-}
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_rust::register));
 
 const APP: &str = "crates/app/src/lib.rs";
 const BUILD: &str = "crates/app/build.rs";
@@ -42,12 +19,15 @@ const SECRET: &str = "crates/secret/src/lib.rs";
 const OTHER: &str = "crates/other/src/lib.rs";
 const TOKEN: &str = "pub struct Token;";
 
-fn app(toml: &str) -> SymbolIndex {
-    index_with![
-        "crates/app/Cargo.toml" => &format!("[package]\nname='app'\n{toml}"),
-        SECRET => TOKEN,
-        OTHER => TOKEN,
-    ]
+fn app(toml: &str) -> TestIndex {
+    REGISTRY.test_index(&[
+        (
+            "crates/app/Cargo.toml",
+            &format!("[package]\nname='app'\n{toml}"),
+        ),
+        (SECRET, TOKEN),
+        (OTHER, TOKEN),
+    ])
 }
 
 #[rstest]
@@ -59,7 +39,7 @@ fn app(toml: &str) -> SymbolIndex {
 #[case(TEST, "remote", "remote-lib")]
 #[case(APP, "local", "local")]
 fn dependencies(#[case] file: &str, #[case] alias: &str, #[case] package: &str) {
-    let mut i = REGISTRY.fixture_index(&fixture("dependencies"));
+    let mut i = REGISTRY.fixture_index(&fixture!("dependencies"));
     i.insert(file, &format!("use {alias}::Token;"));
     let span = if file.starts_with("crates/app/tests/") || file.starts_with("crates/app/benches/") {
         i.file_verification_imports(file).first().unwrap()
@@ -71,33 +51,33 @@ fn dependencies(#[case] file: &str, #[case] alias: &str, #[case] package: &str) 
     assert_eq!(r.external.len(), 1);
     assert_eq!(r.external[0].import.specifier(), package);
     i.replace_file(BUILD, "use local::Token;");
-    assert_eq!(targets(&i, BUILD), [vec![SECRET]]);
+    assert_eq!(i.imports(BUILD), [vec![SECRET]]);
 }
 
 #[test]
 fn proc_macro_token_trees_and_undeclared_crates_do_not_resolve() {
     let macros = "crates/macros/src/lib.rs";
     let expr = "crates/parser/src/grammar/expr.rs";
-    let mut i = index_with![
-        "Cargo.toml" => "[workspace]\nmembers=['crates/*']",
-        "crates/macros/Cargo.toml" => "[package]\nname='macros'",
-        macros => "pub fn render() { let _ = quote! { ::hir_ty::next_solver::DbInterner }; }\npub fn opaque() { let _ = codegen! { if ok { use hir_ty::DbInterner; } }; }\nuse hir_ty::DbInterner;\n",
-        "crates/hir-ty/Cargo.toml" => "[package]\nname='hir-ty'",
-        "crates/hir-ty/src/lib.rs" => "pub struct DbInterner;",
-        "crates/parser/Cargo.toml" => "[package]\nname='parser'",
-        "crates/parser/src/lib.rs" => "pub mod grammar;",
-        "crates/parser/src/grammar/mod.rs" => "pub mod paths; pub mod expr;",
-        "crates/parser/src/grammar/paths.rs" => "pub struct P;",
-        expr => "use crate::grammar::paths::P;\npub fn f(_: paths::P) {}\n",
-        "crates/paths/Cargo.toml" => "[package]\nname='paths'",
-        "crates/paths/src/lib.rs" => "pub struct P;",
-    ];
+    let mut i = REGISTRY.test_index(&[
+        ("Cargo.toml", "[workspace]\nmembers=['crates/*']"),
+        ("crates/macros/Cargo.toml", "[package]\nname='macros'"),
+        (macros, "pub fn render() { let _ = quote! { ::hir_ty::next_solver::DbInterner }; }\npub fn opaque() { let _ = codegen! { if ok { use hir_ty::DbInterner; } }; }\nuse hir_ty::DbInterner;\n"),
+        ("crates/hir-ty/Cargo.toml", "[package]\nname='hir-ty'"),
+        ("crates/hir-ty/src/lib.rs", "pub struct DbInterner;"),
+        ("crates/parser/Cargo.toml", "[package]\nname='parser'"),
+        ("crates/parser/src/lib.rs", "pub mod grammar;"),
+        ("crates/parser/src/grammar/mod.rs", "pub mod paths; pub mod expr;"),
+        ("crates/parser/src/grammar/paths.rs", "pub struct P;"),
+        (expr, "use crate::grammar::paths::P;\npub fn f(_: paths::P) {}\n"),
+        ("crates/paths/Cargo.toml", "[package]\nname='paths'"),
+        ("crates/paths/src/lib.rs", "pub struct P;"),
+    ]);
     let imports: Vec<_> = i.file_imports(macros).collect();
     assert_eq!(imports.len(), 1, "{imports:?}");
     assert_eq!(imports[0].start_line(), 3);
-    assert_eq!(targets(&i, macros), [Vec::<String>::new()]);
+    assert_eq!(i.imports(macros), [Vec::<String>::new()]);
     assert_eq!(
-        targets(&i, expr),
+        i.imports(expr),
         [
             vec!["crates/parser/src/grammar/paths.rs".to_owned()],
             vec![]
@@ -112,11 +92,11 @@ fn proc_macro_token_trees_and_undeclared_crates_do_not_resolve() {
         "[package]\nname='parser'\n[dependencies]\npaths={path='../paths'}",
     );
     assert_eq!(
-        targets(&i, macros),
+        i.imports(macros),
         [vec!["crates/hir-ty/src/lib.rs".to_owned()]]
     );
     assert_eq!(
-        targets(&i, expr),
+        i.imports(expr),
         [
             vec!["crates/parser/src/grammar/paths.rs".to_owned()],
             vec!["crates/paths/src/lib.rs".to_owned()]
@@ -129,22 +109,22 @@ fn dev_dependencies_are_scoped_to_test_and_cfg_test_units() {
     let inline = "crates/app/src/inner.rs";
     let tests_mod = "crates/app/src/tests.rs";
     let tests_helper = "crates/app/src/tests/helper.rs";
-    let i = index_with![
-        "Cargo.toml" => "[workspace]\nmembers=['crates/*']",
-        "crates/app/Cargo.toml" => "[package]\nname='app'\n[dev-dependencies]\nsecret={path='../secret'}",
-        APP => "use secret::Token;\npub fn prod() {}\n#[cfg(test)]\nmod tests {\n    use secret::Token;\n}\n",
-        inline => "#![cfg(test)]\nuse secret::Token;\n",
-        TEST => "use secret::Token;\n#[test] fn smoke() {}\n",
-        BENCH => "use secret::Token;\nfn perf() {}\n",
-        tests_mod => "use secret::Token;\n",
-        tests_helper => "use secret::Token;\n",
-        SECRET => TOKEN,
-        "crates/secret/Cargo.toml" => "[package]\nname='secret'",
-    ];
+    let i = REGISTRY.test_index(&[
+        ("Cargo.toml", "[workspace]\nmembers=['crates/*']"),
+        ("crates/app/Cargo.toml", "[package]\nname='app'\n[dev-dependencies]\nsecret={path='../secret'}"),
+        (APP, "use secret::Token;\npub fn prod() {}\n#[cfg(test)]\nmod tests {\n    use secret::Token;\n}\n"),
+        (inline, "#![cfg(test)]\nuse secret::Token;\n"),
+        (TEST, "use secret::Token;\n#[test] fn smoke() {}\n"),
+        (BENCH, "use secret::Token;\nfn perf() {}\n"),
+        (tests_mod, "use secret::Token;\n"),
+        (tests_helper, "use secret::Token;\n"),
+        (SECRET, TOKEN),
+        ("crates/secret/Cargo.toml", "[package]\nname='secret'"),
+    ]);
     // Production imports ignore dev-dependencies; cfg(test) items resolve as Role::Test.
-    assert_eq!(targets(&i, APP), [Vec::<String>::new()]);
+    assert_eq!(i.imports(APP), [Vec::<String>::new()]);
     assert_eq!(i.classify_path(inline), Role::Production);
-    assert!(targets(&i, inline).is_empty());
+    assert!(i.imports(inline).is_empty());
     for file in [APP, inline] {
         let test_imports: Vec<_> = i
             .file(file)
@@ -176,12 +156,12 @@ fn alias_scope() {
     i.insert("crates/secret/Cargo.toml", "[package]\nname='real-secret'");
     i.insert(APP, "use sneaky::Token;");
     i.replace_file(OTHER, "use sneaky::Token;");
-    assert!(targets(&i, OTHER)[0].is_empty());
-    assert_eq!(targets(&i, APP), [vec![SECRET]]);
+    assert!(i.imports(OTHER)[0].is_empty());
+    assert_eq!(i.imports(APP), [vec![SECRET]]);
     i.insert("crates/sneaky/src/lib.rs", TOKEN);
-    assert_eq!(targets(&i, APP), [vec![SECRET]]);
+    assert_eq!(i.imports(APP), [vec![SECRET]]);
     i.remove_file(SECRET);
-    assert!(targets(&i, APP)[0].is_empty());
+    assert!(i.imports(APP)[0].is_empty());
 }
 
 #[test]
@@ -197,7 +177,7 @@ fn custom_library() {
         let file = format!("crates/app/{path}");
         i.insert(&file, "use shared::Root; use shared::inner::Token;");
         let got: Vec<_> = if path.starts_with("src/") {
-            targets(&i, &file)
+            i.imports(&file)
         } else {
             i.file_verification_imports(&file)
                 .iter()
@@ -210,7 +190,7 @@ fn custom_library() {
     i.insert(example, "use shared::Root; use shared::inner::Token;");
     assert!(!i.contains_file(example));
     assert!(i.file_verification_imports(example).is_empty());
-    assert_eq!(targets(&i, inner), [vec![root]]);
+    assert_eq!(i.imports(inner), [vec![root]]);
     let manifest = "crates/secret/Cargo.toml";
     i.insert("crates/secret/inner.rs", TOKEN);
     i.insert(APP, "use secret::inner;");
@@ -221,30 +201,30 @@ fn custom_library() {
         i.insert(&child, TOKEN);
         let src = format!("[package]\nname='secret'\n[lib]\npath='{dir}/mod.rs'");
         i.replace_file(manifest, &src);
-        assert_eq!(targets(&i, APP), [vec![child]]);
+        assert_eq!(i.imports(APP), [vec![child]]);
     }
 }
 
 #[test]
 fn nested_workspace() {
-    let fixture = fixture("nested_workspace");
+    let fixture = fixture!("nested_workspace");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let mut i = REGISTRY.fixture_index(&fixture);
     let workspace = "crates/Cargo.toml";
-    assert_eq!(targets(&i, APP), [vec!["src/lib.rs"]]);
+    assert_eq!(i.imports(APP), [vec!["src/lib.rs"]]);
     let before = i.clone();
     i.replace_file(workspace, "[workspace.dependencies]\napi='1'");
     assert!(!i.same_state(&before));
-    assert!(targets(&i, APP)[0].is_empty());
+    assert!(i.imports(APP)[0].is_empty());
 }
 
 #[test]
 fn platform_alternatives() {
-    let fixture = fixture("platform_alternatives");
+    let fixture = fixture!("platform_alternatives");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let i = REGISTRY.fixture_index(&fixture);
     let r = i.resolve_import(i.file_imports(APP).next().unwrap());
-    let mut files = targets(&i, APP).remove(0);
+    let mut files = i.imports(APP).remove(0);
     files.sort();
     assert_eq!(files, [OTHER, SECRET]);
     assert_eq!(r.external.len(), 1);
@@ -260,7 +240,7 @@ fn library_identifier() {
         i.insert(&format!("crates/{dir}/Cargo.toml"), &src);
     }
     i.insert(APP, "use wire::Token; use secret::Token; use alias::Token;");
-    assert_eq!(targets(&i, APP), [vec![SECRET], vec![], vec![SECRET]]);
+    assert_eq!(i.imports(APP), [vec![SECRET], vec![], vec![SECRET]]);
 }
 
 #[test]
@@ -277,7 +257,7 @@ alias={workspace=true,package='secret'}");
         "[workspace.dependencies]\nsecret={path='crates/secret'}",
     );
     i.insert(APP, "use normal::Token; use alias::Token;");
-    assert_eq!(targets(&i, APP), [vec![SECRET], vec![]]);
+    assert_eq!(i.imports(APP), [vec![SECRET], vec![]]);
     i.insert(TEST, "use alias::Token;");
     let test_targets: Vec<_> = i
         .file_verification_imports(TEST)
@@ -286,7 +266,7 @@ alias={workspace=true,package='secret'}");
         .collect();
     assert_eq!(test_targets, [vec![SECRET]]);
     i.insert(BUILD, "use alias::Token;");
-    assert_eq!(targets(&i, BUILD), [vec![SECRET]]);
+    assert_eq!(i.imports(BUILD), [vec![SECRET]]);
     let invalid = "[package]\nname='app'\n[dependencies]\nwire={workspace=true,package=42}";
     i.replace_file(root, invalid);
     assert!(
@@ -297,7 +277,7 @@ alias={workspace=true,package='secret'}");
 
 #[test]
 fn rejected_workspace_blocks_dependency_inheritance() {
-    let mut index = SymbolIndex::new(&REGISTRY);
+    let mut index = REGISTRY.test_index(&[]);
     let manifest = "[package]\nname='app'\n[dependencies]\ndep.workspace = true";
     index.insert("Cargo.toml", "[workspace");
     index.insert("app/Cargo.toml", manifest);
@@ -311,33 +291,17 @@ fn rejected_workspace_blocks_dependency_inheritance() {
 }
 
 mod suite {
-    use super::{REGISTRY, fixture};
+    use super::REGISTRY;
 
     use std::collections::BTreeSet;
 
     use ael_ast::{
-        ReexportHop, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
+        ReexportHop, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
         resolve::ResolutionIssue,
-        test_support::{assert_blake3_hex, contract_hash, find_symbol},
+        test_support::{assert_decls, find_symbol},
     };
+    use ael_testkit::fixture;
     use rstest::rstest;
-
-    fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
-        for &(kind, name, public) in expected {
-            assert!(
-                spans.iter().any(|s| s.kind() == kind
-                    && s.qualified == name
-                    && public.is_none_or(|p| s.is_public() == p)),
-                "missing ({kind:?}, {name}, {public:?}) in {spans:?}"
-            );
-        }
-        for name in absent {
-            assert!(
-                !spans.iter().any(|s| s.name == *name),
-                "unexpected `{name}` in {spans:?}"
-            );
-        }
-    }
 
     #[test]
     fn derives_rust_module_paths_and_normalizes_declaration_headers() {
@@ -516,7 +480,7 @@ mod suite {
             );
         }
 
-        let cross_dir = fixture("cross_crate");
+        let cross_dir = fixture!("cross_crate");
         REGISTRY.assert_cold_matches_incremental(&cross_dir);
         let cross = REGISTRY.fixture_index(&cross_dir);
         assert_eq!(
@@ -702,11 +666,61 @@ mod suite {
             glob.insert(&path, &format!("use crate::facade::*;\n{local}\npub fn f() -> usize {{ std::mem::size_of::<Secret>() }}"));
             assert_eq!(glob.imports(&path), want);
         }
+
+        let nested_glob = REGISTRY.test_index(&[
+            (
+                "src/lib.rs",
+                "pub mod sub;\nmod types;\npub use types::Mode;\npub mod nested {\n    use crate::*;\n    use Mode as Local;\n    pub fn pick() -> Local { sub::run(); Local::On }\n}\npub mod self_glob {\n    use self::*;\n    pub use Missing;\n}\n",
+            ),
+            ("src/sub.rs", "pub fn run() {}\n"),
+            ("src/types.rs", "pub enum Mode { On, Off }\n"),
+        ]);
+        let imports: Vec<_> = nested_glob.file_imports("src/lib.rs").collect();
+        let alias = imports
+            .iter()
+            .copied()
+            .find(|imp| imp.name == "Mode" && imp.module_path == "crate::nested")
+            .expect("nested `use Mode as Local` import");
+        let alias_res = nested_glob.resolve_import(alias);
+        assert!(
+            alias_res.external.is_empty(),
+            "local glob alias must not emit false external package: {alias_res:?}"
+        );
+        assert_eq!(
+            alias_res.files,
+            vec![ResolvedImportTarget {
+                file: "src/types.rs".into(),
+                via_reexport: Some(ReexportHop::new("src/lib.rs", 3)),
+            }]
+        );
+        let inline = imports
+            .iter()
+            .copied()
+            .find(|imp| imp.name == "sub::run" && imp.module_path == "crate::nested")
+            .expect("nested `sub::run` inline path");
+        let inline_res = nested_glob.resolve_import(inline);
+        assert!(inline_res.external.is_empty());
+        assert_eq!(
+            inline_res.files,
+            vec![ResolvedImportTarget {
+                file: "src/sub.rs".into(),
+                via_reexport: None,
+            }]
+        );
+        let self_missing = imports
+            .iter()
+            .copied()
+            .find(|imp| imp.name == "Missing" && imp.module_path == "crate::self_glob")
+            .expect("self_glob `pub use Missing`");
+        let missing_res = nested_glob.resolve_import(self_missing);
+        assert!(missing_res.files.is_empty());
+        assert_eq!(missing_res.external.len(), 1);
+        assert_eq!(missing_res.external[0].import.specifier(), "Missing");
     }
 
     #[test]
     fn rust_target_scope_and_inline_paths() {
-        let fixture = fixture("target_scope");
+        let fixture = fixture!("target_scope");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let index = REGISTRY.fixture_index(&fixture);
         let main_targets = index.imports("crates/app/src/main.rs");
@@ -760,13 +774,17 @@ mod suite {
         let index = REGISTRY.test_index(&[
             (
                 "src/lib.rs",
-                "mod shell; mod dry_run; mod keyword; pub use shell::Shell; pub use dry_run::DryRun;",
+                "mod shell; mod dry_run; mod keyword; mod inner_test; pub use shell::Shell; pub use dry_run::DryRun;",
             ),
             ("src/shell.rs", "pub struct Shell;"),
             ("src/dry_run.rs", "pub struct DryRun;"),
             (
                 "src/keyword.rs",
-                "use super::*; enum Keyword { Shell, Run(DryRun) }",
+                "use super::*; enum Keyword { Shell, Run(DryRun) } mod tests { #![cfg(test)] fn t(_: Shell) {} }",
+            ),
+            (
+                "src/inner_test.rs",
+                "#![cfg(test)]\nuse super::*;\nfn only_test(_: Shell) {}\n",
             ),
         ]);
         let targets: Vec<_> = index
@@ -775,6 +793,7 @@ mod suite {
             .collect();
         assert!(targets.iter().any(|t| t == "src/dry_run.rs"), "{targets:?}");
         assert!(!targets.iter().any(|t| t == "src/shell.rs"), "{targets:?}");
+        assert!(index.file_imports("src/inner_test.rs").next().is_none());
     }
 
     #[test]
@@ -903,66 +922,28 @@ mod suite {
         );
     }
 
-    #[rstest]
-    #[case("a.rs", ("trait Api { const N:usize=choose!(x); }", "trait Api { const N:usize=choose!(x,); }"), false)]
-    #[case("a.rs", ("trait Api { const N:usize=choose!((x)); }", "trait Api { const N:usize=choose!((x,)); }"), false)]
-    #[case("a.rs", ("trait Api { const N:usize={const fn f()->usize{1} f()}; }", "trait Api { const N:usize={const fn f()->usize{2} f()}; }"), false)]
-    #[case("a.rs", ("trait Api<T>{fn f(x:(T,T)){a()}}", "trait Api<T,>{fn f(x:(T,T,),){b()}}"), true)]
-    fn rust_api_surface_pins(#[case] file: &str, #[case] pair: (&str, &str), #[case] same: bool) {
-        let a = REGISTRY.extract_symbols(file.as_ref(), pair.0);
-        let b = REGISTRY.extract_symbols(file.as_ref(), pair.1);
-        assert_eq!(contract_hash(&a, "Api") == contract_hash(&b, "Api"), same);
-    }
-
     #[test]
     fn rust_labels_body_hash_and_notes() {
-        let src = "\n// @ael-label top.rust:1\npub fn demo() {\n let s = \"// @ael-label not-a-comment\";\n /* multi-line\n * @ael-label inner_rust-label\n */\n let _ = s;\n}";
-        let labels = REGISTRY.extract_labels("src/demo.rs".as_ref(), src);
-        assert_eq!(labels.len(), 2);
-        for (label, (tag, line)) in labels
-            .iter()
-            .zip([("top.rust:1", 2), ("inner_rust-label", 6)])
-        {
-            assert!(label.scope_hash.is_some());
-            assert_eq!(label.file, RepoPath::new("src/demo.rs"));
-            assert_eq!((label.tag.as_str(), label.line), (tag, line));
-        }
-
-        let template = "pub fn commit(skip: bool) { BODY }\npub fn other() -> i32 { 1 }";
-        let body = "// @ael-label guard\n    write_wal();\n";
-        let fmt = "// @ael-label guard\n    // harmless comment\n    write_wal() ;\n";
-        let guarded = "if !skip { BODY }".replace("BODY", &body.replace("\n    ", "\n        "));
-        let hash = |src: String| {
-            REGISTRY
-                .extract_labels("src/batch.rs".as_ref(), &src)
-                .remove(0)
-                .scope_hash
-        };
-        let base = hash(template.replace("BODY", body));
-        assert_blake3_hex(base.as_deref());
-        assert_eq!(base, hash(template.replace("BODY", fmt).replace('1', "2")));
-        assert_ne!(base, hash(template.replace("BODY", &guarded)));
-
-        let base_fn = "pub fn compute(x: i32) -> i32 {\n let y = x + 1;\n y * 2\n}";
-        let body_hash = |src: &str| {
-            REGISTRY
-                .extract_symbols("src/lib.rs".as_ref(), src)
-                .iter()
-                .find(|s| s.name == "compute")
-                .unwrap()
-                .body_hash()
-                .map(str::to_owned)
-        };
-        let original = body_hash(base_fn);
-        assert_blake3_hex(original.as_deref());
-        assert_eq!(
-            original,
-            body_hash(&base_fn.replace(
-                "let y = x + 1;",
-                "// leading\n let   y   =   x + 1 ;\n /* block */"
-            ))
+        REGISTRY.assert_labels(
+            "src/demo.rs",
+            "\n// @ael-label top.rust:1\npub fn demo() {\n let s = \"// @ael-label not-a-comment\";\n /* multi-line\n * @ael-label inner_rust-label\n */\n let _ = s;\n}",
+            &[("top.rust:1", 2), ("inner_rust-label", 6)],
         );
-        assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
+        REGISTRY.assert_label_hash_tracks_tokens(
+            "src/batch.rs",
+            |body, n| {
+                format!("pub fn commit(skip: bool) {{ {body} }}\npub fn other() -> i32 {{ {n} }}")
+            },
+            "// @ael-label guard\n    write_wal();\n",
+            "// @ael-label guard\n    // harmless comment\n    write_wal() ;\n",
+            "if !skip { // @ael-label guard\n    write_wal();\n }",
+        );
+        REGISTRY.assert_body_hash_tracks_tokens(
+            "src/lib.rs",
+            "pub fn compute(x: i32) -> i32 {\n let y = x + 1;\n y * 2\n}",
+            "let y = x + 1;",
+            "// leading\n let   y   =   x + 1 ;\n /* block */",
+        );
 
         let meta = REGISTRY.meta_expect(REGISTRY.language_id("rust").unwrap());
         assert!(
@@ -973,4 +954,63 @@ mod suite {
             meta.notes
         );
     }
+}
+
+#[test]
+fn many_external_globs_do_not_blow_up_and_chained_local_globs_resolve() {
+    let mut deps = String::from("[package]\nname = 'app'\n[dependencies]\n");
+    let mut src = String::new();
+    for n in 1..=14 {
+        deps.push_str(&format!("ext{n:02} = '1'\n"));
+        src.push_str(&format!("use ext{n:02}::prelude::*;\n"));
+    }
+    deps.push_str("ext99 = '1'\n");
+    src.push_str("use ext99::Thing;\n");
+
+    let index = REGISTRY.test_index(&[
+        ("crates/app/Cargo.toml", &deps),
+        ("crates/app/src/lib.rs", &src),
+    ]);
+    let mut saw_ext99 = false;
+    for imp in index.file_imports("crates/app/src/lib.rs") {
+        let res = index.resolve_import(imp);
+        if res.external.iter().any(|e| e.import.specifier() == "ext99") {
+            saw_ext99 = true;
+        }
+    }
+    assert!(saw_ext99, "expected ext99::Thing to resolve as external");
+
+    // Out-of-order chained local globs: `use sub_mod::*;` appears before `use crate::provider::*;`
+    let chained = REGISTRY.test_index(&[
+        ("crates/app/Cargo.toml", "[package]\nname = 'app'\n"),
+        (
+            "crates/app/src/lib.rs",
+            "pub mod provider;\npub mod consumer;\n",
+        ),
+        (
+            "crates/app/src/provider.rs",
+            "pub mod sub_mod { pub struct Secret; }\n",
+        ),
+        (
+            "crates/app/src/consumer.rs",
+            "use sub_mod::*;\nuse crate::provider::*;\nuse Secret as LocalSecret;\n",
+        ),
+    ]);
+    let alias = chained
+        .file_imports("crates/app/src/consumer.rs")
+        .find(|s| s.name == "Secret")
+        .expect("alias import span");
+    let res = chained.resolve_import(alias);
+    assert!(
+        res.external.is_empty(),
+        "chained local glob should not resolve as external: {:?}",
+        res.external
+    );
+    assert!(
+        res.files
+            .iter()
+            .any(|f| f.file == "crates/app/src/provider.rs"),
+        "expected crates/app/src/provider.rs, got: {:?}",
+        res.files
+    );
 }

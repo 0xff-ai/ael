@@ -9,14 +9,10 @@ use std::sync::Arc;
 use crate::RepoPath;
 use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
-use crate::core::language::{
-    CoreFileView, Impact, Language, LanguageDelta, ModelViews, ResolveCx, SyntaxRules,
-};
+use crate::core::language::{FilesView, Impact, Language, LanguageDelta, ResolveCx, SyntaxRules};
 use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
 use crate::model::SymbolKind;
-use crate::model::{
-    LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan, TypeOnlyOrigin,
-};
+use crate::model::{LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan};
 use crate::query::{NodeExt, extract_comment_labels_from_tree, parse_tree};
 use crate::resolve::{FileFlags, LowerIssue, ParseRecoverySummary, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
@@ -31,6 +27,9 @@ pub struct LanguageMeta {
     pub extensions: &'static [&'static str],
     pub exact_filenames: &'static [&'static str],
     pub dir_entry_suffixes: &'static [&'static str],
+    pub models: &'static [ProjectModelId],
+    pub suggests_ignores: bool,
+    pub watches_all_files: bool,
     pub accepts_dot_anchor_separator: bool,
     pub accepts_source_roots: bool,
     pub collapse_build_variants: bool,
@@ -85,7 +84,6 @@ pub struct ParsedFile {
 #[derive(Debug, Clone)]
 pub struct CatalogSchema {
     pub languages: Vec<&'static LanguageMeta>,
-    pub language_models: BTreeMap<LanguageId, &'static [ProjectModelId]>,
     pub manifests: Vec<ManifestPattern>,
     pub fingerprint: [u8; 32],
 }
@@ -115,15 +113,6 @@ impl CatalogSchema {
     }
 }
 
-/// Read-only view passed to slot resolution hooks.
-#[derive(Clone, Copy)]
-pub struct SlotCx<'a> {
-    pub models: &'a ModelStore,
-    pub files: &'a dyn CoreFileView,
-    pub roots: &'a [RepoPath],
-    pub checkout_root: Option<&'a Path>,
-}
-
 pub(crate) trait LangSlot: Send + Sync {
     fn clone_box(&self) -> Box<dyn LangSlot>;
     fn insert(&mut self, file: &RepoPath, role: Role, data: &Arc<dyn Any + Send + Sync>);
@@ -131,40 +120,27 @@ pub(crate) trait LangSlot: Send + Sync {
     fn invalidate(&mut self);
     fn as_any(&self) -> &dyn Any;
     fn same(&self, other: &dyn LangSlot) -> bool;
-    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role;
-    fn classify_signature(
-        &self,
-        kind: SymbolKind,
-        before: &str,
-        after: &str,
-    ) -> Option<SignatureCompat>;
-    fn classify_verifier(
-        &self,
-        before: &str,
-        after: &str,
-        base_line: Option<usize>,
-    ) -> Option<VerifierChange>;
-    fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String>;
     fn impact_since(
         &self,
         before: &dyn LangSlot,
-        bcx: SlotCx<'_>,
-        acx: SlotCx<'_>,
+        before_index: &crate::SymbolIndex,
+        after_index: &crate::SymbolIndex,
         delta: &LanguageDelta,
     ) -> Impact;
-    fn resolve(&self, cx: SlotCx<'_>, span: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome;
-    fn resolve_for_scan(
+    fn resolve(
         &self,
-        cx: SlotCx<'_>,
+        index: &crate::SymbolIndex,
         span: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome;
-    fn probe_candidates(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Vec<String>;
-    fn import_names(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>>;
-    fn import_type_only_origin(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> TypeOnlyOrigin;
+    fn import_names(
+        &self,
+        index: &crate::SymbolIndex,
+        span: &SymbolSpan,
+    ) -> Option<BTreeSet<String>>;
     fn unresolved_source_root_hint(
         &self,
-        cx: SlotCx<'_>,
+        index: &crate::SymbolIndex,
         ext: &ExternalImport,
     ) -> Option<SourceRootHint>;
 }
@@ -190,14 +166,15 @@ impl<L: Language> TypedSlot<L> {
         }
     }
 
-    fn cx<'a>(&'a self, cx: SlotCx<'a>) -> ResolveCx<'a, L> {
+    fn cx<'a>(&'a self, index: &'a crate::SymbolIndex) -> ResolveCx<'a, L> {
+        let id = self.lang.meta().id;
         ResolveCx {
             state: &self.state,
             file_data: &self.data,
-            files: cx.files,
-            models: cx.models,
-            roots: cx.roots,
-            checkout_root: cx.checkout_root,
+            files: FilesView(index),
+            models: &index.models,
+            roots: index.source_roots().get(&id).map_or(&[], Vec::as_slice),
+            checkout_root: index.workspace_root.as_deref(),
         }
     }
 }
@@ -212,7 +189,6 @@ impl<L: Language> LangSlot for TypedSlot<L> {
     }
 
     fn insert(&mut self, file: &RepoPath, role: Role, data: &Arc<dyn Any + Send + Sync>) {
-        self.remove(file);
         let typed = Arc::clone(data)
             .downcast::<L::FileData>()
             .unwrap_or_else(|_| {
@@ -221,13 +197,13 @@ impl<L: Language> LangSlot for TypedSlot<L> {
                     self.lang.meta().id
                 )
             });
-        self.lang.insert(&mut self.state, file, role, &typed);
+        self.state = L::State::default();
         self.data.insert(file.clone(), (role, typed));
     }
 
     fn remove(&mut self, file: &RepoPath) {
-        if let Some((role, data)) = self.data.remove(file) {
-            self.lang.remove(&mut self.state, file, role, &data);
+        if self.data.remove(file).is_some() {
+            self.state = L::State::default();
         }
     }
 
@@ -253,85 +229,66 @@ impl<L: Language> LangSlot for TypedSlot<L> {
                 })
     }
 
-    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role {
-        self.lang.classify_path(path, &models)
-    }
-
-    fn classify_signature(
-        &self,
-        kind: SymbolKind,
-        before: &str,
-        after: &str,
-    ) -> Option<SignatureCompat> {
-        self.lang.classify_signature(kind, before, after)
-    }
-
-    fn classify_verifier(
-        &self,
-        before: &str,
-        after: &str,
-        base_line: Option<usize>,
-    ) -> Option<VerifierChange> {
-        self.lang.classify_verifier(before, after, base_line)
-    }
-
-    fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String> {
-        self.lang.suggested_ignore(path, &models)
-    }
-
     fn impact_since(
         &self,
         before: &dyn LangSlot,
-        bcx: SlotCx<'_>,
-        acx: SlotCx<'_>,
+        before_index: &crate::SymbolIndex,
+        after_index: &crate::SymbolIndex,
         delta: &LanguageDelta,
     ) -> Impact {
         let Some(before) = before.as_any().downcast_ref::<Self>() else {
             return Impact::Language(self.lang.meta().id);
         };
-        super::language::impact_since(&*self.lang, &before.cx(bcx), &self.cx(acx), delta)
+        super::language::impact_since(
+            &*self.lang,
+            &before.cx(before_index),
+            &self.cx(after_index),
+            delta,
+        )
     }
 
-    fn resolve(&self, cx: SlotCx<'_>, span: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome {
-        self.lang.resolve(&self.cx(cx), span, import)
-    }
-
-    fn resolve_for_scan(
+    fn resolve(
         &self,
-        cx: SlotCx<'_>,
+        index: &crate::SymbolIndex,
         span: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome {
-        self.lang.resolve_for_scan(&self.cx(cx), span, import)
+        self.lang.resolve(&self.cx(index), span, import)
     }
 
-    fn probe_candidates(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Vec<String> {
-        self.lang.probe_candidates(&self.cx(cx), span)
-    }
-
-    fn import_names(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>> {
-        self.lang.import_names(&self.cx(cx), span)
-    }
-
-    fn import_type_only_origin(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> TypeOnlyOrigin {
-        self.lang.import_type_only_origin(&self.cx(cx), span)
+    fn import_names(
+        &self,
+        index: &crate::SymbolIndex,
+        span: &SymbolSpan,
+    ) -> Option<BTreeSet<String>> {
+        self.lang.import_names(&self.cx(index), span)
     }
 
     fn unresolved_source_root_hint(
         &self,
-        cx: SlotCx<'_>,
+        index: &crate::SymbolIndex,
         ext: &ExternalImport,
     ) -> Option<SourceRootHint> {
-        self.lang.unresolved_source_root_hint(&self.cx(cx), ext)
+        self.lang.unresolved_source_root_hint(&self.cx(index), ext)
     }
 }
 
 trait LangEntry: Send + Sync {
     fn meta(&self) -> &'static LanguageMeta;
-    fn models(&self) -> &'static [ProjectModelId];
-    fn watches_provider(&self, provider: Option<LanguageId>) -> bool;
-    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role;
-    fn suggests_ignores(&self) -> bool;
+    fn classify_path(&self, path: &RepoPath, models: &ModelStore) -> Role;
+    fn classify_signature(
+        &self,
+        kind: SymbolKind,
+        before: &str,
+        after: &str,
+    ) -> Option<SignatureCompat>;
+    fn classify_verifier(
+        &self,
+        before: &str,
+        after: &str,
+        base_line: Option<usize>,
+    ) -> Option<VerifierChange>;
+    fn suggested_ignore(&self, path: &RepoPath, models: &ModelStore) -> Option<String>;
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile;
     fn grammar(&self, path: &Path) -> tree_sitter::Language;
     fn syntax(&self) -> &'static SyntaxRules;
@@ -346,17 +303,27 @@ impl<L: Language> LangEntry for TypedEntry<L> {
     fn meta(&self) -> &'static LanguageMeta {
         self.0.meta()
     }
-    fn models(&self) -> &'static [ProjectModelId] {
-        self.0.models()
+    fn classify_path(&self, path: &RepoPath, models: &ModelStore) -> Role {
+        self.0.classify_path(path, models)
     }
-    fn watches_provider(&self, provider: Option<LanguageId>) -> bool {
-        self.0.watches_provider(provider)
+    fn classify_signature(
+        &self,
+        kind: SymbolKind,
+        before: &str,
+        after: &str,
+    ) -> Option<SignatureCompat> {
+        self.0.classify_signature(kind, before, after)
     }
-    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role {
-        self.0.classify_path(path, &models)
+    fn classify_verifier(
+        &self,
+        before: &str,
+        after: &str,
+        base_line: Option<usize>,
+    ) -> Option<VerifierChange> {
+        self.0.classify_verifier(before, after, base_line)
     }
-    fn suggests_ignores(&self) -> bool {
-        self.0.suggests_ignores()
+    fn suggested_ignore(&self, path: &RepoPath, models: &ModelStore) -> Option<String> {
+        self.0.suggested_ignore(path, models)
     }
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile {
         lower_file(&*self.0, file, bytes)
@@ -435,11 +402,7 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
     let meta = lang.meta();
     let source = String::from_utf8_lossy(bytes);
     let path = Path::new(file.as_str());
-    let mut flags = if lang.classify_path(file, &ModelViews::empty()) == Role::Test {
-        FileFlags::TEST
-    } else {
-        FileFlags::EMPTY
-    };
+    let mut flags = FileFlags::EMPTY;
     let mut issues = Vec::new();
     if matches!(source, Cow::Owned(_)) {
         issues.push(LowerIssue {
@@ -450,9 +413,6 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
     let mut parse_recovery = None;
     let (mut spans, labels, data) = if let Some(tree) = parse_tree(&lang.grammar(path), &source) {
         let has_error = tree.root_node().has_error();
-        if has_error {
-            flags.insert(FileFlags::RECOVERED_SYNTAX_ERROR);
-        }
         let extracted = lang.extract(file, &source, &tree);
         flags.insert(extracted.flags);
         let labels =
@@ -582,18 +542,9 @@ impl RegistryBuilder {
     pub fn build(self) -> Registry {
         let languages: Vec<&'static LanguageMeta> =
             self.languages.values().map(|e| e.meta()).collect();
-        let language_models: BTreeMap<LanguageId, &'static [ProjectModelId]> = self
-            .languages
-            .iter()
-            .filter_map(|(&id, e)| {
-                let ms = e.models();
-                (!ms.is_empty()).then_some((id, ms))
-            })
-            .collect();
-        let fingerprint = hash_schema(&languages, &language_models, &self.manifests);
+        let fingerprint = hash_schema(&languages, &self.manifests);
         let schema = CatalogSchema {
             languages,
-            language_models,
             manifests: self.manifests,
             fingerprint,
         };
@@ -628,10 +579,48 @@ impl Registry {
         self.models.clone()
     }
 
-    pub(crate) fn watches_provider(&self, lang: LanguageId, provider: Option<LanguageId>) -> bool {
+    pub(crate) fn classify_path(
+        &self,
+        id: LanguageId,
+        path: &RepoPath,
+        models: &ModelStore,
+    ) -> Role {
         self.entries
-            .get(&lang)
-            .is_some_and(|e| e.watches_provider(provider))
+            .get(&id)
+            .map_or(Role::Production, |entry| entry.classify_path(path, models))
+    }
+
+    pub(crate) fn classify_signature(
+        &self,
+        id: LanguageId,
+        kind: SymbolKind,
+        before: &str,
+        after: &str,
+    ) -> Option<SignatureCompat> {
+        self.entries
+            .get(&id)?
+            .classify_signature(kind, before, after)
+    }
+
+    pub(crate) fn classify_verifier(
+        &self,
+        id: LanguageId,
+        before: &str,
+        after: &str,
+        base_line: Option<usize>,
+    ) -> Option<VerifierChange> {
+        self.entries
+            .get(&id)?
+            .classify_verifier(before, after, base_line)
+    }
+
+    pub(crate) fn suggested_ignore(
+        &self,
+        id: LanguageId,
+        path: &RepoPath,
+        models: &ModelStore,
+    ) -> Option<String> {
+        self.entries.get(&id)?.suggested_ignore(path, models)
     }
 
     /// Construct an empty in-memory [`crate::SymbolIndex`].
@@ -690,26 +679,34 @@ impl Registry {
     }
 
     #[must_use]
-    pub fn default_languages(&self) -> crate::EnabledLanguages {
-        crate::EnabledLanguages {
-            catalog: self.bind(&BTreeSet::new()).expect("valid stable catalog"),
-        }
+    pub fn default_languages(&self) -> EnabledLanguages {
+        self.bind_languages(&BTreeSet::new())
+            .expect("valid stable catalog")
     }
 
     pub fn bind_languages(
         &self,
-        requested: &BTreeSet<String>,
-    ) -> Result<crate::EnabledLanguages, CatalogBindError> {
-        self.bind(requested)
-            .map(|catalog| crate::EnabledLanguages { catalog })
+        experimental: &BTreeSet<String>,
+    ) -> Result<EnabledLanguages, CatalogBindError> {
+        let mut ids: BTreeSet<_> = self
+            .languages()
+            .filter(|m| m.maturity == LanguageMaturity::Stable)
+            .map(|m| m.id)
+            .collect();
+        for name in experimental {
+            ids.insert(
+                self.language_id(name)
+                    .ok_or_else(|| CatalogBindError::UnknownLanguage(name.clone()))?,
+            );
+        }
+        self.select_languages(ids)
     }
 
     pub fn select_languages(
         &self,
         selected: BTreeSet<LanguageId>,
-    ) -> Result<crate::EnabledLanguages, CatalogBindError> {
-        self.select(selected)
-            .map(|catalog| crate::EnabledLanguages { catalog })
+    ) -> Result<EnabledLanguages, CatalogBindError> {
+        select_enabled(&self.schema, selected)
     }
 
     #[must_use]
@@ -730,30 +727,8 @@ impl Registry {
     }
 
     #[must_use]
-    pub fn classify_repo_path(&self, file: &str) -> crate::RepoFileKind {
-        let path = Path::new(file);
-        let Some(meta) = self.language_for_path(path) else {
-            return crate::RepoFileKind::Other;
-        };
-        let norm = crate::normalize_repo_path(file);
-        let repo_path = RepoPath::new(&norm);
-        let models = ModelViews::new(&self.models);
-        match self
-            .entries
-            .get(&meta.id)
-            .map_or(Role::Production, |e| e.classify_path(&repo_path, models))
-        {
-            Role::Production => crate::RepoFileKind::Source(meta.id),
-            Role::Test => crate::RepoFileKind::Test(meta.id),
-            Role::Irrelevant => crate::RepoFileKind::Irrelevant(meta.id),
-        }
-    }
-
-    #[must_use]
     pub fn suggests_ignores(&self, id: LanguageId) -> bool {
-        self.entries
-            .get(&id)
-            .is_some_and(|entry| entry.suggests_ignores())
+        self.meta(id).is_some_and(|meta| meta.suggests_ignores)
     }
 
     #[must_use]
@@ -799,9 +774,8 @@ impl Registry {
         self.schema.matches_manifest(path)
     }
 
-    pub fn matches_manifest_for(&self, path: &str, enabled: &crate::EnabledLanguages) -> bool {
+    pub fn matches_manifest_for(&self, path: &str, enabled: &EnabledLanguages) -> bool {
         enabled
-            .catalog
             .enabled_models()
             .iter()
             .any(|id| self.models.matches(*id, path))
@@ -825,28 +799,6 @@ impl Registry {
     pub fn syntax_for_path(&self, path: &Path) -> Option<&'static SyntaxRules> {
         let meta = self.language_for_path(path)?;
         self.entries.get(&meta.id).map(|entry| entry.syntax())
-    }
-
-    pub fn bind(
-        &self,
-        experimental: &BTreeSet<String>,
-    ) -> Result<EnabledCatalog, CatalogBindError> {
-        let mut ids: BTreeSet<_> = self
-            .languages()
-            .filter(|m| m.maturity == LanguageMaturity::Stable)
-            .map(|m| m.id)
-            .collect();
-        for name in experimental {
-            ids.insert(
-                self.language_id(name)
-                    .ok_or_else(|| CatalogBindError::UnknownLanguage(name.clone()))?,
-            );
-        }
-        self.select(ids)
-    }
-
-    pub fn select(&self, ids: BTreeSet<LanguageId>) -> Result<EnabledCatalog, CatalogBindError> {
-        select_enabled(&self.schema, ids)
     }
 
     pub fn fingerprint(&self) -> [u8; 32] {
@@ -880,11 +832,11 @@ impl Registry {
 pub fn select_enabled(
     schema: &CatalogSchema,
     ids: BTreeSet<LanguageId>,
-) -> Result<EnabledCatalog, CatalogBindError> {
+) -> Result<EnabledLanguages, CatalogBindError> {
     if let Some(id) = ids.iter().find(|&&id| schema.meta(id).is_none()) {
         return Err(CatalogBindError::UnknownLanguage(id.to_string()));
     }
-    let mut catalog = EnabledCatalog {
+    let mut enabled = EnabledLanguages {
         registry_fingerprint: schema.fingerprint,
         all_languages: schema.languages.clone(),
         active: ids,
@@ -892,16 +844,13 @@ pub fn select_enabled(
     };
     for &meta in &schema.languages {
         let second = meta.id;
-        if !catalog.contains(second) {
+        if !enabled.contains(second) {
             continue;
         }
-        catalog.metadata.insert(second, meta);
-        if let Some(&models) = schema.language_models.get(&second) {
-            catalog.models.extend(models);
-        }
+        enabled.models.extend(meta.models);
         for &extension in meta.extensions {
             let key = extension.to_ascii_lowercase();
-            if let Some(first) = catalog.by_extension.insert(key, second) {
+            if let Some(first) = enabled.by_extension.insert(key, second) {
                 return Err(CatalogBindError::DuplicateExtension {
                     extension,
                     first,
@@ -910,7 +859,7 @@ pub fn select_enabled(
             }
         }
         for &filename in meta.exact_filenames {
-            if let Some(first) = catalog.by_filename.insert(filename, second) {
+            if let Some(first) = enabled.by_filename.insert(filename, second) {
                 return Err(CatalogBindError::DuplicateFilename {
                     filename,
                     first,
@@ -919,22 +868,21 @@ pub fn select_enabled(
             }
         }
     }
-    Ok(catalog)
+    Ok(enabled)
 }
 
 /// Pure, non-generic snapshot of enabled language metadata.
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
-pub struct EnabledCatalog {
+pub struct EnabledLanguages {
     pub(crate) registry_fingerprint: [u8; 32],
     pub(crate) all_languages: Vec<&'static LanguageMeta>,
-    pub(crate) metadata: BTreeMap<LanguageId, &'static LanguageMeta>,
     active: BTreeSet<LanguageId>,
     by_filename: BTreeMap<&'static str, LanguageId>,
     by_extension: BTreeMap<String, LanguageId>,
     models: BTreeSet<ProjectModelId>,
 }
 
-impl EnabledCatalog {
+impl EnabledLanguages {
     pub fn contains(&self, id: LanguageId) -> bool {
         self.active.contains(&id)
     }
@@ -987,15 +935,10 @@ fn language_for_path_in(
 }
 
 /// Hash a catalog's language descriptors and manifest patterns into a deterministic fingerprint.
-pub fn hash_schema(
-    languages: &[&'static LanguageMeta],
-    language_models: &BTreeMap<LanguageId, &'static [ProjectModelId]>,
-    manifests: &[ManifestPattern],
-) -> [u8; 32] {
+pub fn hash_schema(languages: &[&'static LanguageMeta], manifests: &[ManifestPattern]) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     for meta in languages {
-        let models = language_models.get(&meta.id).copied().unwrap_or(&[]);
-        h.update(format!("{meta:?}{models:?}").as_bytes());
+        h.update(format!("{meta:?}").as_bytes());
     }
     h.update(format!("{manifests:?}").as_bytes());
     *h.finalize().as_bytes()

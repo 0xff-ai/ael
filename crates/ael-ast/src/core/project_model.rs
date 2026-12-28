@@ -37,10 +37,6 @@ impl ManifestPattern {
 
 pub type ManifestSet = BTreeMap<RepoPath, Arc<[u8]>>;
 
-pub struct LoadInput<'a> {
-    pub manifests: &'a ManifestSet,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum ManifestStatus {
     Parsed,
@@ -113,8 +109,8 @@ pub fn manifest_path(dir: &str, name: &str) -> String {
 }
 
 impl<T> ModelLoad<T> {
-    pub fn load(
-        input: &LoadInput<'_>,
+    pub fn load<C>(
+        files: &ManifestFiles<C>,
         read: impl Fn(
             &mut T,
             &mut Vec<ManifestIssue>,
@@ -126,7 +122,7 @@ impl<T> ModelLoad<T> {
         T: Default,
     {
         let mut loaded = Self::default();
-        for (path, bytes) in input.manifests {
+        for (path, bytes) in files.iter() {
             let result = RepoPath::parse(path)
                 .map_err(|e| e.to_string())
                 .and_then(|_| {
@@ -205,6 +201,14 @@ impl<T> ManifestFiles<T> {
         self.0.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn get(&self, path: &str) -> Option<&[u8]> {
+        self.0.get(path).map(|cell| cell.bytes.as_ref())
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&RepoPath, &[u8])> {
         self.0
             .iter()
@@ -242,18 +246,7 @@ pub trait ProjectModel: Default + Clone + Send + Sync + 'static {
         Vec::new()
     }
 
-    fn load(&self, input: &LoadInput<'_>) -> ModelLoad<Self::Loaded>;
-
-    fn load_files(&self, files: &ManifestFiles<Self::FileCache>) -> ModelLoad<Self::Loaded> {
-        let manifests = files
-            .0
-            .iter()
-            .map(|(path, cell)| (path.clone(), cell.bytes.clone()))
-            .collect();
-        self.load(&LoadInput {
-            manifests: &manifests,
-        })
-    }
+    fn load(&self, files: &ManifestFiles<Self::FileCache>) -> ModelLoad<Self::Loaded>;
 
     fn fingerprint(&self, loaded: &ModelLoad<Self::Loaded>) -> [u8; 32] {
         loaded.fingerprint()
@@ -321,7 +314,7 @@ impl<M: ProjectModel> ModelSlot<M> {
 
     pub fn loaded(&self) -> &ModelLoad<M::Loaded> {
         self.loaded
-            .get_or_init(|| Arc::new(self.model.load_files(&self.files)))
+            .get_or_init(|| Arc::new(self.model.load(&self.files)))
             .as_ref()
     }
 

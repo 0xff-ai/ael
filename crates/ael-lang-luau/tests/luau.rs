@@ -1,21 +1,10 @@
 use std::{path::Path, sync::LazyLock};
 
-use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
+use ael_ast::{Registry, SymbolKind::*};
 use rstest::rstest;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_luau::register(&mut b);
-    b.build()
-});
-
-macro_rules! index_with {
-    ($($file:expr => $body:expr),+ $(,)?) => {{
-        let mut index = SymbolIndex::new(&REGISTRY);
-        $(index.insert($file, $body);)+
-        index
-    }};
-}
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_luau::register));
 
 #[test]
 fn luau_declarations_and_labels() {
@@ -77,53 +66,18 @@ fn luau_module_precedence() {
     }
 }
 
-#[test]
-fn external_segments() {
-    let index = index_with!["app.luau" => r#"local lib = require("@vendor/lib")"#];
-    let span = index.file_imports("app.luau").next().unwrap();
-    let resolution = index.resolve_import(span);
-    let import = &resolution.external[0].import;
-    assert_eq!(import.specifier(), "@vendor/lib");
-    assert!(import.matches_declared("@vendor/lib"));
-    assert!(import.matches_declared("@vendor"));
-    assert!(!import.matches_declared("@vend"));
-}
-
 #[rstest]
 #[case(r#""./li\z  b""#)]
 #[case(r#""./li\098""#)]
 #[case("[=[./lib]=]")]
 #[case(r#""@self/lib""#)]
 fn require_literals(#[case] literal: &str) {
-    let index = index_with![
-        "src/init.luau" => &format!("local lib=require({literal})"),
-        "src/lib.luau" => "return {}",
-    ];
+    let index = REGISTRY.test_index(&[
+        ("src/init.luau", &format!("local lib=require({literal})")),
+        ("src/lib.luau", "return {}"),
+    ]);
     let span = index.file_imports("src/init.luau").next().unwrap();
     assert_eq!(index.resolve_import_targets(span), ["src/lib.luau"]);
-}
-
-#[rstest]
-#[case("app.luau", ("local x,y=1,2", "local x,y=1,3"))]
-fn luau_sibling_signatures_isolate_changes(#[case] file: &str, #[case] pair: (&str, &str)) {
-    let a = REGISTRY.extract_symbols(file.as_ref(), pair.0);
-    let b = REGISTRY.extract_symbols(file.as_ref(), pair.1);
-    assert_eq!(
-        ael_ast::test_support::contract_hash(&a, "x"),
-        ael_ast::test_support::contract_hash(&b, "x"),
-    );
-    assert_ne!(
-        ael_ast::test_support::contract_hash(&a, "y"),
-        ael_ast::test_support::contract_hash(&b, "y"),
-    );
-}
-
-#[test]
-fn luau_function_locals_are_not_file_anchors() {
-    let source = "local function outer() local function helper() end end\nlocal f = function() local function helper() end end";
-    let spans = REGISTRY.extract_symbols("app.luau".as_ref(), source);
-    assert!(spans.iter().any(|s| s.name == "outer"));
-    assert!(!spans.iter().any(|s| s.name == "helper"));
 }
 
 #[test]

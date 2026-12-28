@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeAelLines, structuralBreaks, tokenizeAel } from './aelHighlight';
+import { analyzeAelLines, leadingSpaces, structuralBreaks, tokenizeAel } from './aelHighlight';
 
 const SPEC = [
   '"""VDBE spec"""',
@@ -66,6 +66,17 @@ describe('analyzeAelLines', () => {
     ]);
     expect(meta[1]?.blockStart).toBe(false);
     expect(meta[4]?.blockStart).toBe(true);
+  });
+});
+
+describe('leadingSpaces', () => {
+  it('counts leading ASCII spaces and stops at non-space characters', () => {
+    expect(leadingSpaces('')).toBe(0);
+    expect(leadingSpaces('ael.Component("vdbe")')).toBe(0);
+    expect(leadingSpaces('    uses = []')).toBe(4);
+    expect(leadingSpaces('        ')).toBe(8);
+    expect(leadingSpaces('  \tuses = []')).toBe(2);
+    expect(leadingSpaces('\t  uses = []')).toBe(0);
   });
 });
 

@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use ael_ast::{ByteSpan, SymbolIndex, SymbolSpan};
+use ael_ast::{SymbolIndex, SymbolSpan};
 use ael_model::{EntityKey, Pinfile, SymbolRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -342,107 +342,13 @@ pub struct AnchorScanReport {
     pub fidelity: Option<IndexFidelity>,
 }
 
-#[derive(Default)]
-struct Bindings<'a> {
-    symbols: BTreeMap<(&'a str, ByteSpan), BTreeSet<BoundByEntry>>,
-    labels: BTreeMap<(String, String), BTreeSet<BoundByEntry>>,
-}
-
-impl<'a> Bindings<'a> {
-    fn build(bound: Option<&BoundWorkspace<'a>>, pin: Option<&Pinfile>) -> Self {
-        let mut bindings = Self::default();
-        let Some(bound) = bound else {
-            return bindings;
-        };
-        for (entity, binding) in &bound.graph().impl_bindings {
-            let code_files = bound.owned_files_for_entity(entity);
-            let mut record_symbol = |scope: AnchorScope<'_>, reference: &SymbolRef| {
-                let (AnchorResolution::Unique(span), _) = scope.resolve(bound.index(), reference)
-                else {
-                    return;
-                };
-                let (kind, pin_state) = match scope {
-                    AnchorScope::Code(_) => (
-                        AnchorBindingKind::Code,
-                        crate::drift::pin::compare_code_symbol_pin(pin, entity, span),
-                    ),
-                    AnchorScope::Verification => (
-                        AnchorBindingKind::Verifier,
-                        crate::drift::pin::compare_verifier_symbol_pin(
-                            bound.index(),
-                            pin,
-                            entity,
-                            span,
-                        ),
-                    ),
-                };
-                bindings
-                    .symbols
-                    .entry((span.file.as_str(), span.bytes))
-                    .or_default()
-                    .insert(BoundByEntry {
-                        entity: entity.clone(),
-                        kind,
-                        pin_state,
-                    });
-            };
-            let mut record_label = |kind, files: &BTreeSet<String>, tag: &str| {
-                let matches = bound.index().resolve_label(files, tag);
-                let pin_state = crate::drift::pin::compare_label_pin(pin, entity, tag, &matches);
-                for span in matches {
-                    bindings
-                        .labels
-                        .entry((span.file.to_string(), tag.to_owned()))
-                        .or_default()
-                        .insert(BoundByEntry {
-                            entity: entity.clone(),
-                            kind,
-                            pin_state,
-                        });
-                }
-            };
-            for symbol in binding.symbol_refs() {
-                record_symbol(AnchorScope::Code(code_files), symbol);
-            }
-            for label in binding.code_label_refs() {
-                record_label(AnchorBindingKind::Code, code_files, &label.tag);
-            }
-            for verifier in &binding.verifiers {
-                match verifier {
-                    ael_model::VerifierRef::Symbol(symbol) => {
-                        record_symbol(AnchorScope::Verification, symbol);
-                    }
-                    ael_model::VerifierRef::Label(label) => record_label(
-                        AnchorBindingKind::Verifier,
-                        &bound.verifier_scoped_files(entity),
-                        &label.tag,
-                    ),
-                    _ => {}
-                }
-            }
-        }
-        bindings
-    }
-
-    fn for_span<'b>(&'b self, span: &'b SymbolSpan) -> impl Iterator<Item = &'b BoundByEntry> {
-        self.symbols
-            .get(&(span.file.as_str(), span.bytes))
-            .into_iter()
-            .flatten()
-    }
-
-    fn for_label(&self, file: &str, tag: &str) -> Vec<BoundByEntry> {
-        self.labels
-            .get(&(file.to_owned(), tag.to_owned()))
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect()
-    }
-}
-
 impl AnchorDeclRow {
-    fn from_span(index: &SymbolIndex, span: &SymbolSpan, bindings: &Bindings<'_>) -> AnchorDeclRow {
+    fn from_span(
+        index: &SymbolIndex,
+        span: &SymbolSpan,
+        bound: Option<&BoundWorkspace<'_>>,
+        pin: Option<&Pinfile>,
+    ) -> AnchorDeclRow {
         let is_verification = span.is_test() || !index.contains_file(span.file.as_str());
         let matches: Vec<&SymbolSpan> = if is_verification {
             index.resolve_verification_target_in(None, &span.name)
@@ -502,7 +408,7 @@ impl AnchorDeclRow {
             resolution_status,
             colliding_files,
             recipe,
-            bound_by: bindings.for_span(span).cloned().collect(),
+            bound_by: bound.map_or_else(Vec::new, |b| b.bound_by_for_span(span, pin)),
         }
     }
 }
@@ -632,7 +538,6 @@ pub(crate) fn batch_report(
     pin: Option<&Pinfile>,
     fidelity: IndexFidelity,
 ) -> AnchorScanReport {
-    let bindings = Bindings::build(bound, pin);
     let mut total = 0;
     let mut files = BTreeSet::new();
     let mut targets = Vec::with_capacity(opts.targets.len());
@@ -656,7 +561,7 @@ pub(crate) fn batch_report(
             file_recipe: recipe_file.as_deref().map(file_recipe),
             declarations: decls
                 .iter()
-                .map(|s| AnchorDeclRow::from_span(index, s, &bindings))
+                .map(|s| AnchorDeclRow::from_span(index, s, bound, pin))
                 .collect(),
             error: match status {
                 AnchorTargetStatus::InvalidTarget => {
@@ -794,12 +699,11 @@ pub(crate) fn scoped_report(
     }
     rank_declarations(&mut decls, name);
     labels.sort_by_key(|l| (l.file.as_str(), l.line, &l.tag));
-    let bindings = Bindings::build(bound, pin);
 
     let non_ast_recipes = non_ast.iter().map(|f| file_recipe(f)).collect();
     let declarations = decls
         .iter()
-        .map(|s| AnchorDeclRow::from_span(index, s, &bindings))
+        .map(|s| AnchorDeclRow::from_span(index, s, bound, pin))
         .collect();
     let labels: Vec<AnchorLabelRow> = labels
         .iter()
@@ -809,7 +713,9 @@ pub(crate) fn scoped_report(
             line_start: l.line,
             line_end: l.line,
             recipe: label_recipe(&l.tag),
-            bound_by: bindings.for_label(l.file.as_str(), &l.tag),
+            bound_by: bound.map_or_else(Vec::new, |b| {
+                b.bound_by_for_label(l.file.as_str(), &l.tag, pin)
+            }),
         })
         .collect();
     let total = non_ast.len() + file_only_recipes.len() + decls.len() + labels.len() + suites.len();

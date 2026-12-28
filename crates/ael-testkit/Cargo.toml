@@ -5,11 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "Shared hermetic Git/workspace test fixtures for AEL workspace tests"
+description = "Shared hermetic Git, workspace and CLI process fixtures for AEL workspace tests"
 
 [dependencies]
 gix.workspace = true
 tempfile.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lints]

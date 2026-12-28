@@ -1,7 +1,7 @@
 //! Java declarations and explicit imports, independent of source-root layout.
 
 use ael_ast::RepoPath;
-use ael_ast::core::{self, LanguageMeta, ModelViews};
+use ael_ast::core::{self, LanguageMeta, ModelStore};
 use ael_ast::resolve::{ResolutionOutcome, Role};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -39,6 +39,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "java",
     extensions: &["java"],
     dir_entry_suffixes: &[],
+    models: &[],
+    suggests_ignores: false,
+    watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
     label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
@@ -263,7 +266,7 @@ impl core::Language for JavaLang {
         &META
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
         let p = path.as_str();
         if is_java_test_path(p) {
             Role::Test
@@ -310,7 +313,7 @@ impl core::Language for JavaLang {
         let include_tests = test(&span.file);
         let files = targets
             .iter()
-            .flat_map(|key| cx.state.resolve(key))
+            .flat_map(|key| cx.state.resolve(cx, key))
             .filter(|file| include_tests || !test(file))
             .cloned()
             .collect::<BTreeSet<_>>();
@@ -335,14 +338,6 @@ impl core::Language for JavaLang {
             anonymous_scope_kinds: &["lambda_expression"],
             ..core::SyntaxRules::DEFAULT
         }
-    }
-
-    fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Role, data: &Self::FileData) {
-        state.insert(file, data.clone());
-    }
-
-    fn remove(&self, state: &mut Self::State, file: &RepoPath, _: Role, _: &Self::FileData) {
-        state.remove(file);
     }
 }
 

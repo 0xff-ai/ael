@@ -21,6 +21,7 @@ mod solidity;
 mod source_set_git;
 mod stateful_engine;
 mod symbol_roles;
+mod vet;
 
 use std::collections::BTreeSet;
 

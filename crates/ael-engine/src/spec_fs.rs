@@ -1,21 +1,15 @@
-//! Directory-fd contained `.ael/` specification, pinfile, and repo-local file operations.
+//! Directory-fd contained `.ael/` pinfile and repo-local file operations.
 //!
-//! Each component is opened relative to its parent without following links.
-//! Replacements are staged and renamed within the final directory.
+//! `.ael/` is opened without following symlinks, and pinfile replacements are staged
+//! and atomically renamed within `.ael/`.
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::str::FromStr;
 
 use ael_model::Pinfile;
 use anyhow::{Context, Result, ensure};
-use derive_more::Display;
-use serde::Serialize;
-use serde_with::DeserializeFromStr;
-
-use crate::error::{EngineError, EngineResult};
 
 /// Repository-relative path to the structural pinfile.
 pub const PINS_REL_PATH: &str = ".ael/ael.pins";
@@ -70,123 +64,7 @@ pub(crate) fn parse_pinfile(raw: &str) -> Result<Pinfile> {
     Ok(serde_json::from_str(raw)?)
 }
 
-/// Validated `.ael/`-relative `.k` specification path guaranteed free of traversal,
-/// absolute roots, and `.gen`/`.git` components.
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Display, Serialize, DeserializeFromStr,
-)]
-#[display("{rel_path}")]
-#[serde(transparent)]
-pub struct SpecPath {
-    rel_path: String,
-    #[serde(skip)]
-    segments: Vec<String>,
-}
-
-impl SpecPath {
-    /// Parse and validate a path relative to `.ael/` targeting a `.k` specification file.
-    ///
-    /// # Errors
-    /// Returns [`EngineError::InvalidInput`] if `rel_path` is empty, absolute, contains `..`,
-    /// references `.gen` or `.git`, ends with a path separator, or does not have the `.k`
-    /// extension.
-    pub fn parse(rel_path: &str) -> EngineResult<Self> {
-        let trimmed = rel_path.trim();
-        if trimmed.is_empty() || trimmed.contains('\0') || (cfg!(unix) && trimmed.contains('\\')) {
-            return Err(EngineError::InvalidInput(format!(
-                "invalid relative spec path {rel_path:?}"
-            )));
-        }
-        if trimmed.ends_with('/') || trimmed.ends_with('\\') {
-            return Err(EngineError::InvalidInput(format!(
-                "spec tools may only modify `.k` files under `.ael/`, got `{rel_path}`"
-            )));
-        }
-        let rel = Path::new(trimmed);
-        if rel.is_absolute() {
-            return Err(EngineError::InvalidInput(
-                "rel_path must be relative to `.ael/`".to_string(),
-            ));
-        }
-
-        let mut segments = Vec::new();
-        for comp in rel.components() {
-            match comp {
-                Component::Normal(part) => {
-                    let Some(name) = part.to_str() else {
-                        return Err(EngineError::InvalidInput(format!(
-                            "invalid UTF-8 path component in `{rel_path}`"
-                        )));
-                    };
-                    if name == ".gen"
-                        || name == ".git"
-                        || (cfg!(windows)
-                            && (name.contains(':')
-                                || name.ends_with(['.', ' '])
-                                || name.eq_ignore_ascii_case(".gen")
-                                || name.eq_ignore_ascii_case(".git")))
-                    {
-                        return Err(EngineError::InvalidInput(format!(
-                            "cannot modify generated or metadata directory `{name}`"
-                        )));
-                    }
-                    segments.push(name.to_string());
-                }
-                Component::CurDir => {}
-                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                    return Err(EngineError::InvalidInput(format!(
-                        "path traversal outside `.ael/` is forbidden: `{rel_path}`"
-                    )));
-                }
-            }
-        }
-
-        let Some(file_name) = segments.last() else {
-            return Err(EngineError::InvalidInput(format!(
-                "rel_path must point to a `.k` file, got `{rel_path}`"
-            )));
-        };
-        if Path::new(file_name).extension().and_then(|e| e.to_str()) != Some("k") {
-            return Err(EngineError::InvalidInput(format!(
-                "spec tools may only modify `.k` files under `.ael/`, got `{rel_path}`"
-            )));
-        }
-
-        let normalized = segments.join("/");
-        Ok(Self {
-            rel_path: normalized,
-            segments,
-        })
-    }
-
-    /// Normalized `.ael/`-relative path string (e.g. `"subsystems/auth.k"`).
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.rel_path
-    }
-
-    /// Repository-relative display path prefixed with `.ael/` (e.g. `".ael/subsystems/auth.k"`).
-    #[must_use]
-    pub fn display_path(&self) -> String {
-        format!(".ael/{}", self.rel_path)
-    }
-
-    /// Validated path segments relative to `.ael/`.
-    #[must_use]
-    pub fn segments(&self) -> &[String] {
-        &self.segments
-    }
-}
-
-impl FromStr for SpecPath {
-    type Err = EngineError;
-
-    fn from_str(s: &str) -> EngineResult<Self> {
-        Self::parse(s)
-    }
-}
-
-/// Capability boundary for symlink-safe, repository-contained `.ael/` and local-file I/O.
+/// Capability boundary for symlink-safe, repository-contained `.ael/` pinfile and local-file I/O.
 #[derive(Debug, Clone, Copy)]
 pub struct SpecDir<'a> {
     repo_root: &'a Path,
@@ -205,43 +83,13 @@ impl<'a> SpecDir<'a> {
         self.repo_root
     }
 
-    /// Atomically write `content` to `.ael/<path>` while preventing symlink escapes.
-    ///
-    /// # Errors
-    /// Returns an error if `.ael/` or any path component is a symlink, a parent is not a directory,
-    /// or filesystem operations fail.
-    pub fn write_k(&self, path: &SpecPath, content: &str) -> Result<()> {
-        self.write_raw(path.segments(), path.as_str(), content)
-    }
-
-    /// Delete `.ael/<path>` while preventing symlink escapes.
-    ///
-    /// # Errors
-    /// Returns an error if `.ael/` or any path component is a symlink, the target does not exist
-    /// or is not a regular file, or filesystem operations fail.
-    pub fn delete_k(&self, path: &SpecPath) -> Result<()> {
-        let (parent, name) = self.parent(path.segments(), false)?;
-        ensure!(
-            regular_permissions(&parent, name)?.is_some(),
-            "spec file .ael/{path} does not exist"
-        );
-        Ok(parent.remove_file(name)?)
-    }
-
     /// Read a controlled regular file directly under `.ael/` (e.g. `ael.pins`) using
     /// dirfd-contained `O_DIRECTORY | O_NOFOLLOW` traversal.
     ///
     /// Returns `Ok(None)` if `.ael/` or `.ael/<filename>` does not exist, and errors if `.ael/` or
     /// `<filename>` is a symlink, escapes `.ael/`, or is not a regular file.
     pub(crate) fn read_raw(&self, filename: &str) -> Result<Option<String>> {
-        ensure!(
-            !filename.is_empty()
-                && !filename.contains('/')
-                && !filename.contains('\\')
-                && filename != "."
-                && filename != "..",
-            "invalid `.ael/` filename `{filename}`"
-        );
+        ensure_flat_ael_filename(filename)?;
         let dir = match self.open() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             result => result.context("opening .ael without following symlinks")?,
@@ -262,19 +110,17 @@ impl<'a> SpecDir<'a> {
         Ok(Some(text))
     }
 
-    /// Atomically write `content` to a controlled file path under `.ael/` (e.g. `ael.pins`)
-    /// while preventing symlink escapes.
-    pub(crate) fn write_raw(
-        &self,
-        segments: &[String],
-        rel_path: &str,
-        content: &str,
-    ) -> Result<()> {
+    /// Atomically write `content` to a controlled regular file directly under `.ael/`
+    /// (e.g. `ael.pins`) while preventing symlink escapes.
+    fn write_raw(&self, filename: &str, content: &str) -> Result<()> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
 
-        let (dir, name) = self.parent(segments, true)?;
-        let permissions = regular_permissions(&dir, name)?;
+        ensure_flat_ael_filename(filename)?;
+        let dir = self
+            .open()
+            .context("opening .ael without following symlinks")?;
+        let permissions = regular_permissions(&dir, filename)?;
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -303,37 +149,18 @@ impl<'a> SpecDir<'a> {
             }
             file.sync_all()?;
             drop(file);
-            dir.rename(&temp, &dir, name)
+            dir.rename(&temp, &dir, filename)
         };
         publish()
             .inspect_err(|_| {
                 let _ = dir.remove_file(&temp);
             })
-            .with_context(|| format!("writing .ael/{rel_path}"))
+            .with_context(|| format!("writing .ael/{filename}"))
     }
 
     fn open(&self) -> io::Result<Dir> {
         Dir::open_ambient_dir(self.repo_root, cap_std::ambient_authority())?
             .open_dir_nofollow(".ael")
-    }
-
-    fn parent<'b>(&self, segments: &'b [String], create: bool) -> Result<(Dir, &'b str)> {
-        let (name, parents) = segments.split_last().unwrap();
-        let mut dir = self
-            .open()
-            .context("opening .ael without following symlinks")?;
-        for component in parents {
-            if create
-                && let Err(e) = dir.create_dir(component)
-                && e.kind() != io::ErrorKind::AlreadyExists
-            {
-                return Err(e.into());
-            }
-            dir = dir
-                .open_dir_nofollow(component)
-                .with_context(|| format!("opening {component} without following symlinks"))?;
-        }
-        Ok((dir, name))
     }
 
     /// True when `err` was returned by [`Self::read_pins`] because legacy `.ael/ael.lock`
@@ -371,22 +198,8 @@ impl<'a> SpecDir<'a> {
     pub fn write_pins(&self, pin: &Pinfile) -> Result<PathBuf> {
         let mut json = serde_json::to_string_pretty(pin).context("serializing `.ael/ael.pins`")?;
         json.push('\n');
-        let segments = [PINS_FILENAME.to_string()];
-        self.write_raw(&segments, PINS_FILENAME, &json)?;
+        self.write_raw(PINS_FILENAME, &json)?;
         Ok(self.repo_root.join(PINS_REL_PATH))
-    }
-
-    /// Resolve a repository-relative regular file path safely contained inside `repo_root`.
-    ///
-    /// # Errors
-    /// Returns a human-readable diagnostic reason if `target` is invalid, missing, escapes
-    /// `repo_root` via symlink or traversal, or is not a regular file.
-    pub fn resolve_local_file(&self, target: &str) -> std::result::Result<PathBuf, String> {
-        let canon_root = self
-            .repo_root
-            .canonicalize()
-            .map_err(|e| format!("failed to canonicalize repo root: {e}"))?;
-        self.resolve_local_file_with_canon(&canon_root, target)
     }
 
     pub(crate) fn resolve_local_file_with_canon(
@@ -449,6 +262,18 @@ impl<'a> SpecDir<'a> {
 #[cfg(windows)]
 #[path = "windows.rs"]
 pub mod windows;
+
+fn ensure_flat_ael_filename(filename: &str) -> Result<()> {
+    ensure!(
+        !filename.is_empty()
+            && !filename.contains('/')
+            && !filename.contains('\\')
+            && filename != "."
+            && filename != "..",
+        "invalid `.ael/` filename `{filename}`"
+    );
+    Ok(())
+}
 
 fn regular_permissions(dir: &Dir, name: &str) -> Result<Option<Permissions>> {
     let meta = match dir.symlink_metadata(name) {

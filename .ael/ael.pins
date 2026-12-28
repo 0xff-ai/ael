@@ -29,7 +29,7 @@
         "crates::ael-langs::tests::architecture_guard::language_boundaries_and_pack_crate_isolation": {
           "file": "crates/ael-langs/tests/architecture_guard.rs",
           "signature_hash": "ec54127c7450ba639a381304a257ddfe8028b1815c843b9f45de29c0388ad39a",
-          "body_hash": "acd5acf6d341784b532f84682c213de2475f304792b730b639e62556bc8ad0df"
+          "body_hash": "0517ecdcfe1ac273b06a136644487ad04a36279c98e214652bd12d567bb881ce"
         }
       }
     },
@@ -171,9 +171,9 @@
           "file": "crates/ael-cli/src/hook/install.rs",
           "signature_hash": "e157db07e06ade453c94b9a09c3592619dd3ffa1d9c73db2024514bd6251fde8"
         },
-        "crates::ael-cli::src::main::run_agent_hook": {
-          "file": "crates/ael-cli/src/main.rs",
-          "signature_hash": "26f23563cf37e440a075cffcebf2297fd34289f98ac9755b35d07c11c534e743"
+        "crates::ael-cli::src::hook::run_agent_hook": {
+          "file": "crates/ael-cli/src/hook.rs",
+          "signature_hash": "95a3315550d950350ef57424e570eb24de8b51ee6beb2a5a35fa53f031f19e79"
         }
       },
       "verifier_symbols": {
@@ -208,7 +208,7 @@
         "crates::ael-cli::tests::cli_e2e::per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",
           "signature_hash": "fb7ef428ba664c895eef3fe2d38554e14723147ed07f8354b04aae3cda6174b5",
-          "body_hash": "12eb90b28717ef66e997a2b9ac4e4d06a9cf9d9f019d37b9d3b10f05d7ea4ef4"
+          "body_hash": "236a1eda8eb97b4526db678b53500cfe1897413082e7f1ec70cff59f00f3bb22"
         }
       }
     },
@@ -445,9 +445,9 @@
           "file": "crates/ael-engine/src/session/mod.rs",
           "signature_hash": "3495f01adab981309091831cc7a49e6247dfbaeec84a4410a03e9d7592044293"
         },
-        "crates::ael-engine::src::session::Engine::evaluate_check": {
+        "crates::ael-engine::src::session::Engine::evaluate_check_bound": {
           "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "2eb0df999d00d742c99f9d1c18271536ad8c12ebdc23c372a19651ed956b43fb"
+          "signature_hash": "61773c5ac553bcadd4724384d0c61cbeae57dc879b65b9c01405b5513d43348f"
         }
       },
       "verifier_symbols": {
@@ -475,9 +475,9 @@
     },
     "operation.ael_engine::survey_repository": {
       "signatures": {
-        "crates::ael-engine::src::session::Engine::scan_anchors": {
+        "crates::ael-engine::src::session::Engine::scan_anchors_report": {
           "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "6a7afead9f4ccc7e9da0c5d9748c7c5e258ad689b8ad7e78a4b4e467d34d46a5"
+          "signature_hash": "250bb339e53cabcf0f8694a4c47ba2b157a7d44acdb7344dc20c8465d853c6c5"
         },
         "crates::ael-engine::src::session::Engine::scan_report": {
           "file": "crates/ael-engine/src/session/mod.rs",

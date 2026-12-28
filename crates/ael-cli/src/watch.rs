@@ -438,8 +438,12 @@ mod tests {
             ".ael/system.k",
             ".ael/.gen/ael.k",
             "src/lib.rs",
+            "src/venv.py",
             "fixtures/.ael/system.k",
             "node_modules/dep.js",
+            ".venv/lib/pkg.py",
+            "services/api/venv/lib/pkg.py",
+            "src/__pycache__/mod.cpython-312.pyc",
         ] {
             let path = dir.path().join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -453,7 +457,11 @@ mod tests {
             .collect();
         assert_eq!(
             watched,
-            [PathBuf::from(".ael/system.k"), PathBuf::from("src/lib.rs")]
+            [
+                PathBuf::from(".ael/system.k"),
+                PathBuf::from("src/lib.rs"),
+                PathBuf::from("src/venv.py"),
+            ]
         );
     }
 }

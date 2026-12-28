@@ -55,3 +55,84 @@ it('renders declared unverified gaps alongside verifiers on entity grounding', (
   expect(gapOnly).not.toContain('Unverified gaps (partial)');
   expect(gapOnly).toContain('No automated proof yet');
 });
+
+it('applies forbid styling only to forbids edges and excludes forbids_per decisions from forbidden dependencies', () => {
+  const vdbe: ShowEntityDetail = {
+    entity: {
+      key: { kind: 'component', id: 'vdbe' },
+      title: 'VDBE',
+      statement: 'Bytecode interpreter.',
+      body: { Component: { external: false, visibility: 'public' } },
+    },
+    outgoing: [
+      {
+        src: { kind: 'component', id: 'vdbe' },
+        dst: { kind: 'component', id: 'wal' },
+        rel: 'forbids',
+      },
+      {
+        src: { kind: 'component', id: 'vdbe' },
+        dst: { kind: 'decision', id: 'no_direct_wal' },
+        rel: 'forbids_per',
+      },
+    ],
+  };
+  const wal: ShowEntityDetail = {
+    entity: {
+      key: { kind: 'component', id: 'wal' },
+      title: 'WAL',
+      statement: 'Write-ahead log.',
+      body: { Component: { external: false, visibility: 'public' } },
+    },
+    incoming: [
+      {
+        src: { kind: 'component', id: 'vdbe' },
+        dst: { kind: 'component', id: 'wal' },
+        rel: 'forbids',
+      },
+    ],
+  };
+  const rationale: ShowEntityDetail = {
+    entity: {
+      key: { kind: 'decision', id: 'no_direct_wal' },
+      title: 'No direct WAL',
+      statement: 'Keep page writes routed through pager.',
+      body: { Decision: {} },
+    },
+    incoming: [
+      {
+        src: { kind: 'component', id: 'vdbe' },
+        dst: { kind: 'decision', id: 'no_direct_wal' },
+        rel: 'forbids_per',
+      },
+    ],
+  };
+  const fullGraph = buildGraph({
+    view: 'query',
+    query: 'all',
+    matches: [vdbe, wal, rationale],
+  });
+  const renderHtml = (d: ShowEntityDetail) =>
+    renderToStaticMarkup(
+      createElement(WorkspaceScope, {
+        ws: 'self',
+        graph: fullGraph,
+        links: 'inert',
+        // biome-ignore lint/correctness/noChildrenProp: React's createElement types require this prop here.
+        children: createElement(GroundingCard, { detail: d, pinned: false }),
+      }),
+    );
+
+  const vdbeHtml = renderHtml(vdbe);
+  expect(vdbeHtml).toContain('Forbidden dependencies');
+  expect(vdbeHtml).toContain('WAL');
+  expect(vdbeHtml).not.toContain('No direct WAL');
+
+  const walHtml = renderHtml(wal);
+  expect(walHtml).toContain('forbidden to');
+  expect(walHtml).toContain('data-forbid');
+
+  const rationaleHtml = renderHtml(rationale);
+  expect(rationaleHtml).toContain('forbid basis for');
+  expect(rationaleHtml).not.toContain('data-forbid');
+});

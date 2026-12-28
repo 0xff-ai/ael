@@ -698,26 +698,11 @@ fn running_http_server(root: &Path) -> Option<RunningServer> {
             return None;
         }
         let url = live.http_url?;
-        let serves_ui = workbench_page_is_available(&url).await;
-        Some(RunningServer { url, serves_ui })
+        Some(RunningServer {
+            url,
+            serves_ui: live.serves_ui,
+        })
     })
-}
-
-async fn workbench_page_is_available(url: &str) -> bool {
-    let page = async {
-        let url = reqwest::Url::parse(url)?.join("/")?;
-        let response = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(1))
-            .build()?
-            .get(url)
-            .send()
-            .await?;
-        Ok::<_, anyhow::Error>(response.status())
-    };
-    page.await
-        .is_ok_and(|status| status == reqwest::StatusCode::OK)
 }
 
 fn styled_terminal(stream: Stream) -> bool {

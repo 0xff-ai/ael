@@ -1,4 +1,4 @@
-//! Stateful, synchronous, in-process AEL query, check, drift, diff, and spec-mutation engine.
+//! Stateful, synchronous, in-process AEL query, check, drift, diff, and pinfile engine.
 //!
 //! Combines [`ael_model`], [`ael_ast`], and [`ael_kcl`] behind a single [`Engine`] session API
 //! with split spec/source/git cache invalidation, shared by the CLI and worktree daemon.
@@ -52,6 +52,7 @@ pub use fidelity::{
     SyntaxRecoverySample,
 };
 pub(crate) mod git;
+pub(crate) mod graph_metrics;
 pub(crate) mod history;
 pub(crate) mod ignore;
 pub(crate) mod impact;
@@ -84,19 +85,22 @@ pub use crate::diff::{
     BreakingChange, ContractTextChange, DiffReport, EntityChange, FieldChange, GraphDiff,
 };
 pub use crate::drift::{
-    CodeDriftComparer, CompatClass, DriftBase, PinnedChange, PinnedChangeCompat, PinnedChangeKind,
-    PinnedChangeStatus, VerifierChange, VerifierClass,
+    CompatClass, DriftBase, PinnedChange, PinnedChangeCompat, PinnedChangeKind, PinnedChangeStatus,
+    VerifierChange, VerifierClass,
 };
 pub use crate::error::{EngineError, EngineResult, ErrorCode};
 pub use crate::git::{
     CoChangePair, DEFAULT_GIT_WINDOW, DiffTarget, GitBehaviorReport, GitHistoryStatus, GitRepo,
     GitRev, GitState,
 };
+pub use crate::graph_metrics::EdgePrecision;
 pub use crate::history::{
     DEFAULT_HISTORY_COMMIT_LIMIT, HistoryBatch, HistoryBatchItem, HistoryGitProvenance,
     HistoryReport, ProvenanceEvent,
 };
-pub use crate::ignore::{collect_auto_ignores, init_workspace_with_auto_ignores};
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::ignore::collect_auto_ignores;
+pub use crate::ignore::init_workspace_with_auto_ignores;
 pub use crate::impact::{
     DiffImpactReport, EvidencePrecision, ImpactChangeStatus, ImpactEdgeOrigin, ImpactEvidenceChain,
     ImpactEvidenceEdge, ImpactFileClass, ImpactFileRow, ImpactHonesty, ImpactObligation,
@@ -116,8 +120,7 @@ pub use crate::refs::{
     RefsDirection, RefsHonesty, RefsScanOptions, RefsScanReport, render_refs_markdown,
 };
 pub use crate::review::{
-    CheckReview, ReviewedGap, ReviewedOperation, VerifierFanout, build_check_review,
-    readonly_check_review, render_check_review_markdown,
+    CheckReview, ReviewedGap, ReviewedOperation, VerifierFanout, render_check_review_markdown,
 };
 pub use crate::scan::{
     RepoScan, ScanFileRow, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl, scan_summary,
@@ -127,10 +130,10 @@ pub use crate::session::{
     KnownFindings, PinReport, SharedEngineCache, ShowEntityDetail, ShowQuery, ShowReport,
     SourceSlice, binding_guidance, split_reexport_location,
 };
-pub use crate::spec_fs::{PINS_REL_PATH, SpecDir, SpecPath};
+pub use crate::spec_fs::{PINS_REL_PATH, SpecDir};
 pub use crate::vet::{
-    BindingAdvisory, DEFAULT_VET_LIMIT, DepthAdvisory, EdgePrecision, PagedSection, Question,
-    VetEdgeRow, VetOptions, VetReport,
+    BindingAdvisory, DEFAULT_VET_LIMIT, DepthAdvisory, PagedSection, Question, VetEdgeRow,
+    VetOptions, VetReport,
 };
 pub use ael_ast::{IgnoreFilter, RepoPath};
 pub use ael_kcl::{InitReport, KclError, has_authored_files, init_workspace_with_ignores};
@@ -164,8 +167,7 @@ impl<T> FromIterator<T> for Findings<T> {
     }
 }
 
-/// Directory names always excluded from repository walking, file watching, and indexing.
-pub const EXCLUDED_DIRS: [&str; 6] = ael_ast::EXCLUDED_DIRS;
+pub use ael_ast::EXCLUDED_DIRS;
 
 /// Resolve a Markdown fenced-code language tag from a repository file path using built-in adapters.
 #[must_use]

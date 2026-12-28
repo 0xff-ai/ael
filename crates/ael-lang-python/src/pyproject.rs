@@ -3,7 +3,7 @@ use ael_ast::RepoPath;
 use ael_ast::core::{
     CoreBuildUnit, ModelLoad, NameCandidate, ProjectModel, ProjectModelId, UnitInclusion,
 };
-use ael_ast::project_model::{LoadInput, ManifestIssue, ManifestPattern};
+use ael_ast::project_model::{ManifestFiles, ManifestIssue, ManifestPattern};
 
 pub const PYPROJECT_MODEL_ID: ProjectModelId = ProjectModelId::new("pyproject");
 
@@ -100,8 +100,8 @@ impl ProjectModel for PyProjectModel {
         &[ManifestPattern::Exact("pyproject.toml")]
     }
 
-    fn load(&self, input: &LoadInput<'_>) -> ModelLoad<Self::Loaded> {
-        ModelLoad::load(input, |data: &mut PythonProjects, issues, path, source| {
+    fn load(&self, files: &ManifestFiles) -> ModelLoad<Self::Loaded> {
+        ModelLoad::load(files, |data: &mut PythonProjects, issues, path, source| {
             data.read(path, issues, source)
         })
     }

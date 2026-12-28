@@ -67,6 +67,7 @@ pub(crate) struct CodeVerifyOutcome {
     pub source_root_warnings: Vec<Diagnostic>,
     pub diagnostics: Vec<Diagnostic>,
     pub forbidden_imports: ForbiddenImports,
+    pub changed_files: Option<Vec<String>>,
 }
 
 /// Mode distinguishing live-workspace drift checks against a base `SymbolIndex` + `PinnedCoverage`
@@ -85,7 +86,7 @@ pub(crate) enum DriftMode<'a> {
 
 /// Two-snapshot drift comparator unifying live workspace drift checks against `base` and
 /// revision-to-revision `ael diff` code drift checks.
-pub struct CodeDriftComparer<'a> {
+pub(crate) struct CodeDriftComparer<'a> {
     pub(crate) repo_root: &'a Path,
     pub(crate) base: &'a GitRev,
     pub(crate) mode: DriftMode<'a>,
@@ -682,6 +683,7 @@ impl<'a> BoundWorkspace<'a> {
     /// Verify workspace source anchors, `.ael/ael.pins`, ownership/drift rules, forbidden source
     /// imports, and signature/label drift relative to `base`.
     #[must_use]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn verify_code(&self, base: &DriftBase<'_>, ignore: &IgnoreFilter) -> Vec<Diagnostic> {
         let pins = self.spec_dir().map_or(Ok(None), |dir| dir.read_pins());
         let mut outcome = self.verify_code_detailed(base, ignore, pins, false, None);
@@ -736,7 +738,7 @@ impl<'a> BoundWorkspace<'a> {
                         line: 1,
                     },
                 )));
-            } else if self.spec_dir().is_some() {
+            } else if self.has_inventory() {
                 diagnostics.extend(self.missing_pin_diagnostic());
             }
             (PinnedCoverage::default(), SignatureGroups::default())
@@ -744,6 +746,7 @@ impl<'a> BoundWorkspace<'a> {
 
         let mut forbidden_imports = ForbiddenImports::default();
         let mut audit = ImportAudit::default();
+        let mut changed_files = None;
         if expect_source {
             if !clean.as_ref().is_some_and(|cache| cache.imports) {
                 let prior_count = diagnostics.len();
@@ -763,23 +766,27 @@ impl<'a> BoundWorkspace<'a> {
                 && !pins
                     .as_ref()
                     .is_err_and(anyhow::Error::is::<crate::spec_fs::UnsupportedPinScheme>)
-                && let Err(err) = self.check_base_code_drift(
+            {
+                match self.check_base_code_drift(
                     base,
                     ignore,
                     loaded_pin,
                     (&pinned_coverage, &mut groups),
                     clean,
                     &mut diagnostics,
-                )
-            {
-                diagnostics.push(Diagnostic::with_severity(
-                    Severity::Error,
-                    Rule::BindBrokenAnchor,
-                    format!(
-                        "failed to compare source against Git base `{}`: {err:#}",
-                        base.display_rev
-                    ),
-                ));
+                ) {
+                    Ok(paths) => changed_files = paths,
+                    Err(err) => {
+                        diagnostics.push(Diagnostic::with_severity(
+                            Severity::Error,
+                            Rule::BindBrokenAnchor,
+                            format!(
+                                "failed to compare source against Git base `{}`: {err:#}",
+                                base.display_rev
+                            ),
+                        ));
+                    }
+                }
             }
         }
 
@@ -789,6 +796,7 @@ impl<'a> BoundWorkspace<'a> {
             source_root_warnings: audit.source_root_warnings,
             diagnostics,
             forbidden_imports,
+            changed_files,
         }
     }
 
@@ -1120,6 +1128,7 @@ impl<'a> BoundWorkspace<'a> {
     /// Find a production import in the source component's family that uses the same named
     /// symbol through a permitted dependency. Eligible files are considered in path order.
     #[must_use]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn forbidden_dep_precedent(&self, diagnostic: &Diagnostic) -> Option<String> {
         if diagnostic.rule != Rule::ArchForbiddenDep {
             return None;
@@ -1283,11 +1292,11 @@ impl<'a> BoundWorkspace<'a> {
         (pinned_coverage, groups): (&PinnedCoverage, &mut SignatureGroups),
         clean: Option<&mut CleanSources>,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<()> {
+    ) -> Result<Option<Vec<String>>> {
         let repo_root = self.repo_root().expect("drift check has a worktree");
         let git = GitRepo::new(repo_root);
         if base.rev.as_str() == "HEAD" && base.cached_index.is_none() && !git.has_drift_head()? {
-            return Ok(());
+            return Ok(None);
         }
         let owned_before;
         let before = match base.cached_index {
@@ -1316,30 +1325,30 @@ impl<'a> BoundWorkspace<'a> {
                 .and_then(|cache| cache.base_drift.as_ref())
                 .is_some_and(|(rev, cached_pin)| rev == base.rev && cached_pin.as_ref() == pin)
             {
-                return Ok(());
+                return Ok(None);
             }
             if !comparer.has_potential_base_drift(ignore, pin) {
                 if let Some(clean) = clean {
                     clean.base_drift = Some((base.rev.clone(), pin.cloned()));
                 }
-                return Ok(());
+                return Ok(None);
             }
         }
-        let changed_files: Vec<String> = git
-            .changed_files_in(base.rev, &DiffTarget::Worktree, Some((before, self)))?
-            .into_iter()
+        let raw_changed =
+            git.changed_files_in(base.rev, &DiffTarget::Worktree, Some((before, self)))?;
+        let changed_files: Vec<String> = raw_changed
+            .iter()
             .filter(|file| {
                 self.index().is_enabled_source(file)
                     && self.index().classify_path(file) == Role::Production
                     && !ignore.is_ignored(file)
             })
+            .cloned()
             .collect();
-        if changed_files.is_empty() {
-            return Ok(());
+        if !changed_files.is_empty() {
+            comparer.check_base_drift(changed_files, pin, diagnostics, groups);
         }
-
-        comparer.check_base_drift(changed_files, pin, diagnostics, groups);
-        Ok(())
+        Ok(Some(raw_changed))
     }
 }
 

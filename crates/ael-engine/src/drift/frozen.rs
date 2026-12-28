@@ -37,19 +37,7 @@ impl GitRepo<'_> {
         let Some(base_ael_tree) = self.ael_tree(&repo, &oid)? else {
             return Ok(false);
         };
-        let entries = base_ael_tree
-            .traverse()
-            .breadthfirst
-            .files()
-            .context("traversing base `.ael/` tree")?;
-        for entry in entries {
-            let rel_lossy = entry.filepath.to_str_lossy();
-            let rel = rel_lossy.as_ref();
-            if entry.mode.is_blob() && !is_gen_rel(rel) && rel.ends_with(".k") {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Self::ael_tree_has_authored_spec(&base_ael_tree)
     }
 
     /// Verify that `.ael/**` (excluding `.ael/.gen/**`) has no tracked diff vs `base` and no

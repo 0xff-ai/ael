@@ -1,5 +1,5 @@
 use ael_ast::{
-    project_model::{LoadInput, ManifestPattern},
+    project_model::{ManifestFiles, ManifestPattern},
     resolve::Role,
     *,
 };
@@ -18,9 +18,9 @@ impl ProjectModel for Layout {
     fn manifests(&self) -> &'static [ManifestPattern] {
         &[ManifestPattern::RootExact("layout")]
     }
-    fn load(&self, input: &LoadInput) -> ModelLoad<Self::Loaded> {
+    fn load(&self, files: &ManifestFiles) -> ModelLoad<Self::Loaded> {
         let mut result = ModelLoad::default();
-        if let Some(bytes) = input.manifests.get("layout") {
+        if let Some(bytes) = files.get("layout") {
             result.data = vec![format!("{}/**", std::str::from_utf8(bytes).unwrap())];
         }
         result
@@ -38,11 +38,8 @@ impl Language for CountingRust {
     fn meta(&self) -> &'static LanguageMeta {
         self.0
     }
-    fn models(&self) -> &'static [ProjectModelId] {
-        &[MODEL]
-    }
-    fn classify_path(&self, path: &RepoPath, models: &ModelViews<'_>) -> Role {
-        let Some(layout) = models.get::<Layout>() else {
+    fn classify_path(&self, path: &RepoPath, models: &ModelStore) -> Role {
+        let Some(layout) = models.try_get::<Layout>() else {
             return Role::Production;
         };
         if layout
@@ -65,10 +62,13 @@ impl Language for CountingRust {
 }
 #[test]
 fn layout_replays_cached_roles_without_parsing() {
-    let rust = ael_langs::builtins()
-        .languages()
-        .find(|m| m.id.as_str() == "rust")
-        .unwrap();
+    let rust = Box::leak(Box::new(LanguageMeta {
+        models: &[MODEL],
+        ..*ael_langs::builtins()
+            .languages()
+            .find(|m| m.id.as_str() == "rust")
+            .unwrap()
+    }));
     let mut b = RegistryBuilder::new();
     b.model(Layout);
     b.language(CountingRust(rust));

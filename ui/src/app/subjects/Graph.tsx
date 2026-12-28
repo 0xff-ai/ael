@@ -14,7 +14,6 @@ import type { Graph } from '../../ael/graph';
 import { keyOf } from '../../ael/keys';
 import type { ContextScope } from '../../ael/schema';
 import {
-  atDocument,
   atMap,
   carried,
   OVERLAY_LABEL,
@@ -25,7 +24,6 @@ import {
   shellSearch,
   withOverlay,
 } from '../../ael/search';
-import { titleOf } from '../../ael/title';
 import { Canvas, EdgeLine, Glyphs, REL_LABEL, TRUST_ICON } from '../../atlas/Canvas';
 import {
   hasTrust,
@@ -42,9 +40,8 @@ import {
   trustOf,
   visibleEdges,
 } from '../../atlas/focus';
-import { nodeTitle, partsText, useAtlasDrawing } from '../../atlas/geometry';
+import { nodeTitle, useAtlasDrawing } from '../../atlas/geometry';
 import {
-  type AtlasNode,
   type AtlasRel,
   containersOf,
   levelOf,
@@ -53,8 +50,9 @@ import {
   project,
   systemView,
 } from '../../atlas/projection';
-import { HazardSwatch, KindIcon, kindLabel, layerText, Ref, RefHandlerProvider } from '../../atoms';
+import { HazardSwatch, KindIcon, Ref } from '../../atoms';
 import { SEGMENT, SEGMENTS, SWITCH, SWITCH_NAME } from '../../chrome/controls';
+import { EntitySummaryCard } from '../../chrome/EntitySummaryCard';
 import { kindPlural } from '../../reading/order';
 import { ContextView, hasMapContext } from '../../review';
 import { useShellLayout } from '../document';
@@ -336,11 +334,12 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
 
   const card =
     cardKey === undefined ? null : (
-      <MapCard
+      <EntitySummaryCard
         ws={ws}
         graph={graph}
         projection={shown}
         entity={cardKey}
+        mapCard
         pinned={cardKey === at}
         onToggle={toggle}
         onDrill={drill}
@@ -468,151 +467,6 @@ function useHeight(ref: RefObject<HTMLElement | null>): number {
     return () => observer.disconnect();
   });
   return h;
-}
-
-// ---------------------------------------------------------------- card
-
-/** The hovered or selected node, calmly: what it is, what it uses and forbids, ways onward. */
-function MapCard({
-  ws,
-  graph,
-  projection,
-  entity,
-  pinned,
-  onToggle,
-  onDrill,
-  onClose,
-  onKeep,
-}: {
-  ws: string;
-  graph: Graph;
-  projection: Projection;
-  entity: string;
-  pinned: boolean;
-  onToggle: (container: string, open: boolean) => void;
-  onDrill: (component: string) => void;
-  onClose: () => void;
-  onKeep: () => void;
-}) {
-  const navigate = useNavigate();
-  const d = graph.get(entity);
-  const node = useMemo(() => findNode(projection.nodes, entity), [projection, entity]);
-  if (d === undefined) return null;
-  const title = titleOf(d.entity);
-  const related = (rel: string, incoming = false) =>
-    (incoming ? graph.incoming(entity, rel) : graph.outgoing(entity, rel)).map((e) =>
-      keyOf(incoming ? e.src : e.dst),
-    );
-  const groups: { label: string; keys: string[]; tone?: 'forbid' }[] = [
-    { label: 'Uses', keys: related('uses') },
-    { label: 'Forbids', keys: related('forbids'), tone: 'forbid' as const },
-    { label: 'Used by', keys: related('uses', true) },
-  ].filter((g) => g.keys.length > 0);
-  const action =
-    't-label inline-flex items-center border border-resting px-1.5 py-px text-ink hover:bg-selection focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-9 pointer-coarse:px-2.5';
-  return (
-    <RefHandlerProvider
-      value={{
-        // A reference in the card moves the map's selection; its page stays a cmd-click away.
-        open: (key) => {
-          void navigate({
-            to: '/w/$ws',
-            params: { ws },
-            search: (prev: unknown) => atMap(shellSearch.parse(prev), key),
-            resetScroll: false,
-          });
-          return true;
-        },
-        peek: false,
-      }}
-    >
-      <section
-        aria-label={`${title.text} on the map`}
-        data-map-card={entity}
-        onPointerEnter={pinned ? undefined : onKeep}
-        className="flex flex-col gap-2.5"
-      >
-        <header className="flex items-start gap-2">
-          <KindIcon kind={d.entity.key.kind} size={18} className="mt-[14px] shrink-0" />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className={`t-note leading-none ${layerText(d.entity.key.kind)}`}>
-              {kindLabel(d.entity.key.kind)}
-            </span>
-            <h2 className={`${title.mono ? 't-mono' : 't-strong'} break-words`}>{title.text}</h2>
-            <span className="t-mono-s break-all text-tertiary">{entity}</span>
-          </div>
-          {pinned && (
-            <button
-              type="button"
-              aria-label="Clear selection"
-              title="Clear selection"
-              onClick={onClose}
-              className="touch-hit flex size-6 shrink-0 items-center justify-center text-secondary hover:text-ink transition-transform duration-100 ease-out active:scale-[0.97]"
-            >
-              <XIcon size={14} aria-hidden />
-            </button>
-          )}
-        </header>
-        {d.entity.statement !== '' && (
-          <p className="t-body line-clamp-4 text-pretty">{d.entity.statement}</p>
-        )}
-        {node?.parts !== undefined && <p className="t-label">{partsText(node.parts)}</p>}
-        {groups.map((g) => (
-          <div key={g.label} className="flex flex-col gap-1">
-            <span className={`t-label ${g.tone === 'forbid' ? 'text-forbid' : ''}`}>{g.label}</span>
-            <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
-              {g.keys.map((k) => (
-                <li key={k} className="min-w-0">
-                  <Ref entityKey={k} tone={g.tone} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-        <div className="flex flex-wrap gap-1.5 pt-0.5">
-          <Link
-            to="/w/$ws"
-            params={{ ws }}
-            search={(prev: unknown) => atDocument(shellSearch.parse(prev), entity)}
-            className={action}
-          >
-            Read in document
-          </Link>
-          <Link
-            to="/w/$ws/e/$key"
-            params={{ ws, key: entity }}
-            search={(prev: unknown) => carried(shellSearch.parse(prev))}
-            className={action}
-          >
-            Open page
-          </Link>
-          {node !== undefined && (node.parts !== undefined || node.open === true) && (
-            <button
-              type="button"
-              onClick={() => onToggle(entity, node.open !== true)}
-              className={action}
-            >
-              {node.open === true ? 'Collapse' : 'Expand'}
-            </button>
-          )}
-          {node?.interior === true && (
-            <button type="button" onClick={() => onDrill(entity)} className={action}>
-              Inside
-            </button>
-          )}
-        </div>
-      </section>
-    </RefHandlerProvider>
-  );
-}
-
-function findNode(nodes: readonly AtlasNode[], key: string): AtlasNode | undefined {
-  for (const n of nodes) {
-    if (n.key === key) return n;
-    const inner = findNode(n.members, key);
-    if (inner !== undefined) return inner;
-  }
-  return undefined;
 }
 
 // ---------------------------------------------------------------- levels

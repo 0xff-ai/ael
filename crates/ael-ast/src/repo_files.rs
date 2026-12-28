@@ -2,16 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::model::LanguageId;
 use crate::paths::{CompiledGlobSet, normalize_repo_path};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RepoFileKind {
-    Source(LanguageId),
-    Test(LanguageId),
-    Irrelevant(LanguageId),
-    Other,
-}
 
 /// Every in-scope repository file, sorted by normalized path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

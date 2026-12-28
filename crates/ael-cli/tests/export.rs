@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::{Command, Output};
 
-use ael_testkit::TestRepo;
+use ael_testkit::{AelCommand, TestRepo, ael};
 use serde_json::Value;
 
 const SECRET: &str = "let body_marker = 41;";
@@ -27,16 +26,9 @@ impl.Bind(ref.component("fixture").operation("tick")) { code = [impl.symbol("tic
     repo
 }
 
-fn export(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ael"))
-        .env("AEL_NO_DAEMON", "1")
-        .env_remove("AEL_BASE")
-        .arg("--root")
-        .arg(root)
-        .arg("export")
-        .args(args)
-        .output()
-        .unwrap()
+/// `ael export` run from the package directory, so it must resolve `--root`.
+fn export(root: &Path, args: &[&str]) -> AelCommand {
+    ael!(env!("CARGO_MANIFEST_DIR"), "--root", root, "export").args(args)
 }
 
 /// An exported file's records by name, once its header has been checked against them.
@@ -60,19 +52,20 @@ fn records(text: &str) -> BTreeMap<String, Value> {
 #[test]
 fn export_writes_every_chunk_and_project_text_only_on_request() {
     let repo = fixture();
+    repo.branch("private-branch-name");
     let out = tempfile::tempdir().unwrap();
     let spec_only = out.path().join("nested/spec.jsonl");
     let with_source = out.path().join("source.jsonl");
-    let result = export(repo.root(), &[spec_only.to_str().unwrap(), "--data-only"]);
-    assert!(result.status.success(), "{result:?}");
-    let result = export(
+    export(repo.root(), &[spec_only.to_str().unwrap(), "--data-only"]).ok();
+    export(
         repo.root(),
         &[with_source.to_str().unwrap(), "--data-only", "--source"],
-    );
-    assert!(result.status.success(), "{result:?}");
+    )
+    .ok();
 
     let text = std::fs::read_to_string(&spec_only).unwrap();
     assert!(!text.contains(SECRET));
+    assert!(!text.contains("private-branch-name"));
     assert!(!text.contains(repo.root().to_str().unwrap()));
     let chunks = records(&text);
     for name in [
@@ -132,14 +125,14 @@ fn export_site_reads_its_own_data_and_replaces_only_an_earlier_export() {
         ui.path().to_str().unwrap(),
     ];
 
-    assert!(export(repo.root(), &args).status.success());
+    export(repo.root(), &args).ok();
     let index = std::fs::read_to_string(site.join("index.html")).unwrap();
     assert!(index.contains(r#"<meta name="ael-snapshot" content="workbench.jsonl" />"#));
     assert!(index.contains(r#"src="./assets/app.js""#), "{index}");
     records(&std::fs::read_to_string(site.join("workbench.jsonl")).unwrap());
 
     std::fs::write(site.join("assets/stale.js"), "old").unwrap();
-    assert!(export(repo.root(), &args).status.success());
+    export(repo.root(), &args).ok();
     assert!(!site.join("assets/stale.js").exists());
     assert!(site.join("assets/app.js").exists());
 
@@ -149,62 +142,34 @@ fn export_site_reads_its_own_data_and_replaces_only_an_earlier_export() {
     std::fs::write(own.join("index.html"), "<html><head></head></html>").unwrap();
     std::fs::write(own.join("assets/logo.svg"), "logo").unwrap();
     let data = own.join("workbench.jsonl");
-    assert!(
-        export(repo.root(), &[data.to_str().unwrap(), "--data-only"])
-            .status
-            .success()
-    );
-    let refused = export(repo.root(), &[own.to_str().unwrap(), args[1], args[2]]);
-    assert_eq!(refused.status.code(), Some(2));
+    export(repo.root(), &[data.to_str().unwrap(), "--data-only"]).ok();
+    export(repo.root(), &[own.to_str().unwrap(), args[1], args[2]]).exits(2);
     assert!(own.join("assets/logo.svg").exists());
 
     std::fs::remove_file(site.join("workbench.jsonl")).unwrap();
-    let refused = export(repo.root(), &args);
-    assert_eq!(refused.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("not empty"));
+    let refused = export(repo.root(), &args).exits(2);
+    assert!(refused.stderr().contains("not empty"), "{refused}");
     assert!(site.join("assets/app.js").exists());
 }
 
 #[test]
-fn export_takes_a_data_file_only_with_the_flag() {
+fn refused_export_writes_nothing() {
     let repo = fixture();
     let out = tempfile::tempdir().unwrap();
     let file = out.path().join("out.jsonl");
-    let result = export(repo.root(), &[file.to_str().unwrap()]);
-    assert_eq!(result.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("--data-only"));
-    assert!(!file.exists());
-}
+    let path = file.to_str().unwrap();
 
-#[test]
-fn export_refuses_a_spec_that_does_not_compile() {
-    let repo = fixture();
-    repo.spec(
-        "broken.k",
-        "import ael\nael.Component(\"x\") { nope = 1 }\n",
+    let without_flag = export(repo.root(), &[path]).exits(2);
+    assert!(
+        without_flag.stderr().contains("--data-only"),
+        "{without_flag}"
     );
-    let out = tempfile::tempdir().unwrap();
-    let file = out.path().join("out.jsonl");
-    let result = export(repo.root(), &[file.to_str().unwrap(), "--data-only"]);
-    assert_eq!(result.status.code(), Some(1));
     assert!(!file.exists());
-}
 
-#[test]
-fn export_leaves_out_local_branch_names() {
-    let repo = fixture();
-    let branch = Command::new("git")
-        .current_dir(repo.root())
-        .args(["branch", "private-branch-name"])
-        .status()
-        .unwrap();
-    assert!(branch.success());
-    let out = tempfile::tempdir().unwrap();
-    let file = out.path().join("out.jsonl");
-    let result = export(repo.root(), &[file.to_str().unwrap(), "--data-only"]);
-    assert!(result.status.success(), "{result:?}");
-    let text = std::fs::read_to_string(&file).unwrap();
-    assert!(!text.contains("private-branch-name"));
+    let invalid = "import ael\nael.Component(\"x\") { nope = 1 }\n";
+    repo.spec("broken.k", invalid);
+    export(repo.root(), &[path, "--data-only"]).exits(1);
+    assert!(!file.exists());
 }
 
 #[test]
@@ -221,12 +186,10 @@ fn export_into_the_workspace_says_how_to_keep_check_clean() {
         ui.path().to_str().unwrap(),
     ];
 
-    let noted = export(repo.root(), &args);
-    assert!(noted.status.success(), "{noted:?}");
-    assert!(String::from_utf8_lossy(&noted.stdout).contains(".gitignore"));
+    let noted = export(repo.root(), &args).ok();
+    assert!(noted.stdout().contains(".gitignore"), "{noted}");
 
     repo.write(".gitignore", "/site/\n");
-    let ignored = export(repo.root(), &args);
-    assert!(ignored.status.success(), "{ignored:?}");
-    assert!(!String::from_utf8_lossy(&ignored.stdout).contains(".gitignore"));
+    let ignored = export(repo.root(), &args).ok();
+    assert!(!ignored.stdout().contains(".gitignore"), "{ignored}");
 }

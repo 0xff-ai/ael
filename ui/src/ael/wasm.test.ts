@@ -81,19 +81,19 @@ describe('browser WASI compiler', () => {
         resolveFromChunks(chunks, query);
 
       const graph = await read({ kind: 'graph' });
-      expect(graph.matches.length).toBeGreaterThanOrEqual(40);
+      const keys = Object.keys((await chunks.readIndex()).entities);
+      expect(graph.matches.map((d) => keyOf(d.entity.key)).sort()).toEqual(keys.sort());
       for (const kind of ['map', 'check', 'scan', 'revisions'] as const) await read({ kind });
       expect(await read({ kind: 'git' })).toEqual({ branch: 'main', head: sha, dirty: false });
 
-      const [key] = Object.keys((await chunks.readIndex()).entities);
+      const [key] = keys;
       assert.isDefined(key);
       const rendered = await read({ kind: 'renderedContext', key, scope: 'full', snippets: true });
       expect(rendered.markdown).not.toBe('');
       expect(await read({ kind: 'carried', key, scope: 'full' })).toContain(key);
       expect((await read({ kind: 'history', key })).entity).toBeDefined();
       const anchors = await read({ kind: 'anchors', keys: [key] });
-      expect(anchors.unresolved).toEqual([]);
-      expect(anchors.resolved.every((a) => keyOf(a.entity) === key)).toBe(true);
+      expect(anchors).toEqual({ resolved: [], unresolved: [] });
 
       const specFile = '.ael/system.k';
       const slice = await read({ kind: 'sourceSlice', file: specFile, start: 1, end: 20 });

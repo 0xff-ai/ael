@@ -338,8 +338,9 @@ struct SharedLive {
 #[derive(Debug, Default)]
 struct LiveState {
     workspace: Option<Arc<CompiledWorkspace>>,
-    index: Option<LiveIndex>,
+    index: Option<Arc<LiveIndex>>,
     ownership: Option<Arc<ComponentOwnership>>,
+    workspace_generation: u64,
     generation: u64,
 }
 
@@ -350,7 +351,9 @@ impl LiveState {
             .with_context(|| format!("checking {}", ael_dir.display()))
             .map_err(EngineError::Io)?;
         if !exists {
-            self.workspace = None;
+            if self.workspace.take().is_some() {
+                self.workspace_generation = self.workspace_generation.wrapping_add(1);
+            }
             self.ownership = None;
             return Err(EngineError::MissingSpec);
         }
@@ -366,7 +369,9 @@ impl LiveState {
         let workspace = match ael_kcl::load_workspace_from_ael_dir(ael_dir) {
             Ok(workspace) => workspace,
             Err(err) if crate::error::is_empty_workspace(&err) => {
-                self.workspace = None;
+                if self.workspace.take().is_some() {
+                    self.workspace_generation = self.workspace_generation.wrapping_add(1);
+                }
                 self.ownership = None;
                 return Err(if ael_dir.join("kcl.mod").is_file() {
                     EngineError::EmptySpec
@@ -382,6 +387,7 @@ impl LiveState {
             config,
             fingerprint: latest_spec,
         }));
+        self.workspace_generation = self.workspace_generation.wrapping_add(1);
         self.ownership = None;
         Ok(true)
     }
@@ -411,16 +417,16 @@ impl LiveState {
         let graph = self.workspace.as_ref().map(|ws| &ws.workspace.graph);
         let mut mutated = false;
         let refresh = || -> Result<(bool, bool)> {
-            let Some(current) = self.index.as_mut().filter(|live| {
+            let Some(current_arc) = self.index.as_mut().filter(|live| {
                 live.config.languages() == config.languages()
                     && live.config.exclude == config.exclude
             }) else {
-                self.index = Some(LiveIndex::new(root, config, lowerings, graph)?);
+                self.index = Some(Arc::new(LiveIndex::new(root, config, lowerings, graph)?));
                 self.generation = self.generation.wrapping_add(1);
                 return Ok((true, true));
             };
             // Discard prefetched inputs computed against an earlier shared index snapshot.
-            let inputs = if prefetched_for.is_some_and(|p| !Arc::ptr_eq(p, &current.index)) {
+            let inputs = if prefetched_for.is_some_and(|p| !Arc::ptr_eq(p, &current_arc.index)) {
                 None
             } else {
                 inputs
@@ -428,9 +434,10 @@ impl LiveState {
             // Changes to `exclude` rebuild above using the warm lowering cache.
             let inputs = match inputs.transpose()? {
                 Some(inputs) => inputs,
-                None => current.read_source_inputs(root)?,
+                None => current_arc.read_source_inputs(root)?,
             };
-            let old_snapshot = Arc::clone(&current.snapshot);
+            let old_snapshot = Arc::clone(&current_arc.snapshot);
+            let current = Arc::make_mut(current_arc);
             let changes = current.apply(&inputs, lowerings, config)?;
             mutated = changes.0;
             // A fast-path file skipped `source.read`, so confirm its stat still matches
@@ -482,6 +489,13 @@ impl LiveState {
         if paths_changed {
             self.ownership = None;
         }
+        if let (Some(ws), Some(idx)) = (&self.workspace, &self.index)
+            && ws.config == idx.config
+        {
+            self.ownership.get_or_insert_with(|| {
+                Arc::new(ComponentOwnership::new(&ws.workspace.graph, &idx.index))
+            });
+        }
         Ok(changed)
     }
 
@@ -532,9 +546,10 @@ pub(crate) struct LiveCache {
     pub(super) lowerings: Arc<LoweringCache>,
     shared: Arc<SharedLive>,
     workspace: Option<Arc<CompiledWorkspace>>,
-    index: Option<LiveIndex>,
+    index: Option<Arc<LiveIndex>>,
     ownership: Option<Arc<ComponentOwnership>>,
     clean_sources: CleanSources,
+    workspace_generation: u64,
     index_generation: u64,
     last_check: Option<(CheckCacheKey, CheckReport)>,
     #[cfg(test)]
@@ -556,6 +571,7 @@ impl LiveCache {
             index: None,
             ownership: None,
             clean_sources: CleanSources::default(),
+            workspace_generation: 0,
             index_generation: 0,
             last_check: None,
             #[cfg(test)]
@@ -564,28 +580,27 @@ impl LiveCache {
     }
 
     fn with_state<R>(&mut self, f: impl FnOnce(&mut LiveState, &LoweringCache) -> R) -> R {
+        let prev_idx_config = self.index.as_ref().map(|a| a.config.fingerprint());
+        // Drop local strong refs before locking so `Arc::make_mut` can update in place when uncontended.
+        self.workspace = None;
+        self.index = None;
+        self.ownership = None;
         let mut state = self
             .shared
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let result = f(&mut state, &self.lowerings);
-        let ws_changed = match (&self.workspace, &state.workspace) {
-            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
-            (None, None) => false,
-            _ => true,
-        };
-        let idx_changed = match (&self.index, &state.index) {
-            (Some(a), Some(b)) => !Arc::ptr_eq(&a.index, &b.index) || a.config != b.config,
-            (None, None) => false,
-            _ => true,
-        };
+        let ws_changed = self.workspace_generation != state.workspace_generation;
+        let idx_changed = self.index_generation != state.generation
+            || prev_idx_config != state.index.as_ref().map(|b| b.config.fingerprint());
         if ws_changed || idx_changed {
             self.clean_sources = CleanSources::default();
         }
         self.workspace = state.workspace.clone();
         self.index = state.index.clone();
         self.ownership = state.ownership.clone();
+        self.workspace_generation = state.workspace_generation;
         self.index_generation = state.generation;
         result
     }
@@ -596,6 +611,14 @@ impl LiveCache {
 
     pub(crate) fn index(&self) -> Option<&SymbolIndex> {
         self.index.as_ref().map(|c| c.index.as_ref())
+    }
+
+    pub(crate) fn index_config(&self) -> Option<&IndexConfig> {
+        self.index.as_ref().map(|c| &c.config)
+    }
+
+    pub(crate) fn ownership(&self) -> Option<&ComponentOwnership> {
+        self.ownership.as_deref()
     }
 
     pub(super) fn index_arc(&self) -> Arc<SymbolIndex> {
@@ -623,7 +646,7 @@ impl LiveCache {
             .filter(|file| {
                 live.index.is_enabled_source(file)
                     && matches!(
-                        ael_ast::CoreFileView::role(live.index.as_ref(), file),
+                        live.index.role(file),
                         Some(ael_ast::resolve::Role::Test | ael_ast::resolve::Role::Irrelevant)
                     )
             })
@@ -634,16 +657,117 @@ impl LiveCache {
         self.with_state(|state, _| state.refresh_spec(repo_root, ael_dir))
     }
 
-    pub(super) fn workspace_config(&self) -> Option<&IndexConfig> {
-        self.workspace.as_ref().map(|c| &c.config)
-    }
-
     pub(crate) fn refresh_index(
         &mut self,
         root: &Path,
         config: &IndexConfig,
     ) -> EngineResult<bool> {
         self.with_state(|state, lowerings| state.refresh_retry(root, config, lowerings, None, None))
+    }
+
+    /// Atomically refresh spec and source index under a single shared-state lock according to
+    /// `policy`, preventing concurrent readers from clearing or changing `state.workspace` between
+    /// the spec and index phases.
+    pub(super) fn load_best_effort(
+        &mut self,
+        repo_root: &Path,
+        ael_dir: &Path,
+        policy: super::SpecLoadPolicy,
+    ) -> EngineResult<super::SpecLoadState> {
+        self.with_state(|state, lowerings| {
+            let mut degraded_notes = Vec::new();
+            let mut load_errors = Vec::new();
+            let mut has_authored_spec = false;
+            let mut spec_loaded = false;
+            let mut spec_reloaded = false;
+
+            let config = match state.refresh_spec(repo_root, ael_dir) {
+                Ok(reloaded) => {
+                    has_authored_spec = true;
+                    spec_loaded = true;
+                    spec_reloaded = reloaded;
+                    state
+                        .workspace
+                        .as_ref()
+                        .expect("workspace config populated")
+                        .config
+                        .clone()
+                }
+                Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => match policy {
+                    super::SpecLoadPolicy::FailOnSpecError {
+                        use_manifest_when_empty: false,
+                    } => state
+                        .workspace
+                        .as_ref()
+                        .map(|c| c.config.clone())
+                        .unwrap_or_else(|| ael_langs::builtins().default_config()),
+                    super::SpecLoadPolicy::FailOnSpecError {
+                        use_manifest_when_empty: true,
+                    }
+                    | super::SpecLoadPolicy::BestEffortWithManifest => {
+                        super::manifest_index_config(ael_dir)?
+                    }
+                    super::SpecLoadPolicy::GracefulDegrade => {
+                        let ws = if ael_dir.join("kcl.mod").is_file() {
+                            crate::features::manifest_settings(ael_dir).unwrap_or_else(|e| {
+                                degraded_notes
+                                    .push(format!("head manifest settings unreadable: {e:#}"));
+                                Workspace::default()
+                            })
+                        } else {
+                            Workspace::default()
+                        };
+                        super::head_index_config_or_fallback(&ws, false, &mut degraded_notes)
+                    }
+                },
+                Err(err) => match policy {
+                    super::SpecLoadPolicy::FailOnSpecError { .. } => return Err(err),
+                    super::SpecLoadPolicy::BestEffortWithManifest => {
+                        super::manifest_index_config(ael_dir)?
+                    }
+                    super::SpecLoadPolicy::GracefulDegrade => {
+                        has_authored_spec = ael_dir.is_dir()
+                            && ael_kcl::has_authored_files(ael_dir).unwrap_or(false);
+                        let message = format!("{err:#}");
+                        degraded_notes.push(format!("head workspace load failed: {message}"));
+                        load_errors.push(message);
+                        super::head_index_config_or_fallback(
+                            &Workspace::default(),
+                            has_authored_spec,
+                            &mut degraded_notes,
+                        )
+                    }
+                },
+            };
+
+            let source_reloaded =
+                match state.refresh_retry(repo_root, &config, lowerings, None, None) {
+                    Ok(reloaded) => reloaded,
+                    Err(err) if policy == super::SpecLoadPolicy::GracefulDegrade => {
+                        let message = format!("{err:#}");
+                        degraded_notes.push(format!("head worktree index failed: {message}"));
+                        load_errors.push(message);
+                        state.refresh_retry(
+                            repo_root,
+                            &ael_langs::builtins().default_config(),
+                            lowerings,
+                            None,
+                            None,
+                        )?
+                    }
+                    Err(err) => return Err(err),
+                };
+
+            Ok(super::SpecLoadState {
+                has_authored_spec,
+                spec_loaded,
+                spec_reloaded,
+                source_reloaded,
+                config,
+                degraded_notes,
+                load_errors,
+            })
+        })
     }
 
     pub(super) fn read_source_inputs(&self, root: &Path) -> Result<SourceInputs> {
@@ -698,16 +822,7 @@ impl LiveCache {
                 lowerings,
                 sources,
                 prefetched_for.as_ref(),
-            )?;
-            let workspace = state.workspace.as_ref().expect("workspace loaded");
-            let index = state.index.as_ref().expect("index loaded");
-            state.ownership.get_or_insert_with(|| {
-                Arc::new(ComponentOwnership::new(
-                    &workspace.workspace.graph,
-                    &index.index,
-                ))
-            });
-            EngineResult::Ok(())
+            )
         })?;
         let workspace = self.workspace.as_ref().expect("workspace loaded");
         Ok(CheckKeyMeta {
@@ -783,7 +898,7 @@ enum RevisionKey {
 #[derive(Debug, Clone)]
 enum RevisionEntry {
     Workspace(Box<Workspace>),
-    Index(Arc<SymbolIndex>),
+    Index(Arc<SymbolIndex>, ael_ast::RepoFiles),
 }
 
 /// Workspaces and revision indices share one eviction budget.
@@ -849,9 +964,13 @@ impl GitRevCache {
     ) -> Result<()> {
         let key = RevisionKey::Index(oid.into(), config.fingerprint());
         if self.entries.get(&key).is_none() {
-            let idx =
-                GitRepo::new(repo_root).index_revision_with_cache(config, oid, &self.lowerings)?;
-            self.entries.put(key, RevisionEntry::Index(Arc::new(idx)));
+            let (idx, files) = GitRepo::new(repo_root).index_revision_snapshot(
+                config,
+                oid,
+                Some(&self.lowerings),
+            )?;
+            self.entries
+                .put(key, RevisionEntry::Index(Arc::new(idx), files));
         }
         Ok(())
     }
@@ -861,7 +980,7 @@ impl GitRevCache {
             .entries
             .peek(&RevisionKey::Index(oid.into(), config.fingerprint()))?
         {
-            RevisionEntry::Index(idx) => Some(idx.as_ref()),
+            RevisionEntry::Index(idx, _) => Some(idx.as_ref()),
             _ => unreachable!(),
         }
     }
@@ -871,7 +990,21 @@ impl GitRevCache {
             .entries
             .peek(&RevisionKey::Index(oid.into(), config.fingerprint()))?
         {
-            RevisionEntry::Index(idx) => Some(Arc::clone(idx)),
+            RevisionEntry::Index(idx, _) => Some(Arc::clone(idx)),
+            _ => unreachable!(),
+        }
+    }
+
+    pub(crate) fn repo_files(
+        &self,
+        oid: &str,
+        config: &IndexConfig,
+    ) -> Option<&ael_ast::RepoFiles> {
+        match self
+            .entries
+            .peek(&RevisionKey::Index(oid.into(), config.fingerprint()))?
+        {
+            RevisionEntry::Index(_, files) => Some(files),
             _ => unreachable!(),
         }
     }
@@ -1245,5 +1378,143 @@ impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
         );
         assert_eq!(checker.lowering_count(), after_edit_lowerings);
         assert_eq!(checker.cached_index().unwrap().resolve("beta").count(), 1);
+    }
+
+    #[test]
+    fn shared_cache_advances_workspace_generation_and_invalidates_clean_sources() {
+        let mut repo = ael_testkit::TestRepo::new();
+        repo.write(
+            "Cargo.toml",
+            "[package]\nname = \"ws_gen\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .with_kcl_mod("ws_gen", &[])
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("a") { title = "A", statement = "A.", uses = [ref.component("b")] }
+ael.Component("b") { title = "B", statement = "B." }
+impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs"), impl.file("src/lib.rs")] }
+impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
+"#,
+            ),
+        )
+        .write("src/lib.rs", "pub mod a;\npub mod b;\n")
+        .write(
+            "src/a.rs",
+            "use crate::b::helper;\npub fn run() { helper(); }\n",
+        )
+        .write("src/b.rs", "pub fn helper() {}\n");
+        repo.commit("baseline");
+
+        let shared = SharedEngineCache::new();
+        let mut checker =
+            crate::Engine::with_shared_cache(crate::EngineConfig::new(repo.root()), shared.clone())
+                .unwrap();
+        let mut reader =
+            crate::Engine::with_shared_cache(crate::EngineConfig::new(repo.root()), shared)
+                .unwrap();
+
+        let first = checker.check(&crate::CheckOptions::default()).unwrap();
+        assert!(first.diagnostics().is_empty(), "{:?}", first.diagnostics());
+        let gen1 = checker.live.workspace_generation;
+
+        // Reader compiles an intermediate workspace W2 while checker still holds W1.
+        repo.spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("a") { title = "A", statement = "A v2.", uses = [ref.component("b")] }
+ael.Component("b") { title = "B", statement = "B." }
+impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs"), impl.file("src/lib.rs")] }
+impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
+"#,
+            ),
+        );
+        let _ = reader.map().unwrap();
+
+        // Now add a `forbids` violation in W3 with zero source edits. Checker must invalidate
+        // `clean_sources` via monotonic `workspace_generation` (never raw pointer identity).
+        repo.spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("a") { title = "A", statement = "A v3.", forbids = [ref.component("b")] }
+ael.Component("b") { title = "B", statement = "B." }
+impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs"), impl.file("src/lib.rs")] }
+impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
+"#,
+            ),
+        );
+        let after = checker
+            .check(&crate::CheckOptions {
+                allow_spec_edit: true,
+                ..crate::CheckOptions::default()
+            })
+            .unwrap();
+        assert!(checker.live.workspace_generation > gen1);
+        assert!(
+            after
+                .diagnostics()
+                .iter()
+                .any(|d| d.rule == ael_model::Rule::ArchForbiddenDep),
+            "expected ArchForbiddenDep after spec reload, got: {:?}",
+            after.diagnostics()
+        );
+    }
+
+    #[test]
+    fn concurrent_vet_and_map_with_spec_toggling_never_panics() {
+        let mut repo = ael_testkit::TestRepo::new();
+        repo.write(
+            "Cargo.toml",
+            "[package]\nname = \"vet_race\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .with_kcl_mod("vet_race", &[])
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("core") { title = "Core", statement = "Core." }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+"#,
+            ),
+        )
+        .write("src/lib.rs", "pub fn run() {}\n");
+        repo.commit("baseline");
+
+        let shared = SharedEngineCache::new();
+        let root_a = repo.root().to_path_buf();
+        let root_b = repo.root().to_path_buf();
+        let shared_a = shared.clone();
+        let shared_b = shared;
+        let system_k = repo.root().join(".ael/system.k");
+        let backup_k = repo.root().join(".ael_system_backup.k");
+        let saved = fs::read_to_string(&system_k).unwrap();
+        fs::write(&backup_k, &saved).unwrap();
+
+        let t1 = std::thread::spawn(move || {
+            let mut eng =
+                crate::Engine::with_shared_cache(crate::EngineConfig::new(&root_a), shared_a)
+                    .unwrap();
+            for _ in 0..8 {
+                let _ = eng.vet(&crate::VetOptions::default());
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            let mut eng =
+                crate::Engine::with_shared_cache(crate::EngineConfig::new(&root_b), shared_b)
+                    .unwrap();
+            for i in 0..8 {
+                if i % 2 == 0 {
+                    let _ = fs::remove_file(&system_k);
+                } else {
+                    let _ = fs::write(&system_k, &saved);
+                }
+                let _ = eng.map();
+            }
+        });
+        t1.join().expect("vet thread must not panic");
+        t2.join().expect("map thread must not panic");
     }
 }

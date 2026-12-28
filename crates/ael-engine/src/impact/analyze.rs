@@ -453,10 +453,15 @@ impl<'a> ImpactSnapshot<'a> {
         let is_test = span.is_test() || side.index.role(file) == Some(Role::Test);
         let code_entities: BTreeSet<_> = bound.concrete_owners(span).collect();
         let empty = BTreeSet::new();
-        let symbol_verifiers = self.bindings.verifiers_for_span(span).unwrap_or(&empty);
-        let file_verifiers = self
-            .bindings
-            .verifiers_for_file(file, None)
+        let symbol_verifiers = side
+            .has_spec
+            .then(|| bound.verifier_entities_for_span_exact(span))
+            .flatten()
+            .unwrap_or(&empty);
+        let file_verifiers = side
+            .has_spec
+            .then(|| bound.verifier_entities_for_file_or_label(file, None))
+            .flatten()
             .unwrap_or(&empty);
         let direct_entities: BTreeSet<_> = code_entities
             .iter()
@@ -762,8 +767,13 @@ impl RawFileChange {
         let (old, new) = self.paths();
         let mut entities: BTreeSet<&EntityKey> = BTreeSet::new();
         for (snapshot, path) in [(before, old), (after, new)] {
-            if let Some(found) =
-                path.and_then(|file| snapshot.bindings.verifiers_for_file(file, tag))
+            if snapshot.side.has_spec
+                && let Some(found) = path.and_then(|file| {
+                    snapshot
+                        .side
+                        .bound
+                        .verifier_entities_for_file_or_label(file, tag)
+                })
             {
                 entities.extend(found);
             }
@@ -920,46 +930,13 @@ fn import_pairs(
         changed_paths.extend(new);
         edge_pairs.insert((old.map(str::to_owned), new.map(str::to_owned)));
     }
-    let mut routing_files: BTreeSet<String> = after
-        .index
-        .routing_affected(before.index, raw_paths)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let spec_changed = raw_paths.iter().any(|path| path.starts_with(".ael/"));
-    let mut changed_owners: BTreeSet<String> = BTreeSet::new();
-    if before.has_spec && after.has_spec {
-        for file in after.index.parsed_files() {
-            if before.bound.file_components(file) != after.bound.file_components(file)
-                || before.bound.primary_file_components(file)
-                    != after.bound.primary_file_components(file)
-            {
-                changed_owners.insert(file.to_owned());
-            }
-        }
-    }
-    if spec_changed && !changed_owners.is_empty() {
-        for file in after.index.parsed_files() {
-            if changed_paths.contains(file)
-                || routing_files.contains(file)
-                || changed_owners.contains(file)
-            {
-                continue;
-            }
-            if after.index.file_imports(file).any(|imp| {
-                after.index.resolve_import(imp).files.iter().any(|target| {
-                    changed_owners.contains(normalize_repo_path(&target.file).as_ref())
-                })
-            }) {
-                routing_files.insert(file.to_owned());
-            }
-        }
-    }
-    routing_files.extend(changed_owners);
-    for file in routing_files {
-        if after.index.contains_file(&file) && !changed_paths.contains(file.as_str()) {
-            edge_pairs.insert((Some(file.clone()), Some(file)));
-        }
+    for file in after.bound.routing_and_owner_affected_files(
+        (before.has_spec && after.has_spec).then_some(before.bound),
+        before.index,
+        raw_paths,
+        &changed_paths,
+    ) {
+        edge_pairs.insert((Some(file.to_owned()), Some(file.to_owned())));
     }
     edge_pairs
 }
@@ -1113,15 +1090,10 @@ pub(crate) fn build_diff_impact_report(inputs: DiffImpactInputs<'_>) -> DiffImpa
     let unmodeled = collect_unmodeled_changes(&file_rows, &file_classes, &symbols, after, partial);
 
     let changed_obligations = if after.has_spec && !partial {
-        let touched = collect_touched_entities(
-            &changes,
-            &changed_labels,
-            before,
-            after,
-            &base_snapshot.bindings,
-            &head_snapshot.bindings,
-            |change| change.changed_lines(&base_snapshot.bytes, &head_snapshot.bytes),
-        );
+        let touched =
+            collect_touched_entities(&changes, &changed_labels, before, after, |change| {
+                change.changed_lines(&base_snapshot.bytes, &head_snapshot.bytes)
+            });
         Some(head_snapshot.bindings.summarize_obligations(
             after.bound.graph(),
             &touched,
@@ -1238,8 +1210,6 @@ fn collect_touched_entities(
     changed_labels: &[BTreeSet<String>],
     before: &ImpactSide<'_, '_, '_>,
     after: &ImpactSide<'_, '_, '_>,
-    before_bindings: &SnapshotBindings,
-    after_bindings: &SnapshotBindings,
     mut changed_lines: impl FnMut(&RawFileChange) -> ChangedLines,
 ) -> BTreeSet<EntityKey> {
     let mut seeds: BTreeSet<EntityKey> = BTreeSet::new();
@@ -1282,9 +1252,9 @@ fn collect_touched_entities(
         }
         let (before_file, after_file) = change.paths();
         let lines = changed_lines(change);
-        for (side, file, bindings, edited) in [
-            (before, before_file, before_bindings, &lines.old),
-            (after, after_file, after_bindings, &lines.new),
+        for (side, file, edited) in [
+            (before, before_file, &lines.old),
+            (after, after_file, &lines.new),
         ] {
             let Some(file) = file else { continue };
             for span in file_declarations(side.index, file, true) {
@@ -1293,7 +1263,9 @@ fn collect_touched_entities(
                 }
                 seeds.extend(side.bound.concrete_owners(span).cloned());
                 seeds.extend(side.bound.symbol_owners(span).into_iter().cloned());
-                if let Some(found) = bindings.verifiers_for_span(span) {
+                if side.has_spec
+                    && let Some(found) = side.bound.verifier_entities_for_span_exact(span)
+                {
                     seeds.extend(found.iter().cloned());
                 }
             }
@@ -1307,12 +1279,17 @@ fn collect_touched_entities(
                     }
                 }
             }
-            if let Some(found) = bindings.verifiers_for_file(file, None) {
-                seeds.extend(found.iter().cloned());
-            }
-            for tag in tags {
-                if let Some(found) = bindings.verifiers_for_file(file, Some(tag)) {
+            if side.has_spec {
+                if let Some(found) = side.bound.verifier_entities_for_file_or_label(file, None) {
                     seeds.extend(found.iter().cloned());
+                }
+                for tag in tags {
+                    if let Some(found) = side
+                        .bound
+                        .verifier_entities_for_file_or_label(file, Some(tag))
+                    {
+                        seeds.extend(found.iter().cloned());
+                    }
                 }
             }
         }
@@ -1489,5 +1466,59 @@ impl.Bind(ref.component("core").operation("beta")) { code = [impl.label("beta")]
             .collect();
         assert!(ids.iter().any(|id| id == "core::alpha"), "{ids:?}");
         assert!(!ids.iter().any(|id| id == "core::beta"), "{ids:?}");
+    }
+
+    #[test]
+    fn propagates_symbol_claimed_ownership_shifts_to_unchanged_importers_without_spec_edits() {
+        let mut repo = TestRepo::new();
+        repo.write(
+            "Cargo.toml",
+            "[package]\nname = \"owner_shift\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .with_kcl_mod("owner_shift", &[])
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("caller") { title = "Caller", statement = "Caller.", uses = [ref.component("providers")] }
+ael.Component("providers") { title = "Providers", statement = "Providers." }
+ael.Component("special") { title = "Special", statement = "Symbol-claimed component." }
+impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller.rs")] }
+impl.Bind(ref.component("providers")) { code = [impl.glob("src/providers/**")] }
+impl.Bind(ref.component("special")) { code = [impl.symbol("special_hook")] }
+"#,
+            ),
+        )
+        .write("src/lib.rs", "pub mod caller;\npub mod providers;\n")
+        .write("src/providers/mod.rs", "pub mod a;\npub mod b;\n")
+        .write(
+            "src/providers/a.rs",
+            "pub fn helper_a() {}\npub fn special_hook() {}\n",
+        )
+        .write("src/providers/b.rs", "pub fn helper_b() {}\n")
+        .write(
+            "src/caller.rs",
+            "use crate::providers::b::*;\npub fn call() { helper_b(); }\n",
+        );
+        repo.commit("baseline");
+
+        // Move `special_hook` from `a.rs` into `b.rs` with zero `.ael/` edits and zero edits to
+        // `src/caller.rs`. `src/caller.rs`'s wildcard import of `providers::b` now pulls in
+        // `component.special`, which `diff_impact` must report on the unchanged importer.
+        repo.write("src/providers/a.rs", "pub fn helper_a() {}\n")
+            .write(
+                "src/providers/b.rs",
+                "pub fn helper_b() {}\npub fn special_hook() {}\n",
+            );
+
+        let report = diff_impact(&repo);
+        assert!(
+            report
+                .added_import_edges
+                .iter()
+                .any(|edge| edge.from == "component.caller" && edge.to == "component.special"),
+            "expected added component.caller -> component.special import delta: {:?}",
+            report.added_import_edges
+        );
     }
 }

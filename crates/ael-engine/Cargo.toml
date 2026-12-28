@@ -41,10 +41,10 @@ walkdir.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
 [features]
-testkit = []
+test-support = []
 
 [dev-dependencies]
-ael-engine = { path = ".", features = ["testkit"] }
+ael-engine = { path = ".", features = ["test-support"] }
 ael-testkit.workspace = true
 hegeltest.workspace = true
 libtest-mimic.workspace = true

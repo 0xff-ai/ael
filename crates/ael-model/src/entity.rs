@@ -764,6 +764,64 @@ impl<'de, K: RefKind> Deserialize<'de> for TypedRef<K> {
     }
 }
 
+/// Define a kind-constrained union of [`TypedRef`] variants with untagged JSON serialization
+/// and strict [`EntityKind`] validation on deserialization.
+macro_rules! define_ref_union {
+    (
+        $(#[$meta:meta])*
+        pub enum $Name:ident ($expectation:literal) {
+            $($Variant:ident($RefTy:ty)),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(
+            Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display, Serialize,
+        )]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(untagged)]
+        pub enum $Name {
+            $($Variant($RefTy),)+
+        }
+
+        impl $Name {
+            /// Convert to a dynamic [`EntityKey`].
+            #[must_use]
+            pub fn key(&self) -> EntityKey {
+                match self {
+                    $(Self::$Variant(r) => r.key(),)+
+                }
+            }
+        }
+
+        impl PartialEq<EntityKey> for $Name {
+            fn eq(&self, other: &EntityKey) -> bool {
+                match self {
+                    $(Self::$Variant(r) => r == other,)+
+                }
+            }
+        }
+
+        impl From<$Name> for EntityKey {
+            fn from(reference: $Name) -> Self {
+                match reference {
+                    $($Name::$Variant(r) => r.into(),)+
+                }
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $Name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let key = EntityKey::deserialize(deserializer)?;
+                let expectation = $expectation;
+                match key.kind {
+                    $(EntityKind::$Variant => Ok(Self::$Variant(<$RefTy>::from_id(key.id))),)+
+                    kind => Err(de::Error::custom(format!("{expectation}; got `{kind}`"))),
+                }
+            }
+        }
+    };
+}
+
 /// Conditional activation gate referencing one `Config` knob and its active values.
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -884,20 +942,19 @@ impl<'de> Deserialize<'de> for StepTarget {
     }
 }
 
-/// Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum OnErrorTarget {
-    Operation(OperationRef),
-    Flow(FlowRef),
+define_ref_union! {
+    /// Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`).
+    pub enum OnErrorTarget ("Step.on_error must be operation or flow") {
+        Operation(OperationRef),
+        Flow(FlowRef),
+    }
 }
 
 impl OnErrorTarget {
     /// Convert to a dynamic [`EntityKey`].
     #[must_use]
     pub fn entity_key(&self) -> EntityKey {
-        self.clone().into()
+        self.key()
     }
 
     /// Convert to the corresponding [`StepTarget`].
@@ -906,28 +963,6 @@ impl OnErrorTarget {
         match self {
             Self::Operation(r) => StepTarget::Operation(r.clone()),
             Self::Flow(r) => StepTarget::Flow(r.clone()),
-        }
-    }
-}
-
-impl From<OnErrorTarget> for EntityKey {
-    fn from(reference: OnErrorTarget) -> Self {
-        match reference {
-            OnErrorTarget::Operation(r) => r.into(),
-            OnErrorTarget::Flow(r) => r.into(),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for OnErrorTarget {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let key = EntityKey::deserialize(deserializer)?;
-        match key.kind {
-            EntityKind::Operation => Ok(Self::Operation(OperationRef::from_id(key.id))),
-            EntityKind::Flow => Ok(Self::Flow(FlowRef::from_id(key.id))),
-            kind => Err(de::Error::custom(format!(
-                "Step.on_error must be operation or flow; got `{kind}`"
-            ))),
         }
     }
 }
@@ -1060,55 +1095,12 @@ impl<'de> Deserialize<'de> for Step {
     }
 }
 
-/// Commitment referenced by a [`TradeoffSide`] (`RequirementRef | ConstraintRef | InvariantRef`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum TradeoffItem {
-    Requirement(RequirementRef),
-    Constraint(ConstraintRef),
-    Invariant(InvariantRef),
-}
-
-impl TradeoffItem {
-    /// Convert to a dynamic [`EntityKey`].
-    #[must_use]
-    pub fn key(&self) -> EntityKey {
-        self.clone().into()
-    }
-}
-
-impl PartialEq<EntityKey> for TradeoffItem {
-    fn eq(&self, other: &EntityKey) -> bool {
-        match self {
-            Self::Requirement(r) => r == other,
-            Self::Constraint(r) => r == other,
-            Self::Invariant(r) => r == other,
-        }
-    }
-}
-
-impl From<TradeoffItem> for EntityKey {
-    fn from(reference: TradeoffItem) -> Self {
-        match reference {
-            TradeoffItem::Requirement(r) => r.into(),
-            TradeoffItem::Constraint(r) => r.into(),
-            TradeoffItem::Invariant(r) => r.into(),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for TradeoffItem {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let key = EntityKey::deserialize(deserializer)?;
-        match key.kind {
-            EntityKind::Requirement => Ok(Self::Requirement(RequirementRef::from_id(key.id))),
-            EntityKind::Constraint => Ok(Self::Constraint(ConstraintRef::from_id(key.id))),
-            EntityKind::Invariant => Ok(Self::Invariant(InvariantRef::from_id(key.id))),
-            kind => Err(de::Error::custom(format!(
-                "TradeoffSide.item must be requirement, constraint, or invariant; got `{kind}`"
-            ))),
-        }
+define_ref_union! {
+    /// Commitment referenced by a [`TradeoffSide`] (`RequirementRef | ConstraintRef | InvariantRef`).
+    pub enum TradeoffItem ("TradeoffSide.item must be requirement, constraint, or invariant") {
+        Requirement(RequirementRef),
+        Constraint(ConstraintRef),
+        Invariant(InvariantRef),
     }
 }
 
@@ -1187,56 +1179,13 @@ pub struct MeasureSpec {
     pub unit: String,
 }
 
-/// Concrete target-owned entity referenced by [`ComponentUse::parts`]
-/// (`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum UsePart {
-    Operation(OperationRef),
-    State(StateRef),
-    Config(ConfigRef),
-}
-
-impl UsePart {
-    /// Convert to a dynamic [`EntityKey`].
-    #[must_use]
-    pub fn key(&self) -> EntityKey {
-        self.clone().into()
-    }
-}
-
-impl PartialEq<EntityKey> for UsePart {
-    fn eq(&self, other: &EntityKey) -> bool {
-        match self {
-            Self::Operation(r) => r == other,
-            Self::State(r) => r == other,
-            Self::Config(r) => r == other,
-        }
-    }
-}
-
-impl From<UsePart> for EntityKey {
-    fn from(reference: UsePart) -> Self {
-        match reference {
-            UsePart::Operation(r) => r.into(),
-            UsePart::State(r) => r.into(),
-            UsePart::Config(r) => r.into(),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for UsePart {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let key = EntityKey::deserialize(deserializer)?;
-        match key.kind {
-            EntityKind::Operation => Ok(Self::Operation(OperationRef::from_id(key.id))),
-            EntityKind::State => Ok(Self::State(StateRef::from_id(key.id))),
-            EntityKind::Config => Ok(Self::Config(ConfigRef::from_id(key.id))),
-            kind => Err(de::Error::custom(format!(
-                "Use.parts must be operation, state, or config; got `{kind}`"
-            ))),
-        }
+define_ref_union! {
+    /// Concrete target-owned entity referenced by [`ComponentUse::parts`]
+    /// (`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`).
+    pub enum UsePart ("Use.parts must be operation, state, or config") {
+        Operation(OperationRef),
+        State(StateRef),
+        Config(ConfigRef),
     }
 }
 
@@ -1361,56 +1310,13 @@ impl<'de> Deserialize<'de> for ComponentUse {
     }
 }
 
-/// Governing rule entity referenced by [`ComponentForbid::per`]
-/// (`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum ForbidRule {
-    Constraint(ConstraintRef),
-    Invariant(InvariantRef),
-    Decision(DecisionRef),
-}
-
-impl ForbidRule {
-    /// Convert to a dynamic [`EntityKey`].
-    #[must_use]
-    pub fn key(&self) -> EntityKey {
-        self.clone().into()
-    }
-}
-
-impl PartialEq<EntityKey> for ForbidRule {
-    fn eq(&self, other: &EntityKey) -> bool {
-        match self {
-            Self::Constraint(r) => r == other,
-            Self::Invariant(r) => r == other,
-            Self::Decision(r) => r == other,
-        }
-    }
-}
-
-impl From<ForbidRule> for EntityKey {
-    fn from(reference: ForbidRule) -> Self {
-        match reference {
-            ForbidRule::Constraint(r) => r.into(),
-            ForbidRule::Invariant(r) => r.into(),
-            ForbidRule::Decision(r) => r.into(),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for ForbidRule {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let key = EntityKey::deserialize(deserializer)?;
-        match key.kind {
-            EntityKind::Constraint => Ok(Self::Constraint(ConstraintRef::from_id(key.id))),
-            EntityKind::Invariant => Ok(Self::Invariant(InvariantRef::from_id(key.id))),
-            EntityKind::Decision => Ok(Self::Decision(DecisionRef::from_id(key.id))),
-            kind => Err(de::Error::custom(format!(
-                "Forbid.per must be constraint, invariant, or decision; got `{kind}`"
-            ))),
-        }
+define_ref_union! {
+    /// Governing rule entity referenced by [`ComponentForbid::per`]
+    /// (`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`).
+    pub enum ForbidRule ("Forbid.per must be constraint, invariant, or decision") {
+        Constraint(ConstraintRef),
+        Invariant(InvariantRef),
+        Decision(DecisionRef),
     }
 }
 

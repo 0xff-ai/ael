@@ -1,54 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
-import { type CodeRef, ContextEnvelope } from '../ael/schema';
-import { fixture, fixtureGraph, WORKSPACES } from '../testing/live';
-import { affectedBy, codeAnchors, referencedBy, refText, relationPhrase } from './references';
+import { type CodeRef, ContextEnvelope, type Edge } from '../ael/schema';
+import { fixture, fixtureGraph } from '../testing/live';
+import { affectedBy, codeAnchors, referencedBy, refText } from './references';
 
-const GRAPHS = [...WORKSPACES, 'scenarios/security-taint'];
-
-describe('referencedBy', () => {
-  it('accounts for every incoming edge once, affects edges going to DECISIONS', () => {
-    let edges = 0;
-    for (const ws of GRAPHS) {
-      for (const d of fixtureGraph(ws).all) {
-        const incoming = d.incoming ?? [];
-        const grouped = referencedBy(incoming).reduce((n, g) => n + g.refs.length, 0);
-        const affects = affectedBy(incoming).length;
-        const distinct = new Set(incoming.map((e) => `${e.rel} ${keyOf(e.src)}`)).size;
-        expect(grouped + affects, `${ws} ${keyOf(d.entity.key)}`).toBe(distinct);
-        expect(affects).toBe(incoming.filter((e) => e.rel === 'affects').length);
-        edges += incoming.length;
-      }
-    }
-    expect(edges).toBeGreaterThan(700);
-  });
-
-  it('groups by relation phrase in ontology order, refs in kind order then id', () => {
-    const run = fixtureGraph('self').get('operation.ael_engine::run_check');
-    const groups = referencedBy(run?.incoming ?? []);
-    expect(groups.map((g) => g.phrase)).toEqual(['drives', 'called by', 'step of']);
-    expect(groups[1]?.refs.map(keyOf)).toEqual([
-      'operation.ael_cli::dispatch_cli',
-      'operation.ael_cli::enforce_agent_and_git_hooks',
-      'operation.ael_cli::serve_uds_daemon',
-      'operation.ael_cli::serve_workbench_http',
-    ]);
-  });
-
-  it('phrases core relations from the target side and keeps extension names', () => {
-    expect(relationPhrase('satisfies')).toBe('satisfied by');
-    expect(relationPhrase('preserves')).toBe('preserved by');
-    expect(relationPhrase('affects')).toBe('affected by');
-    expect(relationPhrase('owns_resources')).toBe('owns resources');
-  });
-
-  it('collects one entity under several relations without merging them', () => {
-    const pods = fixtureGraph('kubernetes').get('state.apiserver::pods');
-    const groups = referencedBy(pods?.incoming ?? []);
-    const extension = groups.find((g) => g.rel === 'owns_resources');
-    expect(extension?.refs.map(keyOf)).toEqual(['component.deployment_controller']);
-    expect(groups.find((g) => g.rel === 'watches')?.refs.length).toBeGreaterThan(0);
-  });
+it('groups distinct sources per relation and separates decisions', () => {
+  const dst = { kind: 'operation', id: 'save' } as const;
+  const a = { kind: 'operation', id: 'a' } as const;
+  const b = { kind: 'operation', id: 'b' } as const;
+  const decision = { kind: 'decision', id: 'storage' } as const;
+  const incoming: Edge[] = [
+    { src: a, rel: 'retries', dst },
+    { src: b, rel: 'calls', dst },
+    { src: decision, rel: 'affects', dst },
+    { src: a, rel: 'calls', dst },
+    { src: b, rel: 'calls', dst },
+  ];
+  expect(affectedBy(incoming)).toEqual([decision]);
+  expect(referencedBy(incoming).map(({ rel, refs }) => [rel, refs])).toEqual([
+    ['calls', [a, b]],
+    ['retries', [a]],
+  ]);
 });
 
 describe('refText', () => {

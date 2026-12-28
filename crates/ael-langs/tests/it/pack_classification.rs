@@ -108,19 +108,6 @@ fn rust_fallback_without_cargo_toml() {
 }
 
 #[test]
-fn foundry_classification_uses_manifest_dirs() {
-    let mut index = ael_langs::builtins().new_index();
-    index.insert(
-        "foundry.toml",
-        "[profile.default]\nsrc = \"contracts\"\ntest = \"verify\"\nscript = \"deploy\"\n",
-    );
-    assert_eq!(index.classify_path("contracts/Vault.sol"), Role::Production);
-    assert_eq!(index.classify_path("contracts/Vault.t.sol"), Role::Test);
-    assert_eq!(index.classify_path("verify/VaultTest.sol"), Role::Test);
-    assert_eq!(index.classify_path("deploy/Deploy.sol"), Role::Irrelevant);
-}
-
-#[test]
 fn typescript_classification_separates_tests_declarations_and_irrelevant_files() {
     let index = ael_langs::builtins().new_index();
 
@@ -178,13 +165,14 @@ fn typescript_classification_separates_tests_declarations_and_irrelevant_files()
 }
 
 #[test]
-fn foundry_scripts_and_hardhat_config_are_irrelevant() {
+fn foundry_manifest_dirs_and_hardhat_config_set_file_roles() {
     let mut index = ael_langs::builtins().new_index();
     index.insert(
         "foundry.toml",
         "[profile.default]\nsrc = \"contracts\"\ntest = \"verify\"\nscript = \"deploy\"\n",
     );
     assert_eq!(index.classify_path("contracts/Vault.sol"), Role::Production);
+    assert_eq!(index.classify_path("contracts/Vault.t.sol"), Role::Test);
     assert_eq!(index.classify_path("verify/VaultTest.sol"), Role::Test);
     assert_eq!(index.classify_path("deploy/Deploy.sol"), Role::Irrelevant);
     assert_eq!(
@@ -256,8 +244,10 @@ fn test_and_irrelevant_files_are_indexed_by_role() {
 
 #[test]
 fn byte_spans_disambiguate_same_line_declarations() {
-    let index =
-        index_with!["src/lib.rs" => "pub fn alpha() -> i32 { 1 } pub fn beta() -> i32 { 2 }\n"];
+    let index = ael_langs::builtins().test_index(&[(
+        "src/lib.rs",
+        "pub fn alpha() -> i32 { 1 } pub fn beta() -> i32 { 2 }\n",
+    )]);
     let spans: Vec<_> = index
         .file("src/lib.rs")
         .iter()
@@ -271,9 +261,14 @@ fn byte_spans_disambiguate_same_line_declarations() {
 
 #[test]
 fn rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites() {
-    let index = index_with![
-        "Cargo.toml" => "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        "src/lib.rs" => r#"
+    let index = ael_langs::builtins().test_index(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "src/lib.rs",
+            r#"
 #[contest]
 pub fn not_a_test() {}
 
@@ -286,13 +281,17 @@ mod tests {
     #[rstest] fn rstest_ok() {}
 }
 "#,
-        "tests/macro_only.rs" => r#"
+        ),
+        (
+            "tests/macro_only.rs",
+            r#"
 macro_rules! rgtest {
     ($name:ident, $body:block) => { #[test] fn $name() $body };
 }
 rgtest!(generated_case, { assert_eq!(1, 1); });
 "#,
-    ];
+        ),
+    ]);
 
     assert!(
         index

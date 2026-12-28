@@ -144,63 +144,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn commands_topic_lists_every_visible_subcommand_with_usage() {
+    fn commands_topic_follows_the_cli_definition() {
         let markdown = render_commands_markdown();
         let mut root = Cli::command();
         root.build();
-        for sub in root
+        let missing: Vec<_> = root
             .get_subcommands()
-            .filter(|sub| sub.get_name() != "help")
-        {
-            let heading = format!("\n## `ael {}`\n", sub.get_name());
-            assert!(
-                markdown.contains(&heading),
-                "missing {heading:?}:\n{markdown}"
-            );
-        }
+            .map(|sub| format!("\n## `ael {}`\n", sub.get_name()))
+            .filter(|heading| !markdown.contains(heading))
+            .collect();
+        assert_eq!(missing, ["\n## `ael help`\n"], "{markdown}");
         assert!(markdown.contains("\n## `ael hook install`\n"), "{markdown}");
         assert!(
             markdown.contains("```text\nael check [OPTIONS]\n```"),
             "{markdown}"
         );
-        assert!(!markdown.contains("## `ael help`"), "{markdown}");
-    }
 
-    #[test]
-    fn commands_topic_lists_global_options_once_and_skips_hidden_args() {
-        let markdown = render_commands_markdown();
+        // Global options appear once, and hidden arguments never do.
         assert_eq!(
             markdown.matches("| `--root <ROOT>` |").count(),
             1,
             "{markdown}"
         );
-        assert!(!markdown.contains("| `-h, --help` |"), "{markdown}");
-        assert!(!markdown.contains("--max-events"), "{markdown}");
+        for hidden in ["| `-h, --help` |", "--max-events", "--mode"] {
+            assert!(!markdown.contains(hidden), "{hidden} in:\n{markdown}");
+        }
         let (_, setup) = markdown.split_once("## `ael setup`\n").unwrap();
         let (setup, _) = setup.split_once("\n## ").unwrap();
         assert!(setup.contains("| `--skills <SKILLS>` |"), "{setup}");
-        assert!(!markdown.contains("--mode"), "{markdown}");
-    }
 
-    #[test]
-    fn commands_topic_prints_each_command_after_help_text() {
-        let markdown = render_commands_markdown();
-        let mut root = Cli::command();
-        root.build();
         let diff = root.find_subcommand("diff").expect("diff subcommand");
         let after = diff
             .get_after_long_help()
-            .expect("`ael diff` has after-help text")
-            .to_string();
+            .expect("`ael diff` has after-help text");
         assert!(
             markdown.contains(&format!("```text\n{after}\n```")),
             "{markdown}"
         );
-    }
 
-    #[test]
-    fn commands_topic_prints_every_exit_code() {
-        let markdown = render_commands_markdown();
         assert!(markdown.contains("\n## Exit codes\n"), "{markdown}");
         for (code, _) in EXIT_CODES {
             assert!(markdown.contains(&format!("| `{code}` |")), "{markdown}");

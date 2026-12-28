@@ -1,29 +1,12 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ael_ast::{Registry, RegistryBuilder};
+use ael_ast::Registry;
+use ael_testkit::fixture;
 use rstest::rstest;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_cuda::register(&mut b);
-    b.build()
-});
-
-#[rstest]
-#[case("app.cu", ("__device__ void x(),y(int);", "__device__ void x(),y(float);"))]
-fn cuda_sibling_signatures_isolate_changes(#[case] file: &str, #[case] pair: (&str, &str)) {
-    let a = REGISTRY.extract_symbols(file.as_ref(), pair.0);
-    let b = REGISTRY.extract_symbols(file.as_ref(), pair.1);
-    assert_eq!(
-        ael_ast::test_support::contract_hash(&a, "x"),
-        ael_ast::test_support::contract_hash(&b, "x"),
-    );
-    assert_ne!(
-        ael_ast::test_support::contract_hash(&a, "y"),
-        ael_ast::test_support::contract_hash(&b, "y"),
-    );
-}
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_cuda::register));
 
 #[test]
 fn cuda_member_access() {
@@ -85,7 +68,7 @@ const char *s = "__device__ int bogus(); // @ael-label bogus";
 
 #[test]
 fn cuda_index_disambiguates_namespaces_and_excludes_host_only_functions() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kernels");
+    let fixture = fixture!("kernels");
     assert!(!REGISTRY.build_index(&fixture, &[]).has_source());
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);

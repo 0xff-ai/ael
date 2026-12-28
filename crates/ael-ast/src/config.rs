@@ -88,7 +88,7 @@ pub fn validate_source_roots(
     use SourceRootError::*;
     let mut result = SourceRootValidation::default();
     for (resolver, entries) in raw {
-        let Some(meta) = enabled.catalog.registered_meta(resolver) else {
+        let Some(meta) = enabled.registered_meta(resolver) else {
             result.errors.push(UnknownResolver {
                 resolver: resolver.clone(),
             });
@@ -144,10 +144,10 @@ impl IndexConfig {
                 ids.insert(meta.id);
             }
         }
-        let catalog = crate::core::select_enabled(schema, ids).expect("valid catalog schema");
+        let languages = crate::core::select_enabled(schema, ids).expect("valid catalog schema");
         Self {
             exclude: IgnoreFilter::default(),
-            languages: EnabledLanguages { catalog },
+            languages,
             source_roots: ValidatedSourceRoots::default(),
             track_assets: Vec::new(),
         }
@@ -217,7 +217,7 @@ impl IndexConfig {
     /// Identify an index scope independently of its source tree or Git object ID.
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut digest = StableDigest::default();
-        digest.field(&self.languages.catalog.registry_fingerprint);
+        digest.field(&self.languages.registry_fingerprint);
         digest.strings(self.exclude.patterns().iter().map(String::as_str));
         digest.strings(self.languages.languages().iter().map(|lang| lang.as_str()));
         digest.count(self.source_roots.0.len());
@@ -279,6 +279,9 @@ mod tests {
             extensions: ext,
             exact_filenames: &[],
             dir_entry_suffixes: &[],
+            models: &[],
+            suggests_ignores: false,
+            watches_all_files: false,
             accepts_dot_anchor_separator: false,
             accepts_source_roots: roots,
             collapse_build_variants: false,
@@ -302,12 +305,10 @@ mod tests {
 
     fn test_schema() -> CatalogSchema {
         let languages = vec![&RUST_META, &PY_META, &C_META];
-        let language_models = BTreeMap::new();
         let manifests = Vec::new();
-        let fingerprint = crate::core::hash_schema(&languages, &language_models, &manifests);
+        let fingerprint = crate::core::hash_schema(&languages, &manifests);
         CatalogSchema {
             languages,
-            language_models,
             manifests,
             fingerprint,
         }
@@ -317,10 +318,7 @@ mod tests {
     fn fingerprint_tracks_scope_and_root_order() {
         let schema = test_schema();
         let base = IndexConfig::new(&schema);
-        let rust = EnabledLanguages {
-            catalog: crate::core::select_enabled(&schema, [LanguageId::new("rust")].into())
-                .unwrap(),
-        };
+        let rust = crate::core::select_enabled(&schema, [LanguageId::new("rust")].into()).unwrap();
         let limited = base.clone().with_languages(rust);
         let excluded = limited.with_exclude(IgnoreFilter::new(["fixtures/**".into()]));
         let tracked = limited.clone().with_track_assets(vec!["src/**".into()]);
