@@ -45,7 +45,7 @@ ael.Component("command_table") {
         ref.component("replication")
     ]
     satisfies = [ref.requirement("sub_ms_hot_path"), ref.requirement("atomic_commands")]
-    preserves = [ref.invariant("deterministic_propagation")]
+    preserves = [ref.invariant("deterministic_propagation"), ref.invariant("single_threaded_keyspace")]
 }
 
 ael.Component("keyspace") {
@@ -54,7 +54,7 @@ ael.Component("keyspace") {
     runtime = "main_event_loop"
     forbids = [ref.component("networking")]
     implements = [ref.interface("module_api")]
-    preserves = [ref.invariant("no_expired_key_visible")]
+    preserves = [ref.invariant("memory_bounded"), ref.invariant("no_expired_key_visible"), ref.invariant("no_gc_pauses"), ref.invariant("single_threaded_keyspace")]
 }
 
 ael.Component("expire") {

@@ -378,10 +378,6 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "statement": "Committed writes survive crash", "description": "Durable writes", "rationale": "Customer SLA",
             "custom_tier": "gold"
         })),
-        (K::Constraint, "con_linux", json!({
-            "category": "platform", "statement": "Runs on Linux 6+", "scope": [rc("storage")],
-            "holds_in": [{ "mode": ["safe"] }]
-        })),
         (K::Invariant, "inv_wal", json!({
             "category": "safety", "statement": "WAL flushed before ack", "scope": [rc("storage")],
             "holds_in": [{ "mode": ["safe"] }],
@@ -462,8 +458,10 @@ fn raw_maps_round_trip_every_kind_and_extension() {
         Some("Committed writes survive crash")
     );
     for kind in K::ALL {
-        let conditional = matches!(kind, K::Constraint | K::Invariant);
-        assert_eq!(samples[&kind].holds_in().len(), usize::from(conditional));
+        assert_eq!(
+            samples[&kind].holds_in().len(),
+            usize::from(kind == K::Invariant)
+        );
     }
     assert_eq!(
         samples[&K::Flow].as_flow().unwrap().effects.forbids,
@@ -559,7 +557,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
         json!({ "target": rc("network"), "reason": "Run offline" }),
         json!({
             "target": rc("network"),
-            "per": [r(K::Constraint, "offline"), rinv("isolated"), r(K::Decision, "no_network")],
+            "per": [rreq("offline"), rinv("isolated"), r(K::Decision, "no_network")],
             "reason": "Run offline"
         }),
     ] {
@@ -2062,22 +2060,23 @@ fn diff_breaks_only_when_a_guarantee_covers_less(
     #[case] before: Value,
     #[case] after: Value,
     #[case] breaking: bool,
-    #[values((K::Invariant, "safety"), (K::Constraint, "policy"))] target: (K, &str),
 ) {
-    let (kind, category) = target;
     let graph = |holds_in: Value| {
         Scn::new()
             .cmp("core")
             .entity(
-                kind,
+                K::Invariant,
                 "rule",
-                json!({ "category": category, "scope": [rc("core")], "holds_in": holds_in }),
+                json!({ "scope": [rc("core")], "holds_in": holds_in }),
             )
             .build()
     };
     let diff = graph(before).diff(&graph(after), &[]);
     assert_eq!(diff.changes.len(), 1, "the change is always listed");
-    let field = (key(kind, "rule").to_string(), "holds_in".to_string());
+    let field = (
+        key(K::Invariant, "rule").to_string(),
+        "holds_in".to_string(),
+    );
     assert_eq!(breaking_field_set(&diff).contains(&field), breaking);
 }
 
@@ -2619,15 +2618,6 @@ fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
             "durable_ledger",
             json!({ "statement": "Committed ledger entries survive crash." }),
         )
-        .entity(
-            K::Constraint,
-            "single_disk",
-            json!({
-                "category": "platform",
-                "statement": "Ledger runs on a single local NVMe volume.",
-                "scope": [rc("ledger")]
-            }),
-        )
         // Affecting `component.ledger` alone must NOT leak onto its scoped invariant.
         .decision(
             "audit_log_format",
@@ -2666,15 +2656,6 @@ fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
                 "affects": [rc("ledger")]
             }),
         )
-        .decision(
-            "con_driven_io",
-            json!({
-                "statement": "Avoid multi-disk RAID assumptions in ledger IO.",
-                "rationale": "Respects single-volume deployment constraint.",
-                "motivated_by": [r(K::Constraint, "single_disk")],
-                "affects": [rc("ledger")]
-            }),
-        )
         .build();
 
     let deciding = |kind, id| -> Vec<EntityKey> {
@@ -2696,10 +2677,6 @@ fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
     assert_eq!(
         deciding(K::Requirement, "durable_ledger"),
         vec![key(K::Decision, "req_driven_wal")]
-    );
-    assert_eq!(
-        deciding(K::Constraint, "single_disk"),
-        vec![key(K::Decision, "con_driven_io")]
     );
 
     // Component-owned operations still inherit decisions governing their ancestor components.

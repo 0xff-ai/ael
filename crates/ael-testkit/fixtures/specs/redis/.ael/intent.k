@@ -1,4 +1,4 @@
-"""Redis — Intent, Constraints, and Active Invariants."""
+"""Redis — Intent and Active Invariants."""
 import ael
 import ael.impl
 import ael.ref
@@ -24,22 +24,22 @@ ael.Requirement("atomic_commands") {
     statement = "Each command and MULTI/EXEC block executes atomically with respect to other clients."
 }
 
-ael.Constraint("single_threaded_keyspace") {
-    category = "policy"
+ael.Invariant("single_threaded_keyspace") {
+    category = "safety"
     title = "Single threaded keyspace"
     statement = "All keyspace mutations run on the single main event-loop thread without per-key locks."
     scope = [ref.component("keyspace"), ref.component("command_table")]
 }
 
-ael.Constraint("memory_bounded") {
-    category = "resource"
+ael.Invariant("memory_bounded") {
+    category = "budget"
     title = "Memory bounded"
     statement = "Total memory usage respects maxmemory according to maxmemory_policy when configured."
     scope = [ref.component("keyspace")]
 }
 
-ael.Constraint("no_gc_pauses") {
-    category = "platform"
+ael.Invariant("no_gc_pauses") {
+    category = "liveness"
     title = "No GC pauses"
     statement = "Deterministic manual memory management via zmalloc; no stop-the-world garbage collector."
     scope = [ref.component("event_loop"), ref.component("keyspace")]
@@ -79,6 +79,10 @@ ael.Invariant("aof_always_durable") {
     statement = "Committed writes are fsynced to the AOF file before replying to the client."
     scope = [ref.component("aof"), ref.component("aof").state("aof_buf")]
     holds_in = [ext.Regime {appendfsync = ["always"]}]
+}
+
+impl.Bind(ref.invariant("single_threaded_keyspace")) {
+    gaps = [impl.Gap { reason = "No test is bound to this claim. The test on `io_threads_no_keyspace_access` covers I/O threads only, so a background thread that mutates the keyspace would escape." }]
 }
 
 impl.Bind(ref.invariant("no_expired_key_visible")) {

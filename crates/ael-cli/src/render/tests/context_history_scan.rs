@@ -139,14 +139,13 @@ ael.Component("replication") {
     ]
 }
 
-ael.Constraint("pci_isolation") {
-    category = "security"
-    title = "Fixture", statement = "Only card_vault touches raw PANs."
-    scope = [ref.component("card_vault")]
+ael.Requirement("pci_isolation") {
+    title = "Fixture", statement = "PCI DSS auditors can assess card handling without reviewing billing."
 }
 
 ael.Component("card_vault") {
     title = "Fixture", statement = "PCI enclave detokenizing card numbers."
+    satisfies = [ref.requirement("pci_isolation")]
     preserves = [ref.invariant("card_vault_inv")]
 }
 
@@ -159,7 +158,7 @@ ael.Invariant("card_vault_inv") {
 ael.Component("billing") {
     title = "Fixture", statement = "Invoice calculation subsystem."
     forbids = [ael.Forbid(ref.component("card_vault")) {
-        per = [ref.constraint("pci_isolation")]
+        per = [ref.requirement("pci_isolation")]
         reason = "Billing works on opaque tokens only."
     }]
 }
@@ -217,7 +216,7 @@ ael.Flow("charge_flow") {
     );
     let billing_keys = present(&billing);
     assert!(!billing_keys.contains(&key(EntityKind::Component, "card_vault")));
-    assert!(!billing_keys.contains(&key(EntityKind::Constraint, "pci_isolation")));
+    assert!(!billing_keys.contains(&key(EntityKind::Requirement, "pci_isolation")));
     assert!(!billing_keys.contains(&key(EntityKind::Invariant, "card_vault_inv")));
     let forbid = billing.component_deps[&key(EntityKind::Component, "billing")]
         .forbids
@@ -227,16 +226,16 @@ ael.Flow("charge_flow") {
     assert_eq!(forbid.per.len(), 1);
     assert_eq!(
         forbid.per[0].key(),
-        key(EntityKind::Constraint, "pci_isolation")
+        key(EntityKind::Requirement, "pci_isolation")
     );
     assert_eq!(
         forbid.reason.as_deref(),
         Some("Billing works on opaque tokens only.")
     );
     let billing_md = render::context(&billing);
-    assert_md(&billing_md, &["[per: `constraint.pci_isolation`]"], &[]);
+    assert_md(&billing_md, &["[per: `requirement.pci_isolation`]"], &[]);
     let show = render_show_query(&graph, "billing");
-    assert_md(&show, &["[per: constraint.pci_isolation]"], &[]);
+    assert_md(&show, &["[per: requirement.pci_isolation]"], &[]);
 
     // A `Flow` step renders its action next to the typed target.
     let flow = inspect(

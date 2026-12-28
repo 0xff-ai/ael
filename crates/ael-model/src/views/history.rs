@@ -272,12 +272,7 @@ impl HistoryScope<'_> {
                 }
                 let matches_direct = edge.rel == EdgeRel::Affects
                     || (edge.rel == EdgeRel::MotivatedBy
-                        && matches!(
-                            target.kind,
-                            EntityKind::Invariant
-                                | EntityKind::Constraint
-                                | EntityKind::Requirement
-                        ));
+                        && matches!(target.kind, EntityKind::Invariant | EntityKind::Requirement));
                 if matches_direct {
                     decision_keys.insert(&edge.src);
                 }

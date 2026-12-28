@@ -32,7 +32,6 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
     switch (body.kind) {
       case 'requirement':
         return [];
-      case 'constraint':
       case 'invariant':
         return [
           ...fact('holds in', body.spec.holds_in?.map(regimeText).join(', or ')),

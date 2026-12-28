@@ -45,7 +45,12 @@ Without source files, skip globs, `ael vet`, and bindings. Otherwise run `ael ve
 
 In `.ael/<subsystem>.k` (or a second file), model the mechanisms identified in Step 1 using the constructs that fit their real risks:
 
-- **Intent:** `Requirement` (external capabilities), `Constraint` (hard limits), `Invariant` (properties that must hold, with `scope` and an in-scope entity that `preserves` it). If a guarantee holds only under some settings, list them in `holds_in` and declare the dimension in `.ael/ext/regime.k` (see `ael doc authoring`). Leave out tuning settings such as cache sizes, which change no guarantee. Write a numeric limit in the `statement` with its unit or percentile and the load it applies to ("completes within 400 ms at p99 under peak load"), and list the benchmark in that entity's `verifiers`.
+- **Intent:** Choose the kind of each claim with these questions, in order. The first yes decides.
+  1. Is it a fact about a system we do not own, true whatever our code does? Put it in the `statement` of that `Extern`. What our code does about it is a separate claim.
+  2. Could a single state or step of the running system break it? It is an `Invariant`, even if someone outside imposes it or the promise spans many releases. Give it a `scope` and an entity in that scope that `preserves` it.
+  3. Is it an outcome or condition that users, a platform or a policy demand? It is a `Requirement`. Say who imposes it, and link an entity that `satisfies` it.
+
+  If a guarantee holds only under some settings, list them in `holds_in` and declare the dimension in `.ael/ext/regime.k` (see `ael doc authoring`). Leave out tuning settings such as cache sizes, which change no guarantee. Write a numeric limit in the `statement` with its unit or percentile and the load it applies to ("completes within 400 ms at p99 under peak load"), and list the benchmark in that entity's `verifiers`.
 - **Architecture:** `Interface` (API, wire, or format contracts), `State` (shared or durable state; declare `phases`/`transitions` for lifecycles and `invalidation` for caches).
 - **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`, `effects`), `Flow` (multi-step sequences or crash recovery).
 - **Reasoning:** `Decision` (`rationale`, `affects`, `rejected_alternatives`), `Tradeoff` (competing commitments), `Assumption` (`if_broken` stating what fails if the premise breaks).
@@ -95,9 +100,9 @@ ael.Term {
     avoid = ["transaction"]
 }
 
-ael.Requirement("balanced_postings") {
-    title = "Balanced postings"
-    statement = "The ledger accepts a posting only when debits equal credits."
+ael.Requirement("offline_import") {
+    title = "Offline import"
+    statement = "Bookkeepers can import postings from the command line while the API is down."
 }
 
 ael.Assumption("durable_fsync") {
@@ -110,7 +115,7 @@ ael.Decision("validate_in_ledger") {
     title = "Validate in the ledger"
     statement = "Balance validation lives in the ledger so every transport passes through it."
     rationale = "A second transport or CLI importer would bypass validation in the HTTP layer."
-    motivated_by = [ref.requirement("balanced_postings")]
+    motivated_by = [ref.requirement("offline_import")]
     affects = [ref.component("ledger"), ref.component("api")]
     assumes = [ref.assumption("durable_fsync")]
     rejected_alternatives = {validate_in_api = "Each transport would repeat the check and drift."}
@@ -157,7 +162,7 @@ ael.Operation(ref.component("ledger"), "post_entry") {
         unbalanced = "Writes nothing; caller may correct and retry."
         log_sealed = "Writes nothing; caller must open a new epoch."
     }
-    satisfies = [ref.requirement("balanced_postings")]
+    satisfies = [ref.requirement("offline_import")]
     preserves = [ref.invariant("log_is_balanced")]
 }
 

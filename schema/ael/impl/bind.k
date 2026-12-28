@@ -135,6 +135,6 @@ schema Bind[ref: ael.Ref]:
     gaps?: [Gap] # May coexist with `verifiers` to describe partial coverage.
 
     check:
-        target.kind in ["requirement", "invariant", "constraint", "operation"] if gaps != Undefined, "impl.Bind.gaps requires a requirement, invariant, constraint or operation"
+        target.kind in ["requirement", "invariant", "operation"] if gaps != Undefined, "impl.Bind.gaps requires a requirement, invariant or operation"
         (gaps and len(gaps) > 0) or (code and len(code) > 0) or (verifiers and len(verifiers) > 0), "impl.Bind must declare at least one non-empty binding field"
         target.kind in ["component", "interface", "state", "operation", "flow"] if (code and len(code) > 0), "impl.Bind.code is only valid on architecture or behavior targets"

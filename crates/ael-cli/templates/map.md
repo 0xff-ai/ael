@@ -42,7 +42,7 @@ intent: {{ map.facets.intent }} | architecture: {{ map.facets.architecture }} | 
 {%- endif %}
 
 {%- if let Some(q) = map.query.as_deref() %}
-{%- if map.components.is_empty() && map.external_components.is_empty() && map.constraints.is_empty() && map.invariants.is_empty() && map.matched_entities.is_empty() && map.context.is_empty() %}
+{%- if map.components.is_empty() && map.external_components.is_empty() && map.invariants.is_empty() && map.matched_entities.is_empty() && map.context.is_empty() %}
 
 No modeled entities matched `{{ q }}`.
 {%- endif %}
@@ -65,17 +65,15 @@ No modeled entities matched `{{ q }}`.
 
 External components: {{ map.external_components.join(", ") }}
 {%- endif %}
-{%- for (heading, rules) in rule_sections %}
-{%- if !rules.is_empty() %}
+{%- if !map.invariants.is_empty() %}
 
-## {{ heading }}
-{%- for rule in rules.iter() %}
+## {{ invariants_heading }}
+{%- for rule in map.invariants.iter() %}
 - `{{ rule.entity }}`{% if !rule.category.is_empty() %} ({{ rule.category }}){% endif %}: {{ rule.statement }}
   {%- if !rule.scope.is_empty() %} scope {{ rule.scope|join(",") }}{% endif %}
   {{- facts::qualifications(rule) }}
 {%- endfor %}
 {%- endif %}
-{%- endfor %}
 {%- if !map.matched_entities.is_empty() %}
 
 ## Matching entities

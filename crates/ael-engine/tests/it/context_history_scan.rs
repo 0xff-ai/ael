@@ -260,10 +260,10 @@ fn context_projection_preserves_roots_and_invariants() {
             "scope": [{ "kind": "component", "id": "root" }]
         })),
         entity(json!({
-            "kind": "constraint",
+            "kind": "invariant",
             "id": "storage",
-            "category": "compatibility",
-            "statement": "Support local storage.",
+            "category": "consistency",
+            "statement": "Records stay on local storage.",
             "scope": [{ "kind": "component", "id": "root" }]
         })),
     ];
@@ -300,7 +300,7 @@ fn context_projection_preserves_roots_and_invariants() {
         assert!(keys.contains(&key(EntityKind::Component, "root")));
         assert!(keys.contains(&key(EntityKind::State, "root::state_01")));
         assert!(keys.contains(&key(EntityKind::Invariant, "core_safety")));
-        assert!(keys.contains(&key(EntityKind::Constraint, "storage")));
+        assert!(keys.contains(&key(EntityKind::Invariant, "storage")));
         assert_eq!(
             keys.contains(&key(EntityKind::State, "root::state_00")),
             scope == ContextScope::Full

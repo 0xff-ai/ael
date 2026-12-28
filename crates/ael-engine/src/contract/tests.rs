@@ -640,8 +640,8 @@ ael.Invariant("recoverable") {
     scope = [ref.component("tasks")]
     assumes = [ref.assumption("storage")]
 }
-ael.Constraint("local_only") {
-    title = "Local", category = "policy", statement = "Keep all jobs on this host."
+ael.Invariant("local_only") {
+    title = "Local", statement = "Keep all jobs on this host."
     rationale = "The offline host cannot reach the broker."
     scope = [ref.component("tasks")]
     holds_in = [Regime {mode = ["offline"]}]
@@ -684,7 +684,7 @@ fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
             durable["holds_in"],
             serde_json::json!([{ "confirm": ["synced"], "mode": ["local", "remote"] }])
         );
-        assert_eq!(wire["constraints"][0]["holds_in"][0]["mode"][0], "offline");
+        assert_eq!(wire["invariants"][1]["holds_in"][0]["mode"][0], "offline");
         assert_eq!(wire["assumptions"][0]["status"], "challenged");
         if path == "src/tasks.rs" {
             let publish = &wire["operations"]["operation.tasks::publish"];

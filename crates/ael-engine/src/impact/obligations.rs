@@ -272,9 +272,8 @@ impl SnapshotBindings {
         graph: &Graph,
         touched: &BTreeSet<EntityKey>,
     ) -> Vec<ImpactObligation> {
-        const LEDGER_KINDS: [EntityKind; 4] = [
+        const LEDGER_KINDS: [EntityKind; 3] = [
             EntityKind::Requirement,
-            EntityKind::Constraint,
             EntityKind::Invariant,
             EntityKind::Operation,
         ];
@@ -347,13 +346,6 @@ fn realizing_entities(graph: &Graph, key: &EntityKey) -> Vec<EntityKey> {
             for edge in graph.incoming(key) {
                 if edge.rel == relation {
                     set.insert(edge.src.clone());
-                }
-            }
-        }
-        EntityKind::Constraint => {
-            for edge in graph.outgoing(key) {
-                if edge.rel == EdgeRel::Scope {
-                    set.insert(edge.dst.clone());
                 }
             }
         }

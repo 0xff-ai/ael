@@ -40,10 +40,10 @@ schema Regime(ael.Regime):
     mode?: ["sync" | "async"]
 
 ael.Assumption("local") { title = "Local", statement = "Storage is local.", if_broken = "Remote writes may stall." }
-ael.Constraint("local_storage") {
-    title = "Storage location", category = "platform", statement = "Use local storage."
+ael.Invariant("local_storage") {
+    title = "Storage location", statement = "Use local storage."
     description = "Except during migration."
-    scope = [ref.component("storage")]
+    scope = [ref.component("api"), ref.component("storage")]
     holds_in = [Regime {mode = ["sync"]}]
     rationale = "Network partitions interrupt writes."
 }
@@ -277,7 +277,7 @@ fn compact_views_keep_inherited_conditions_and_dependency_origins() {
     let inspect = render(&["inspect", "operation.api::handle"]);
     let map = render(&["map"]);
     for view in [&map, &inherited] {
-        let rule = view.split_once("constraint.local_storage").unwrap().1;
+        let rule = view.split_once("invariant.local_storage").unwrap().1;
         assert!(
             rule.contains("Except during migration.")
                 && rule.contains("only when `mode` is `sync`")

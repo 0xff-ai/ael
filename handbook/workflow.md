@@ -39,7 +39,7 @@ Open the test diff. In this example the edit emptied the test body. Restore the 
 
 ## The CI gate
 
-Pin the CLI version. Check the proposed merge tree against the **current target branch tip**. A stale fork point can miss a constraint added since the pull request opened. Fetch enough history to confirm the merge includes the tip. If the target advances, rebuild the merge and rerun the gate.
+Pin the CLI version. Check the proposed merge tree against the **current target branch tip**. A stale fork point can miss a rule added since the pull request opened. Fetch enough history to confirm the merge includes the tip. If the target advances, rebuild the merge and rerun the gate.
 
 Use `CODEOWNERS` to assign reviewers for `/.ael/`, `/.github/` and the gate script. Protect the target branch by requiring both a passing CI job and Code Owner approval. Pull request authors cannot approve their own spec changes.
 

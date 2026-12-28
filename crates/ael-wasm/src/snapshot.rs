@@ -476,7 +476,7 @@ fn render_context_markdown(seed: &Entity, envelope: &ContextEnvelope) -> String 
     let rules: Vec<&Entity> = envelope
         .entities
         .iter()
-        .filter(|e| matches!(e.key.kind, EntityKind::Invariant | EntityKind::Constraint))
+        .filter(|e| e.key.kind == EntityKind::Invariant)
         .collect();
     if !rules.is_empty() {
         out.push_str("## Rules in scope\n\n");

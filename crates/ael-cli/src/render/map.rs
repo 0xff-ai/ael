@@ -1,6 +1,6 @@
 use crate::render::{code_list, md_cell};
 use ael_model::Term;
-use ael_model::views::{CorpusStatus, MapComponent, MapReport, MapRule};
+use ael_model::views::{CorpusStatus, MapComponent, MapReport};
 use askama::Template;
 
 /// Render the map as Markdown. Its last lines tell an agent what to run next.
@@ -13,10 +13,7 @@ pub fn map(report: &MapReport) -> String {
     };
     super::render_with_newline(MapTemplate {
         map: report,
-        rule_sections: [
-            ("Constraints", &report.constraints),
-            (invariants_heading, &report.invariants),
-        ],
+        invariants_heading,
     })
 }
 
@@ -36,7 +33,7 @@ fn avoid_list(term: &Term) -> String {
 #[template(path = "map.md", escape = "none")]
 struct MapTemplate<'a> {
     map: &'a MapReport,
-    rule_sections: [(&'static str, &'a [MapRule]); 2],
+    invariants_heading: &'static str,
 }
 
 #[cfg(test)]
@@ -105,7 +102,7 @@ mod tests {
             let forbids = if id == "auth_middleware" {
                 json!([{
                     "target": component_ref("jsx"),
-                    "per": [{"kind": "constraint", "id": "web_api"}],
+                    "per": [{"kind": "requirement", "id": "web_api"}],
                     "reason": "Authentication runs independently of rendering."
                 }])
             } else if parent.is_some() && !["jsx", "jsx_dom"].contains(&id) {
@@ -135,11 +132,9 @@ mod tests {
         entities.extend([
             entity(json!({"kind": "component", "id": "react", "external": true})),
             entity(json!({
-                "kind": "constraint",
+                "kind": "requirement",
                 "id": "web_api",
-                "category": "platform",
-                "statement": "Use standard Web APIs.",
-                "scope": [component_ref("hono")]
+                "statement": "Use standard Web APIs."
             })),
             entity(json!({
                 "kind": "invariant",
@@ -247,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn map_keeps_child_forbids_and_constraints_in_both_formats() {
+    fn map_keeps_child_forbids_and_requirement_ids_in_both_formats() {
         let map = MapReport::from_workspace(&hono_workspace(), MapPinStatus::Present);
         let markdown = super::map(&map);
         assert!(markdown.starts_with("# System map: hono\n"), "{markdown}");
@@ -275,8 +270,8 @@ mod tests {
             })
         );
         assert_eq!(
-            wire["constraints"][0],
-            json!({"entity": "constraint.web_api", "category": "platform", "statement": "Use standard Web APIs."})
+            wire["facets"]["requirements"]["ids"],
+            json!(["routing", "web_api"])
         );
         assert!(wire.get("role").is_none(), "{wire}");
         let decoded: MapReport = serde_json::from_value(wire).unwrap();

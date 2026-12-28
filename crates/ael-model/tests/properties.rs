@@ -50,7 +50,6 @@ fn make_entity_for_kind(kind: EntityKind, id: &str, title: &str, statement: &str
         EntityKind::Component => make_component(id, title, statement, &[]),
         EntityKind::Invariant => make_invariant(id, title, statement),
         EntityKind::Requirement
-        | EntityKind::Constraint
         | EntityKind::Interface
         | EntityKind::Decision
         | EntityKind::Tradeoff

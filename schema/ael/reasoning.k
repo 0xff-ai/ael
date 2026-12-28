@@ -15,7 +15,7 @@ schema Decision[slug: str](Entity):
     id = slug
     kind = "decision"
     rejected_alternatives?: {str: str} # Options a future engineer might propose again, keyed by slug. Each value names the concrete cost or failure that ruled the option out.
-    motivated_by?: [Ref] # `Requirement`, `Constraint`, `Invariant`, or `Tradeoff` refs driving this choice.
+    motivated_by?: [Ref] # `Requirement`, `Invariant`, or `Tradeoff` refs driving this choice.
     affects: [Ref] # Non-empty list of entities shaped or constrained by this decision.
     assumes?: [AssumptionRef] # Unverified `Assumption`s this decision depends on.
 
@@ -25,7 +25,7 @@ schema Decision[slug: str](Entity):
 
 schema TradeoffSide:
     """One commitment improved or degraded along a `Tradeoff`."""
-    item: RequirementRef | ConstraintRef | InvariantRef # Distinct commitment (`Requirement`, `Constraint`, or `Invariant`) affected on this side.
+    item: RequirementRef | InvariantRef # Distinct commitment (`Requirement` or `Invariant`) affected on this side.
     direction: TradeoffDirection # `"improves"` or `"degrades"`.
     explanation: str # Concrete explanation of how the design improves or degrades `item`.
 

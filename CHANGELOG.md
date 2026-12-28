@@ -33,7 +33,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Invariants and constraints can state when they hold. Declare the settings that
+- Invariants can state when they hold. Declare the settings that
   matter by extending `ael.Regime` in `.ael/ext/`, then list the combinations in
   `holds_in`; any one is enough. `ael inspect`, `ael contract`, `ael map`,
   `ael vet` and the Workbench show the condition with the statement.
@@ -59,6 +59,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `Forbid.per` accepts a requirement as the reason for a boundary.
 - `ael diff` lists added verification gaps and waivers that need review, and no
   longer reports a diff with only those as having no breaking changes
   ([#109](https://github.com/0xff-ai/ael/issues/109)).
@@ -79,6 +80,15 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before running `ael pin`. `ael diff` cannot compare against a revision that
   still declares a `Measure` or a `Bound`, lists a changed limit as reworded text
   for review, and no longer reports a loosened one as breaking.
+- **Breaking:** `ael.Constraint`, `ref.constraint` and the constraint categories
+  are gone, along with the constraint sections of `ael map`, `ael contract` and
+  the Workbench. Make a property that one state or step of the running system
+  could break an `ael.Invariant`, with an entity that `preserves` it. Make
+  anything else that is imposed an `ael.Requirement`, with an entity that
+  `satisfies` it. Move a fact about an external system to its `statement`.
+  `ael diff` cannot compare against a revision that still declares a
+  `Constraint`, and a forbidden import that cites no rule in `Forbid.per` no
+  longer names a decision.
 
 ### Fixed
 

@@ -1,5 +1,4 @@
 import {
-  BarricadeIcon,
   CubeIcon,
   DatabaseIcon,
   FlowArrowIcon,
@@ -17,7 +16,6 @@ import { layerText } from './layer';
 
 const ICONS: Record<EntityKind, Icon> = {
   requirement: TargetIcon,
-  constraint: BarricadeIcon,
   invariant: ShieldCheckIcon,
   component: CubeIcon,
   interface: PlugsConnectedIcon,

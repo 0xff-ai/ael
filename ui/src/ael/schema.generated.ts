@@ -62,7 +62,6 @@ export type EntityId = z.infer<typeof EntityId>;
 
 export const EntityKind = z.enum([
   'requirement',
-  'constraint',
   'invariant',
   'component',
   'interface',
@@ -147,10 +146,10 @@ export const AgentDiagnostic = z.strictObject({
 export type AgentDiagnostic = z.infer<typeof AgentDiagnostic>;
 
 export const AlsoInScopeDto = z.strictObject({
-  constraints: z.array(z.string()).optional(),
   decisions: z.array(z.string()).optional(),
   invariants: z.array(z.string()).optional(),
   operations: z.array(z.string()).optional(),
+  requirements: z.array(z.string()).optional(),
 });
 export type AlsoInScopeDto = z.infer<typeof AlsoInScopeDto>;
 
@@ -786,8 +785,8 @@ export type ComponentCycle = z.infer<typeof ComponentCycle>;
 export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
 export type ComponentRef = z.infer<typeof ComponentRef>;
 
-export const ConstraintRef = z.strictObject({ id: EntityId, kind: z.literal('constraint') });
-export type ConstraintRef = z.infer<typeof ConstraintRef>;
+export const RequirementRef = z.strictObject({ id: EntityId, kind: z.literal('requirement') });
+export type RequirementRef = z.infer<typeof RequirementRef>;
 
 export const InvariantRef = z.strictObject({ id: EntityId, kind: z.literal('invariant') });
 export type InvariantRef = z.infer<typeof InvariantRef>;
@@ -795,7 +794,7 @@ export type InvariantRef = z.infer<typeof InvariantRef>;
 export const DecisionRef = z.strictObject({ id: EntityId, kind: z.literal('decision') });
 export type DecisionRef = z.infer<typeof DecisionRef>;
 
-export const ForbidRule = z.union([ConstraintRef, InvariantRef, DecisionRef]);
+export const ForbidRule = z.union([RequirementRef, InvariantRef, DecisionRef]);
 export type ForbidRule = z.infer<typeof ForbidRule>;
 
 export const ComponentForbid = z.union([
@@ -838,9 +837,6 @@ export const ComponentDeps = z.strictObject({
 });
 export type ComponentDeps = z.infer<typeof ComponentDeps>;
 
-export const RequirementRef = z.strictObject({ id: EntityId, kind: z.literal('requirement') });
-export type RequirementRef = z.infer<typeof RequirementRef>;
-
 export const Visibility = z.enum(['public', 'internal']);
 export type Visibility = z.infer<typeof Visibility>;
 
@@ -857,25 +853,6 @@ export const ComponentSpec = z.strictObject({
   visibility: Visibility,
 });
 export type ComponentSpec = z.infer<typeof ComponentSpec>;
-
-export const ConstraintCategory = z.enum([
-  'platform',
-  'resource',
-  'security',
-  'compatibility',
-  'policy',
-]);
-export type ConstraintCategory = z.infer<typeof ConstraintCategory>;
-
-export const Regime = safeRecord(z.array(z.string()).refine(uniqueItems, 'Expected unique items'));
-export type Regime = z.infer<typeof Regime>;
-
-export const ConstraintSpec = z.strictObject({
-  category: ConstraintCategory,
-  holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
-  scope: z.array(EntityKey).optional(),
-});
-export type ConstraintSpec = z.infer<typeof ConstraintSpec>;
 
 export const EffectiveForbid = z.strictObject({
   allow_explicit_type_only_imports: z.boolean().optional(),
@@ -896,6 +873,9 @@ export const InvariantCategory = z.enum([
   'budget',
 ]);
 export type InvariantCategory = z.infer<typeof InvariantCategory>;
+
+export const Regime = safeRecord(z.array(z.string()).refine(uniqueItems, 'Expected unique items'));
+export type Regime = z.infer<typeof Regime>;
 
 export const InvariantSpec = z.strictObject({
   assumes: z.array(AssumptionRef).optional(),
@@ -1016,7 +996,7 @@ export type DecisionSpec = z.infer<typeof DecisionSpec>;
 export const TradeoffDirection = z.enum(['improves', 'degrades']);
 export type TradeoffDirection = z.infer<typeof TradeoffDirection>;
 
-export const TradeoffItem = z.union([RequirementRef, ConstraintRef, InvariantRef]);
+export const TradeoffItem = z.union([RequirementRef, InvariantRef]);
 export type TradeoffItem = z.infer<typeof TradeoffItem>;
 
 export const TradeoffSide = z.strictObject({
@@ -1035,7 +1015,6 @@ export type TradeoffSpec = z.infer<typeof TradeoffSpec>;
 
 export const EntityBody = z.xor([
   z.strictObject({ Requirement: RequirementSpec }),
-  z.strictObject({ Constraint: ConstraintSpec }),
   z.strictObject({ Invariant: InvariantSpec }),
   z.strictObject({ Component: ComponentSpec }),
   z.strictObject({ Interface: InterfaceSpec }),
@@ -1779,6 +1758,22 @@ export const HistoryAssumption = z.strictObject({
 });
 export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
 
+export const EffectForbidDto = z.strictObject({
+  effects: z.array(Effect),
+  entity: z.string(),
+  title: z.string(),
+});
+export type EffectForbidDto = z.infer<typeof EffectForbidDto>;
+
+export const ForbidRuleDto = z.strictObject({
+  allow_explicit_type_only_imports: z.boolean().optional(),
+  declared_by: z.string(),
+  per: z.array(z.string()),
+  reason: z.string().nullable(),
+  target: z.string(),
+});
+export type ForbidRuleDto = z.infer<typeof ForbidRuleDto>;
+
 export const ScopeLevel = z.xor([
   z.enum(['symbol', 'component', 'ancestor']),
   z.literal('binding'),
@@ -1798,22 +1793,6 @@ export const ScopedRuleDto = z.strictObject({
   via: z.string(),
 });
 export type ScopedRuleDto = z.infer<typeof ScopedRuleDto>;
-
-export const EffectForbidDto = z.strictObject({
-  effects: z.array(Effect),
-  entity: z.string(),
-  title: z.string(),
-});
-export type EffectForbidDto = z.infer<typeof EffectForbidDto>;
-
-export const ForbidRuleDto = z.strictObject({
-  allow_explicit_type_only_imports: z.boolean().optional(),
-  declared_by: z.string(),
-  per: z.array(z.string()),
-  reason: z.string().nullable(),
-  target: z.string(),
-});
-export type ForbidRuleDto = z.infer<typeof ForbidRuleDto>;
 
 export const FileKind = z.enum(['directory', 'source', 'test', 'irrelevant', 'other']);
 export type FileKind = z.infer<typeof FileKind>;
@@ -1917,7 +1896,6 @@ export const EditContract = z.strictObject({
   canonical: z.string(),
   code_bindings: z.array(CodeBindingDto).optional(),
   component_verifiers: z.array(BoundVerifierDto).optional(),
-  constraints: z.array(ScopedRuleDto).optional(),
   decisions: z.array(DecisionRefDto).optional(),
   dependencies: z.array(DependencyDto).optional(),
   exists: z.boolean(),
@@ -2440,17 +2418,6 @@ export type MapMatchedEntity = z.infer<typeof MapMatchedEntity>;
 export const MapPinStatus = z.enum(['present', 'missing', 'unreadable']);
 export type MapPinStatus = z.infer<typeof MapPinStatus>;
 
-export const MapRule = z.strictObject({
-  assumes: z.array(z.string()).optional(),
-  category: z.string().optional(),
-  description: z.string().nullable().optional(),
-  entity: z.string(),
-  holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
-  scope: z.array(z.string()).optional(),
-  statement: z.string(),
-});
-export type MapRule = z.infer<typeof MapRule>;
-
 export const SystemContext = z.strictObject({
   description: z.string().nullable().optional(),
   loc: z.union([SourceLoc, z.null()]).optional(),
@@ -2474,9 +2441,19 @@ export const WorkspaceContext = z.strictObject({
 });
 export type WorkspaceContext = z.infer<typeof WorkspaceContext>;
 
+export const MapRule = z.strictObject({
+  assumes: z.array(z.string()).optional(),
+  category: z.string().optional(),
+  description: z.string().nullable().optional(),
+  entity: z.string(),
+  holds_in: z.array(Regime).refine(uniqueItems, 'Expected unique items').optional(),
+  scope: z.array(z.string()).optional(),
+  statement: z.string(),
+});
+export type MapRule = z.infer<typeof MapRule>;
+
 export const MapReport = z.strictObject({
   components: z.array(MapComponent),
-  constraints: z.array(MapRule).optional(),
   context: WorkspaceContext.optional(),
   corpus_status: CorpusStatus,
   external_components: z.array(z.string()).optional(),
