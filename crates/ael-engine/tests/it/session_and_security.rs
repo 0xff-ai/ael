@@ -1631,7 +1631,7 @@ fn warm_baseline_check_reuses_diagnostics_without_reading_exported_blobs() {
 #[test]
 fn warm_baseline_check_invalidates_when_a_change_base_ref_moves() {
     const LEGACY: &str = r#"
-ael.Component("legacy") { title = "Fixture", statement = "Legacy API.", external = True }
+ael.Extern("legacy") { title = "Fixture", statement = "Legacy API." }
 "#;
     const CALLER: &str = r#"
 ael.Component("caller") {
