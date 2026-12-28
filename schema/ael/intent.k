@@ -33,7 +33,7 @@ schema Requirement[slug: str](Entity):
     """Outcome or condition that users, a platform or a policy demand, and the system meets today. Link via `satisfies`.
 
     Say in `statement` who imposes it, unless it is the system's users. A property that a single state or step of the
-    running system could break is an `Invariant`, even if someone imposes it.
+    running system could break is an `Invariant`, even if someone imposes it or the promise spans many releases.
 
     State a numeric limit in `statement`, with its unit or percentile and the load it applies to, and attach the
     benchmark through `verifiers` in `impl.Bind`. The same applies to `Invariant`.
