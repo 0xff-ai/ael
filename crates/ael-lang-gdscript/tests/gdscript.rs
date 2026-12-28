@@ -63,18 +63,6 @@ fn gdscript_members_and_preload_targets() {
 }
 
 #[test]
-fn external_segments() {
-    let index = index_with!["app.gd" => r#"var lib = load("res://addons/lib.gd")"#];
-    let span = index.file_imports("app.gd").next().unwrap();
-    let resolution = index.resolve_import(span);
-    let import = &resolution.external[0].import;
-    assert_eq!(import.specifier(), "res://addons/lib.gd");
-    assert!(import.matches_declared("res://addons/lib.gd"));
-    assert!(import.matches_declared("res://addons"));
-    assert!(!import.matches_declared("res://add"));
-}
-
-#[test]
 fn local_imports_class_name_and_relative_paths() {
     let mut i = index_with![
         "game/app.gd" => "extends Actor\nconst X = preload(\"other.gd\")\nconst Y = load(\"Actor\")",
@@ -88,13 +76,4 @@ fn local_imports_class_name_and_relative_paths() {
     );
     i.insert("game/child.gd", r#"extends "other.gd""#);
     assert_eq!(targets(&i, "game/child.gd"), [vec!["game/other.gd"]]);
-}
-
-#[test]
-fn gdscript_function_locals_are_not_file_anchors() {
-    let source =
-        "func outer():\n    const helper = 1\n    var f = func():\n        const helper = 2\n";
-    let spans = REGISTRY.extract_symbols("app.gd".as_ref(), source);
-    assert!(spans.iter().any(|s| s.name == "outer"));
-    assert!(!spans.iter().any(|s| s.name == "helper"));
 }

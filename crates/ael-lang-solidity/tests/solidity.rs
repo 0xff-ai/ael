@@ -723,15 +723,3 @@ fn malformed_foundry_manifest_reports_issue() {
     let index = REGISTRY.test_index(&[("foundry.toml", "[profile.default]\nlibs=5")]);
     assert!(index.manifest_issues().any(|i| i.path == "foundry.toml"));
 }
-
-#[test]
-fn foundry_workspace_units_track_nested_projects_with_sources() {
-    let index = REGISTRY.fixture_index(&fixture("workspace_units"));
-    let mut roots: Vec<_> = index
-        .build_units()
-        .into_iter()
-        .map(|u| u.root.to_string())
-        .collect();
-    roots.sort();
-    assert_eq!(roots, ["", "member"]);
-}

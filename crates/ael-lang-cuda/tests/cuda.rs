@@ -10,21 +10,6 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     b.build()
 });
 
-#[rstest]
-#[case("app.cu", ("__device__ void x(),y(int);", "__device__ void x(),y(float);"))]
-fn cuda_sibling_signatures_isolate_changes(#[case] file: &str, #[case] pair: (&str, &str)) {
-    let a = REGISTRY.extract_symbols(file.as_ref(), pair.0);
-    let b = REGISTRY.extract_symbols(file.as_ref(), pair.1);
-    assert_eq!(
-        ael_ast::test_support::contract_hash(&a, "x"),
-        ael_ast::test_support::contract_hash(&b, "x"),
-    );
-    assert_ne!(
-        ael_ast::test_support::contract_hash(&a, "y"),
-        ael_ast::test_support::contract_hash(&b, "y"),
-    );
-}
-
 #[test]
 fn cuda_member_access() {
     let source = "namespace n {

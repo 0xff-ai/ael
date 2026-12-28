@@ -2290,74 +2290,103 @@ fn track_assets_only_live_changes_and_snapshot_isolation() {
     assert_eq!(vet.unowned_files, 2);
 }
 
-#[test]
+/// `sub\x.k` is a file name on Unix, so it never stands for `sub/x.k` on either side.
+#[rstest]
+#[case::only_in_the_worktree_with_an_unborn_head(false, &[r".ael/sub\x.k"])]
+#[case::only_in_the_base_tree(true, &[".ael/sub/x.k", r".ael/sub\x.k"])]
 #[cfg(unix)]
-fn readonly_distinguishes_literal_backslashes_and_handles_unborn_head() {
+fn readonly_distinguishes_literal_backslashes(#[case] in_base: bool, #[case] changed: &[&str]) {
     let mut repo = TestRepo::new();
-    repo.write(".ael/sub/x.k", "x = 1");
-    let base = GitRev::parse(repo.commit("base")).unwrap();
-    repo.git(&["symbolic-ref", "HEAD", "refs/heads/unborn"]);
-    repo.write(r".ael/sub\x.k", "x = 2");
+    let base = if in_base {
+        repo.write(r".ael/sub\x.k", "x = 1");
+        let base = repo.commit("base");
+        repo.remove(r".ael/sub\x.k").write(".ael/sub/x.k", "x = 1");
+        base
+    } else {
+        repo.write(".ael/sub/x.k", "x = 1");
+        let base = repo.commit("base");
+        repo.git(&["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+        repo.write(r".ael/sub\x.k", "x = 2");
+        base
+    };
     let findings = GitRepo::new(repo.root())
-        .check_readonly_spec(&base)
+        .check_readonly_spec(&GitRev::parse(base).unwrap())
         .unwrap();
-    only_owned(&findings, Rule::SpecReadonly);
+    assert!(findings.iter().all(|d| d.rule == Rule::SpecReadonly));
+    let files: BTreeSet<_> = findings
+        .iter()
+        .map(|d| d.loc.as_ref().unwrap().file.to_str().unwrap())
+        .collect();
+    assert_eq!(files, changed.iter().copied().collect());
 }
 
 #[test]
-#[cfg(unix)]
-fn readonly_rejects_literal_backslashes_in_the_base_tree() {
-    let mut repo = TestRepo::new();
-    repo.write(r".ael/sub\x.k", "x = 1");
-    let base = GitRev::parse(repo.commit("literal backslash")).unwrap();
-    repo.remove(r".ael/sub\x.k").write(".ael/sub/x.k", "x = 1");
-    let findings = GitRepo::new(repo.root())
-        .check_readonly_spec(&base)
-        .unwrap();
-    assert!(findings.iter().any(|d| d.rule == Rule::SpecReadonly));
-}
+fn refused_pin_leaves_the_pinfile_unchanged() {
+    let refuse = |fixture: &mut DriftFixture, case: &str| {
+        let pins = fs::read(fixture.repo.path(PINS_REL_PATH)).unwrap();
+        assert!(fixture.engine.pin().is_err(), "{case}");
+        assert_eq!(
+            fs::read(fixture.repo.path(PINS_REL_PATH)).unwrap(),
+            pins,
+            "{case}"
+        );
+    };
 
-#[test]
-fn pin_preserves_evidence_after_source_loss() {
     let mut fixture = pin_fixture();
     fixture.repo.remove("src/lib.rs").remove("tests/spec.rs");
-    let pins = fs::read(fixture.repo.path(PINS_REL_PATH)).unwrap();
-    assert!(fixture.engine.pin().is_err());
-    assert_eq!(fs::read(fixture.repo.path(PINS_REL_PATH)).unwrap(), pins);
-}
+    refuse(&mut fixture, "sources removed");
 
-#[test]
-fn pin_rejects_malformed_version_envelopes() {
     let mut fixture = pin_fixture();
     for scheme in [json!("2"), json!(null), json!(4294967296u64)] {
         let raw = json!({"scheme": scheme, "entities": {}}).to_string();
         fixture.write(PINS_REL_PATH, &raw);
-        assert!(fixture.engine.pin().is_err());
-        assert_eq!(
-            fs::read_to_string(fixture.repo.path(PINS_REL_PATH)).unwrap(),
-            raw
-        );
+        refuse(&mut fixture, &raw);
     }
+
+    let spec = r#"
+ael.Component("core") { title = "Fixture", statement = "Core." }
+ael.Invariant("safe") {
+    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
+}
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proofs/safe.tla")] }
+"#;
+    let mut fixture = DriftFixture::pinned(spec, &[("proofs/safe.tla", "proof")]);
+    fixture.repo.remove("proofs/safe.tla");
+    fixture.spec(r#"ael.Component("core") { title = "Fixture", statement = "Core." }"#);
+    refuse(&mut fixture, "last file evidence dropped");
 }
 
-#[test]
-fn moved_signature_requires_repin_and_review() {
-    let mut fixture = DriftFixture::pinned(
-        &relocation_body(r#"[impl.symbol("do_work")]"#),
-        RELOCATION_FILES,
-    );
-    fixture
-        .write("src/a.rs", "pub fn bar() {}")
-        .write("src/b.rs", "pub fn do_work(x: i64) -> i64 { x }");
+#[rstest]
+#[case::moved_to_another_file(
+    "do_work",
+    RELOCATION_FILES,
+    &[("src/a.rs", "pub fn bar() {}"), ("src/b.rs", "pub fn do_work(x: i64) -> i64 { x }")]
+)]
+#[case::struct_became_an_enum(
+    "Item",
+    &[("src/api.rs", "pub struct Item { a: i32 }")],
+    &[("src/api.rs", "pub enum Item { A }")]
+)]
+fn relocated_or_redeclared_symbol_requires_repin_and_review(
+    #[case] symbol: &str,
+    #[case] files: &[(&str, &str)],
+    #[case] edits: &[(&str, &str)],
+) {
+    let body = relocation_body(&format!(r#"[impl.symbol("{symbol}")]"#));
+    let mut fixture = DriftFixture::pinned(&body, files);
+    for (path, contents) in edits {
+        fixture.write(path, contents);
+    }
     let base = GitRev::head();
     only_owned(
         &fixture.diff(&base).drift_findings,
         Rule::DriftSignatureChanged,
     );
     fixture.pin();
+    let repinned = fixture.diff(&base);
+    assert!(repinned.has_review_required());
     assert!(
-        fixture
-            .diff(&base)
+        repinned
             .pinned_changes
             .iter()
             .any(|change| change.kind == PinnedChangeKind::Signature
@@ -2403,20 +2432,6 @@ fn malformed_pin_evidence_is_visible_to_queries_and_drift_checks() {
         &fixture.diff(&base).drift_findings,
         Rule::DriftLabelModified,
     );
-}
-
-#[test]
-fn changed_declaration_kind_cannot_bypass_signature_review() {
-    let body = relocation_body(r#"[impl.symbol("Item")]"#);
-    let mut fixture = DriftFixture::pinned(&body, &[("src/api.rs", "pub struct Item { a: i32 }")]);
-    fixture.write("src/api.rs", "pub enum Item { A }");
-    let base = GitRev::head();
-    only_owned(
-        &fixture.diff(&base).drift_findings,
-        Rule::DriftSignatureChanged,
-    );
-    fixture.pin();
-    assert!(fixture.diff(&base).has_review_required());
 }
 
 #[test]
@@ -2519,21 +2534,6 @@ fn oversized_source_slice_is_invalid_input_even_above_the_index_limit() {
         fixture.engine.read_source_slice("huge.txt", 1, 1),
         Err(ael_engine::EngineError::InvalidInput(_))
     ));
-}
-
-#[test]
-fn pin_cannot_drop_the_last_file_evidence_in_an_empty_workspace() {
-    let spec = r#"
-ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Invariant("safe") {
-    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
-}
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proofs/safe.tla")] }
-"#;
-    let mut fixture = DriftFixture::pinned(spec, &[("proofs/safe.tla", "proof")]);
-    fixture.repo.remove("proofs/safe.tla");
-    fixture.spec(r#"ael.Component("core") { title = "Fixture", statement = "Core." }"#);
-    assert!(fixture.engine.pin().is_err());
 }
 
 #[test]
@@ -2703,25 +2703,16 @@ fn pinned_signature_texts(fixture: &DriftFixture) -> Vec<Option<String>> {
 }
 
 #[test]
-fn pin_stores_the_text_of_a_python_signature() {
-    let fixture = python_signature_fixture("load", LOAD_BEFORE);
-
-    let texts = pinned_signature_texts(&fixture);
-
-    assert_eq!(texts.len(), 1);
-    let text = texts[0]
-        .as_deref()
-        .expect("python signatures keep their text");
-    assert!(text.contains("load(config, lock=None)"), "{text}");
-}
-
-#[test]
-fn check_explains_a_python_signature_change_from_the_pin() {
+fn check_explains_a_python_signature_change_from_the_pinned_text() {
     let mut fixture = python_signature_fixture("load", LOAD_BEFORE);
+    let texts = pinned_signature_texts(&fixture);
+    let [Some(text)] = texts.as_slice() else {
+        panic!("python signatures keep their text: {texts:?}");
+    };
+    assert!(text.contains("load(config, lock=None)"), "{text}");
+
     fixture.write("pkg/loading.py", LOAD_AFTER);
-
     let message = signature_drift_message(&mut fixture);
-
     let explanation = message.lines().nth(1).expect("class line");
     assert!(
         explanation.trim_start().starts_with("breaking:"),

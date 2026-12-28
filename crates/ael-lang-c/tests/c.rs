@@ -216,21 +216,6 @@ mod suite {
     }
 
     #[test]
-    fn c_rejects_out_of_repo_relative_includes() {
-        let index = REGISTRY.test_index(&[
-            ("shared.h", "void shared_c(void);\n"),
-            (
-                "src/client.c",
-                "#include \"../../shared.h\"\n#include \"../shared.h\"\nvoid cc(void) {}\n",
-            ),
-        ]);
-        assert_eq!(
-            index.imports("src/client.c"),
-            vec![vec![], vec!["shared.h".to_owned()]]
-        );
-    }
-
-    #[test]
     fn c_labels_ignore_strings_and_scope_hash_tracks_tokens() {
         let src = "\n// @ael-label c.top\nint f(void) {\n const char *s = \"/* @ael-label fake */\";\n \
                    /* @ael-label c.inner:2 */\n return s != 0;\n}";

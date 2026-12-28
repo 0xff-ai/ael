@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{ImportMention, Registry, RegistryBuilder, SymbolIndex, TypeOnlyOrigin};
+use rstest::rstest;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut b = RegistryBuilder::new();
@@ -91,23 +92,34 @@ fn ts_local_export_visibility() {
     );
 }
 
-#[test]
-fn ts_regression_semicolonless_generic_overloads_followed_by_exports() {
-    let src = "interface A {\n  <T>(x: T): T\n  <T>(): T\n}\nexport interface AfterOverloads {}\nexport function afterFn(): void {}\n";
-    let parsed = REGISTRY.parse(
-        ael_lang_typescript::ID,
-        &ael_ast::RepoPath::new("src/overloads.ts"),
-        src.as_bytes(),
-    );
+/// Grammar regressions: each source parses without recovery and its declarations keep their spans.
+#[rstest]
+#[case::semicolonless_generic_overloads(
+    "src/overloads.ts",
+    "interface A {\n  <T>(x: T): T\n  <T>(): T\n}\nexport interface AfterOverloads {}\nexport function afterFn(): void {}\n",
+    &[("AfterOverloads", 5, "interface AfterOverloads {}"), ("afterFn", 6, "function afterFn(): void {}")]
+)]
+#[case::raw_ampersand_in_jsx_text(
+    "src/Prefs.tsx",
+    "export default function Prefs() { return <h3>Date & Time</h3> }",
+    &[("Prefs", 1, "function Prefs() { return <h3>Date & Time</h3> }")]
+)]
+fn ts_grammar_regressions_parse_with_accurate_spans(
+    #[case] file: &str,
+    #[case] src: &str,
+    #[case] declarations: &[(&str, usize, &str)],
+) {
+    let path = ael_ast::RepoPath::new(file);
+    let parsed = REGISTRY.parse(ael_lang_typescript::ID, &path, src.as_bytes());
     assert!(parsed.parse_recovery.is_none());
-    let spans = REGISTRY.extract_symbols("src/overloads.ts".as_ref(), src);
-    for (name, line) in [("AfterOverloads", 5), ("afterFn", 6)] {
+    let spans = REGISTRY.extract_symbols(file.as_ref(), src);
+    for &(name, line, text) in declarations {
         let matches: Vec<_> = spans.iter().filter(|s| s.qualified == name).collect();
-        assert_eq!(matches.len(), 1, "{name}");
-        assert_eq!(
-            (matches[0].start_line(), matches[0].end_line()),
-            (line, line)
-        );
+        let [span] = matches.as_slice() else {
+            panic!("{name}: {matches:?}");
+        };
+        assert_eq!(&src[span.bytes.start..span.bytes.end], text);
+        assert_eq!((span.start_line(), span.end_line()), (line, line), "{name}");
     }
 }
 
@@ -132,28 +144,6 @@ fn ts_regression_type_only_star_reexport_parses_and_resolves() {
         index.import_type_only_origin(import),
         TypeOnlyOrigin::ExplicitTypeDeclaration
     );
-}
-
-#[test]
-fn ts_regression_raw_ampersand_in_jsx_text_parses_with_accurate_spans() {
-    let src = "export default function Prefs() { return <h3>Date & Time</h3> }";
-    let parsed = REGISTRY.parse(
-        ael_lang_typescript::ID,
-        &ael_ast::RepoPath::new("src/Prefs.tsx"),
-        src.as_bytes(),
-    );
-    assert!(
-        parsed.parse_recovery.is_none(),
-        "expected clean parse for raw `&` in JSX text"
-    );
-    let spans = REGISTRY.extract_symbols("src/Prefs.tsx".as_ref(), src);
-    let prefs = spans
-        .iter()
-        .find(|span| span.qualified == "Prefs")
-        .expect("Prefs");
-    let expected = "function Prefs() { return <h3>Date & Time</h3> }";
-    assert_eq!(&src[prefs.bytes.start..prefs.bytes.end], expected);
-    assert_eq!((prefs.start_line(), prefs.end_line()), (1, 1));
 }
 
 #[test]
@@ -227,7 +217,7 @@ mod suite {
         LanguageMeta, ProbeStatus, ReexportHop, Registry, RegistryBuilder, RepoPath,
         ResolvedImportTarget, SymbolKind as K, SymbolSpan, TypeOnlyOrigin,
         resolve::{LookupMode, ResolutionIssue, Role},
-        test_support::{assert_blake3_hex, contract_hash, find_symbol},
+        test_support::{assert_blake3_hex, find_symbol},
     };
     use ael_testkit::TestRepo;
     use rstest::rstest;
@@ -397,27 +387,21 @@ mod suite {
     }
 
     #[test]
-    fn ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel() {
-        let client = REGISTRY.test_index(&[
+    fn ts_directory_specifiers_resolve_to_index_files() {
+        let index = REGISTRY.test_index(&[
             ("index.ts", "export function rootFn() {}\n"),
-            ("shared/index.ts", "export function sharedTs() {}\n"),
-            ("src/client.ts", "import { sharedTs } from '../../shared';\nimport { rootFn } from '..';\nexport function c() { return [sharedTs, rootFn]; }\n"),
-        ]);
-        assert_eq!(
-            client.imports("src/client.ts"),
-            vec![vec![], vec!["index.ts".to_owned()]]
-        );
-
-        let dot = REGISTRY.test_index(&[
             ("src/index.ts", "export { helper } from './helper';\n"),
             ("src/helper.ts", "export function helper() {}\n"),
             (
                 "src/user.ts",
-                "import { helper } from '.';\nexport const X = helper;\n",
+                "import { helper } from '.';\nimport { rootFn } from '..';\nexport const X = [helper, rootFn];\n",
             ),
         ]);
-        assert_eq!(dot.imports("src/index.ts"), vec![vec!["src/helper.ts"]]);
-        assert_eq!(dot.imports("src/user.ts"), vec![vec!["src/helper.ts"]]);
+        assert_eq!(index.imports("src/index.ts"), vec![vec!["src/helper.ts"]]);
+        assert_eq!(
+            index.imports("src/user.ts"),
+            vec![vec!["src/helper.ts"], vec!["index.ts"]]
+        );
     }
 
     #[rstest]
@@ -1177,16 +1161,6 @@ mod suite {
             )
         );
         assert_ne!(base, hash(&format!("if (!skip) {{\n{body}\n}}"), 1));
-    }
-
-    #[rstest]
-    #[case("a.ts", ("interface Api {x:string}", "export interface Api {x:string}"), false)]
-    #[case("a.ts", ("type Api={x:string}", "export type Api={x:string}"), false)]
-    #[case("a.ts", ("export interface Api {}", "export default interface Api {}"), false)]
-    fn ts_api_surface_pins(#[case] file: &str, #[case] pair: (&str, &str), #[case] same: bool) {
-        let a = REGISTRY.extract_symbols(file.as_ref(), pair.0);
-        let b = REGISTRY.extract_symbols(file.as_ref(), pair.1);
-        assert_eq!(contract_hash(&a, "Api") == contract_hash(&b, "Api"), same);
     }
 
     #[rstest]

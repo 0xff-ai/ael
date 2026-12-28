@@ -28,20 +28,16 @@ mod tests {
     use super::quote;
 
     #[test]
-    fn literal_tokens_stay_unquoted() {
-        for value in [
+    fn quote_single_quotes_only_tokens_a_shell_would_interpret() {
+        for literal in [
             "src/routes",
             "component-1",
             "./crates/ael-engine/src/lib.rs",
             "a.b_c:d@e%f+g=h,i",
             "v1.2.3",
         ] {
-            assert_eq!(quote(value), value);
+            assert_eq!(quote(literal), literal);
         }
-    }
-
-    #[test]
-    fn tokens_a_shell_would_interpret_are_single_quoted() {
         for (value, expected) in [
             ("dir with space", "'dir with space'"),
             ("$HOME", "'$HOME'"),

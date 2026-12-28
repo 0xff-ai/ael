@@ -3,8 +3,6 @@
 use std::fmt::Write as _;
 
 use ael_ast::EXCLUDED_DIRS;
-#[cfg(test)]
-use ael_ast::LanguageId;
 use ael_model::{PackId, Rule, RuleCategory, Severity, VariantArray as _};
 use itertools::Itertools as _;
 use schemars::JsonSchema;
@@ -441,25 +439,6 @@ mod tests {
             for forbidden in ['|', '\n', '\u{b7}'] {
                 assert!(!statement.contains(forbidden), "{rule}: {statement}");
             }
-        }
-    }
-
-    /// The `ael doc languages` section for one language, up to the next heading.
-    fn language_section(language: LanguageId) -> String {
-        let md = render_languages();
-        let heading = format!(
-            "\n## {}\n",
-            ael_langs::builtins().meta_expect(language).display_name
-        );
-        let rest = md.split(&heading).nth(1).expect("language section");
-        rest.split("\n## ").next().unwrap_or(rest).to_owned()
-    }
-
-    #[test]
-    fn languages_topic_renders_a_section_for_every_registered_language() {
-        for meta in ael_langs::builtins().languages() {
-            let section = language_section(meta.id);
-            assert!(!section.is_empty(), "{}: empty section", meta.id);
         }
     }
 

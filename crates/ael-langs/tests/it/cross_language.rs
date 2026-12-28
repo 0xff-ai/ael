@@ -1,5 +1,7 @@
 use crate::support::TestRepo;
+use ael_ast::test_support::contract_hash;
 use ael_ast::*;
+use rstest::rstest;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -18,22 +20,205 @@ fn production_line_counts_and_changed_symbols() {
     assert!(touched.iter().all(|span| span.name != "beta"));
 }
 
-#[test]
-fn external_package_boundaries() {
-    for (file, source, declared, other) in [
-        ("a.rs", "use foo_bar::Thing;", "foo-bar", "foo"),
-        ("a.ts", "import '@org/pkg/sub';", "@org/pkg", "@org/p"),
-        ("a.go", "package a\nimport \"org.io/mod\"", "org.io", "org"),
-        ("a.py", "from p.sub import x", "p.sub.x", "p.sub.y"),
-        ("a.c", "#include <sys/a.h>", "<sys/a.h>", "a.h"),
-    ] {
-        let mut index = ael_langs::builtins().new_index();
-        index.insert(file, source);
-        let span = index.file_imports(file).next().unwrap();
-        let import = &index.resolve_import(span).external[0].import;
-        assert!(import.matches_declared(declared));
-        assert!(!import.matches_declared(other));
+/// Each request keeps its own specifier and matches whole path segments of a declared package.
+#[rstest]
+#[case::rust("a.rs", "use foo_bar::Thing;", "foo_bar", &["foo-bar"], "foo")]
+#[case::typescript("a.ts", "import '@org/pkg/sub';", "@org/pkg/sub", &["@org/pkg"], "@org/p")]
+#[case::go("a.go", "package a\nimport \"org.io/mod\"", "org.io/mod", &["org.io"], "org")]
+#[case::python("a.py", "from p.sub import x", "p/sub", &["p.sub.x"], "p.sub.y")]
+#[case::c("a.c", "#include <sys/a.h>", "sys/a.h", &["<sys/a.h>"], "a.h")]
+#[case::luau(
+    "a.luau",
+    r#"local lib = require("@vendor/lib")"#,
+    "@vendor/lib",
+    &["@vendor/lib", "@vendor"],
+    "@vend"
+)]
+#[case::csharp(
+    "a.cs",
+    "using global::Vendor.Core.IO;",
+    "Vendor::Core::IO",
+    &["Vendor::Core::IO", "Vendor.Core"],
+    "Vendor::Cor"
+)]
+#[case::gdscript(
+    "a.gd",
+    r#"var lib = load("res://addons/lib.gd")"#,
+    "res://addons/lib.gd",
+    &["res://addons/lib.gd", "res://addons"],
+    "res://add"
+)]
+fn external_package_boundaries(
+    #[case] file: &str,
+    #[case] source: &str,
+    #[case] specifier: &str,
+    #[case] declared: &[&str],
+    #[case] other: &str,
+) {
+    let index = index_with![file => source];
+    let span = index.file_imports(file).next().unwrap();
+    let import = &index.resolve_import(span).external[0].import;
+    assert_eq!(import.specifier(), specifier);
+    for package in declared {
+        assert!(import.matches_declared(package), "{package}");
     }
+    assert!(!import.matches_declared(other), "{other}");
+}
+
+/// `src/` holds the caller, so `../..` leaves the repository and `..` stays inside it.
+#[rstest]
+#[case::python(
+    "src/client.py",
+    "from ...shared import run\nfrom ..shared import run as ok\n",
+    "shared/__init__.py",
+    "def run(): pass\n"
+)]
+#[case::c(
+    "src/client.c",
+    "#include \"../../shared.h\"\n#include \"../shared.h\"\n",
+    "shared.h",
+    "void run(void);\n"
+)]
+#[case::typescript(
+    "src/client.ts",
+    "import { run } from '../../shared';\nimport { run as ok } from '../shared';\n",
+    "shared/index.ts",
+    "export function run() {}\n"
+)]
+fn relative_imports_cannot_leave_the_repository(
+    #[case] caller: &str,
+    #[case] imports: &str,
+    #[case] target: &str,
+    #[case] declaration: &str,
+) {
+    let index = index_with![caller => imports, target => declaration];
+    let targets: Vec<_> = index
+        .file_imports(caller)
+        .map(|span| index.resolve_import_targets(span))
+        .collect();
+    assert_eq!(targets, [vec![], vec![target.to_owned()]]);
+}
+
+/// Declarators that share one statement are pinned separately.
+#[rstest]
+#[case::luau("a.luau", "local x,y=1,2", "local x,y=1,3")]
+#[case::csharp(
+    "a.cs",
+    "class C {static int x=1,y=2;}",
+    "class C {static int x=1,y=3;}"
+)]
+#[case::cuda("a.cu", "__device__ void x(),y(int);", "__device__ void x(),y(float);")]
+fn sibling_signatures_isolate_changes(
+    #[case] file: &str,
+    #[case] before: &str,
+    #[case] after: &str,
+) {
+    let [before, after] = [before, after]
+        .map(|source| ael_langs::builtins().extract_symbols(Path::new(file), source));
+    assert_eq!(contract_hash(&before, "x"), contract_hash(&after, "x"));
+    assert_ne!(contract_hash(&before, "y"), contract_hash(&after, "y"));
+}
+
+#[rstest]
+#[case::luau(
+    "a.luau",
+    "local function outer() local function helper() end end\nlocal f = function() local function helper() end end"
+)]
+#[case::gdscript(
+    "a.gd",
+    "func outer():\n    const helper = 1\n    var f = func():\n        const helper = 2\n"
+)]
+fn function_locals_are_not_file_anchors(#[case] file: &str, #[case] source: &str) {
+    let spans = ael_langs::builtins().extract_symbols(Path::new(file), source);
+    assert!(spans.iter().any(|span| span.name == "outer"));
+    assert!(!spans.iter().any(|span| span.name == "helper"));
+}
+
+#[rstest]
+#[case::ts_exported_interface(
+    "a.ts",
+    "interface Api {x:string}",
+    "export interface Api {x:string}",
+    false
+)]
+#[case::ts_exported_type("a.ts", "type Api={x:string}", "export type Api={x:string}", false)]
+#[case::ts_default_export(
+    "a.ts",
+    "export interface Api {}",
+    "export default interface Api {}",
+    false
+)]
+#[case::rust_macro_trailing_comma(
+    "a.rs",
+    "trait Api { const N:usize=choose!(x); }",
+    "trait Api { const N:usize=choose!(x,); }",
+    false
+)]
+#[case::rust_macro_tuple(
+    "a.rs",
+    "trait Api { const N:usize=choose!((x)); }",
+    "trait Api { const N:usize=choose!((x,)); }",
+    false
+)]
+#[case::rust_const_block(
+    "a.rs",
+    "trait Api { const N:usize={const fn f()->usize{1} f()}; }",
+    "trait Api { const N:usize={const fn f()->usize{2} f()}; }",
+    false
+)]
+#[case::rust_formatting_and_body(
+    "a.rs",
+    "trait Api<T>{fn f(x:(T,T)){a()}}",
+    "trait Api<T,>{fn f(x:(T,T,),){b()}}",
+    true
+)]
+fn contract_hash_covers_the_api_surface(
+    #[case] file: &str,
+    #[case] before: &str,
+    #[case] after: &str,
+    #[case] same: bool,
+) {
+    let [before, after] = [before, after]
+        .map(|source| ael_langs::builtins().extract_symbols(Path::new(file), source));
+    assert_eq!(
+        contract_hash(&before, "Api") == contract_hash(&after, "Api"),
+        same
+    );
+}
+
+/// A nested manifest is a build unit only when its directory holds sources.
+#[rstest]
+#[case::python(
+    "pyproject.toml",
+    ["[project]\nname='root'", "[project]\nname='member'"],
+    "member/app.py",
+    "class Token: pass"
+)]
+#[case::foundry(
+    "foundry.toml",
+    ["[profile.default]", "[profile.default]"],
+    "member/Token.sol",
+    "contract Token {}"
+)]
+fn build_units_require_sources(
+    #[case] manifest: &str,
+    #[case] manifests: [&str; 2],
+    #[case] source_file: &str,
+    #[case] source: &str,
+) {
+    let [root, nested] = manifests;
+    let repo = TestRepo::non_git();
+    repo.write(manifest, root)
+        .write(&format!("member/{manifest}"), nested)
+        .write(&format!("other/{manifest}"), nested)
+        .write(source_file, source);
+    let index = ael_langs::builtins().fixture_index(repo.root());
+    let roots: BTreeSet<_> = index
+        .build_units()
+        .into_iter()
+        .map(|unit| unit.root.to_string())
+        .collect();
+    assert_eq!(roots, BTreeSet::from(["".to_owned(), "member".to_owned()]));
 }
 
 #[test]
