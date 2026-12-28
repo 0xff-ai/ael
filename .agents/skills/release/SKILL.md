@@ -15,7 +15,7 @@ Cut a new version of AEL end-to-end with an interactive changelog review and str
 
 ## Workflow
 
-1. **Pre-flight & gather changes:** Run `mise run release:prepare`. Stop if branch is not `main`, tree is dirty, `HEAD` is out of sync with `origin/main`, or latest CI is red (unless the user explicitly overrides).
+1. **Pre-flight & gather changes:** Run `mise run release:prepare`. Stop if branch is not `main`, tree is dirty, `HEAD` is out of sync with `origin/main`, or latest CI is red (unless the user explicitly overrides). CI does not test macOS, so also run `gh workflow run platform.yml --ref main` and wait for it to pass. The release workflow repeats these tests and publishes nothing if they fail.
 2. **Review notes and version.** Use the previous stable tag as the comparison base. Review user-facing changes, links, and credits under `[Unreleased]` with the user.
    - For a release candidate such as `0.3.0-rc.1`, commit any notes updates separately. Leave the heading and compare links unchanged.
    - For a stable release, propose a dated `## [X.Y.Z] - YYYY-MM-DD` section. Wait for approval of the version and prose before updating the heading and both compare links.

@@ -61,8 +61,16 @@ jobs:
           path: ui/dist/
           if-no-files-found: error
 
+  # Pull requests and main do not test macOS, so a release must.
+  macos:
+    name: macOS
+    uses: ./.github/workflows/platform.yml
+    with:
+      targets: '["aarch64-apple-darwin","x86_64-apple-darwin"]'
+
+  # Every publishing job needs `binaries`, so nothing is published unless the macOS tests pass.
   binaries:
-    needs: ui
+    needs: [ui, macos]
     strategy:
       matrix:
         include:

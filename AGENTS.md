@@ -32,7 +32,8 @@ Tooling is pinned by `mise.toml` and `rust-toolchain.toml` (`mise install` once;
 1. **Before every push, run `mise run ci` on the commit you are pushing** and fix what it reports. It includes the UI and browser checks, which Rust-only changes also break: report types generate the UI schema, and the UI tests run the `ael` binary. Do not push with a step skipped or failing. For changes to prose only, `mise run ci -- --spec-only` is enough (run `mise run build-ael` first).
 2. **After pushing, run `gh pr checks <N> --watch`.** The pull request is yours until every check passes.
 3. **When a check fails, read its log before acting.** If `gh run view <run-id>` reports `not acquired by Runner`, GitHub had no machine free: run `gh run rerun <run-id> --failed`. Otherwise reproduce the failure and fix it. If the cause is outside your change, say so in the pull request with the evidence.
-4. **In a stack, fix the lowest failing pull request first**, then rebase the ones above it. Do not stack on a failing pull request.
+4. **If the change touches macOS-specific code,** also run `gh workflow run platform.yml --ref <branch>`. Pull requests and `main` do not test macOS; releases do.
+5. **In a stack, fix the lowest failing pull request first**, then rebase the ones above it. Do not stack on a failing pull request.
 
 ## Testing rules
 
