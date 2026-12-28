@@ -16,7 +16,7 @@ permissions:
 jobs:
   workbench:
     name: Build Workbench
-    runs-on: ubuntu-latest
+    runs-on: nscloud-ubuntu-26.04-amd64-4x8
     permissions:
       contents: read
     steps:
@@ -38,7 +38,8 @@ jobs:
   test:
     name: ${{ matrix.target }}
     needs: workbench
-    runs-on: ${{ fromJSON('{"aarch64-apple-darwin":"macos-15","x86_64-apple-darwin":"macos-15-intel","x86_64-unknown-linux-gnu":"ubuntu-22.04","aarch64-unknown-linux-gnu":"ubuntu-22.04-arm","x86_64-pc-windows-msvc":"windows-2025"}')[matrix.target] }}
+    # Namespace has no Intel Macs, so that target stays on a GitHub-hosted runner.
+    runs-on: ${{ fromJSON('{"aarch64-apple-darwin":"nscloud-macos-sequoia-arm64-6x14","x86_64-apple-darwin":"macos-15-intel","x86_64-unknown-linux-gnu":"nscloud-ubuntu-22.04-amd64-8x16","aarch64-unknown-linux-gnu":"nscloud-ubuntu-22.04-arm64-8x16","x86_64-pc-windows-msvc":"nscloud-windows-2022-amd64-8x16"}')[matrix.target] }}
     timeout-minutes: 20
     permissions:
       contents: read

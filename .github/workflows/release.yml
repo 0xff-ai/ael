@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   ui:
-    runs-on: ubuntu-latest
+    runs-on: nscloud-ubuntu-26.04-amd64-4x8
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -72,17 +72,17 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            runner: macos-15
+            runner: nscloud-macos-sequoia-arm64-6x14
             raw_artifact: unsigned_darwin_arm64
           - target: x86_64-apple-darwin
-            runner: macos-15
+            runner: nscloud-macos-sequoia-arm64-6x14
             raw_artifact: unsigned_darwin_x64
           - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-22.04
+            runner: nscloud-ubuntu-22.04-amd64-8x16
           - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-22.04-arm
+            runner: nscloud-ubuntu-22.04-arm64-8x16
           - target: x86_64-pc-windows-msvc
-            runner: windows-2025
+            runner: nscloud-windows-2022-amd64-8x16
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -134,7 +134,7 @@ jobs:
             raw_artifact: unsigned_darwin_arm64
           - target: x86_64-apple-darwin
             raw_artifact: unsigned_darwin_x64
-    runs-on: macos-15
+    runs-on: nscloud-macos-sequoia-arm64-6x14
     defaults:
       run:
         shell: bash
@@ -234,7 +234,7 @@ jobs:
   # used to build it from source. ael.sh now downloads it from the release.
   wasm:
     needs: ui
-    runs-on: ubuntu-latest
+    runs-on: nscloud-ubuntu-26.04-amd64-8x16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,7 +261,7 @@ jobs:
   publish-oci:
     if: github.repository == '0xff-ai/ael'
     needs: [ui, binaries]
-    runs-on: ubuntu-latest
+    runs-on: nscloud-ubuntu-26.04-amd64-2x4
     permissions:
       contents: read
       packages: write
@@ -292,8 +292,8 @@ jobs:
           USER ael
           ENTRYPOINT ["ael"]
           EOF
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # No QEMU or Buildx setup: Namespace preconfigures Buildx with native amd64 and arm64 builders, and
+      # setup-buildx-action would replace them.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -364,7 +364,7 @@ jobs:
   wheels:
     if: github.repository == '0xff-ai/ael'
     needs: [ui, binaries, sign-macos]
-    runs-on: ubuntu-latest
+    runs-on: nscloud-ubuntu-26.04-amd64-2x4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -397,6 +397,7 @@ jobs:
   publish-pypi:
     needs: wheels
     if: github.repository == '0xff-ai/ael' && (github.event_name == 'push' || inputs.publish_pypi)
+    # pypa/gh-action-pypi-publish supports self-hosted runners, which include Namespace, on a best-effort basis only.
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -415,7 +416,7 @@ jobs:
   github-release:
     if: ${{ always() && needs.ui.result == 'success' && needs.binaries.result == 'success' && needs.wasm.result == 'success' && (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') }}
     needs: [ui, binaries, sign-macos, wasm]
-    runs-on: ubuntu-latest
+    runs-on: nscloud-ubuntu-26.04-amd64-2x4
     permissions:
       contents: write
       id-token: write
