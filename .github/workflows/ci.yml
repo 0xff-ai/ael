@@ -206,19 +206,15 @@ jobs:
   platform:
     name: Build CLI (${{ matrix.target }})
     needs: workbench
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON('{"aarch64-apple-darwin":"macos-15","x86_64-apple-darwin":"macos-15-intel","x86_64-pc-windows-msvc":"windows-2025"}')[matrix.target] }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: macos-15
-          - target: x86_64-apple-darwin
-            runner: macos-15-intel
-          - target: x86_64-pc-windows-msvc
-            runner: windows-2025
+        # Apple silicon runs on main only. GitHub cancels a job that waits 15 minutes for a runner, and
+        # macos-15 often has none free. Intel macOS still covers macOS-specific code on pull requests.
+        target: ${{ fromJSON(github.event_name == 'push' && '["aarch64-apple-darwin","x86_64-apple-darwin","x86_64-pc-windows-msvc"]' || '["x86_64-apple-darwin","x86_64-pc-windows-msvc"]') }}
     defaults:
       run:
         shell: bash
