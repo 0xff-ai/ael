@@ -3,4 +3,4 @@ import ael.impl
 import ael.ref
 
 ael.Component("a") { title = "A", statement = "Core component." }
-impl.Bind(ref.component("a")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("a")) { code = [impl.Glob("src/**")] }

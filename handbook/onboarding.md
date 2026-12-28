@@ -16,7 +16,7 @@ Look for reasoning in architecture decision records (ADRs), pull request discuss
 
 `ael doc authoring` has the questions that separate a requirement from an invariant.
 
-Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map` stays focused and `ael contract <file>` shows the local guarantees. Put cross-component invariants in `.ael/system.k` and list the components they span in `scope`.
+Set `scope = [ref.Component("<id>")]` on subsystem-local invariants so `ael map` stays focused and `ael contract <file>` shows the local guarantees. Put cross-component invariants in `.ael/system.k` and list the components they span in `scope`.
 
 ## Map ownership with `ael vet`
 
@@ -34,10 +34,10 @@ For a flat package, run `ael scan --group-by file` and partition ownership by re
 A reference is the declaration with `ael` replaced by `ref`: `ael.Decision("log_first")` is `ref.Decision("log_first")`, and `ael.Extern("etcd")` is `ref.Extern("etcd")`. `ael check` rejects `ref.Component` for a target declared with `ael.Extern`, and the reverse. Chain operations and state from the owning component.
 
     import ael.ref
-    ref.component("c").operation("op")
-    ref.component("c").state("journal")
-    ref.requirement("offline_posting")
-    ref.decision("transport_independence")
+    ref.Component("c").operation("op")
+    ref.Component("c").state("journal")
+    ref.Requirement("offline_posting")
+    ref.Decision("transport_independence")
 
 ## Record dependency debt
 
@@ -72,8 +72,8 @@ import ael.ref
 
 ael.Component("accounts") { title = "Accounts", statement = "The accounts component maintains balances for every committed ledger entry." }
 ael.Component("api") { title = "HTTP server", statement = "The HTTP server accepts posting requests from external ledger clients." }
-impl.Bind(ref.component("accounts")) { code = [impl.Glob("src/accounts/**")] }
-impl.Bind(ref.component("api")) { code = [impl.Glob("src/api/**")] }
+impl.Bind(ref.Component("accounts")) { code = [impl.Glob("src/accounts/**")] }
+impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api/**")] }
 ```
 
 Add the three files from `ael doc authoring`. Trace the write through the ledger and compare its declared call with the imports the index found.

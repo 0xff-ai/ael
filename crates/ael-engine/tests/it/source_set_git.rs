@@ -297,10 +297,10 @@ fn unavailable_probe() -> anyhow::Result<()> {
     let mut r = TestRepo::new();
     let p = "private/hidden.ts";
     let spec = kcl(r#"
-ael.Component("caller") { title="Caller", statement="Caller", forbids=[ref.component("private")] }
+ael.Component("caller") { title="Caller", statement="Caller", forbids=[ref.Component("private")] }
 ael.Component("private") { title="Private", statement="Private" }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("private")) { code = [impl.Glob("private/**")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("private")) { code = [impl.Glob("private/**")] }
 "#);
     r.with_kcl_mod("repo", &[]).spec("system.k", &spec);
     fixture!(r,

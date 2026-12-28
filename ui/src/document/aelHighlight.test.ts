@@ -6,10 +6,10 @@ const SPEC = [
   'import ael',
   '',
   'ael.Component("vdbe") {',
-  '    uses = [ref.component("btree", purpose = "Cursors.")]',
-  '    forbids = [ref.component("wal", reason = "No direct WAL.")]',
+  '    uses = [ref.Component("btree", purpose = "Cursors.")]',
+  '    forbids = [ref.Component("wal", reason = "No direct WAL.")]',
   '}',
-  'impl.Bind(ref.component("vdbe")) {',
+  'impl.Bind(ref.Component("vdbe")) {',
   '    code = [impl.Glob("src/vdbe.c") {purpose = "Interpreter"}]',
   '}',
 ].join('\n');
@@ -53,10 +53,10 @@ describe('analyzeAelLines', () => {
   it('detects block headers, forbid lines, and clickable links for every segment of a ref chain', () => {
     const lines = [
       'ael.Component("vdbe") {',
-      '    calls = [ref.component("pager").operation("get_page")]',
-      '    forbids = [ref.component("wal")]',
+      '    calls = [ref.Component("pager").operation("get_page")]',
+      '    forbids = [ref.Component("wal")]',
       '}',
-      'impl.Bind(ref.component("vdbe")) {',
+      'impl.Bind(ref.Component("vdbe")) {',
       '    code = [impl.Glob("src/vdbe.c"), impl.Glob("src/vdbe*.c")]',
       '}',
     ];
@@ -77,7 +77,7 @@ describe('analyzeAelLines', () => {
 
   it('links the operation of a transition but not its phases', () => {
     const [meta] = analyzeAelLines([
-      'ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), via = [ref.component("log").operation("seal")]}',
+      'ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Component("log").operation("seal")]}',
     ]);
     expect([...(meta?.links.values() ?? [])]).toEqual([
       { kind: 'entity', key: 'component.log' },
@@ -87,14 +87,14 @@ describe('analyzeAelLines', () => {
 
   it('keeps links and forbid marks on references with arguments', () => {
     const meta = analyzeAelLines([
-      '    uses = [ref.component("btree")]',
+      '    uses = [ref.Component("btree")]',
       '    forbids = [',
-      '        ref.component("api", per = ref.decision("log_first"))',
+      '        ref.Component("api", per = ref.Decision("log_first"))',
       '        ref.Component(',
       '            "ui", reason = "No (HTTP] layer."',
       '        )',
       '    ]',
-      '    implements = [ref.interface("sql")]',
+      '    implements = [ref.Interface("sql")]',
     ]);
     expect(meta.map((line) => line.forbid)).toEqual([
       false,
@@ -155,7 +155,7 @@ describe('leadingSpaces', () => {
 describe('structuralBreaks', () => {
   it('breaks long inline Transition structs at semantic field clauses', () => {
     const line =
-      '        ael.Transition { from = ref.phase("VALID"), to = ref.phase("REQUIRESEEK"), via = [ref.component("btree").operation("save_cursors")], condition = "another cursor modifies the tree" }';
+      '        ael.Transition { from = ref.Phase("VALID"), to = ref.Phase("REQUIRESEEK"), via = [ref.Component("btree").operation("save_cursors")], condition = "another cursor modifies the tree" }';
     const [tokens] = tokenizeAel(line);
     const breaks = structuralBreaks(tokens ?? [], line);
     expect([...(breaks?.keys() ?? [])].map((idx) => tokens?.[idx]?.content)).toEqual([

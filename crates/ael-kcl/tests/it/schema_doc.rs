@@ -413,7 +413,7 @@ fn compact_templates_include_field_comments_and_writing_guidance() {
     assert!(render("Change").contains(guidance));
     assert!(!render("Documented").contains(guidance));
     let component = render("Component");
-    assert!(component.contains(r#"`ref.component("x", purpose = "...")`"#));
-    assert!(component.contains(r#"`ref.component("x", per = ref.decision("y"))`"#));
+    assert!(component.contains(r#"`ref.Component("x", purpose = "...")`"#));
+    assert!(component.contains(r#"`ref.Component("x", per = ref.Decision("y"))`"#));
     assert!(!component.contains(".strip()"));
 }

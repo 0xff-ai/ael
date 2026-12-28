@@ -1528,12 +1528,12 @@ mod tests {
             spec.push_str(
                 r#"
 ael.Component("core") { title = "Core", statement = "Runs jobs." }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
 "#,
             );
             if !packs.is_empty() {
                 spec.push_str(
-                    r#"security.Label(ref.component("core")) { privilege = "privileged" }"#,
+                    r#"security.Label(ref.Component("core")) { privilege = "privileged" }"#,
                 );
             }
             fs::write(report.ael_dir.join("system.k"), spec).unwrap();

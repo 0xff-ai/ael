@@ -45,7 +45,7 @@ schema Requirement[slug: str](Entity):
         title = "Bounded confirm latency"
         statement = "Payment confirmation completes within 400 ms at p99 under peak load."
     }
-    impl.Bind(ref.requirement("bounded_confirm_latency")) {
+    impl.Bind(ref.Requirement("bounded_confirm_latency")) {
         verifiers = [impl.Symbol("bench_confirm_p99_peak")]
     }
     ```
@@ -62,7 +62,7 @@ schema Invariant[slug: str](Entity):
     ael.Invariant("wal_commit_durable") {
         title = "WAL commits are durable"
         statement = "An acknowledged commit survives power loss."
-        scope = [ref.component("wal")]
+        scope = [ref.Component("wal")]
         holds_in = [ext.Regime {journal_mode = ["WAL"], synchronous = ["FULL", "EXTRA"]}]
     }
     ```

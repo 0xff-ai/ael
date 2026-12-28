@@ -2,5 +2,5 @@ import ael
 import ael.impl
 import ael.ref
 
-ael.Component("a") { title = "A", statement = "Core component.", preserves = [ref.invariant("safe")] }
-ael.Invariant("safe") { title = "Safe", statement = "Must hold.", scope = [ref.component("a")] }
+ael.Component("a") { title = "A", statement = "Core component.", preserves = [ref.Invariant("safe")] }
+ael.Invariant("safe") { title = "Safe", statement = "Must hold.", scope = [ref.Component("a")] }

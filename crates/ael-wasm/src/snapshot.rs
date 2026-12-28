@@ -655,7 +655,7 @@ mod tests {
             r#"import ael
 import ael.ref
 
-core = ref.component("core")
+core = ref.Component("core")
 ael.Component("core") { title = "Core", statement = "Reads data." }
 ael.State(core, "index") { title = "Index", statement = "Lookup keys.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
 ael.State(core, "data") { title = "Data", statement = "Records.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
@@ -702,31 +702,31 @@ import ael.ref
 ael.Component("core") {
     title = "Core"
     statement = "Core domain logic."
-    forbids = [ref.component("web")]
+    forbids = [ref.Component("web")]
 }
 
 ael.Component("web") {
     title = "Web"
     statement = "HTTP surface."
-    uses = [ref.component("core")]
+    uses = [ref.Component("core")]
 }
 
 ael.Invariant("no_cycles") {
     title = "No cycles"
     category = "safety"
     statement = "Core never depends on Web."
-    scope = [ref.component("core")]
+    scope = [ref.Component("core")]
 }
 
 ael.Decision("dec_split") {
     title = "Split core and web"
     statement = "Keep core independent of HTTP."
     rationale = "Enables browser WASM compilation."
-    affects = [ref.component("core")]
+    affects = [ref.Component("core")]
     rejected_alternatives = {"monolith": "Pulls HTTP into WASM."}
 }
 
-impl.Bind(ref.component("core")) {
+impl.Bind(ref.Component("core")) {
     code = [impl.Glob("src/core/**"), impl.File("src/core/lib.rs")]
 }
 "#,
@@ -785,14 +785,14 @@ impl.Bind(ref.component("core")) {
 import ael.impl
 import ael.ref
 
-ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", uses = [ref.component("store")] }
+ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", uses = [ref.Component("store")] }
 ael.Component("store") { title = "Store", statement = "Store jobs." }
-ael.Operation(ref.component("store"), "put") {
+ael.Operation(ref.Component("store"), "put") {
     title = "Put", statement = "Save a job.", effects = ["io"]
 }
 ael.Requirement("receipt") { title = "Receipt", statement = "Every submission gets a ticket." }
-impl.Bind(ref.requirement("receipt")) { gaps = [impl.Gap { reason = "Duplicate submissions" }] }
-impl.Bind(ref.component("queue")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Requirement("receipt")) { gaps = [impl.Gap { reason = "Duplicate submissions" }] }
+impl.Bind(ref.Component("queue")) { code = [impl.Glob("src/**")] }
 schema Regime(ael.Regime):
     mode?: ["stable" | "fast"]
 
@@ -802,49 +802,49 @@ ael.Assumption("storage") {
 }
 ael.Invariant("durable") {
     title = "Durable", statement = "Wait for sync."
-    scope = [ref.component("queue").operation("enqueue")]
-    assumes = [ref.assumption("storage")]
+    scope = [ref.Component("queue").operation("enqueue")]
+    assumes = [ref.Assumption("storage")]
     holds_in = [Regime {mode = ["stable"]}]
 }
-impl.Bind(ref.invariant("durable")) {
+impl.Bind(ref.Invariant("durable")) {
     verifiers = [impl.File("tests/sync.rs") {purpose = "A receipt survives a restart."}]
 }
 ael.Decision("confirm_after_sync") {
     title = "Confirmation order", statement = "Sync before sending the receipt."
     rationale = "Clients rely on the receipt after a crash."
-    affects = [ref.component("store")]
-    motivated_by = [ref.invariant("durable")]
+    affects = [ref.Component("store")]
+    motivated_by = [ref.Invariant("durable")]
 }
 ael.Decision("memory_only") {
     title = "Counters", statement = "Read counters from memory."
     rationale = "Polling must work when the disk is unavailable."
-    affects = [ref.component("queue").operation("unrelated")]
+    affects = [ref.Component("queue").operation("unrelated")]
 }
-ael.Operation(ref.component("queue"), "enqueue") {
+ael.Operation(ref.Component("queue"), "enqueue") {
     title = "Enqueue", statement = "Queue a job."
-    preserves = [ref.invariant("durable")]
-    satisfies = [ref.requirement("receipt")]
+    preserves = [ref.Invariant("durable")]
+    satisfies = [ref.Requirement("receipt")]
     effects = ["blocking"]
-    calls = [ref.component("store").operation("put")]
+    calls = [ref.Component("store").operation("put")]
 }
 ael.Flow("submit") {
     title = "Submit", statement = "Submit a job.", mode = "pipeline"
-    steps = [ref.component("queue").operation("enqueue")]
+    steps = [ref.Component("queue").operation("enqueue")]
     effects = { forbids = ["unsafe"] }
 }
-ael.Operation(ref.component("queue"), "unrelated") {
+ael.Operation(ref.Component("queue"), "unrelated") {
     title = "Poll", statement = "Check an in-memory counter."
     effects = { forbids = ["io"] }
 }
-impl.Bind(ref.component("queue").operation("unrelated")) {
+impl.Bind(ref.Component("queue").operation("unrelated")) {
     code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}, impl.Label("counter")]
     verifiers = [impl.File("tests/poll.rs")]
 }
-ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
-impl.Bind(ref.component("queue").operation("enqueue")) {
+ael.Operation(ref.Component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
+impl.Bind(ref.Component("queue").operation("enqueue")) {
     code = [impl.Symbol("route") {purpose = "Read the job."}, impl.Symbol("store")]
 }
-impl.Bind(ref.component("queue").operation("inspect")) {
+impl.Bind(ref.Component("queue").operation("inspect")) {
     code = [impl.Symbol("route") {purpose = "Read the ticket."}]
 }
 "#,
@@ -974,9 +974,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
-ael.Operation(ref.component("queue"), "send") { title = "Send", statement = "Send a job." }
-impl.Bind(ref.component("queue")) { code = [impl.Symbol("Queue")] }
-impl.Bind(ref.component("queue").operation("send")) {
+ael.Operation(ref.Component("queue"), "send") { title = "Send", statement = "Send a job." }
+impl.Bind(ref.Component("queue")) { code = [impl.Symbol("Queue")] }
+impl.Bind(ref.Component("queue").operation("send")) {
     code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
     verifiers = [impl.Symbol("sends_once")]
 }
@@ -1078,7 +1078,7 @@ impl.Bind(ref.component("queue").operation("send")) {
 import ael.impl
 import ael.ref
 ael.Component("core") { title = "Core", statement = "Core." }
-impl.Bind(ref.component("core")) {
+impl.Bind(ref.Component("core")) {
     code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
             impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
 }
@@ -1114,7 +1114,7 @@ impl.Bind(ref.component("core")) {
 import ael.impl
 import ael.ref
 ael.Component("core") { title = "Core", statement = "Core." }
-impl.Bind(ref.component("core")) {
+impl.Bind(ref.Component("core")) {
     code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]
 }
 "#,
@@ -1207,11 +1207,11 @@ import ael.ref
 change.Change("migrate") {
     title = "Migrate", statement = "Replace clock assumption."
     rationale = "Adopt hybrid logical clocks."
-    motivated_by = [ref.assumption("addressed")]
+    motivated_by = [ref.Assumption("addressed")]
     waivers = [
         change.Waiver {
             rule = "spec/*"
-            scope = [ref.component("core")]
+            scope = [ref.Component("core")]
             reason = "Invalid non-waivable category."
         }
     ]

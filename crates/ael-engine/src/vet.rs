@@ -1048,22 +1048,22 @@ mod tests {
 ael.Component("app") {
     title = "App"
     statement = "Application entrypoint."
-    uses = [ref.component("umbrella")]
-    forbids = [ref.component("base")]
+    uses = [ref.Component("umbrella")]
+    forbids = [ref.Component("base")]
 }
 ael.Component("umbrella") {
     title = "Umbrella"
     statement = "Shared umbrella header."
-    uses = [ref.component("base")]
+    uses = [ref.Component("base")]
 }
 ael.Component("base") {
     title = "Base"
     statement = "Low-level base."
 }
 
-impl.Bind(ref.component("app")) { code = [impl.Glob("src/app/**")] }
-impl.Bind(ref.component("umbrella")) { code = [impl.Glob("src/umbrella/**")] }
-impl.Bind(ref.component("base")) { code = [impl.Glob("src/base/**")] }
+impl.Bind(ref.Component("app")) { code = [impl.Glob("src/app/**")] }
+impl.Bind(ref.Component("umbrella")) { code = [impl.Glob("src/umbrella/**")] }
+impl.Bind(ref.Component("base")) { code = [impl.Glob("src/base/**")] }
 "#),
         );
 
@@ -1096,22 +1096,22 @@ impl.Bind(ref.component("base")) { code = [impl.Glob("src/base/**")] }
 ael.Component("app") {
     title = "App"
     statement = "Updated statement."
-    uses = [ref.component("umbrella")]
-    forbids = [ref.component("base")]
+    uses = [ref.Component("umbrella")]
+    forbids = [ref.Component("base")]
 }
 ael.Component("umbrella") {
     title = "Umbrella"
     statement = "Shared umbrella header."
-    uses = [ref.component("base")]
+    uses = [ref.Component("base")]
 }
 ael.Component("base") {
     title = "Base"
     statement = "Low-level base."
 }
 
-impl.Bind(ref.component("app")) { code = [impl.Glob("src/app/**")] }
-impl.Bind(ref.component("umbrella")) { code = [impl.Glob("src/umbrella/**")] }
-impl.Bind(ref.component("base")) { code = [impl.Glob("src/base/**")] }
+impl.Bind(ref.Component("app")) { code = [impl.Glob("src/app/**")] }
+impl.Bind(ref.Component("umbrella")) { code = [impl.Glob("src/umbrella/**")] }
+impl.Bind(ref.Component("base")) { code = [impl.Glob("src/base/**")] }
 "#),
         );
         let second = engine.vet(&VetOptions::default()).unwrap();
@@ -1134,14 +1134,14 @@ impl.Bind(ref.component("base")) { code = [impl.Glob("src/base/**")] }
 ael.Component("a") {
     title = "A"
     statement = "Declares use of B only."
-    uses = [ref.component("b")]
+    uses = [ref.Component("b")]
 }
 ael.Component("b") { title = "B", statement = "B module." }
 ael.Component("c") { title = "C", statement = "C module." }
 
-impl.Bind(ref.component("a")) { code = [impl.Glob("src/a/**")] }
-impl.Bind(ref.component("b")) { code = [impl.Glob("src/b/**")] }
-impl.Bind(ref.component("c")) { code = [impl.Glob("src/c/**")] }
+impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a/**")] }
+impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b/**")] }
+impl.Bind(ref.Component("c")) { code = [impl.Glob("src/c/**")] }
 "#),
         );
 
@@ -1202,9 +1202,9 @@ ael.Component("api") { title = "API", statement = "HTTP layer." }
 ael.Component("core") { title = "Core", statement = "Core domain." }
 ael.Component("util") { title = "Util", statement = "Helpers." }
 
-impl.Bind(ref.component("api")) { code = [impl.Glob("src/api/**")] }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/core/**")] }
-impl.Bind(ref.component("util")) { code = [impl.Glob("src/util/**")] }
+impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api/**")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
+impl.Bind(ref.Component("util")) { code = [impl.Glob("src/util/**")] }
 "#),
         );
 
@@ -1254,15 +1254,15 @@ impl.Bind(ref.component("util")) { code = [impl.Glob("src/util/**")] }
 ael.Component("app") {
     title = "App"
     statement = "Application layer."
-    forbids = [ref.component("db")]
+    forbids = [ref.Component("db")]
 }
 ael.Component("db") {
     title = "DB"
     statement = "Database layer."
 }
 
-impl.Bind(ref.component("app")) { code = [impl.Glob("src/app/**")] }
-impl.Bind(ref.component("db")) { code = [impl.Glob("src/db/**")] }
+impl.Bind(ref.Component("app")) { code = [impl.Glob("src/app/**")] }
+impl.Bind(ref.Component("db")) { code = [impl.Glob("src/db/**")] }
 "#),
         );
         repo.commit("initial");
@@ -1285,7 +1285,7 @@ change.Change("migrate_db") {
     waivers = [
         change.Waiver {
             rule = "arch/forbidden-dep"
-            scope = [ref.component("app")]
+            scope = [ref.Component("app")]
             reason = "Tracked migration"
         }
     ]
@@ -1324,11 +1324,11 @@ ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall." 
 ael.Component("native_a") { title = "Native A", statement = "C caller." }
 ael.Component("native_b") { title = "Native B", statement = "C callee." }
 
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/core/**")] }
-impl.Bind(ref.component("api")) { code = [impl.Glob("src/api/**")] }
-impl.Bind(ref.component("catchall")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("native_a")) { code = [impl.Glob("native/a.c")] }
-impl.Bind(ref.component("native_b")) { code = [impl.Glob("native/b.h")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
+impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api/**")] }
+impl.Bind(ref.Component("catchall")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("native_a")) { code = [impl.Glob("native/a.c")] }
+impl.Bind(ref.Component("native_b")) { code = [impl.Glob("native/b.h")] }
 "#),
         );
 
@@ -1391,7 +1391,7 @@ impl.Bind(ref.component("native_b")) { code = [impl.Glob("native/b.h")] }
             "system.k",
             &kcl(r#"
 ael.Component("comp_a") { title = "A", statement = "A component." }
-impl.Bind(ref.component("comp_a")) { code = [impl.Glob("src/a.c")] }
+impl.Bind(ref.Component("comp_a")) { code = [impl.Glob("src/a.c")] }
 "#),
         );
         for i in 0..6 {

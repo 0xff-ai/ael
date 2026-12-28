@@ -2305,9 +2305,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("core") { title = "Core", statement = "Core module." }
-ael.Operation(ref.component("core"), "run") { title = "Run", statement = "Run primary logic." }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.Symbol("alpha")] }
+ael.Operation(ref.Component("core"), "run") { title = "Run", statement = "Run primary logic." }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("alpha")] }
 "#;
 
     fn cache_repo() -> ael_testkit::TestRepo {

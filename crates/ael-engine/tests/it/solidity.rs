@@ -23,20 +23,20 @@ const APP: &str = "src/app/Router.sol";
 fn vault(#[case] gap: &str) -> anyhow::Result<()> {
     let mut r = project("");
     let spec = kcl(r#"
-ael.Component("core") { title="Vault", statement="Vault", forbids=[ref.component("app"),ref.component("forge")] }
-ael.Component("app") { title="App", statement="App", forbids=[ref.component("oz")] }
+ael.Component("core") { title="Vault", statement="Vault", forbids=[ref.Component("app"),ref.Extern("forge")] }
+ael.Component("app") { title="App", statement="App", forbids=[ref.Extern("oz")] }
 ael.Extern("oz") { title="Oz", statement="Contracts" }
 ael.Extern("forge") { title="Forge", statement="Test" }
-ael.Operation(ref.component("core"),"deposit") { title="Deposit", statement="Deposit", preserves=[ref.invariant("owner")] }
-ael.Invariant("owner") { title="Owner", category="safety", statement="Owner only", scope=[ref.component("core").operation("deposit")] }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/core/**")] }
-impl.Bind(ref.component("app")) { code = [impl.Glob("src/app/**")] }
-impl.Bind(ref.component("oz")) { code = [impl.Package("@openzeppelin/contracts")] }
-impl.Bind(ref.component("forge")) { code = [impl.Package("forge-std")] }
-impl.Bind(ref.component("core").operation("deposit")) {
+ael.Operation(ref.Component("core"),"deposit") { title="Deposit", statement="Deposit", preserves=[ref.Invariant("owner")] }
+ael.Invariant("owner") { title="Owner", category="safety", statement="Owner only", scope=[ref.Component("core").operation("deposit")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
+impl.Bind(ref.Component("app")) { code = [impl.Glob("src/app/**")] }
+impl.Bind(ref.Extern("oz")) { code = [impl.Package("@openzeppelin/contracts")] }
+impl.Bind(ref.Extern("forge")) { code = [impl.Package("forge-std")] }
+impl.Bind(ref.Component("core").operation("deposit")) {
     code=[impl.Symbol(name) for name in ["Vault::deposit","Vault.deposit","Vault::onlyOwner","Vault::Deposit"]]
 }
-impl.Bind(ref.invariant("owner")) { verifiers=[impl.Symbol("VaultTest::test_Deposit")] }
+impl.Bind(ref.Invariant("owner")) { verifiers=[impl.Symbol("VaultTest::test_Deposit")] }
 "#);
     let vault = r#"interface IVault { function deposit(uint256 n) external; }
 contract Vault is IVault {
@@ -215,8 +215,8 @@ fn boundaries(
     let mut spec = kcl(r#"
 ael.Component("core") { title="Core", statement="Core" }
 ael.Component("app") { title="App", statement="App", forbids=[ref.Component("core")] + [ref.Extern(n) for n in ["hardhat","npm","sub","alias","forge","solmate","uni"]] }
-impl.Bind(ref.component("core")) { code = [impl.Glob("packages/core/**")] }
-impl.Bind(ref.component("app")) { code = [impl.Glob("packages/app/contracts/**"),impl.Glob("src/core/**")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("packages/core/**")] }
+impl.Bind(ref.Component("app")) { code = [impl.Glob("packages/app/contracts/**"),impl.Glob("src/core/**")] }
 "#);
     let deps = "hardhat:hardhat npm:@openzeppelin/contracts sub:openzeppelin-contracts alias:@oz-alias forge:forge-std solmate:solmate-6.0 uni:v3-core";
     for dep in deps.split_whitespace() {
@@ -230,7 +230,7 @@ impl.Bind(ref.component("app")) { code = [impl.Glob("packages/app/contracts/**")
             _ => format!("impl.Package('{pkg}')"),
         };
         spec += &format!(
-            "\nael.Extern('{id}') {{ title='{id}', statement='External' }}\nimpl.Bind(ref.component('{id}')) {{ code=[{names}] }}\n"
+            "\nael.Extern('{id}') {{ title='{id}', statement='External' }}\nimpl.Bind(ref.Extern('{id}')) {{ code=[{names}] }}\n"
         );
     }
 

@@ -502,12 +502,12 @@ mod tests {
 import ael.impl
 import ael.ref
 
-core = ref.component("core")
+core = ref.Component("core")
 ael.Component("core") { title = "Core", statement = "Core." }
 ael.Operation(core, "run") { title = "Run", statement = "Run." }
 ael.Operation(core, "stop") { title = "Stop", statement = "Stop." }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("run")] }
 impl.Bind(core.operation("stop")) { code = [impl.Symbol("stop")] }
 extra = [impl.Bind(core) { code = [impl.File("src/extra.rs")] }]
 "#,
@@ -547,7 +547,7 @@ components = [
     ael.Component("alpha") { title = "Alpha", statement = "Alpha." }
     ael.Component("beta") { title = "Beta", statement = "Beta." }
 ]
-security.Label(ref.component("missing")) { privilege = "privileged" }
+security.Label(ref.Component("missing")) { privilege = "privileged" }
 "#,
         )
         .unwrap();

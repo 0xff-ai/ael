@@ -16,9 +16,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("fixture") { title = "Fixture", statement = "Fixture." }
-ael.Operation(ref.component("fixture"), "tick") { title = "Tick", statement = "Tick." }
-impl.Bind(ref.component("fixture")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("fixture").operation("tick")) { code = [impl.Symbol("tick")] }
+ael.Operation(ref.Component("fixture"), "tick") { title = "Tick", statement = "Tick." }
+impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("fixture").operation("tick")) { code = [impl.Symbol("tick")] }
 "#,
         )
         .write(

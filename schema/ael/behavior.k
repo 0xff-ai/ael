@@ -46,9 +46,9 @@ schema Step[exec: OperationRef | FlowRef | ComponentRef | ExternRef]:
     Examples
     --------
     ```kcl
-    ael.Step(ref.component("card_vault")) {
+    ael.Step(ref.Component("card_vault")) {
         action = "Detokenizes PAN inside PCI enclave and authorizes via card_network."
-        on_error = ref.component("ledger").operation("void_auth")
+        on_error = ref.Component("ledger").operation("void_auth")
     }
     ```
     """

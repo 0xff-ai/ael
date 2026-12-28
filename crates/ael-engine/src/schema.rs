@@ -422,7 +422,7 @@ ael.Component("store") {
     title = "Fixture", statement = "Stores records."
 }
 
-impl.Bind(ref.component("store")) {
+impl.Bind(ref.Component("store")) {
     code = [impl.Glob("src/lib.rs"), impl.Symbol("store")]
 }
 "#,

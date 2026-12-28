@@ -24,9 +24,9 @@ schema Label[ref: ael.Ref]:
     Examples
     --------
     ```kcl
-    security.Label(ref.component("vault")) { privilege = "privileged" }
-    security.Label(ref.interface("public_http")) { integrity = "untrusted" }
-    security.Label(ref.component("gateway").operation("verify_jwt")) { sanitizes = [ref.invariant("auth_required")] }
+    security.Label(ref.Component("vault")) { privilege = "privileged" }
+    security.Label(ref.Interface("public_http")) { integrity = "untrusted" }
+    security.Label(ref.Component("gateway").operation("verify_jwt")) { sanitizes = [ref.Invariant("auth_required")] }
     ```
     """
     target: ael.Ref = ref

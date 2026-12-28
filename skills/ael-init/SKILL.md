@@ -37,7 +37,7 @@ In `.ael/system.k`, declare:
 - `ael.System`: what the system is, its organising idea, and what the spec intentionally leaves out or models as ownership-only.
 - `ael.Term`: any overloaded or project-specific word a newcomer would misread.
 - `ael.Component`: one per real architectural boundary—a build unit, package, or distinct runtime/trust layer with its own dependency rules—not individual files, so new files added to an existing package are owned automatically. Bind each with repo-relative `/` `impl.Glob` patterns (logical parent components need no globs). Put vendored, generated, and fixture paths in `[ael] ignore` inside `.ael/kcl.mod`, not test directories—ignored paths are excluded from indexing, so tests under them cannot be bound as symbol verifiers.
-- `ael.Extern`: a dependency outside this repository that the spec needs to name, such as a database a component uses or a library only one component may import—not every third-party package. Refer to it with `ref.component("<id>")` and bind its packages with `impl.Package`.
+- `ael.Extern`: a dependency outside this repository that the spec needs to name, such as a database a component uses or a library only one component may import—not every third-party package. Refer to it with `ref.Extern("<id>")` and bind its packages with `impl.Package`.
 - `uses` for actual cross-component dependencies and for the interfaces a component depends on, and `forbids` only for intentional architectural boundaries backed by docs, history, or a `Decision`. Say why on the reference: `per` when the boundary follows from a recorded requirement, invariant or decision, `reason` for a local explanation. An observed absence of imports is not by itself a rule.
 
 Without source files, skip globs, `ael vet`, and bindings. Otherwise run `ael vet` until every production file has an owner and every live cross-component dependency is accounted for.
@@ -69,7 +69,7 @@ In `.ael/<subsystem>.k` (or a second file), model the mechanisms identified in S
   - Ordering ("delivered in the order they arrive") and retention ("deleted after two weeks") answer none of the three questions. When a reader relies on one, write it as an `Invariant` and list it in the state's `preserves`. When none does, or the `statement` already says it, add nothing.
   - Give a guarantee its own `Invariant` when it has a test, when code outside the component relies on it, or when it holds only under some settings (`holds_in`). List it in `preserves` and keep the answer short: "Acknowledged writes survive a process crash. `durable_before_ack` covers power loss."
 
-  Declare the phases of a lifecycle with `ael.Phase("<name>")` and connect them with `ael.Transition`, whose `from` and `to` are `ref.phase("<name>")`. Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it, such as `ael.Phase("sealed") {statement = "Accepts no more entries."}`. Leave it out when the name is enough, and never restate the name.
+  Declare the phases of a lifecycle with `ael.Phase("<name>")` and connect them with `ael.Transition`, whose `from` and `to` are `ref.Phase("<name>")`. Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it, such as `ael.Phase("sealed") {statement = "Accepts no more entries."}`. Leave it out when the name is enough, and never restate the name.
 - **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`, `effects`), `Flow` (multi-step sequences or crash recovery).
 - **Reasoning:** `Decision` (`rationale`, `affects`, `rejected_alternatives`), `Tradeoff` (competing commitments), `Assumption` (`if_broken` stating what fails if the premise breaks).
 
@@ -133,9 +133,9 @@ ael.Decision("validate_in_ledger") {
     title = "Validate in the ledger"
     statement = "Balance validation lives in the ledger so every transport passes through it."
     rationale = "A second transport or CLI importer would bypass validation in the HTTP layer."
-    motivated_by = [ref.requirement("offline_import")]
-    affects = [ref.component("ledger"), ref.component("api")]
-    assumes = [ref.assumption("durable_fsync")]
+    motivated_by = [ref.Requirement("offline_import")]
+    affects = [ref.Component("ledger"), ref.Component("api")]
+    assumes = [ref.Assumption("durable_fsync")]
     rejected_alternatives = {validate_in_api = "Each transport would repeat the check and drift."}
 }
 
@@ -143,23 +143,23 @@ ael.Invariant("log_is_balanced") {
     title = "Log is balanced"
     statement = "Every posting in the log has equal debits and credits."
     description = "Exception: historical postings loaded by the migration importer are trusted and not rechecked."
-    scope = [ref.component("ledger")]
-    assumes = [ref.assumption("durable_fsync")]
+    scope = [ref.Component("ledger")]
+    assumes = [ref.Assumption("durable_fsync")]
 }
 
 ael.Component("api") {
     title = "API"
     statement = "Translates external requests into ledger operations."
-    uses = [ref.component("ledger", purpose = "Submits postings.")]
+    uses = [ref.Component("ledger", purpose = "Submits postings.")]
 }
 
 ael.Component("ledger") {
     title = "Ledger"
     statement = "Owns posting rules and the append-only entry log."
-    forbids = [ref.component("api", per = ref.decision("validate_in_ledger"))]
+    forbids = [ref.Component("api", per = ref.Decision("validate_in_ledger"))]
 }
 
-ael.State(ref.component("ledger"), "entry_log") {
+ael.State(ref.Component("ledger"), "entry_log") {
     title = "Append-only entry log"
     statement = "Persists accepted postings in commit order until sealed."
     access = "owner_only"
@@ -171,43 +171,43 @@ ael.State(ref.component("ledger"), "entry_log") {
         ael.Phase("open")
         ael.Phase("sealed") {statement = "Accepts no more postings."}
     ]
-    transitions = [ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), via = [ref.component("ledger").operation("seal_log")]}]
-    preserves = [ref.invariant("log_is_balanced")]
+    transitions = [ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Component("ledger").operation("seal_log")]}]
+    preserves = [ref.Invariant("log_is_balanced")]
 }
 
-ael.Operation(ref.component("ledger"), "post_entry") {
+ael.Operation(ref.Component("ledger"), "post_entry") {
     title = "Post entry"
     statement = "Appends one balanced posting to an open log, or rejects it and writes nothing."
     description = "Sums debit and credit sides before writing. Unbalanced postings and writes to a sealed log fail without mutating the log."
-    writes = [ref.component("ledger").state("entry_log")]
+    writes = [ref.Component("ledger").state("entry_log")]
     effects = ael.EffectSpec {has = ["io"], forbids = ["unsafe"]}
     errors = {
         unbalanced = "Writes nothing; caller may correct and retry."
         log_sealed = "Writes nothing; caller must open a new epoch."
     }
-    satisfies = [ref.requirement("offline_import")]
-    preserves = [ref.invariant("log_is_balanced")]
+    satisfies = [ref.Requirement("offline_import")]
+    preserves = [ref.Invariant("log_is_balanced")]
 }
 
-ael.Operation(ref.component("ledger"), "seal_log") {
+ael.Operation(ref.Component("ledger"), "seal_log") {
     title = "Seal log"
     statement = "Closes the active log epoch so later postings are rejected."
-    writes = [ref.component("ledger").state("entry_log")]
+    writes = [ref.Component("ledger").state("entry_log")]
 }
 
-impl.Bind(ref.component("api")) {code = [impl.Glob("src/api/**")]}
-impl.Bind(ref.component("ledger")) {code = [impl.Glob("src/ledger/**")]}
-impl.Bind(ref.component("ledger").state("entry_log")) {code = [impl.Symbol("EntryLog")]}
-impl.Bind(ref.component("ledger").operation("post_entry")) {
+impl.Bind(ref.Component("api")) {code = [impl.Glob("src/api/**")]}
+impl.Bind(ref.Component("ledger")) {code = [impl.Glob("src/ledger/**")]}
+impl.Bind(ref.Component("ledger").state("entry_log")) {code = [impl.Symbol("EntryLog")]}
+impl.Bind(ref.Component("ledger").operation("post_entry")) {
     code = [impl.Symbol("post_entry")]
     verifiers = [impl.Symbol("rejects_unbalanced_entry") {purpose = "Returns unbalanced error when debits differ from credits."}]
     gaps = [impl.Gap {reason = "No test reads the log after rejection, so a partial write would still pass."}]
 }
-impl.Bind(ref.component("ledger").operation("seal_log")) {
+impl.Bind(ref.Component("ledger").operation("seal_log")) {
     code = [impl.Symbol("seal_log")]
     gaps = [impl.Gap {reason = "No test verifies postings fail after sealing."}]
 }
-impl.Bind(ref.invariant("log_is_balanced")) {
+impl.Bind(ref.Invariant("log_is_balanced")) {
     gaps = [impl.Gap {reason = "The migration importer exception is untested."}]
 }
 ```

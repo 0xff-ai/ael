@@ -42,8 +42,8 @@ schema Tradeoff[slug: str](Entity):
         statement = "Fsync every WAL commit instead of batching asynchronously."
         rationale = "Zero acknowledged data loss outweighs single-writer latency."
         sides = [
-            ael.TradeoffSide { item = ref.invariant("wal_before_ack"), direction = "improves", explanation = "Survives power loss." }
-            ael.TradeoffSide { item = ref.requirement("low_latency"), direction = "degrades", explanation = "Adds fsync latency." }
+            ael.TradeoffSide { item = ref.Invariant("wal_before_ack"), direction = "improves", explanation = "Survives power loss." }
+            ael.TradeoffSide { item = ref.Requirement("low_latency"), direction = "degrades", explanation = "Adds fsync latency." }
         ]
     }
     ```

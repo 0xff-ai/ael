@@ -18,15 +18,15 @@ schema Ref:
         len(id) > 0, "reference id must be non-empty"
 
 schema RequirementRef(Ref):
-    """Ref to `Requirement` (`ref.requirement`)."""
+    """Ref to `Requirement` (`ref.Requirement`)."""
     kind = "requirement"
 
 schema InvariantRef(Ref):
-    """Ref to `Invariant` (`ref.invariant`)."""
+    """Ref to `Invariant` (`ref.Invariant`)."""
     kind = "invariant"
 
 schema InterfaceRef(Ref):
-    """Ref to `Interface` (`ref.interface`).
+    """Ref to `Interface` (`ref.Interface`).
 
     `purpose` describes one `Component.uses` entry. AEL rejects it on a reference in any other field.
     """
@@ -34,27 +34,27 @@ schema InterfaceRef(Ref):
     purpose?: str # Why the component depends on this interface, in the present tense. Must be non-empty when set.
 
 schema StateRef(Ref):
-    """Ref to `State` (`ref.component(...).state(...)`)."""
+    """Ref to `State` (`ref.Component(...).state(...)`)."""
     kind = "state"
 
 schema OperationRef(Ref):
-    """Ref to `Operation` (`ref.component(...).operation(...)`)."""
+    """Ref to `Operation` (`ref.Component(...).operation(...)`)."""
     kind = "operation"
 
 schema FlowRef(Ref):
-    """Ref to `Flow` (`ref.flow`)."""
+    """Ref to `Flow` (`ref.Flow`)."""
     kind = "flow"
 
 schema DecisionRef(Ref):
-    """Ref to `Decision` (`ref.decision`)."""
+    """Ref to `Decision` (`ref.Decision`)."""
     kind = "decision"
 
 schema TradeoffRef(Ref):
-    """Ref to `Tradeoff` (`ref.tradeoff`)."""
+    """Ref to `Tradeoff` (`ref.Tradeoff`)."""
     kind = "tradeoff"
 
 schema AssumptionRef(Ref):
-    """Ref to `Assumption` (`ref.assumption`)."""
+    """Ref to `Assumption` (`ref.Assumption`)."""
     kind = "assumption"
 
 schema ComponentRef(Ref):

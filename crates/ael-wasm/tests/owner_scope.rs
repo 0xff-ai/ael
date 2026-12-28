@@ -46,20 +46,20 @@ import ael.impl
 import ael.ref
 
 ael.Component("store") { title = "Store", statement = "Store jobs." }
-ael.Component("outer") { title = "Outer", statement = "Manage jobs.", uses = [ref.component("store")], satisfies = [ref.requirement("offline")] }
-ael.Component("inner") { title = "Inner", statement = "Queue jobs.", parent = ref.component("outer") }
-impl.Bind(ref.component("outer")) { code = [impl.Glob("src/leaf/**")] }
-impl.Bind(ref.component("inner")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.component("inner"), "enqueue") { title = "Enqueue", statement = "Queue a job." }
-impl.Bind(ref.component("inner").operation("enqueue")) {
+ael.Component("outer") { title = "Outer", statement = "Manage jobs.", uses = [ref.Component("store")], satisfies = [ref.Requirement("offline")] }
+ael.Component("inner") { title = "Inner", statement = "Queue jobs.", parent = ref.Component("outer") }
+impl.Bind(ref.Component("outer")) { code = [impl.Glob("src/leaf/**")] }
+impl.Bind(ref.Component("inner")) { code = [impl.Glob("src/**")] }
+ael.Operation(ref.Component("inner"), "enqueue") { title = "Enqueue", statement = "Queue a job." }
+impl.Bind(ref.Component("inner").operation("enqueue")) {
     code = [impl.File("src/leaf/jobs.rs") {purpose = "Queue a job."}]
 }
 ael.Invariant("ordered") {
-    title = "Order", statement = "Preserve order.", scope = [ref.component("inner")]
+    title = "Order", statement = "Preserve order.", scope = [ref.Component("inner")]
 }
 ael.Invariant("local") {
     title = "Local", statement = "Use local storage.", rationale = "Support offline use."
-    scope = [ref.component("outer")]
+    scope = [ref.Component("outer")]
 }
 ael.Requirement("offline") { title = "Offline", statement = "Users queue jobs without a network." }
 "#;
@@ -88,12 +88,12 @@ import ael.ref
 
 ael.Component("store") { title = "Store", statement = "Store jobs." }
 ael.Component("audit") { title = "Audit", statement = "Audit jobs." }
-ael.Component("alpha") { title = "Alpha", statement = "Save jobs.", uses = [ref.component("store")] }
-ael.Component("beta") { title = "Beta", statement = "Log jobs.", uses = [ref.component("audit")] }
-impl.Bind(ref.component("alpha")) { code = [impl.Glob("src/leaf/**")] }
-impl.Bind(ref.component("beta")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.component("alpha"), "enqueue") { title = "Enqueue", statement = "Queue a job." }
-impl.Bind(ref.component("alpha").operation("enqueue")) {
+ael.Component("alpha") { title = "Alpha", statement = "Save jobs.", uses = [ref.Component("store")] }
+ael.Component("beta") { title = "Beta", statement = "Log jobs.", uses = [ref.Component("audit")] }
+impl.Bind(ref.Component("alpha")) { code = [impl.Glob("src/leaf/**")] }
+impl.Bind(ref.Component("beta")) { code = [impl.Glob("src/**")] }
+ael.Operation(ref.Component("alpha"), "enqueue") { title = "Enqueue", statement = "Queue a job." }
+impl.Bind(ref.Component("alpha").operation("enqueue")) {
     code = [impl.File("src/leaf/shared.rs") {purpose = "Queue a job."}]
 }
 "#,
@@ -155,31 +155,31 @@ ael.Component("alpha") { title = "Alpha", statement = "Alpha service." }
 ael.Component("parent") {
     title = "Parent", statement = "Parent layer."
     forbids = [
-        ref.component("zeta", reason = "No zeta"),
-        ref.component("alpha", reason = "No alpha"),
-        ref.component("child", reason = "Parent forbids child subtree"),
+        ref.Component("zeta", reason = "No zeta"),
+        ref.Component("alpha", reason = "No alpha"),
+        ref.Component("child", reason = "Parent forbids child subtree"),
     ]
 }
 ael.Component("child") {
     title = "Child", statement = "Child module."
-    parent = ref.component("parent")
+    parent = ref.Component("parent")
 }
-impl.Bind(ref.component("child")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.component("child"), "run") {
+impl.Bind(ref.Component("child")) { code = [impl.Glob("src/**")] }
+ael.Operation(ref.Component("child"), "run") {
     title = "Run", statement = "Run work."
     effects = { forbids = ["unsafe"] }
 }
-ael.Operation(ref.component("child"), "helper") {
+ael.Operation(ref.Component("child"), "helper") {
     title = "Helper", statement = "Sibling operation in scope."
 }
-impl.Bind(ref.component("child").operation("run")) {
+impl.Bind(ref.Component("child").operation("run")) {
     code = [impl.File("src/work.rs") {purpose = "Runs work."}]
     gaps = [impl.Gap { reason = "Edge case pending" }]
 }
 ael.Decision("strict_layering") {
     title = "Strict layering", statement = "Isolate child."
     rationale = "Keep dependencies clean."
-    affects = [ref.component("child")]
+    affects = [ref.Component("child")]
 }
 "#;
     let [native, wasi] = file_contracts(spec, "src/work.rs");
@@ -228,11 +228,11 @@ import ael.ref
 ael.Component("alpha") { title = "Alpha", statement = "All sources." }
 ael.Component("beta") { title = "Beta", statement = "Nested sources." }
 ael.Component("flat") { title = "Flat", statement = "Top level only." }
-impl.Bind(ref.component("alpha")) { code = [impl.Glob("ui/**")] }
-impl.Bind(ref.component("beta")) {
+impl.Bind(ref.Component("alpha")) { code = [impl.Glob("ui/**")] }
+impl.Bind(ref.Component("beta")) {
     code = [impl.Glob("ui/src/ael/a*i.ts"), impl.Glob("ui/src/ael/a?i.ts"), impl.Glob("ui/src/ael/[a]pi.ts"), impl.File("ui/src/ael/api.ts")]
 }
-impl.Bind(ref.component("flat")) { code = [impl.Glob("ui/src/*.ts")] }
+impl.Bind(ref.Component("flat")) { code = [impl.Glob("ui/src/*.ts")] }
 "#,
         "ui/src/ael/api.ts",
     );
@@ -259,8 +259,8 @@ import ael.impl
 import ael.ref
 
 ael.Component("jobs") { title = "Jobs", statement = "Queue jobs." }
-ael.Operation(ref.component("jobs"), "enqueue") { title = "Add", statement = "Add job." }
-impl.Bind(ref.component("jobs").operation("enqueue")) {
+ael.Operation(ref.Component("jobs"), "enqueue") { title = "Add", statement = "Add job." }
+impl.Bind(ref.Component("jobs").operation("enqueue")) {
     code = [impl.File("src/jobs.rs")]
     verifiers = [impl.Symbol("check")]
 }
@@ -279,16 +279,16 @@ fn source_does_not_inherit_unrelated_verifiers_by_path() {
 import ael.impl
 import ael.ref
 ael.Component("jobs") { title = "Jobs", statement = "Queue jobs." }
-ael.Operation(ref.component("jobs"), "enqueue") { title = "Add", statement = "Add job." }
-impl.Bind(ref.component("jobs").operation("enqueue")) {
+ael.Operation(ref.Component("jobs"), "enqueue") { title = "Add", statement = "Add job." }
+impl.Bind(ref.Component("jobs").operation("enqueue")) {
     code = [impl.File("src/jobs.rs")]
     verifiers = [impl.File("tests/jobs.rs")]
 }
 ael.Invariant("durable") {
     title = "Durable", statement = "Persist jobs."
-    scope = [ref.component("jobs")]
+    scope = [ref.Component("jobs")]
 }
-impl.Bind(ref.invariant("durable")) { verifiers = [impl.File("src/jobs.rs")] }
+impl.Bind(ref.Invariant("durable")) { verifiers = [impl.File("src/jobs.rs")] }
 "#,
         "src/jobs.rs",
     );
@@ -307,17 +307,17 @@ import ael.ref
 
 ael.Component("modules") {
     title = "Modules", statement = "Optional features."
-    forbids = [ref.component("vault"), ref.component("external")]
+    forbids = [ref.Component("vault"), ref.Extern("external")]
 }
 ael.Component("vault") {
     title = "Vault", statement = "Holds credentials."
-    parent = ref.component("modules")
+    parent = ref.Component("modules")
 }
 ael.Extern("external") { title = "External", statement = "External dependency." }
-impl.Bind(ref.component("modules")) { code = [impl.Glob("src/modules/**")] }
-impl.Bind(ref.component("vault")) { code = [impl.Glob("src/modules/vault/**")] }
-ael.Operation(ref.component("vault"), "read") { title = "Read", statement = "Read key." }
-impl.Bind(ref.component("vault").operation("read")) {
+impl.Bind(ref.Component("modules")) { code = [impl.Glob("src/modules/**")] }
+impl.Bind(ref.Component("vault")) { code = [impl.Glob("src/modules/vault/**")] }
+ael.Operation(ref.Component("vault"), "read") { title = "Read", statement = "Read key." }
+impl.Bind(ref.Component("vault").operation("read")) {
     code = [impl.File("src/modules/vault/config.rs")]
 }
 "#;

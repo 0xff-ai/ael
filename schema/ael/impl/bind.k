@@ -81,9 +81,9 @@ schema Bind[ref: ael.Ref]:
     Examples
     --------
     ```kcl
-    impl.Bind(ref.component("storage")) { code = [impl.Glob("crates/storage/src/**")] }
-    impl.Bind(ref.component("tanstack_query")) { code = [impl.Package("@tanstack/react-query")] }
-    impl.Bind(ref.invariant("wal_before_ack")) { verifiers = [impl.Symbol("wal_tests::fsync_before_ack")] }
+    impl.Bind(ref.Component("storage")) { code = [impl.Glob("crates/storage/src/**")] }
+    impl.Bind(ref.Extern("tanstack_query")) { code = [impl.Package("@tanstack/react-query")] }
+    impl.Bind(ref.Invariant("wal_before_ack")) { verifiers = [impl.Symbol("wal_tests::fsync_before_ack")] }
     ```
     """
     target: ael.Ref = ref

@@ -40,10 +40,10 @@ fn minimal() -> TestRepo {
 pub(super) fn boundary(caller: &str, binding: &str, extra: &str) -> TestRepo {
     let r = TestRepo::new();
     let spec = format!(
-        r#"ael.Component("caller") {{ title="Caller", statement="Use public APIs.", forbids=[ref.component("secret")] }}
+        r#"ael.Component("caller") {{ title="Caller", statement="Use public APIs.", forbids=[ref.Component("secret")] }}
 ael.Component("secret") {{ title="Secret", statement="Private API." }}
-impl.Bind(ref.component("caller")) {{ code = [impl.Glob("{caller}")] }}
-impl.Bind(ref.component("secret")) {{ {binding} }}
+impl.Bind(ref.Component("caller")) {{ code = [impl.Glob("{caller}")] }}
+impl.Bind(ref.Component("secret")) {{ {binding} }}
 {extra}"#
     );
     r.with_kcl_mod("repo", &[]).spec("system.k", &kcl(&spec));
@@ -237,7 +237,7 @@ fn asset_scope() {
 }
 pub(super) fn operation(r: &TestRepo, owner: &str, code: &str) {
     let spec = format!(
-        "ael.Operation(ref.component('{owner}'),'run') {{title='Run',statement='Run task.'}}\nimpl.Bind(ref.component('{owner}').operation('run')) {{code=[{code}]}}"
+        "ael.Operation(ref.Component('{owner}'),'run') {{title='Run',statement='Run task.'}}\nimpl.Bind(ref.Component('{owner}').operation('run')) {{code=[{code}]}}"
     );
     r.spec("op.k", &kcl(&spec));
 }
@@ -246,7 +246,7 @@ pub(super) fn operation(r: &TestRepo, owner: &str, code: &str) {
 #[case::c("c", "app/main.c", "#include <shared.h>", "shared.h")]
 fn root_edits(#[case] lang: &str, #[case] caller: &str, #[case] import: &str, #[case] file: &str) {
     let safe = r#"ael.Component("safe") {title="Safe", statement="Public API."}
-impl.Bind(ref.component("safe")) {code = [impl.Glob("a/**")]}"#;
+impl.Bind(ref.Component("safe")) {code = [impl.Glob("a/**")]}"#;
     let mut r = boundary("app/**", "code = [impl.Glob('b/**')]", safe);
     r.write(caller, import)
         .write(&format!("a/{file}"), "")
@@ -361,7 +361,7 @@ fn root_shadow() {
         "app/**",
         "code = [impl.Glob('local/**')]",
         r#"ael.Extern("outside") {title="Outside",statement="External package."}
-impl.Bind(ref.component("outside")) {code = [impl.Package("pkg")]}
+impl.Bind(ref.Extern("outside")) {code = [impl.Package("pkg")]}
 ael.Extern("vendor.h") {title="Header",statement="External header."}"#,
     );
     fixture!(r,

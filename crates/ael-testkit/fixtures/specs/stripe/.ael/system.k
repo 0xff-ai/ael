@@ -31,28 +31,28 @@ ael.Invariant("no_raw_pan_outside_vault") {
     category = "security"
     title = "No raw PAN outside vault"
     statement = "No log, database table, or service outside card_vault may store or inspect raw card numbers."
-    scope = [ref.component("card_vault"), ref.component("api_gateway"), ref.component("payment_intents"), ref.component("ledger")]
+    scope = [ref.Component("card_vault"), ref.Component("api_gateway"), ref.Component("payment_intents"), ref.Component("ledger")]
 }
 
 ael.Invariant("zero_sum_double_entry") {
     category = "safety"
     title = "Zero sum double entry"
     statement = "For every committed ledger journal entry, the sum of debits equals the sum of credits per currency; entries are append-only."
-    scope = [ref.component("ledger"), ref.component("ledger").state("ledger_entries")]
+    scope = [ref.Component("ledger"), ref.Component("ledger").state("ledger_entries")]
 }
 
 ael.Invariant("idempotent_retry_safety") {
     category = "consistency"
     title = "Idempotent retry safety"
     statement = "Replaying a request with the same (merchant, Idempotency-Key) within TTL returns the exact prior outcome without re-executing side effects."
-    scope = [ref.component("api_gateway"), ref.component("api_gateway").state("idempotency_store"), ref.component("payment_intents").operation("confirm_payment_intent"), ref.component("payment_intents").operation("refund_payment")]
+    scope = [ref.Component("api_gateway"), ref.Component("api_gateway").state("idempotency_store"), ref.Component("payment_intents").operation("confirm_payment_intent"), ref.Component("payment_intents").operation("refund_payment")]
 }
 
 ael.Invariant("pan_never_leaves_pci_zone") {
     category = "security"
     title = "PAN never leaves PCI zone"
     statement = "Only components with privilege == privileged inside card_vault decrypt PANs; all other components exchange pm_* tokens."
-    scope = [ref.component("card_vault"), ref.component("card_vault").state("tokenized_cards")]
+    scope = [ref.Component("card_vault"), ref.Component("card_vault").state("tokenized_cards")]
 }
 
 ael.Invariant("authenticated_payment_request") {
@@ -60,9 +60,9 @@ ael.Invariant("authenticated_payment_request") {
     title = "Authenticated payment request"
     statement = "Public payment requests authenticate the merchant API key and validate payload schema and pm_* tokens before mutating state."
     scope = [
-        ref.component("api_gateway")
-        ref.component("payment_intents").operation("confirm_payment_intent")
-        ref.component("payment_intents").operation("refund_payment")
+        ref.Component("api_gateway")
+        ref.Component("payment_intents").operation("confirm_payment_intent")
+        ref.Component("payment_intents").operation("refund_payment")
     ]
 }
 
@@ -72,55 +72,55 @@ ael.Extern("card_network") {
     runtime = "external_acquirer_network"
     title = "Card network"
     statement = "External Visa, Mastercard and acquirer networks execute card authorizations that no local two-phase commit can roll back, and deliver T+1 clearing files."
-    implements = [ref.interface("iso8583_acquirer")]
+    implements = [ref.Interface("iso8583_acquirer")]
 }
 
 ael.Component("api_gateway") {
     title = "API gateway"
     statement = "Public HTTPS edge handling API auth, version pinning, rate limits, and atomic Idempotency-Key locking."
     runtime = "edge_service"
-    uses = [ref.component("payment_intents")]
-    forbids = [ref.component("card_vault"), ref.component("ledger")]
-    implements = [ref.interface("public_payments_api")]
-    preserves = [ref.invariant("idempotent_retry_safety")]
+    uses = [ref.Component("payment_intents")]
+    forbids = [ref.Component("card_vault"), ref.Component("ledger")]
+    implements = [ref.Interface("public_payments_api")]
+    preserves = [ref.Invariant("idempotent_retry_safety")]
 }
 
 ael.Component("card_vault") {
     title = "Card vault"
     statement = "Isolated PCI-DSS tokenization vault encrypting raw PANs and signing outbound acquirer messages."
     runtime = "pci_isolated_enclave"
-    uses = [ref.component("card_network"), ref.interface("iso8583_acquirer")]
-    forbids = [ref.component("api_gateway"), ref.component("ledger")]
-    satisfies = [ref.requirement("pci_isolation")]
-    preserves = [ref.invariant("no_raw_pan_outside_vault"), ref.invariant("pan_never_leaves_pci_zone")]
+    uses = [ref.Extern("card_network"), ref.Interface("iso8583_acquirer")]
+    forbids = [ref.Component("api_gateway"), ref.Component("ledger")]
+    satisfies = [ref.Requirement("pci_isolation")]
+    preserves = [ref.Invariant("no_raw_pan_outside_vault"), ref.Invariant("pan_never_leaves_pci_zone")]
 }
 
 ael.Component("payment_intents") {
     title = "Payment intents"
     statement = "Orchestrates the PaymentIntent state machine, recovery checkpoints, and merchant webhook dispatch."
     runtime = "core_payments_service"
-    uses = [ref.component("card_vault"), ref.component("ledger")]
-    implements = [ref.interface("merchant_webhooks")]
-    satisfies = [ref.requirement("exactly_once_charge"), ref.requirement("bounded_confirm_latency")]
-    preserves = [ref.invariant("idempotent_retry_safety")]
+    uses = [ref.Component("card_vault"), ref.Component("ledger")]
+    implements = [ref.Interface("merchant_webhooks")]
+    satisfies = [ref.Requirement("exactly_once_charge"), ref.Requirement("bounded_confirm_latency")]
+    preserves = [ref.Invariant("idempotent_retry_safety")]
 }
 
 ael.Component("ledger") {
     title = "Ledger"
     statement = "Immutable double-entry accounting ledger recording merchant balances, fees, reserves, and payouts."
     runtime = "ledger_service"
-    forbids = [ref.component("card_network"), ref.component("card_vault")]
-    satisfies = [ref.requirement("balanced_ledger")]
-    preserves = [ref.invariant("zero_sum_double_entry")]
+    forbids = [ref.Extern("card_network"), ref.Component("card_vault")]
+    satisfies = [ref.Requirement("balanced_ledger")]
+    preserves = [ref.Invariant("zero_sum_double_entry")]
 }
 
 ael.Component("settlement") {
     title = "Settlement"
     statement = "Daily T+1/T+2 clearing-file ingestor reconciling internal ledger entries against bank settlement reports."
     runtime = "batch_reconciler"
-    uses = [ref.component("ledger"), ref.component("card_network")]
-    satisfies = [ref.requirement("balanced_ledger")]
-    preserves = [ref.invariant("zero_sum_double_entry")]
+    uses = [ref.Component("ledger"), ref.Extern("card_network")]
+    satisfies = [ref.Requirement("balanced_ledger")]
+    preserves = [ref.Invariant("zero_sum_double_entry")]
 }
 
 ael.Interface("public_payments_api") {
@@ -128,7 +128,7 @@ ael.Interface("public_payments_api") {
     title = "Public payments API"
     statement = "Version-pinned public HTTPS REST API requiring Idempotency-Key on mutating payment operations."
     compatibility = "Backward-compatible via per-account API version transforms."
-    preserves = [ref.invariant("idempotent_retry_safety")]
+    preserves = [ref.Invariant("idempotent_retry_safety")]
 }
 
 ael.Interface("iso8583_acquirer") {
@@ -145,7 +145,7 @@ ael.Interface("merchant_webhooks") {
     delivery = "at-least-once with exponential backoff; merchants deduplicate by event.id"
 }
 
-ael.State(ref.component("api_gateway"), "idempotency_store") {
+ael.State(ref.Component("api_gateway"), "idempotency_store") {
     access = "shared_write"
     title = "Idempotency store"
     statement = "Atomic lock + recovery-point record keyed by (merchant_id, idempotency_key) storing request hash and cached response."
@@ -153,10 +153,10 @@ ael.State(ref.component("api_gateway"), "idempotency_store") {
         durability = "A recorded key and its recovery point survive a service crash and the loss of a replica, so a retry resumes instead of charging again."
         isolation = "Of two concurrent requests with the same key, one gets the lock and the other sees that the key is in use."
     }
-    preserves = [ref.invariant("idempotent_retry_safety")]
+    preserves = [ref.Invariant("idempotent_retry_safety")]
 }
 
-ael.State(ref.component("payment_intents"), "payment_intent") {
+ael.State(ref.Component("payment_intents"), "payment_intent") {
     title = "Payment intent"
     statement = "Authoritative lifecycle record for a single customer payment attempt."
     guarantees = {
@@ -171,13 +171,13 @@ ael.State(ref.component("payment_intents"), "payment_intent") {
         ael.Phase("canceled")
     ]
     transitions = [
-        ael.Transition { from = ref.phase("requires_confirmation"), to = ref.phase("processing"), via = [ref.component("payment_intents").operation("confirm_payment_intent")] }
-        ael.Transition { from = ref.phase("processing"), to = ref.phase("succeeded"), via = [ref.component("payment_intents").operation("confirm_payment_intent")], condition = "acquirer approved & ledger posted" }
-        ael.Transition { from = ref.phase("processing"), to = ref.phase("requires_payment_method"), via = [ref.component("payment_intents").operation("confirm_payment_intent")], condition = "acquirer declined" }
+        ael.Transition { from = ref.Phase("requires_confirmation"), to = ref.Phase("processing"), via = [ref.Component("payment_intents").operation("confirm_payment_intent")] }
+        ael.Transition { from = ref.Phase("processing"), to = ref.Phase("succeeded"), via = [ref.Component("payment_intents").operation("confirm_payment_intent")], condition = "acquirer approved & ledger posted" }
+        ael.Transition { from = ref.Phase("processing"), to = ref.Phase("requires_payment_method"), via = [ref.Component("payment_intents").operation("confirm_payment_intent")], condition = "acquirer declined" }
     ]
 }
 
-ael.State(ref.component("ledger"), "ledger_entries") {
+ael.State(ref.Component("ledger"), "ledger_entries") {
     access = "shared_write"
     title = "Ledger entries"
     statement = "Append-only double-entry journal postings (adjustments are reversing entries, never in-place edits)."
@@ -185,10 +185,10 @@ ael.State(ref.component("ledger"), "ledger_entries") {
         durability = "A committed journal survives a service crash and the loss of a replica."
         isolation = "A reader sees all postings of a journal or none of them."
     }
-    preserves = [ref.invariant("zero_sum_double_entry")]
+    preserves = [ref.Invariant("zero_sum_double_entry")]
 }
 
-ael.State(ref.component("card_vault"), "tokenized_cards") {
+ael.State(ref.Component("card_vault"), "tokenized_cards") {
     access = "shared_read"
     title = "Tokenized cards"
     statement = "HSM-encrypted PAN records mapped to opaque pm_* tokens inside the PCI zone."
@@ -196,19 +196,19 @@ ael.State(ref.component("card_vault"), "tokenized_cards") {
         durability = "A stored card survives a service crash and the loss of a replica."
         isolation = "A reader finds a complete encrypted record for a token, or no record."
     }
-    preserves = [ref.invariant("pan_never_leaves_pci_zone")]
+    preserves = [ref.Invariant("pan_never_leaves_pci_zone")]
 }
 
 # --- Operations, Flows & Active Reasoning ---
 
-ext.PaymentEndpoint(ref.component("payment_intents"), "confirm_payment_intent") {
-    exposed_on = ref.interface("public_payments_api")
+ext.PaymentEndpoint(ref.Component("payment_intents"), "confirm_payment_intent") {
+    exposed_on = ref.Interface("public_payments_api")
     idempotency_key = True
     pci_scope = False
     title = "Confirm payment intent"
     statement = "Attempt authorization (and optional immediate capture) for a PaymentIntent using a tokenized payment method."
-    reads = [ref.component("api_gateway").state("idempotency_store"), ref.component("payment_intents").state("payment_intent"), ref.component("card_vault").state("tokenized_cards")]
-    writes = [ref.component("api_gateway").state("idempotency_store"), ref.component("payment_intents").state("payment_intent"), ref.component("ledger").state("ledger_entries")]
+    reads = [ref.Component("api_gateway").state("idempotency_store"), ref.Component("payment_intents").state("payment_intent"), ref.Component("card_vault").state("tokenized_cards")]
+    writes = [ref.Component("api_gateway").state("idempotency_store"), ref.Component("payment_intents").state("payment_intent"), ref.Component("ledger").state("ledger_entries")]
     pre = ["idempotency lock acquired atomically", "payment_intent is in requires_confirmation state"]
     post = ["ledger posted iff acquirer authorized", "cached response persisted atomically with recovery point"]
     errors = {
@@ -217,57 +217,57 @@ ext.PaymentEndpoint(ref.component("payment_intents"), "confirm_payment_intent") 
         CardDeclined = "402: acquirer declined; intent transitions back to requires_payment_method"
         AcquirerTimeout = "504: outcome ambiguous; recovery checkpoint queues async reversal/status inquiry"
     }
-    satisfies = [ref.requirement("exactly_once_charge"), ref.requirement("balanced_ledger"), ref.requirement("bounded_confirm_latency")]
-    preserves = [ref.invariant("idempotent_retry_safety"), ref.invariant("zero_sum_double_entry"), ref.invariant("pan_never_leaves_pci_zone")]
+    satisfies = [ref.Requirement("exactly_once_charge"), ref.Requirement("balanced_ledger"), ref.Requirement("bounded_confirm_latency")]
+    preserves = [ref.Invariant("idempotent_retry_safety"), ref.Invariant("zero_sum_double_entry"), ref.Invariant("pan_never_leaves_pci_zone")]
 }
 
-ext.PaymentEndpoint(ref.component("payment_intents"), "refund_payment") {
-    exposed_on = ref.interface("public_payments_api")
+ext.PaymentEndpoint(ref.Component("payment_intents"), "refund_payment") {
+    exposed_on = ref.Interface("public_payments_api")
     idempotency_key = True
     pci_scope = False
     title = "Refund payment"
     statement = "Issue a full or partial refund against a succeeded PaymentIntent and append reversing ledger entries."
-    reads = [ref.component("api_gateway").state("idempotency_store"), ref.component("payment_intents").state("payment_intent"), ref.component("ledger").state("ledger_entries")]
-    writes = [ref.component("api_gateway").state("idempotency_store"), ref.component("ledger").state("ledger_entries")]
+    reads = [ref.Component("api_gateway").state("idempotency_store"), ref.Component("payment_intents").state("payment_intent"), ref.Component("ledger").state("ledger_entries")]
+    writes = [ref.Component("api_gateway").state("idempotency_store"), ref.Component("ledger").state("ledger_entries")]
     pre = ["payment_intent is succeeded", "refund amount <= remaining unrefunded amount"]
     post = ["reversing double-entry journal posted to state.ledger_entries"]
     errors = {
         ExceedsChargeAmount = "400: refund exceeds remaining captured balance"
         ConcurrentRequest = "409: idempotency lock held by in-flight retry"
     }
-    satisfies = [ref.requirement("balanced_ledger")]
-    preserves = [ref.invariant("idempotent_retry_safety"), ref.invariant("zero_sum_double_entry")]
+    satisfies = [ref.Requirement("balanced_ledger")]
+    preserves = [ref.Invariant("idempotent_retry_safety"), ref.Invariant("zero_sum_double_entry")]
 }
 
-ael.Operation(ref.component("ledger"), "post_ledger_journal") {
+ael.Operation(ref.Component("ledger"), "post_ledger_journal") {
     title = "Post ledger journal"
     statement = "Atomically append a balanced set of debit/credit postings to the immutable ledger."
-    writes = [ref.component("ledger").state("ledger_entries")]
+    writes = [ref.Component("ledger").state("ledger_entries")]
     pre = ["sum(debits) == sum(credits) per currency", "unique external_ref_id"]
     post = ["immutable journal committed durably"]
     errors = {
         UnbalancedJournal = "reject: violates invariant.zero_sum_double_entry"
         DuplicatePosting = "return existing journal idempotently"
     }
-    preserves = [ref.invariant("zero_sum_double_entry")]
+    preserves = [ref.Invariant("zero_sum_double_entry")]
 }
 
 ael.Flow("charge_with_recovery_points") {
     mode = "pipeline"
     title = "Charge with recovery points"
     statement = "Idempotent payment confirmation pipeline across PCI card_vault authorization, ledger posting, and webhook dispatch."
-    trigger = ref.component("payment_intents").operation("confirm_payment_intent")
+    trigger = ref.Component("payment_intents").operation("confirm_payment_intent")
     steps = [
-        ref.component("payment_intents").operation("confirm_payment_intent")
-        ael.Step(ref.component("card_vault")) {
+        ref.Component("payment_intents").operation("confirm_payment_intent")
+        ael.Step(ref.Component("card_vault")) {
             action = "Detokenizes PAN inside PCI enclave and authorizes via external card_network."
         }
-        ref.component("ledger").operation("post_ledger_journal")
-        ael.Step(ref.component("api_gateway")) {
+        ref.Component("ledger").operation("post_ledger_journal")
+        ael.Step(ref.Component("api_gateway")) {
             action = "Persists cached idempotency response and enqueues merchant webhook."
         }
     ]
-    preserves = [ref.invariant("idempotent_retry_safety"), ref.invariant("zero_sum_double_entry"), ref.invariant("pan_never_leaves_pci_zone")]
+    preserves = [ref.Invariant("idempotent_retry_safety"), ref.Invariant("zero_sum_double_entry"), ref.Invariant("pan_never_leaves_pci_zone")]
 }
 
 ael.Flow("t_plus_1_settlement_reconcile") {
@@ -275,13 +275,13 @@ ael.Flow("t_plus_1_settlement_reconcile") {
     title = "T plus 1 settlement reconcile"
     statement = "Daily clearing-file reconciliation matching bank settlement records against immutable ledger entries."
     trigger = "schedule: daily clearing & settlement file arrival from card_network"
-    watches = [ref.component("ledger").state("ledger_entries")]
+    watches = [ref.Component("ledger").state("ledger_entries")]
     steps = [
         "1. settlement ingests authoritative bank clearing/settlement file"
         "2. match every settled line item against state.ledger_entries"
         "3. flag discrepancies (orphan auths, silent timeouts, fee mismatches) and post adjustment entries"
     ]
-    preserves = [ref.invariant("zero_sum_double_entry")]
+    preserves = [ref.Invariant("zero_sum_double_entry")]
 }
 
 ael.Decision("atomic_phases_with_recovery_points") {
@@ -292,11 +292,11 @@ ael.Decision("atomic_phases_with_recovery_points") {
         single_db_tx_around_acquirer = "Exhausts DB connection pools during acquirer latency spikes and still cannot roll back external network charges."
     }
     motivated_by = [
-        ref.requirement("exactly_once_charge")
-        ref.tradeoff("recovery_point_durability_vs_confirm_latency")
+        ref.Requirement("exactly_once_charge")
+        ref.Tradeoff("recovery_point_durability_vs_confirm_latency")
     ]
-    affects = [ref.component("payment_intents").operation("confirm_payment_intent"), ref.component("api_gateway").state("idempotency_store")]
-    assumes = [ref.assumption("acquirer_supports_reversal"), ref.assumption("settlement_files_authoritative")]
+    affects = [ref.Component("payment_intents").operation("confirm_payment_intent"), ref.Component("api_gateway").state("idempotency_store")]
+    assumes = [ref.Assumption("acquirer_supports_reversal"), ref.Assumption("settlement_files_authoritative")]
 }
 
 ael.Tradeoff("recovery_point_durability_vs_confirm_latency") {
@@ -304,17 +304,17 @@ ael.Tradeoff("recovery_point_durability_vs_confirm_latency") {
     statement = "Persisting synchronous recovery points before and after external card_network RPCs trades critical-path confirmation latency for crash-safe idempotency."
     rationale = "Double-charging or losing ledger consistency on mid-flight crashes is far costlier than additional local DB recovery-point writes."
     via = [
-        ref.component("payment_intents").operation("confirm_payment_intent")
-        ref.component("api_gateway").state("idempotency_store")
+        ref.Component("payment_intents").operation("confirm_payment_intent")
+        ref.Component("api_gateway").state("idempotency_store")
     ]
     sides = [
         ael.TradeoffSide {
-            item = ref.requirement("exactly_once_charge")
+            item = ref.Requirement("exactly_once_charge")
             direction = "improves"
             explanation = "Persisted recovery points guarantee safe retry resumption without duplicating acquirer charges or holding DB locks across external RPCs."
         }
         ael.TradeoffSide {
-            item = ref.requirement("bounded_confirm_latency")
+            item = ref.Requirement("bounded_confirm_latency")
             direction = "degrades"
             explanation = "Adds synchronous local DB recovery-point writes on the critical path of every confirm_payment_intent call."
         }
@@ -341,69 +341,69 @@ ael.Assumption("merchants_handle_unordered_webhooks") {
 
 # --- Implementation Bindings ---
 
-impl.Bind(ref.invariant("zero_sum_double_entry")) {
+impl.Bind(ref.Invariant("zero_sum_double_entry")) {
     verifiers = [impl.Symbol("ledger_tests::double_entry_conservation")]
 }
 
-impl.Bind(ref.invariant("idempotent_retry_safety")) {
+impl.Bind(ref.Invariant("idempotent_retry_safety")) {
     verifiers = [impl.Symbol("idempotency_tests::idempotency_race")]
 }
 
-impl.Bind(ref.invariant("no_raw_pan_outside_vault")) {
+impl.Bind(ref.Invariant("no_raw_pan_outside_vault")) {
     gaps = [impl.Gap { reason = "No test is bound to this claim. A handler outside card_vault that logs a raw card number would escape." }]
 }
 
-impl.Bind(ref.invariant("pan_never_leaves_pci_zone")) {
+impl.Bind(ref.Invariant("pan_never_leaves_pci_zone")) {
     verifiers = [impl.Symbol("pci_audit_tests::pci_boundary_audit")]
 }
 
-impl.Bind(ref.invariant("authenticated_payment_request")) {
+impl.Bind(ref.Invariant("authenticated_payment_request")) {
     verifiers = [impl.Symbol("auth_tests::rejects_unauthenticated_payment")]
 }
 
-impl.Bind(ref.requirement("bounded_confirm_latency")) {
+impl.Bind(ref.Requirement("bounded_confirm_latency")) {
     verifiers = [impl.Symbol("latency_benches::bench_confirm_p99_peak")]
 }
 
-impl.Bind(ref.component("payment_intents").operation("confirm_payment_intent")) {
+impl.Bind(ref.Component("payment_intents").operation("confirm_payment_intent")) {
     code = [impl.Symbol("payment_intents::confirm")]
 }
 
-impl.Bind(ref.component("payment_intents").operation("refund_payment")) {
+impl.Bind(ref.Component("payment_intents").operation("refund_payment")) {
     code = [impl.Symbol("payment_intents::refund")]
 }
 
-impl.Bind(ref.component("ledger").operation("post_ledger_journal")) {
+impl.Bind(ref.Component("ledger").operation("post_ledger_journal")) {
     code = [impl.Symbol("ledger::post_journal")]
 }
 
 # --- Security Pack Bindings ---
 
-security.Label(ref.interface("public_payments_api")) {
+security.Label(ref.Interface("public_payments_api")) {
     integrity = "untrusted"
     confidentiality = "public"
 }
 
-security.Label(ref.component("card_network")) {
+security.Label(ref.Extern("card_network")) {
     privilege = "untrusted"
 }
 
-security.Label(ref.component("card_vault")) {
+security.Label(ref.Component("card_vault")) {
     privilege = "privileged"
 }
 
-security.Label(ref.component("card_vault").state("tokenized_cards")) {
+security.Label(ref.Component("card_vault").state("tokenized_cards")) {
     confidentiality = "secret"
 }
 
-security.Label(ref.component("ledger").state("ledger_entries")) {
+security.Label(ref.Component("ledger").state("ledger_entries")) {
     integrity = "validated"
 }
 
-security.Label(ref.component("payment_intents").operation("confirm_payment_intent")) {
-    sanitizes = [ref.invariant("authenticated_payment_request")]
+security.Label(ref.Component("payment_intents").operation("confirm_payment_intent")) {
+    sanitizes = [ref.Invariant("authenticated_payment_request")]
 }
 
-security.Label(ref.component("payment_intents").operation("refund_payment")) {
-    sanitizes = [ref.invariant("authenticated_payment_request")]
+security.Label(ref.Component("payment_intents").operation("refund_payment")) {
+    sanitizes = [ref.Invariant("authenticated_payment_request")]
 }

@@ -233,7 +233,7 @@ define_rules! {
         slug: "security/taint",
         category: Security,
         statement: "Fires when `[ael] packs` enables `security` and untrusted input reaches a privileged operation or is written to `validated` or `trusted` state, or an untrusted component reaches `secret` state or interfaces, without passing an operation that `sanitizes` an in-scope `security` or `safety` invariant.",
-        fix: "Insert or route through a sanitizer operation declaring `security.Label(ref.component(\"<comp>\").operation(\"<op>\")) { sanitizes = [ref.invariant(\"<id>\")] }` on an in-scope `security` or `safety` invariant before privileged execution or trusted state writes, and keep secrets out of untrusted components.",
+        fix: "Insert or route through a sanitizer operation declaring `security.Label(ref.Component(\"<comp>\").operation(\"<op>\")) { sanitizes = [ref.Invariant(\"<id>\")] }` on an in-scope `security` or `safety` invariant before privileged execution or trusted state writes, and keep secrets out of untrusted components.",
         escalate: "Ask for a security review if `security.Label` privilege, integrity, confidentiality, or sanitizer assignments are wrong.",
     },
     ArchForbiddenEffect => {
@@ -338,7 +338,7 @@ define_rules! {
         slug: "lint/unverified-invariant",
         category: Lint,
         statement: "Fires when a `safety` or `security` invariant has neither `verifiers` nor `gaps` in any `impl.Bind`.",
-        fix: "Attach at least one verifier via `impl.Bind(ref.invariant(\"<id>\")) { verifiers = [impl.Symbol(\"...\")] }` (or `impl.Label`/`impl.File`) to the safety/security `Invariant`, or document the missing coverage with `gaps = [impl.Gap { reason = \"...\" }]`.",
+        fix: "Attach at least one verifier via `impl.Bind(ref.Invariant(\"<id>\")) { verifiers = [impl.Symbol(\"...\")] }` (or `impl.Label`/`impl.File`) to the safety/security `Invariant`, or document the missing coverage with `gaps = [impl.Gap { reason = \"...\" }]`.",
         escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
     },
     LintChallengedAssumption => {

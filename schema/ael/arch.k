@@ -35,13 +35,13 @@ schema Component[slug: str](Entity):
         title = "Storage"
         statement = "Persists entries in an append-only log."
         uses = [
-            ref.component("clock")
-            ref.interface("block_device", purpose = "Reads and writes log segments.")
+            ref.Component("clock")
+            ref.Interface("block_device", purpose = "Reads and writes log segments.")
         ]
         forbids = [
-            ref.component("hyper")
-            ref.component("api", per = ref.decision("log_first"))
-            ref.component("ui", reason = "The store must work without the HTTP layer.")
+            ref.Extern("hyper")
+            ref.Component("api", per = ref.Decision("log_first"))
+            ref.Component("ui", reason = "The store must work without the HTTP layer.")
         ]
     }
     ```
@@ -50,8 +50,8 @@ schema Component[slug: str](Entity):
     kind = "component"
     parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids`. Does not restrict who may use the children.
     runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
-    uses?: [ComponentRef | ExternRef | InterfaceRef] # Direct dependencies: each `Component` or `Extern` this one may call or import, and each `Interface` it depends on. Say why with `ref.component("x", purpose = "...")` or `ref.interface("x", purpose = "...")`.
-    forbids?: [ComponentRef | ExternRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.component("x", per = ref.decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.
+    uses?: [ComponentRef | ExternRef | InterfaceRef] # Direct dependencies: each `Component` or `Extern` this one may call or import, and each `Interface` it depends on. Say why with `ref.Component("x", purpose = "...")` or `ref.Interface("x", purpose = "...")`.
+    forbids?: [ComponentRef | ExternRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.Component("x", per = ref.Decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.
     implements?: [InterfaceRef] # `Interface`s provided or served by this component.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this component.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this component.
@@ -91,7 +91,7 @@ schema Phase[slug: str]:
     """Named phase of the state machine that a `State` goes through.
 
     A phase belongs to its `State` and is not an entity: it has no ID of its own. Transitions of the same
-    `State` name it with `ref.phase("<name>")`.
+    `State` name it with `ref.Phase("<name>")`.
 
     Examples
     --------
@@ -107,7 +107,7 @@ schema Phase[slug: str]:
         len(statement.strip()) > 0 if not isnullish(statement), "Phase `${name}` has an empty statement: say what being in the phase means, or remove `statement`"
 
 schema PhaseRef:
-    """Ref to a `Phase` of the enclosing `State` (`ref.phase`). It never names an entity, so it is not a `Ref`."""
+    """Ref to a `Phase` of the enclosing `State` (`ref.Phase`). It never names an entity, so it is not a `Ref`."""
     name: str # Name of the `Phase`.
 
 schema Transition:
@@ -145,10 +145,10 @@ schema State[comp: ComponentRef, slug: str](Entity):
     Examples
     --------
     ```kcl
-    ael.State(ref.component("store"), "balances") {
+    ael.State(ref.Component("store"), "balances") {
         title = "Balances"
         statement = "Current balance per account."
-        derived_from = ref.component("store").state("log")
+        derived_from = ref.Component("store").state("log")
         guarantees = {
             durability = "Lost on a crash and rebuilt from the log."
             isolation = "Readers see only complete updates."
@@ -164,7 +164,7 @@ schema State[comp: ComponentRef, slug: str](Entity):
     derived_from?: StateRef # Authoritative upstream `State` this copy, cache, index or projection derives from. Requires `guarantees.freshness`.
     guarantees: _StateGuarantees # What a reader can count on, one sentence or two per field.
     phases?: [Phase] # Ordered state-machine phases with unique names (required when `transitions` is declared).
-    transitions?: [Transition] # Legal transitions. Their `from` and `to` name an entry of `phases` with `ref.phase`.
+    transitions?: [Transition] # Legal transitions. Their `from` and `to` name an entry of `phases` with `ref.Phase`.
     preserves?: [InvariantRef] # `Invariant`s this state upholds, such as its ordering, its retention, or a guarantee that has its own test.
 
     check:

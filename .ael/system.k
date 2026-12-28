@@ -10,96 +10,96 @@ ael.Component("core") {
 ael.Component("ael_model") {
     title = "AEL Model"
     statement = "Defines typed entities, graph relations, diagnostics and the report types shared across runtimes."
-    parent = ref.component("core")
-    satisfies = [ref.requirement("deterministic_verification"), ref.requirement("portable_compilation")]
+    parent = ref.Component("core")
+    satisfies = [ref.Requirement("deterministic_verification"), ref.Requirement("portable_compilation")]
     forbids = [
-        ref.component("ael_kcl", per = ref.decision("layered_workspace"))
-        ref.component("ael_ast", per = ref.decision("layered_workspace"))
-        ref.component("ael_langs", per = ref.decision("layered_workspace"))
-        ref.component("ael_engine", per = ref.decision("layered_workspace"))
-        ref.component("ael_cli", per = ref.decision("layered_workspace"))
-        ref.component("gix", per = ref.decision("layered_workspace"))
-        ref.component("kcl_runner", per = ref.decision("layered_workspace"))
+        ref.Component("ael_kcl", per = ref.Decision("layered_workspace"))
+        ref.Component("ael_ast", per = ref.Decision("layered_workspace"))
+        ref.Component("ael_langs", per = ref.Decision("layered_workspace"))
+        ref.Component("ael_engine", per = ref.Decision("layered_workspace"))
+        ref.Component("ael_cli", per = ref.Decision("layered_workspace"))
+        ref.Extern("gix", per = ref.Decision("layered_workspace"))
+        ref.Extern("kcl_runner", per = ref.Decision("layered_workspace"))
     ]
 }
 
-impl.Bind(ref.component("ael_model")) {
+impl.Bind(ref.Component("ael_model")) {
     code = [impl.Glob("crates/ael-model/**")]
 }
 
 ael.Component("ael_ast") {
     title = "Grammar-free AST core"
     statement = "Defines Language and ProjectModel traits, Tree-sitter query builders, source sets and the neutral SymbolIndex without concrete language grammars or manifest parsers."
-    parent = ref.component("core")
-    preserves = [ref.invariant("language_pack_isolation")]
+    parent = ref.Component("core")
+    preserves = [ref.Invariant("language_pack_isolation")]
     uses = [
-        ref.component("tree_sitter")
+        ref.Extern("tree_sitter")
     ]
     forbids = [
-        ref.component("ael_langs", per = ref.decision("isolated_language_packs"))
-        ref.component("ael_model", per = ref.decision("neutral_index"))
-        ref.component("ael_kcl", per = ref.decision("neutral_index"))
-        ref.component("ael_engine", per = ref.decision("neutral_index"))
-        ref.component("ael_cli", per = ref.decision("layered_workspace"))
-        ref.component("gix", per = ref.decision("neutral_index"))
-        ref.component("kcl_runner", per = ref.decision("neutral_index"))
+        ref.Component("ael_langs", per = ref.Decision("isolated_language_packs"))
+        ref.Component("ael_model", per = ref.Decision("neutral_index"))
+        ref.Component("ael_kcl", per = ref.Decision("neutral_index"))
+        ref.Component("ael_engine", per = ref.Decision("neutral_index"))
+        ref.Component("ael_cli", per = ref.Decision("layered_workspace"))
+        ref.Extern("gix", per = ref.Decision("neutral_index"))
+        ref.Extern("kcl_runner", per = ref.Decision("neutral_index"))
     ]
 }
 
-impl.Bind(ref.component("ael_ast")) {
+impl.Bind(ref.Component("ael_ast")) {
     code = [impl.Glob("crates/ael-ast/**")]
 }
 
 ael.Component("ael_langs") {
     title = "Built-in language catalog"
     statement = "Registers enabled built-in language packs into an ael-ast Registry without re-exporting core AST types."
-    parent = ref.component("core")
-    preserves = [ref.invariant("language_pack_isolation")]
+    parent = ref.Component("core")
+    preserves = [ref.Invariant("language_pack_isolation")]
     uses = [
-        ref.component("ael_ast")
-        ref.component("ael_lang_c")
-        ref.component("ael_lang_csharp")
-        ref.component("ael_lang_gdscript")
-        ref.component("ael_lang_cuda")
-        ref.component("ael_lang_go")
-        ref.component("ael_lang_java")
-        ref.component("ael_lang_luau")
-        ref.component("ael_lang_python")
-        ref.component("ael_lang_rust")
-        ref.component("ael_lang_solidity")
-        ref.component("ael_lang_typescript")
+        ref.Component("ael_ast")
+        ref.Component("ael_lang_c")
+        ref.Component("ael_lang_csharp")
+        ref.Component("ael_lang_gdscript")
+        ref.Component("ael_lang_cuda")
+        ref.Component("ael_lang_go")
+        ref.Component("ael_lang_java")
+        ref.Component("ael_lang_luau")
+        ref.Component("ael_lang_python")
+        ref.Component("ael_lang_rust")
+        ref.Component("ael_lang_solidity")
+        ref.Component("ael_lang_typescript")
     ]
     forbids = [
-        ref.component("ael_model", per = ref.decision("neutral_index"))
-        ref.component("ael_kcl", per = ref.decision("neutral_index"))
-        ref.component("ael_engine", per = ref.decision("neutral_index"))
-        ref.component("ael_cli", per = ref.decision("layered_workspace"))
-        ref.component("gix", per = ref.decision("neutral_index"))
-        ref.component("kcl_runner", per = ref.decision("neutral_index"))
+        ref.Component("ael_model", per = ref.Decision("neutral_index"))
+        ref.Component("ael_kcl", per = ref.Decision("neutral_index"))
+        ref.Component("ael_engine", per = ref.Decision("neutral_index"))
+        ref.Component("ael_cli", per = ref.Decision("layered_workspace"))
+        ref.Extern("gix", per = ref.Decision("neutral_index"))
+        ref.Extern("kcl_runner", per = ref.Decision("neutral_index"))
     ]
 }
 
-impl.Bind(ref.component("ael_langs")) {
+impl.Bind(ref.Component("ael_langs")) {
     code = [impl.Glob("crates/ael-langs/**")]
 }
 
 _lang_packs = [
-    ref.component("ael_lang_c")
-    ref.component("ael_lang_cuda")
-    ref.component("ael_lang_csharp")
-    ref.component("ael_lang_gdscript")
-    ref.component("ael_lang_go")
-    ref.component("ael_lang_java")
-    ref.component("ael_lang_luau")
-    ref.component("ael_lang_python")
-    ref.component("ael_lang_rust")
-    ref.component("ael_lang_solidity")
-    ref.component("ael_lang_typescript")
+    ref.Component("ael_lang_c")
+    ref.Component("ael_lang_cuda")
+    ref.Component("ael_lang_csharp")
+    ref.Component("ael_lang_gdscript")
+    ref.Component("ael_lang_go")
+    ref.Component("ael_lang_java")
+    ref.Component("ael_lang_luau")
+    ref.Component("ael_lang_python")
+    ref.Component("ael_lang_rust")
+    ref.Component("ael_lang_solidity")
+    ref.Component("ael_lang_typescript")
 ]
 
 _forbid_others = lambda pack: ael.ComponentRef, extras: [ael.ComponentRef] = [] -> [ael.ComponentRef] {
     [
-        ref.component(other.id, per = ref.decision("isolated_language_packs"))
+        ref.Component(other.id, per = ref.Decision("isolated_language_packs"))
         for other in extras + _lang_packs
         if other.id != pack.id
     ]
@@ -108,200 +108,200 @@ _forbid_others = lambda pack: ael.ComponentRef, extras: [ael.ComponentRef] = [] 
 ael.Component("ael_project_npm") {
     title = "Shared npm project model"
     statement = "Discovers and parses package.json, pnpm-workspace.yaml and tsconfig.json manifests for npm-ecosystem language packs."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast")]
-    forbids = _forbid_others(ref.component("ael_project_npm")) + [
-        ref.component("tree_sitter", per = ref.decision("isolated_language_packs"))
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast")]
+    forbids = _forbid_others(ref.Component("ael_project_npm")) + [
+        ref.Extern("tree_sitter", per = ref.Decision("isolated_language_packs"))
     ]
 }
 
-impl.Bind(ref.component("ael_project_npm")) {
+impl.Bind(ref.Component("ael_project_npm")) {
     code = [impl.Glob("crates/ael-project-npm/**")]
 }
 
 ael.Component("ael_lang_c") {
     title = "C language pack"
     statement = "Extracts C and header declarations, comment labels and preprocessor include edges."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_c"), [ref.component("ael_project_npm")])
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_c"), [ref.Component("ael_project_npm")])
 }
 
-impl.Bind(ref.component("ael_lang_c")) {code = [impl.Glob("crates/ael-lang-c/**")]}
+impl.Bind(ref.Component("ael_lang_c")) {code = [impl.Glob("crates/ael-lang-c/**")]}
 
 ael.Component("ael_lang_csharp") {
     title = "C# language pack"
     statement = "Extracts C# namespaces, types, members and using directives and resolves namespace targets."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_csharp"), [ref.component("ael_project_npm")])
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_csharp"), [ref.Component("ael_project_npm")])
 }
 
-impl.Bind(ref.component("ael_lang_csharp")) {code = [impl.Glob("crates/ael-lang-csharp/**")]}
+impl.Bind(ref.Component("ael_lang_csharp")) {code = [impl.Glob("crates/ael-lang-csharp/**")]}
 ael.Component("ael_lang_gdscript") {
     title = "GDScript language pack"
     statement = "Extracts GDScript classes, signals, methods and resource preloads and resolves Godot paths."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_gdscript"), [ref.component("ael_project_npm")])
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_gdscript"), [ref.Component("ael_project_npm")])
 }
 
-impl.Bind(ref.component("ael_lang_gdscript")) {code = [impl.Glob("crates/ael-lang-gdscript/**")]}
+impl.Bind(ref.Component("ael_lang_gdscript")) {code = [impl.Glob("crates/ael-lang-gdscript/**")]}
 ael.Component("ael_lang_cuda") {
     title = "CUDA language pack"
     statement = "Extracts explicit device and global CUDA functions and comment labels."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_cuda"), [ref.component("ael_project_npm")])
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_cuda"), [ref.Component("ael_project_npm")])
 }
 
-impl.Bind(ref.component("ael_lang_cuda")) {code = [impl.Glob("crates/ael-lang-cuda/**")]}
+impl.Bind(ref.Component("ael_lang_cuda")) {code = [impl.Glob("crates/ael-lang-cuda/**")]}
 
 ael.Component("ael_lang_go") {
     title = "Go language pack"
     statement = "Extracts Go packages, types, methods and imports and resolves go.mod and go.work modules."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_go"), [ref.component("ael_project_npm")])
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_go"), [ref.Component("ael_project_npm")])
 }
 
-impl.Bind(ref.component("ael_lang_go")) {code = [impl.Glob("crates/ael-lang-go/**")]}
+impl.Bind(ref.Component("ael_lang_go")) {code = [impl.Glob("crates/ael-lang-go/**")]}
 
 ael.Component("ael_lang_java") {
     title = "Java language pack"
     statement = "Extracts Java packages, types, members and imports and resolves declared package providers across modules."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_java"), [ref.component("ael_project_npm")])
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_java"), [ref.Component("ael_project_npm")])
 }
 
-impl.Bind(ref.component("ael_lang_java")) {code = [impl.Glob("crates/ael-lang-java/**")]}
+impl.Bind(ref.Component("ael_lang_java")) {code = [impl.Glob("crates/ael-lang-java/**")]}
 ael.Component("ael_lang_luau") {
     title = "Luau language pack"
     statement = "Extracts Luau bindings, exported types, functions and require calls and resolves module paths."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_luau"), [ref.component("ael_project_npm")])
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_luau"), [ref.Component("ael_project_npm")])
 }
 
-impl.Bind(ref.component("ael_lang_luau")) {code = [impl.Glob("crates/ael-lang-luau/**")]}
+impl.Bind(ref.Component("ael_lang_luau")) {code = [impl.Glob("crates/ael-lang-luau/**")]}
 
 ael.Component("ael_lang_python") {
     title = "Python language pack"
     statement = "Extracts Python classes, functions, typing guards and imports and resolves pyproject.toml and source roots."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_python"), [ref.component("ael_project_npm")])
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_python"), [ref.Component("ael_project_npm")])
 }
 
-impl.Bind(ref.component("ael_lang_python")) {code = [impl.Glob("crates/ael-lang-python/**")]}
+impl.Bind(ref.Component("ael_lang_python")) {code = [impl.Glob("crates/ael-lang-python/**")]}
 
 ael.Component("ael_lang_rust") {
     title = "Rust language pack"
     statement = "Extracts Rust declarations, trait contracts and path references and resolves Cargo workspace and crate dependencies."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_rust"), [ref.component("ael_project_npm")])
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_rust"), [ref.Component("ael_project_npm")])
 }
 
-impl.Bind(ref.component("ael_lang_rust")) {code = [impl.Glob("crates/ael-lang-rust/**")]}
+impl.Bind(ref.Component("ael_lang_rust")) {code = [impl.Glob("crates/ael-lang-rust/**")]}
 
 ael.Component("ael_lang_solidity") {
     title = "Solidity language pack"
     statement = "Extracts Solidity contracts, interfaces, libraries and imports and resolves Foundry remappings and npm packages."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("ael_project_npm"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_solidity"))
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Component("ael_project_npm"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_solidity"))
 }
 
-impl.Bind(ref.component("ael_lang_solidity")) {code = [impl.Glob("crates/ael-lang-solidity/**")]}
+impl.Bind(ref.Component("ael_lang_solidity")) {code = [impl.Glob("crates/ael-lang-solidity/**")]}
 
 ael.Component("ael_lang_typescript") {
     title = "TypeScript language pack"
     statement = "Extracts TypeScript and JavaScript declarations, test blocks and module bindings and resolves barrels and OXC workspace paths."
-    parent = ref.component("ael_langs")
-    uses = [ref.component("ael_ast"), ref.component("ael_project_npm"), ref.component("tree_sitter")]
-    forbids = _forbid_others(ref.component("ael_lang_typescript"))
+    parent = ref.Component("ael_langs")
+    uses = [ref.Component("ael_ast"), ref.Component("ael_project_npm"), ref.Extern("tree_sitter")]
+    forbids = _forbid_others(ref.Component("ael_lang_typescript"))
 }
 
-impl.Bind(ref.component("ael_lang_typescript")) {code = [impl.Glob("crates/ael-lang-typescript/**")]}
+impl.Bind(ref.Component("ael_lang_typescript")) {code = [impl.Glob("crates/ael-lang-typescript/**")]}
 
 ael.Component("ael_kcl") {
     title = "Workspace compiler"
     statement = "Discovers authored packages, supplies built-in schemas and lowers KCL declarations into a typed workspace."
-    parent = ref.component("core")
-    implements = [ref.interface("workspace_format")]
-    satisfies = [ref.requirement("portable_compilation")]
+    parent = ref.Component("core")
+    implements = [ref.Interface("workspace_format")]
+    satisfies = [ref.Requirement("portable_compilation")]
     uses = [
-        ref.component("ael_model")
-        ref.component("kcl_runner")
+        ref.Component("ael_model")
+        ref.Extern("kcl_runner")
     ]
     forbids = [
-        ref.component("ael_engine", per = ref.decision("portable_projection"))
-        ref.component("ael_ast", per = ref.decision("portable_projection"))
-        ref.component("ael_langs", per = ref.decision("portable_projection"))
-        ref.component("gix", per = ref.decision("portable_projection"))
-        ref.component("tree_sitter", per = ref.decision("portable_projection"))
+        ref.Component("ael_engine", per = ref.Decision("portable_projection"))
+        ref.Component("ael_ast", per = ref.Decision("portable_projection"))
+        ref.Component("ael_langs", per = ref.Decision("portable_projection"))
+        ref.Extern("gix", per = ref.Decision("portable_projection"))
+        ref.Extern("tree_sitter", per = ref.Decision("portable_projection"))
     ]
 }
 
-impl.Bind(ref.component("ael_kcl")) {
+impl.Bind(ref.Component("ael_kcl")) {
     code = [impl.Glob("crates/ael-kcl/**")]
 }
 
 ael.Component("ael_engine") {
     title = "AEL Engine"
     statement = "Joins a workspace graph with source and Git evidence to answer queries, evaluate changes and record pins."
-    parent = ref.component("core")
-    implements = [ref.interface("engine_api")]
+    parent = ref.Component("core")
+    implements = [ref.Interface("engine_api")]
     uses = [
-        ref.component("ael_model")
-        ref.component("ael_kcl")
-        ref.component("ael_ast")
-        ref.component("ael_langs")
-        ref.component("gix")
-        ref.component("ael_testkit", purpose = "Builds isolated middleware repositories in contract tests only.")
+        ref.Component("ael_model")
+        ref.Component("ael_kcl")
+        ref.Component("ael_ast")
+        ref.Component("ael_langs")
+        ref.Extern("gix")
+        ref.Component("ael_testkit", purpose = "Builds isolated middleware repositories in contract tests only.")
     ]
     forbids = [
-        ref.component("ael_cli", per = ref.decision("layered_workspace"))
+        ref.Component("ael_cli", per = ref.Decision("layered_workspace"))
     ] + [
-        ref.component(pack.id, reason = "Language packs are reached through ael_langs.")
-        for pack in _lang_packs + [ref.component("ael_project_npm")]
+        ref.Component(pack.id, reason = "Language packs are reached through ael_langs.")
+        for pack in _lang_packs + [ref.Component("ael_project_npm")]
     ]
 }
 
-impl.Bind(ref.component("ael_engine")) {
+impl.Bind(ref.Component("ael_engine")) {
     code = [impl.Glob("crates/ael-engine/**")]
 }
 
 ael.Component("cli_and_dist") {
     title = "CLI and distribution"
     statement = "Delivers the native command, agent integrations and release packages to developers and automation."
-    forbids = [ref.component("ael_langs", reason = "Only ael_engine works with language packs.")]
+    forbids = [ref.Component("ael_langs", reason = "Only ael_engine works with language packs.")]
 }
 
 ael.Component("ael_cli") {
     title = "Command line and daemon"
     statement = "Runs commands and hooks, installs integrations and serves worktree sessions over local control and Workbench transports."
-    parent = ref.component("cli_and_dist")
-    implements = [ref.interface("command_line"), ref.interface("local_control"), ref.interface("workbench_reports")]
+    parent = ref.Component("cli_and_dist")
+    implements = [ref.Interface("command_line"), ref.Interface("local_control"), ref.Interface("workbench_reports")]
     uses = [
-        ref.component("ael_engine")
-        ref.component("ael_model")
-        ref.interface("engine_api")
+        ref.Component("ael_engine")
+        ref.Component("ael_model")
+        ref.Interface("engine_api")
     ]
     forbids = [
-        ref.component("ael_ast", per = ref.decision("layered_workspace"))
-        ref.component("ael_langs", per = ref.decision("layered_workspace"))
-        ref.component("ael_kcl", per = ref.decision("layered_workspace"))
-        ref.component("gix", per = ref.decision("layered_workspace"))
-        ref.component("tree_sitter", per = ref.decision("layered_workspace"))
-        ref.component("kcl_runner", per = ref.decision("layered_workspace"))
-        ref.component("workbench", per = ref.decision("layered_workspace"))
+        ref.Component("ael_ast", per = ref.Decision("layered_workspace"))
+        ref.Component("ael_langs", per = ref.Decision("layered_workspace"))
+        ref.Component("ael_kcl", per = ref.Decision("layered_workspace"))
+        ref.Extern("gix", per = ref.Decision("layered_workspace"))
+        ref.Extern("tree_sitter", per = ref.Decision("layered_workspace"))
+        ref.Extern("kcl_runner", per = ref.Decision("layered_workspace"))
+        ref.Component("workbench", per = ref.Decision("layered_workspace"))
     ]
 }
 
-impl.Bind(ref.component("ael_cli")) {
+impl.Bind(ref.Component("ael_cli")) {
     code = [impl.Glob("crates/ael-cli/**")]
 }
 
@@ -309,136 +309,136 @@ ael.Component("ael_wasm") {
     title = "WASI compiler"
     statement = "Projects a spec into a Workbench bundle in environments without native indexing and Git support."
     runtime = "wasm32-wasip1"
-    implements = [ref.interface("workbench_reports")]
-    satisfies = [ref.requirement("portable_compilation")]
-    preserves = [ref.invariant("static_evidence")]
+    implements = [ref.Interface("workbench_reports")]
+    satisfies = [ref.Requirement("portable_compilation")]
+    preserves = [ref.Invariant("static_evidence")]
     uses = [
-        ref.component("ael_kcl")
-        ref.component("ael_model")
+        ref.Component("ael_kcl")
+        ref.Component("ael_model")
     ]
     forbids = [
-        ref.component("ael_engine", per = ref.decision("portable_projection"))
-        ref.component("ael_ast", per = ref.decision("portable_projection"))
-        ref.component("ael_langs", per = ref.decision("portable_projection"))
-        ref.component("gix", per = ref.decision("portable_projection"))
-        ref.component("tree_sitter", per = ref.decision("portable_projection"))
+        ref.Component("ael_engine", per = ref.Decision("portable_projection"))
+        ref.Component("ael_ast", per = ref.Decision("portable_projection"))
+        ref.Component("ael_langs", per = ref.Decision("portable_projection"))
+        ref.Extern("gix", per = ref.Decision("portable_projection"))
+        ref.Extern("tree_sitter", per = ref.Decision("portable_projection"))
     ]
 }
 
-impl.Bind(ref.component("ael_wasm")) {
+impl.Bind(ref.Component("ael_wasm")) {
     code = [impl.Glob("crates/ael-wasm/**")]
 }
 
 ael.Component("ael_testkit") {
     title = "Rust test support"
     statement = "Provides isolated repositories and reusable middleware for exercising real workspaces in Rust tests."
-    uses = [ref.component("gix")]
-    forbids = [ref.component("ael_langs", reason = "Only ael_engine works with language packs.")]
+    uses = [ref.Extern("gix")]
+    forbids = [ref.Component("ael_langs", reason = "Only ael_engine works with language packs.")]
 }
 
-impl.Bind(ref.component("ael_testkit")) {
+impl.Bind(ref.Component("ael_testkit")) {
     code = [impl.Glob("crates/ael-testkit/src/**")]
 }
 
 ael.Component("workbench") {
     title = "AEL Workbench"
     statement = "Coordinates navigation, workspace selection, perspectives and overlays for people exploring a specification."
-    satisfies = [ref.requirement("explore_workspace")]
-    preserves = [ref.invariant("selection_survives_navigation")]
+    satisfies = [ref.Requirement("explore_workspace")]
+    preserves = [ref.Invariant("selection_survives_navigation")]
     forbids = [
-        ref.component("core", per = ref.decision("browser_report_boundary"))
-        ref.component("ael_cli", per = ref.decision("browser_report_boundary"))
-        ref.component("gix", per = ref.decision("browser_report_boundary"))
-        ref.component("tree_sitter", per = ref.decision("browser_report_boundary"))
-        ref.component("kcl_runner", per = ref.decision("browser_report_boundary"))
-        ref.component("node_fs", per = ref.decision("browser_report_boundary"))
-        ref.component("node_processes", per = ref.decision("browser_report_boundary"))
+        ref.Component("core", per = ref.Decision("browser_report_boundary"))
+        ref.Component("ael_cli", per = ref.Decision("browser_report_boundary"))
+        ref.Extern("gix", per = ref.Decision("browser_report_boundary"))
+        ref.Extern("tree_sitter", per = ref.Decision("browser_report_boundary"))
+        ref.Extern("kcl_runner", per = ref.Decision("browser_report_boundary"))
+        ref.Extern("node_fs", per = ref.Decision("browser_report_boundary"))
+        ref.Extern("node_processes", per = ref.Decision("browser_report_boundary"))
     ]
     uses = [
-        ref.component("workspace_data")
-        ref.component("reader")
-        ref.component("atlas")
-        ref.component("diagrams")
-        ref.component("presentation")
-        ref.component("theme")
+        ref.Component("workspace_data")
+        ref.Component("reader")
+        ref.Component("atlas")
+        ref.Component("diagrams")
+        ref.Component("presentation")
+        ref.Component("theme")
     ]
 }
 
-impl.Bind(ref.component("workbench")) {
+impl.Bind(ref.Component("workbench")) {
     code = [impl.Glob("ui/src/*.ts"), impl.Glob("ui/src/*.tsx"), impl.Glob("ui/src/app/**"), impl.Glob("ui/src/chrome/**")]
 }
 
 ael.Component("workspace_data") {
     title = "Workbench data access"
     statement = "Translates live responses, static snapshots and browser compilation into a common graph and query model."
-    parent = ref.component("workbench")
+    parent = ref.Component("workbench")
     uses = [
-        ref.component("theme")
-        ref.interface("workbench_reports")
+        ref.Component("theme")
+        ref.Interface("workbench_reports")
     ]
 }
 
-impl.Bind(ref.component("workspace_data")) {
+impl.Bind(ref.Component("workspace_data")) {
     code = [impl.Glob("ui/src/ael/**")]
 }
 
 ael.Component("reader") {
     title = "Reading and review"
     statement = "Renders specification documents, edit contracts, provenance and diagnostics with links to the underlying evidence."
-    parent = ref.component("workbench")
+    parent = ref.Component("workbench")
     uses = [
-        ref.component("workspace_data")
-        ref.component("presentation")
-        ref.component("diagrams")
-        ref.component("theme")
+        ref.Component("workspace_data")
+        ref.Component("presentation")
+        ref.Component("diagrams")
+        ref.Component("theme")
     ]
 }
 
-impl.Bind(ref.component("reader")) {
+impl.Bind(ref.Component("reader")) {
     code = [impl.Glob("ui/src/document/**"), impl.Glob("ui/src/reading/**"), impl.Glob("ui/src/review/**")]
 }
 
 ael.Component("atlas") {
     title = "Architecture atlas"
     statement = "Projects components, relationships and flows onto a navigable map with expandable scopes and highlights."
-    parent = ref.component("workbench")
+    parent = ref.Component("workbench")
     uses = [
-        ref.component("workspace_data")
-        ref.component("diagrams")
-        ref.component("presentation")
+        ref.Component("workspace_data")
+        ref.Component("diagrams")
+        ref.Component("presentation")
     ]
 }
 
-impl.Bind(ref.component("atlas")) {
+impl.Bind(ref.Component("atlas")) {
     code = [impl.Glob("ui/src/atlas/**")]
 }
 
 ael.Component("diagrams") {
     title = "Relationship diagrams"
     statement = "Lays out flow steps, dependency boundaries and the effects of graph changes for Workbench views."
-    parent = ref.component("workbench")
+    parent = ref.Component("workbench")
     uses = [
-        ref.component("workspace_data")
-        ref.component("presentation")
-        ref.component("ui_tooling", purpose = "Enumerates captured workspace graphs in layout tests.")
+        ref.Component("workspace_data")
+        ref.Component("presentation")
+        ref.Component("ui_tooling", purpose = "Enumerates captured workspace graphs in layout tests.")
     ]
 }
 
-impl.Bind(ref.component("diagrams")) {
+impl.Bind(ref.Component("diagrams")) {
     code = [impl.Glob("ui/src/diagrams/**")]
 }
 
 ael.Component("presentation") {
     title = "Shared presentation"
     statement = "Renders shared domain values, file links and controls across Workbench views."
-    parent = ref.component("workbench")
+    parent = ref.Component("workbench")
     uses = [
-        ref.component("workspace_data")
-        ref.component("theme")
+        ref.Component("workspace_data")
+        ref.Component("theme")
     ]
 }
 
-impl.Bind(ref.component("presentation")) {
+impl.Bind(ref.Component("presentation")) {
     code = [impl.Glob("ui/src/atoms/**")]
 }
 
@@ -446,58 +446,58 @@ ael.Component("ui_tooling") {
     title = "Workbench tooling"
     statement = "Builds and exports the Workbench, generates schema bindings and captures live test data."
     uses = [
-        ref.component("node_fs")
-        ref.component("node_processes")
-        ref.component("workspace_data")
+        ref.Extern("node_fs")
+        ref.Extern("node_processes")
+        ref.Component("workspace_data")
     ]
-    forbids = [ref.component("ael_langs", reason = "Only ael_engine works with language packs.")]
+    forbids = [ref.Component("ael_langs", reason = "Only ael_engine works with language packs.")]
 }
 
-impl.Bind(ref.component("ui_tooling")) {
+impl.Bind(ref.Component("ui_tooling")) {
     code = [impl.Glob("ui/*.ts"), impl.Glob("ui/scripts/**"), impl.Glob("ui/src/testing/**")]
 }
 
 ael.Component("delivery") {
     title = "Release and CI tooling"
     statement = "Runs repository gates, coordinates releases and stages platform packages for distribution."
-    parent = ref.component("cli_and_dist")
-    satisfies = [ref.requirement("review_authority")]
-    uses = [ref.component("node_fs")]
+    parent = ref.Component("cli_and_dist")
+    satisfies = [ref.Requirement("review_authority")]
+    uses = [ref.Extern("node_fs")]
 }
 
-impl.Bind(ref.component("delivery")) {
+impl.Bind(ref.Component("delivery")) {
     code = [impl.Glob("scripts/**"), impl.Glob("npm/scripts/**")]
 }
 
 ael.Component("npm_launcher") {
     title = "Platform launcher"
     statement = "Locates the packaged executable for the current platform and passes through command arguments."
-    parent = ref.component("cli_and_dist")
-    uses = [ref.component("node_processes"), ref.interface("command_line")]
+    parent = ref.Component("cli_and_dist")
+    uses = [ref.Extern("node_processes"), ref.Interface("command_line")]
 }
 
-impl.Bind(ref.component("npm_launcher")) {
+impl.Bind(ref.Component("npm_launcher")) {
     code = [impl.Glob("npm/ael/**")]
 }
 
 ael.Component("pi_extension") {
     title = "Pi integration"
     statement = "Connects Pi session events to the AEL command line for repository guidance and verification."
-    parent = ref.component("cli_and_dist")
-    uses = [ref.interface("command_line")]
+    parent = ref.Component("cli_and_dist")
+    uses = [ref.Interface("command_line")]
 }
 
-impl.Bind(ref.component("pi_extension")) {
+impl.Bind(ref.Component("pi_extension")) {
     code = [impl.Glob("npm/pi-ael/**")]
 }
 
 ael.Component("theme") {
     title = "Display preferences"
     statement = "Adapts the Workbench to the selected theme, viewport and device preferences."
-    parent = ref.component("workbench")
+    parent = ref.Component("workbench")
 }
 
-impl.Bind(ref.component("theme")) {
+impl.Bind(ref.Component("theme")) {
     code = [impl.Glob("ui/src/theme/**")]
 }
 
@@ -506,14 +506,14 @@ ael.Extern("gix") {
     statement = "Resolves repository revisions and reads Git objects for native analysis and historical comparisons."
 }
 
-impl.Bind(ref.component("gix")) {code = [impl.Package("gix")]}
+impl.Bind(ref.Extern("gix")) {code = [impl.Package("gix")]}
 
 ael.Extern("tree_sitter") {
     title = "Tree-sitter parsers"
     statement = "Parses supported languages into syntax trees for the native source index."
 }
 
-impl.Bind(ref.component("tree_sitter")) {
+impl.Bind(ref.Extern("tree_sitter")) {
     code = [impl.Package("tree-sitter"), impl.Package("tree-sitter-c"), impl.Package("tree-sitter-cuda"), impl.Package("tree-sitter-c-sharp"), impl.Package("tree-sitter-gdscript"), impl.Package("tree-sitter-go"), impl.Package("tree-sitter-java"), impl.Package("tree-sitter-luau"), impl.Package("tree-sitter-python"), impl.Package("tree-sitter-rust"), impl.Package("tree-sitter-solidity"), impl.Package("tree-sitter-typescript")]
 }
 
@@ -522,18 +522,18 @@ ael.Extern("kcl_runner") {
     statement = "Evaluates workspace packages against the schemas supplied by the compiler."
 }
 
-impl.Bind(ref.component("kcl_runner")) {code = [impl.Package("kcl-runner"), impl.Package("kcl-parser"), impl.Package("kcl-ast"), impl.Package("kcl-error")]}
+impl.Bind(ref.Extern("kcl_runner")) {code = [impl.Package("kcl-runner"), impl.Package("kcl-parser"), impl.Package("kcl-ast"), impl.Package("kcl-error")]}
 
 ael.Extern("node_fs") {
     title = "Node filesystem"
     statement = "Provides host file access for build scripts and command-line tooling."
 }
 
-impl.Bind(ref.component("node_fs")) {code = [impl.Package("node:fs")]}
+impl.Bind(ref.Extern("node_fs")) {code = [impl.Package("node:fs")]}
 
 ael.Extern("node_processes") {
     title = "Node subprocesses"
     statement = "Runs local executables for packaging, schema generation and integration tests."
 }
 
-impl.Bind(ref.component("node_processes")) {code = [impl.Package("node:child_process"), impl.Package("child_process")]}
+impl.Bind(ref.Extern("node_processes")) {code = [impl.Package("node:child_process"), impl.Package("child_process")]}

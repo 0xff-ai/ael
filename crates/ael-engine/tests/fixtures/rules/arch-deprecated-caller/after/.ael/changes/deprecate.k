@@ -6,5 +6,5 @@ change.Change("retire_old") {
     statement = "Phase out old component."
     rationale = "Exercise deprecated caller ratchet."
     base = "HEAD"
-    deprecates = [ref.component("old")]
+    deprecates = [ref.Component("old")]
 }

@@ -352,7 +352,7 @@ fn diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions() {
     repo.with_kcl_mod("repo", &[])
         .spec(
             "system.k",
-            "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha.\"\n    forbids = [ref.component(\"beta\")]\n}\nael.Component(\"beta\") {\n    title = \"Beta\", statement = \"Beta.\"\n}\nael.Operation(ref.component(\"alpha\"), \"run\") {\n    title = \"Run\", statement = \"Run.\"\n}\nimpl.Bind(ref.component(\"alpha\")) {\n    code = [impl.Glob(\"src/lib.rs\")]\n}\nimpl.Bind(ref.component(\"alpha\").operation(\"run\")) {\n    code = [impl.Symbol(\"run\")]\n}\n",
+            "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha.\"\n    forbids = [ref.Component(\"beta\")]\n}\nael.Component(\"beta\") {\n    title = \"Beta\", statement = \"Beta.\"\n}\nael.Operation(ref.Component(\"alpha\"), \"run\") {\n    title = \"Run\", statement = \"Run.\"\n}\nimpl.Bind(ref.Component(\"alpha\")) {\n    code = [impl.Glob(\"src/lib.rs\")]\n}\nimpl.Bind(ref.Component(\"alpha\").operation(\"run\")) {\n    code = [impl.Symbol(\"run\")]\n}\n",
         )
         .write(
             "src/lib.rs",
@@ -362,7 +362,7 @@ fn diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions() {
 
     repo.spec(
         "system.k",
-        "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha v2.\"\n}\nael.Component(\"beta\") {\n    title = \"Beta\", statement = \"Beta.\"\n}\nael.Operation(ref.component(\"alpha\"), \"run\") {\n    title = \"Run\", statement = \"Run.\"\n}\nimpl.Bind(ref.component(\"alpha\")) {\n    code = [impl.Glob(\"src/lib.rs\")]\n}\nimpl.Bind(ref.component(\"alpha\").operation(\"run\")) {\n    code = [impl.Symbol(\"run\")]\n}\n",
+        "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha v2.\"\n}\nael.Component(\"beta\") {\n    title = \"Beta\", statement = \"Beta.\"\n}\nael.Operation(ref.Component(\"alpha\"), \"run\") {\n    title = \"Run\", statement = \"Run.\"\n}\nimpl.Bind(ref.Component(\"alpha\")) {\n    code = [impl.Glob(\"src/lib.rs\")]\n}\nimpl.Bind(ref.Component(\"alpha\").operation(\"run\")) {\n    code = [impl.Symbol(\"run\")]\n}\n",
     )
     .write(
         "src/lib.rs",
@@ -462,8 +462,8 @@ fn interface_file_body(file_ref: &str) -> String {
     let wire = format!(
         r#"ael.Component("api") {{ title = "Fixture", statement = "API service." }}
 ael.Interface("grpc_api") {{ mechanism = "wire", title = "Fixture", statement = "Wire." }}
-impl.Bind(ref.component("api")) {{ code = [impl.Glob("src/**")] }}
-impl.Bind(ref.interface("grpc_api")) {{ code = [impl.File("{file_ref}")] }}
+impl.Bind(ref.Component("api")) {{ code = [impl.Glob("src/**")] }}
+impl.Bind(ref.Interface("grpc_api")) {{ code = [impl.File("{file_ref}")] }}
 "#
     );
     kcl(&wire)
@@ -572,26 +572,26 @@ ael.Component("core") {
 ael.Invariant("positive_output") {
     category = "safety"
     title = "Fixture", statement = "Guard check must protect critical update."
-    scope = [ref.component("core")]
+    scope = [ref.Component("core")]
 }
 
-ael.Operation(ref.component("core"), "process") {
+ael.Operation(ref.Component("core"), "process") {
     title = "Fixture", statement = "Process input value."
-    preserves = [ref.invariant("positive_output")]
+    preserves = [ref.Invariant("positive_output")]
 }
 
-impl.Bind(ref.component("core")) {
+impl.Bind(ref.Component("core")) {
     code = [impl.Glob("src/**")]
 }
 
-impl.Bind(ref.component("core").operation("process")) {
+impl.Bind(ref.Component("core").operation("process")) {
     code = [
         impl.File("config/settings.toml")
         impl.Symbol("process")
     ]
 }
 
-impl.Bind(ref.invariant("positive_output")) {
+impl.Bind(ref.Invariant("positive_output")) {
     verifiers = [impl.Label("safety_barrier")]
 }
 "#,
@@ -772,10 +772,10 @@ fn ambiguous_checks_symbol_fails_with_shortest_unique_suffix_suggestions() {
 
 const VERIFIER_SPEC: &str = r#"
 ael.Component("core") { title = "Fixture", statement = "Core component." }
-ael.Invariant("inv_checked") { category = "safety", title = "Fixture", statement = "Proved.", scope = [ref.component("core")] }
-ael.Operation(ref.component("core"), "op") { title = "Fixture", statement = "Op.", preserves = [ref.invariant("inv_checked")] }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.invariant("inv_checked")) { verifiers = [impl.Symbol("tests::spec::test_invariant"), impl.File("proofs/inv.tla")] }
+ael.Invariant("inv_checked") { category = "safety", title = "Fixture", statement = "Proved.", scope = [ref.Component("core")] }
+ael.Operation(ref.Component("core"), "op") { title = "Fixture", statement = "Op.", preserves = [ref.Invariant("inv_checked")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Invariant("inv_checked")) { verifiers = [impl.Symbol("tests::spec::test_invariant"), impl.File("proofs/inv.tla")] }
 "#;
 const INVARIANT_TEST: &str = "#[test]\nfn test_invariant() {\n    assert_eq!(1, 1);\n}\n";
 const INVARIANT_PROOF: &str = "---- MODULE inv ----\nInv == TRUE\n====\n";
@@ -828,10 +828,10 @@ fn modifying_bound_checks_symbol_or_file_triggers_drift_check_modified(
 /// A spec body binding `core.work`'s signature through `code_expr`.
 fn relocation_body(code_expr: &str) -> String {
     let core = r#"ael.Component("core") { title = "Fixture", statement = "Core." }"#;
-    let work = r#"ael.Operation(ref.component("core"), "work") { title = "Fixture", statement = "Work." }"#;
-    let owns = r#"impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }"#;
+    let work = r#"ael.Operation(ref.Component("core"), "work") { title = "Fixture", statement = "Work." }"#;
+    let owns = r#"impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }"#;
     let code =
-        format!(r#"impl.Bind(ref.component("core").operation("work")) {{ code = {code_expr} }}"#);
+        format!(r#"impl.Bind(ref.Component("core").operation("work")) {{ code = {code_expr} }}"#);
     kcl(&format!("{core}\n{work}\n{owns}\n{code}\n"))
 }
 
@@ -955,16 +955,16 @@ fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
     let mut repo = kcl_repo(
         r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation(ref.component("core"), "guard_a") { title = "Fixture", statement = "Guard." }
+ael.Operation(ref.Component("core"), "guard_a") { title = "Fixture", statement = "Guard." }
 ael.Flow("guarded_flow") {
     mode = "pipeline", title = "Fixture", statement = "Guarded."
-    steps = [ref.component("core").operation("guard_a")]
+    steps = [ref.Component("core").operation("guard_a")]
 }
 ael.Invariant("gate_inv") {
-    title = "Fixture", statement = "Gate.", scope = [ref.flow("guarded_flow")]
+    title = "Fixture", statement = "Gate.", scope = [ref.Flow("guarded_flow")]
 }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.invariant("gate_inv")) { verifiers = [impl.Label("safety_gate")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Invariant("gate_inv")) { verifiers = [impl.Label("safety_gate")] }
 "#,
     );
     repo.write("src/lib.rs", TWO_GATES);
@@ -1017,10 +1017,10 @@ impl.Bind(ref.invariant("gate_inv")) { verifiers = [impl.Label("safety_gate")] }
 #[test]
 fn worktree_diff_catches_untracked_forbidden_imports_and_unowned_errors() {
     let spec = r#"
-ael.Component("api") { title = "Fixture", statement = "API.", forbids = [ref.component("db")] }
+ael.Component("api") { title = "Fixture", statement = "API.", forbids = [ref.Component("db")] }
 ael.Component("db") { title = "Fixture", statement = "Storage." }
-impl.Bind(ref.component("api")) { code = [impl.Glob("src/api/**")] }
-impl.Bind(ref.component("db")) { code = [impl.Glob("src/db/**")] }
+impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api/**")] }
+impl.Bind(ref.Component("db")) { code = [impl.Glob("src/db/**")] }
 "#;
     let files = [
         ("src/api/mod.rs", "pub fn handle() {}\n"),
@@ -1047,10 +1047,10 @@ impl.Bind(ref.component("db")) { code = [impl.Glob("src/db/**")] }
 #[test]
 fn deleting_last_indexed_source_file_still_flags_broken_anchors() {
     let spec = r#"
-ael.Component("core") { title = "Fixture", statement = "Core.", preserves = [ref.invariant("check")] }
-ael.Invariant("check") { category = "safety", title = "Fixture", statement = "Guarded.", scope = [ref.component("core")] }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**"), impl.Symbol("run")] }
-impl.Bind(ref.invariant("check")) { verifiers = [impl.Label("guard")] }
+ael.Component("core") { title = "Fixture", statement = "Core.", preserves = [ref.Invariant("check")] }
+ael.Invariant("check") { category = "safety", title = "Fixture", statement = "Guarded.", scope = [ref.Component("core")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**"), impl.Symbol("run")] }
+impl.Bind(ref.Invariant("check")) { verifiers = [impl.Label("guard")] }
 "#;
     let lib = "pub fn run(ok: bool) -> i32 {\n    // @ael-label guard\n    if !ok {\n        return -1;\n    }\n    0\n}\n";
     let fixture = DriftFixture::new(spec, &[("src/lib.rs", lib)]);
@@ -1077,10 +1077,10 @@ ael.Component("core") { title = "Fixture", statement = "Core service." }
 ael.Invariant("durable") {
     category = "safety"
     title = "Fixture", statement = "Committed state survives crash."
-    scope = [ref.component("core")]
+    scope = [ref.Component("core")]
 }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.invariant("durable")) {
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Invariant("durable")) {
     verifiers = [impl.Symbol("test_durable")]
 }
 "#,
@@ -1153,9 +1153,9 @@ ael.Component("core") { title = "Fixture", statement = "Core service." }
 ael.Invariant("durable") {
     category = "safety"
     title = "Fixture", statement = "Committed state survives crash."
-    scope = [ref.component("core")]
+    scope = [ref.Component("core")]
 }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
 "#,
     );
     let removed_check = engine
@@ -1183,13 +1183,13 @@ impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
 fn shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight() {
     let spec = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run." }
-ael.Operation(ref.component("core"), "run2") { title = "Fixture", statement = "Run again." }
-impl.Bind(ref.component("core")) {
+ael.Operation(ref.Component("core"), "run") { title = "Fixture", statement = "Run." }
+ael.Operation(ref.Component("core"), "run2") { title = "Fixture", statement = "Run again." }
+impl.Bind(ref.Component("core")) {
     code = [impl.Glob("src/**"), impl.Symbol("run")]
 }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.Symbol("run")] }
-impl.Bind(ref.component("core").operation("run2")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Component("core").operation("run2")) { code = [impl.Symbol("run")] }
 "#;
     let mut fixture = DriftFixture::pinned(spec, &[("src/lib.rs", "pub fn run() -> i32 { 1 }\n")]);
 
@@ -1406,7 +1406,7 @@ import ael.ref
 change.Change("waive_first") {
     title = "Fixture", statement = "Migrate the first.", base = "HEAD"
     rationale = "The second operation still depends on the signature."
-    waivers = [change.Waiver { rule = "drift/signature-changed", scope = [ref.component("core").operation("first")], reason = "It accepts the new signature." }]
+    waivers = [change.Waiver { rule = "drift/signature-changed", scope = [ref.Component("core").operation("first")], reason = "It accepts the new signature." }]
 }
 "#;
 
@@ -1417,11 +1417,11 @@ const RUN_U64: &str = "pub fn run() -> u64 { 1 }\n";
 fn scoped_signature_waiver_covers_plain_check_and_revision_diff() {
     let spec = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation(ref.component("core"), "first") { title = "Fixture", statement = "First." }
-ael.Operation(ref.component("core"), "second") { title = "Fixture", statement = "Second." }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("core").operation("first")) { code = [impl.Symbol("run")] }
-impl.Bind(ref.component("core").operation("second")) { code = [impl.Symbol("run")] }
+ael.Operation(ref.Component("core"), "first") { title = "Fixture", statement = "First." }
+ael.Operation(ref.Component("core"), "second") { title = "Fixture", statement = "Second." }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("core").operation("first")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Component("core").operation("second")) { code = [impl.Symbol("run")] }
 "#;
     let mut fixture = DriftFixture::new(spec, &[("src/lib.rs", RUN_U32)]);
     fixture.write(".ael/changes/waive_first.k", WAIVE_FIRST_OPERATION_CHANGE);
@@ -1465,7 +1465,7 @@ import ael.ref
 change.Change("waive_a") {
     title = "Fixture", statement = "Migrate the first.", base = "HEAD"
     rationale = "Only the first sibling may use the target temporarily."
-    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("a")], reason = "Temporary migration dependency." }]
+    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("a")], reason = "Temporary migration dependency." }]
 }
 "#;
 
@@ -1473,22 +1473,22 @@ change.Change("waive_a") {
 fn scoped_forbidden_waiver_leaves_the_other_sibling_and_collapses_target_owners() {
     let spec = r#"
 ael.Component("parent") {
-    title = "Fixture", statement = "Parent.", forbids = [ref.component("target", per = ref.decision("boundary"))]
+    title = "Fixture", statement = "Parent.", forbids = [ref.Component("target", per = ref.Decision("boundary"))]
 }
-ael.Component("a") { title = "Fixture", statement = "A.", parent = ref.component("parent") }
-ael.Component("b") { title = "Fixture", statement = "B.", parent = ref.component("parent") }
+ael.Component("a") { title = "Fixture", statement = "A.", parent = ref.Component("parent") }
+ael.Component("b") { title = "Fixture", statement = "B.", parent = ref.Component("parent") }
 ael.Component("target") { title = "Fixture", statement = "Target." }
-ael.Component("nested") { title = "Fixture", statement = "Nested.", parent = ref.component("target") }
+ael.Component("nested") { title = "Fixture", statement = "Nested.", parent = ref.Component("target") }
 ael.Decision("irrelevant") {
-    title = "Fixture", statement = "gzip", rationale = "Reduce bandwidth.", affects = [ref.component("b")]
+    title = "Fixture", statement = "gzip", rationale = "Reduce bandwidth.", affects = [ref.Component("b")]
 }
 ael.Decision("boundary") {
-    title = "Fixture", statement = "Isolate.", rationale = "Stay portable.", affects = [ref.component("parent")]
+    title = "Fixture", statement = "Isolate.", rationale = "Stay portable.", affects = [ref.Component("parent")]
 }
-impl.Bind(ref.component("a")) { code = [impl.Glob("src/caller.ts")] }
-impl.Bind(ref.component("b")) { code = [impl.Glob("src/caller.ts")] }
-impl.Bind(ref.component("target")) { code = [impl.Glob("src/vendor/**")] }
-impl.Bind(ref.component("nested")) { code = [impl.Glob("src/vendor/child.ts")] }
+impl.Bind(ref.Component("a")) { code = [impl.Glob("src/caller.ts")] }
+impl.Bind(ref.Component("b")) { code = [impl.Glob("src/caller.ts")] }
+impl.Bind(ref.Component("target")) { code = [impl.Glob("src/vendor/**")] }
+impl.Bind(ref.Component("nested")) { code = [impl.Glob("src/vendor/child.ts")] }
 "#;
     let files = [
         ("src/caller.ts", "export function call() {}\n"),
@@ -1524,10 +1524,10 @@ impl.Bind(ref.component("nested")) { code = [impl.Glob("src/vendor/child.ts")] }
 #[test]
 fn historical_diff_ignores_unindexed_import_targets_in_the_live_tree() {
     let spec = r#"
-ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("target")] }
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.Component("target")] }
 ael.Component("target") { title = "Fixture", statement = "Target." }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("src/caller.ts")] }
-impl.Bind(ref.component("target")) { code = [impl.Glob("src/vendor/**")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/caller.ts")] }
+impl.Bind(ref.Component("target")) { code = [impl.Glob("src/vendor/**")] }
 "#;
     let files = [
         ("src/caller.ts", "export function call() {}\n"),
@@ -1559,12 +1559,12 @@ impl.Bind(ref.component("target")) { code = [impl.Glob("src/vendor/**")] }
 #[test]
 fn forbidden_import_precedent_skips_violating_files_and_same_component_shims() {
     let spec = r#"
-ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("target")] }
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.Component("target")] }
 ael.Component("helper") { title = "Fixture", statement = "Portable helper." }
 ael.Component("target") { title = "Fixture", statement = "Forbidden target." }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("src/caller/**")] }
-impl.Bind(ref.component("helper")) { code = [impl.Glob("src/helper.ts")] }
-impl.Bind(ref.component("target")) { code = [impl.Glob("src/target.ts")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/caller/**")] }
+impl.Bind(ref.Component("helper")) { code = [impl.Glob("src/helper.ts")] }
+impl.Bind(ref.Component("target")) { code = [impl.Glob("src/target.ts")] }
 "#;
     let files = [
         (
@@ -1604,12 +1604,12 @@ impl.Bind(ref.component("target")) { code = [impl.Glob("src/target.ts")] }
 #[test]
 fn live_forbidden_import_checks_track_source_and_spec_refreshes() {
     let spec = r#"
-ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("target")] }
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.Component("target")] }
 ael.Component("helper") { title = "Fixture", statement = "Helper." }
 ael.Component("target") { title = "Fixture", statement = "Target." }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("helper")) { code = [impl.Glob("helper.ts")] }
-impl.Bind(ref.component("target")) { code = [impl.Glob("target.ts")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("helper")) { code = [impl.Glob("helper.ts")] }
+impl.Bind(ref.Component("target")) { code = [impl.Glob("target.ts")] }
 "#;
     let mut fixture = DriftFixture::new(
         spec,
@@ -1653,12 +1653,12 @@ impl.Bind(ref.component("target")) { code = [impl.Glob("target.ts")] }
 
     fixture.spec(
         r#"
-ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("target"), ref.component("helper")] }
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.Component("target"), ref.Component("helper")] }
 ael.Component("helper") { title = "Fixture", statement = "Helper." }
 ael.Component("target") { title = "Fixture", statement = "Target." }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("helper")) { code = [impl.Glob("helper.ts")] }
-impl.Bind(ref.component("target")) { code = [impl.Glob("target.ts")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("helper")) { code = [impl.Glob("helper.ts")] }
+impl.Bind(ref.Component("target")) { code = [impl.Glob("target.ts")] }
 "#,
     );
     assert_diag(
@@ -1673,10 +1673,10 @@ impl.Bind(ref.component("target")) { code = [impl.Glob("target.ts")] }
 #[test]
 fn revision_diff_resolves_committed_assets_without_the_live_file() {
     let spec = r#"
-ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("private")] }
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.Component("private")] }
 ael.Component("private") { title = "Fixture", statement = "Private policy." }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("private")) { code = [impl.Glob("private/**")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("private")) { code = [impl.Glob("private/**")] }
 "#;
     let files = [
         ("src/caller.ts", "export function call() {}\n"),
@@ -1718,13 +1718,13 @@ import ael.ref
 
 ael.Component("caller") {
     title = "Fixture", statement = "Caller."
-    forbids   = [ref.component("private")]
+    forbids   = [ref.Component("private")]
 }
 ael.Component("permitted") { title = "Fixture", statement = "Permitted." }
 ael.Component("private") { title = "Fixture", statement = "Private." }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("src/caller/**")] }
-impl.Bind(ref.component("permitted")) { code = [impl.Glob("src/permitted/**")] }
-impl.Bind(ref.component("private")) { code = [impl.Glob("src/private/**")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/caller/**")] }
+impl.Bind(ref.Component("permitted")) { code = [impl.Glob("src/permitted/**")] }
+impl.Bind(ref.Component("private")) { code = [impl.Glob("src/private/**")] }
 "#,
         )
         .write("package.json", r#"{"type":"commonjs"}"#)
@@ -1776,13 +1776,13 @@ impl.Bind(ref.component("private")) { code = [impl.Glob("src/private/**")] }
 
 const PIN_SPEC: &str = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run.", preserves = [ref.invariant("safe")] }
+ael.Operation(ref.Component("core"), "run") { title = "Fixture", statement = "Run.", preserves = [ref.Invariant("safe")] }
 ael.Invariant("safe") {
-    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
+    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
 }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**"), impl.File("src/data.txt"), impl.Symbol("run")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.Symbol("run")] }
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.Symbol("tests::spec::run_is_safe"), impl.File("proofs/safe.tla"), impl.Label("guard")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**"), impl.File("src/data.txt"), impl.Symbol("run")] }
+impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Invariant("safe")) { verifiers = [impl.Symbol("tests::spec::run_is_safe"), impl.File("proofs/safe.tla"), impl.Label("guard")] }
 "#;
 
 const PIN_LIB: &str = "pub fn run(x: i32) -> i32 {\n    x * 2\n}\n\nfn guard(x: i32) -> i32 {\n    // @ael-label guard\n    if x < 0 {\n        return 0;\n    }\n    x\n}\n";
@@ -1902,7 +1902,7 @@ fn pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
 #[test]
 fn stale_pin_entries_warn_until_repinned() {
     let mut fixture = pin_fixture();
-    let bind = "impl.Bind(ref.component(\"core\").operation(\"run\"))";
+    let bind = "impl.Bind(ref.Component(\"core\").operation(\"run\"))";
     let bind = format!("{bind} {{ code = [impl.Symbol(\"run\")] }}\n");
     let proof = "impl.File(\"proofs/safe.tla\"), ";
     fixture.spec(&PIN_SPEC.replace(&bind, "").replace(proof, ""));
@@ -2128,7 +2128,7 @@ import ael.impl
 import ael.ref
 
 ael.Component("engine") { title = "Engine", statement = "Engine." }
-impl.Bind(ref.component("engine")) { code = [impl.Glob("packages/engine/src/**")] }
+impl.Bind(ref.Component("engine")) { code = [impl.Glob("packages/engine/src/**")] }
 "#,
         )
         .write("packages/engine/src/index.ts", "export const x = 1;\n")
@@ -2143,7 +2143,7 @@ import ael.impl
 import ael.ref
 
 ael.Component("engine") { title = "Engine", statement = "Engine." }
-impl.Bind(ref.component("engine")) { code = [impl.Glob("packages/engine/src/index.ts")] }
+impl.Bind(ref.Component("engine")) { code = [impl.Glob("packages/engine/src/index.ts")] }
 "#,
     );
     let narrowed_rev = GitRev::parse(repo.commit("narrow owns")).unwrap();
@@ -2170,7 +2170,7 @@ import ael.impl
 import ael.ref
 
 ael.Component("engine") { title = "Engine", statement = "Engine." }
-impl.Bind(ref.component("engine")) { code = [impl.Glob("packages/engine/src/**")] }
+impl.Bind(ref.Component("engine")) { code = [impl.Glob("packages/engine/src/**")] }
 "#,
     );
     let widened_rev = GitRev::parse(repo.commit("widen owns")).unwrap();
@@ -2188,7 +2188,7 @@ fn asset_fixture() -> (DriftFixture, GitRev) {
     let mut fixture = DriftFixture::new(
         r#"
 ael.Component("db") { title = "Database", statement = "Database." }
-impl.Bind(ref.component("db")) { code = [impl.Glob("db/**")] }
+impl.Bind(ref.Component("db")) { code = [impl.Glob("db/**")] }
 "#,
         &[("db/init.sql", "select 1;")],
     );
@@ -2220,9 +2220,9 @@ fn track_assets_mixed_ownership_and_pattern_removal() {
     fixture.spec(
         r#"
 ael.Component("db") { title = "Database", statement = "Database." }
-impl.Bind(ref.component("db")) { code = [impl.Glob("db/**")] }
+impl.Bind(ref.Component("db")) { code = [impl.Glob("db/**")] }
 ael.Component("api") { title = "API", statement = "API." }
-impl.Bind(ref.component("api")) { code = [impl.Glob("db/shared.sql")] }
+impl.Bind(ref.Component("api")) { code = [impl.Glob("db/shared.sql")] }
 "#,
     );
     fixture
@@ -2346,9 +2346,9 @@ fn refused_pin_leaves_the_pinfile_unchanged() {
     let spec = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
 ael.Invariant("safe") {
-    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
+    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
 }
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.File("proofs/safe.tla")] }
+impl.Bind(ref.Invariant("safe")) { verifiers = [impl.File("proofs/safe.tla")] }
 "#;
     let mut fixture = DriftFixture::pinned(spec, &[("proofs/safe.tla", "proof")]);
     fixture.repo.remove("proofs/safe.tla");
@@ -2437,10 +2437,10 @@ fn malformed_pin_evidence_is_visible_to_queries_and_drift_checks() {
 #[test]
 fn spec_only_ownership_change_rechecks_unchanged_imports() {
     let spec = r#"
-ael.Component("api") { title = "Fixture", statement = "API.", forbids = [ref.component("db")] }
+ael.Component("api") { title = "Fixture", statement = "API.", forbids = [ref.Component("db")] }
 ael.Component("db") { title = "Fixture", statement = "Storage." }
-impl.Bind(ref.component("api")) { code = [impl.Glob("src/api/**"),impl.Glob("src/shared/**")] }
-impl.Bind(ref.component("db")) { code = [impl.Glob("src/db/**")] }
+impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api/**"),impl.Glob("src/shared/**")] }
+impl.Bind(ref.Component("db")) { code = [impl.Glob("src/db/**")] }
 "#;
     let files = [
         (
@@ -2470,7 +2470,7 @@ fn scoped_change_waives_index_and_config_warnings_before_strict_verdict() {
     let mut fixture = DriftFixture::new(
         r#"
 ael.Component("api") { title = "Fixture", statement = "API." }
-impl.Bind(ref.component("api")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("api")) { code = [impl.Glob("src/**")] }
 "#,
         &[("src/app.py", "print(1)")],
     );
@@ -2500,9 +2500,9 @@ change.Change("fixtures") {
     title = "Fixture", statement = "Test invalid inputs.", base = "HEAD"
     rationale = "Exercise diagnostics."
     waivers = [
-        change.Waiver { rule = "index/manifest-rejected", scope = [ref.component("api")], reason = "Invalid fixture." },
-        change.Waiver { rule = "index/source-decoded", scope = [ref.component("api")], reason = "Legacy fixture." },
-        change.Waiver { rule = "config/source-root-missing", scope = [ref.component("api")], reason = "Generated folder." }
+        change.Waiver { rule = "index/manifest-rejected", scope = [ref.Component("api")], reason = "Invalid fixture." },
+        change.Waiver { rule = "index/source-decoded", scope = [ref.Component("api")], reason = "Legacy fixture." },
+        change.Waiver { rule = "config/source-root-missing", scope = [ref.Component("api")], reason = "Generated folder." }
     ]
 }
 "#);
@@ -2539,11 +2539,11 @@ fn oversized_source_slice_is_invalid_input_even_above_the_index_limit() {
 #[test]
 fn verifier_file_hash_ignores_crlf_in_text_only() {
     let spec = r#"
-ael.Component("core") { title = "Fixture", statement = "Core.", preserves = [ref.invariant("safe")] }
+ael.Component("core") { title = "Fixture", statement = "Core.", preserves = [ref.Invariant("safe")] }
 ael.Invariant("safe") {
-    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
+    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
 }
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.File("proofs/safe.tla"), impl.File("proofs/safe.bin")] }
+impl.Bind(ref.Invariant("safe")) { verifiers = [impl.File("proofs/safe.tla"), impl.File("proofs/safe.bin")] }
 "#;
     let mut fixture = DriftFixture::pinned(
         spec,
@@ -2593,9 +2593,9 @@ fn python_signature_fixture(symbol: &str, source: &str) -> DriftFixture {
     let spec = format!(
         r#"
 ael.Component("core") {{ title = "Fixture", statement = "Core." }}
-ael.Operation(ref.component("core"), "load") {{ title = "Fixture", statement = "Load." }}
-impl.Bind(ref.component("core")) {{ code = [impl.Glob("pkg/**")] }}
-impl.Bind(ref.component("core").operation("load")) {{ code = [impl.Symbol("{symbol}")] }}
+ael.Operation(ref.Component("core"), "load") {{ title = "Fixture", statement = "Load." }}
+impl.Bind(ref.Component("core")) {{ code = [impl.Glob("pkg/**")] }}
+impl.Bind(ref.Component("core").operation("load")) {{ code = [impl.Symbol("{symbol}")] }}
 "#
     );
     DriftFixture::pinned(&spec, &[("pkg/loading.py", source)])
@@ -2749,19 +2749,19 @@ fn pins_without_signature_text_still_verify_and_stay_unexplained() {
 #[test]
 fn an_interface_in_uses_neither_enables_nor_satisfies_the_undeclared_import_warning() {
     for (uses, warned) in [
-        (r#"ref.interface("jobs")"#, false),
-        (r#"ref.interface("jobs"), ref.component("clock")"#, true),
-        (r#"ref.interface("jobs"), ref.component("store")"#, false),
+        (r#"ref.Interface("jobs")"#, false),
+        (r#"ref.Interface("jobs"), ref.Component("clock")"#, true),
+        (r#"ref.Interface("jobs"), ref.Component("store")"#, false),
     ] {
         let mut fixture = DriftFixture::new(
             &format!(
                 r#"
 ael.Interface("jobs") {{ title = "Jobs", statement = "Accepts jobs.", mechanism = "api" }}
 ael.Component("clock") {{ title = "Clock", statement = "Tells the time." }}
-ael.Component("store") {{ title = "Store", statement = "Stores jobs.", implements = [ref.interface("jobs")] }}
+ael.Component("store") {{ title = "Store", statement = "Stores jobs.", implements = [ref.Interface("jobs")] }}
 ael.Component("api") {{ title = "API", statement = "Submits jobs.", uses = [{uses}] }}
-impl.Bind(ref.component("store")) {{ code = [impl.Glob("src/store.rs")] }}
-impl.Bind(ref.component("api")) {{ code = [impl.Glob("src/api.rs")] }}
+impl.Bind(ref.Component("store")) {{ code = [impl.Glob("src/store.rs")] }}
+impl.Bind(ref.Component("api")) {{ code = [impl.Glob("src/api.rs")] }}
 "#
             ),
             &[

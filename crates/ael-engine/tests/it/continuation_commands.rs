@@ -106,34 +106,34 @@ ael.Component("server") {
 ael.Invariant("purposed_tcl") {
     title = "Purposed Tcl"
     statement = "Expired keys disappear before reads."
-    scope = [ref.component("server")]
+    scope = [ref.Component("server")]
 }
 
 ael.Invariant("unpurposed_tcl") {
     title = "Unpurposed Tcl"
     statement = "Replica DEL propagates on expiry."
-    scope = [ref.component("server")]
+    scope = [ref.Component("server")]
 }
 
 ael.Invariant("purposed_c") {
     title = "Purposed C"
     statement = "C unit suite checks timer wheel bounds."
-    scope = [ref.component("server")]
+    scope = [ref.Component("server")]
 }
 
-impl.Bind(ref.component("server")) {
+impl.Bind(ref.Component("server")) {
     code = [impl.Glob("src/**")]
 }
 
-impl.Bind(ref.invariant("purposed_tcl")) {
+impl.Bind(ref.Invariant("purposed_tcl")) {
     verifiers = [impl.File("tests/unit/expire.tcl") {purpose = "Asserts GET returns nil after PEXPIRE elapses."}]
 }
 
-impl.Bind(ref.invariant("unpurposed_tcl")) {
+impl.Bind(ref.Invariant("unpurposed_tcl")) {
     verifiers = [impl.File("tests/unit/raw.tcl")]
 }
 
-impl.Bind(ref.invariant("purposed_c")) {
+impl.Bind(ref.Invariant("purposed_c")) {
     verifiers = [impl.File("tests/unit/ast_suite.c") {purpose = "Runs all timer wheel assertions."}]
 }
 "#,
