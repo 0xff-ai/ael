@@ -390,7 +390,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "uses": [rc("fs"), ri("disk_io")], "forbids": [rc("net")], "implements": [ri("kv_api")],
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),
-        (K::Interface, "kv_api", json!({ "mechanism": "api", "compatibility": "semver", "delivery": "at_least_once", "preserves": [rinv("inv_wal")] })),
+        (K::Interface, "kv_api", json!({ "mechanism": "api", "compatibility": "semver", "preserves": [rinv("inv_wal")] })),
         (K::State, "wal_log", json!({
             "owner": rc("storage"), "access": "owner_only", "derived_from": rs("memtable"),
             "guarantees": {

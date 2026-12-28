@@ -2185,9 +2185,6 @@
           "compatibility": {
             "type": "string"
           },
-          "delivery": {
-            "type": "string"
-          },
           "mechanism": {
             "$ref": "#/$defs/Mechanism"
           },
@@ -8680,9 +8677,6 @@
           "compatibility": {
             "type": "string"
           },
-          "delivery": {
-            "type": "string"
-          },
           "mechanism": {
             "$ref": "#/$defs/Mechanism"
           },
@@ -12052,9 +12046,6 @@
         "description": "Typed body of an `Interface` entity (`schema/ael/arch.k`).",
         "properties": {
           "compatibility": {
-            "type": "string"
-          },
-          "delivery": {
             "type": "string"
           },
           "mechanism": {

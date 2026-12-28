@@ -117,7 +117,7 @@ ael.Interface("psync2") {
     mechanism = "stream"
     title = "Psync2"
     statement = "Primary-replica replication stream using dual replids, monotonic byte offsets, and REPLCONF ACK."
-    delivery = "ordered-byte-stream with partial resync from repl_backlog or fallback to full RDB sync"
+    description = "Ordered byte stream with partial resync from repl_backlog or fallback to full RDB sync."
     preserves = [ref.Invariant("deterministic_propagation")]
 }
 

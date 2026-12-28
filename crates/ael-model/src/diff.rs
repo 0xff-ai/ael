@@ -373,10 +373,10 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::Interface],
-            fields: &["mechanism", "compatibility", "delivery"],
+            fields: &["mechanism", "compatibility"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Changing an interface's mechanism, compatibility promise or delivery semantics breaks its callers.",
+        statement: "Changing an interface's mechanism or compatibility promise breaks its callers.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,

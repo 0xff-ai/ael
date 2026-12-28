@@ -142,14 +142,14 @@ ael.Interface("iso8583_acquirer") {
     mechanism = "wire"
     title = "Iso8583 acquirer"
     statement = "External card-network authorization, capture, and reversal messaging protocol."
-    delivery = "at-most-once best effort; timeouts leave authorization state ambiguous until reversal/settlement"
+    description = "At-most-once best effort; timeouts leave authorization state ambiguous until reversal/settlement."
 }
 
 ael.Interface("merchant_webhooks") {
     mechanism = "stream"
     title = "Merchant webhooks"
     statement = "Signed asynchronous event delivery notifying merchants of payment_intent.* transitions."
-    delivery = "at-least-once with exponential backoff; merchants deduplicate by event.id"
+    description = "At-least-once with exponential backoff; merchants deduplicate by event.id."
 }
 
 ael.State("idempotency_store") {
