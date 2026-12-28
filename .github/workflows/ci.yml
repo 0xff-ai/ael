@@ -21,7 +21,7 @@ jobs:
       AEL_NO_DAEMON: "1"
       # Line-table debuginfo preserves file:line backtraces while shrinking rust-cache and link time.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-    runs-on: ubuntu-latest
+    runs-on: nscloud-ubuntu-26.04-amd64-8x16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -182,8 +182,8 @@ jobs:
             echo "::warning::Could not publish AEL Semantic Diff ($conclusion) — check checks:write permission"
           fi
 
-  # Pull requests run on Linux only. macOS is left to releases: GitHub often has no macOS runner free and
-  # fails the job after 15 minutes, which would leave main red.
+  # Pull requests run on Linux only. macOS is left to releases: the Intel job still needs a GitHub runner, and
+  # GitHub often has none free and fails the job after 15 minutes, which would leave main red.
   cli-tests:
     if: github.event_name == 'push'
     name: CLI tests

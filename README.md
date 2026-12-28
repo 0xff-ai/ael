@@ -312,6 +312,12 @@ Run `ael doc languages` for per-language import resolution and anchor rules.
 - [How AEL evolves](EVOLUTION.md) and the [Roadmap](https://github.com/0xff-ai/ael/discussions/87).
 - **Community & examples:** [GitHub Discussions](https://github.com/0xff-ai/ael/discussions) and [0xff-ai/ael-examples](https://github.com/0xff-ai/ael-examples).
 
+## Sponsors
+
+Thanks to [Namespace](https://namespace.so/github-actions/?utm_source=oss&utm_campaign=ael) for sponsoring AEL's CI.
+
+[![CI powered by Namespace](https://namespace.so/oss/badge.svg)](https://namespace.so/github-actions/?utm_source=oss&utm_campaign=ael)
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

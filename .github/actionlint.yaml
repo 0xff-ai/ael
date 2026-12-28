@@ -1,0 +1,6 @@
+self-hosted-runner:
+  # Namespace runners: https://namespace.so/docs/reference/github-actions/runner-configuration
+  labels:
+    - nscloud-ubuntu-*
+    - nscloud-windows-*
+    - nscloud-macos-*
