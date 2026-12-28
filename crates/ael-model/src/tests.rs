@@ -793,16 +793,6 @@ fn domain_types_reject_invalid_values() {
 fn reverse_indices_and_exact_resolution() {
     let g = Scn::new()
         .cmp("storage")
-        .cfg(
-            "mode",
-            "storage",
-            json!({ "set_at": "boot", "values": ["fast", "safe"], "default": "safe" }),
-        )
-        .op_with(
-            "flush",
-            "storage",
-            json!({ "when": [{ "config": rcfg("mode"), "any_of": ["fast"] }] }),
-        )
         .decision(
             "use_wal",
             json!({
@@ -822,20 +812,12 @@ fn reverse_indices_and_exact_resolution() {
         .build();
 
     assert_eq!(
-        g.config_dependents_of(&key(K::Config, "mode")),
-        vec![key(K::Operation, "flush")]
-    );
-    assert_eq!(
         g.decisions_for(&key(K::Component, "storage"))
             .into_iter()
             .map(|d| d.key)
             .collect::<Vec<_>>(),
         vec![key(K::Decision, "use_wal")]
     );
-    let gates = g.entity_config_gates(&key(K::Operation, "flush"));
-    assert_eq!(gates.len(), 1);
-    assert_eq!(gates[0].default_value.as_deref(), Some("safe"));
-    assert_eq!(gates[0].set_at, Some(ConfigTiming::Boot));
 
     for (q, want) in [
         ("component.storage", Some(key(K::Component, "storage"))),
@@ -961,14 +943,10 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         )
         .cmp("priv")
         .iface("ext_in", "wire")
-        .cfg("cfg", "parent", json!({ "values": ["on", "off"] }))
         .op_with(
             "bad",
             "priv",
-            json!({
-                "interface": ri("ext_in"), "effects": ["blocking"],
-                "when": [{ "config": rcfg("cfg"), "any_of": ["missing"] }]
-            }),
+            json!({ "interface": ri("ext_in"), "effects": ["blocking"] }),
         )
         .flow_with(
             "fast_path",
@@ -991,7 +969,6 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         BTreeSet::from([
             Rule::ArchVisibility,
             Rule::ArchForbiddenDep,
-            Rule::SpecConfigGate,
             Rule::SecurityTaint,
             Rule::ArchForbiddenEffect,
             Rule::ArchInvariantCoverage,

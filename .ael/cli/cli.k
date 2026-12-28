@@ -1,6 +1,7 @@
 import ael
 import ael.impl
 import ael.ref
+import ext
 
 ael.Interface("command_line") {
     title = "AEL commands"
@@ -13,26 +14,6 @@ ael.Interface("local_control") {
     title = "Worktree control channel"
     mechanism = "wire"
     statement = "Local CLI clients submit typed requests and control the daemon over a Unix socket or Windows named pipe."
-}
-
-ael.Config(ref.component("ael_cli"), "no_daemon") {
-    title = "Local execution override"
-    statement = "The no-daemon option or AEL_NO_DAEMON selects in-process evaluation for ordinary repository commands."
-    values = ["true", "false"]
-    default = "false"
-    set_at = "boot"
-}
-
-ael.Config(ref.component("ael_cli"), "worker_threads") {
-    title = "Worker thread override"
-    statement = "RAYON_NUM_THREADS overrides the bounded Rayon worker pool when set to a non-empty value."
-    description = "When unset, in-process CLI indexing caps at 8 threads and the background daemon caps at half of available parallelism up to 4. Non-indexing commands and daemon-client IPC forwarding do not initialize Rayon."
-    set_at = "boot"
-}
-
-impl.Bind(ref.component("ael_cli").config("worker_threads")) {
-    code = [impl.symbol("runtime::configure_rayon", file = "crates/ael-cli/src/runtime.rs")]
-    verifiers = [impl.symbol("default_rayon_threads_caps_cli_and_daemon_parallelism")]
 }
 
 ael.Operation(ref.component("ael_cli"), "dispatch_cli") {
@@ -58,8 +39,12 @@ impl.Bind(ref.component("ael_cli").operation("dispatch_cli")) {
     code = [
         impl.symbol("main", file = "crates/ael-cli/src/main.rs")
         impl.symbol("dispatch", file = "crates/ael-cli/src/main.rs")
+        impl.symbol("runtime::configure_rayon", file = "crates/ael-cli/src/runtime.rs")
     ]
-    verifiers = [impl.symbol("cli_and_daemon_verdict_parity_with_and_without_acceptance")]
+    verifiers = [
+        impl.symbol("cli_and_daemon_verdict_parity_with_and_without_acceptance")
+        impl.symbol("default_rayon_threads_caps_cli_and_daemon_parallelism")
+    ]
     gaps = [impl.Gap {reason = "Equal verdicts and counts could mask different diagnostics or an incorrect partial batch status."}]
 }
 
@@ -86,8 +71,8 @@ impl.Bind(ref.component("ael_cli").operation("setup_workspace")) {
 ael.Invariant("local_hooks") {
     title = "Local hook execution"
     category = "consistency"
-    statement = "Agent hooks run without starting a background daemon when the operator disables daemon use."
-    when = [ael.ConfigGate {config = ref.component("ael_cli").config("no_daemon"), any_of = ["true"]}]
+    statement = "Agent hooks run without starting a background daemon."
+    holds_in = [ext.Regime {daemon = ["disabled"]}]
     scope = [ref.component("ael_cli")]
 }
 

@@ -628,7 +628,6 @@ core = ref.component("core")
 ael.Component("core") { title = "Core", statement = "Reads data." }
 ael.State(core, "index") { title = "Index", statement = "Lookup keys.", form = "model" }
 ael.State(core, "data") { title = "Data", statement = "Records.", form = "model" }
-ael.Config(core, "mode") { title = "Mode", statement = "Select storage." }
 ael.Operation(core, "lookup") {
     title = "Lookup", statement = "Find a record."
     reads = [core.state("index")]
@@ -637,7 +636,6 @@ ael.Operation(core, "lookup") {
 ael.Operation(core, "fetch") {
     title = "Fetch", statement = "Read storage."
     reads = [core.state("data")]
-    when = [ael.ConfigGate { config = core.config("mode"), any_of = ["disk"] }]
 }
 ael.Operation(core, "idle") { title = "Idle", statement = "Wait." }
 "#,
@@ -656,12 +654,8 @@ ael.Operation(core, "idle") { title = "Idle", statement = "Wait." }
                 assert_eq!(root.direct_reads.len(), 1);
                 assert_eq!(root.transitive_reads.len(), 2);
                 assert!(root.direct_reads.is_subset(&root.transitive_reads));
-                assert_eq!(root.config_gates.len(), 1);
-                assert_eq!(native.config_gates[0].entity, root.operation);
-                assert_eq!(native.config_gates[0].gates, root.config_gates);
             }
             assert_eq!(snapshot.operation_footprints, native.operation_footprints);
-            assert_eq!(snapshot.config_gates, native.config_gates);
         }
     }
 
@@ -768,9 +762,9 @@ ael.Operation(ref.component("store"), "put") {
 ael.Requirement("receipt") { title = "Receipt", statement = "Every submission gets a ticket." }
 impl.Bind(ref.requirement("receipt")) { gaps = [impl.Gap { reason = "Duplicate submissions" }] }
 impl.Bind(ref.component("queue")) { code = [impl.glob("src/**")] }
-ael.Config(ref.component("queue"), "mode") {
-    title = "Mode", statement = "Select the confirmation policy."
-}
+schema Regime(ael.Regime):
+    mode?: ["stable" | "fast"]
+
 ael.Assumption("storage") {
     title = "Barriers", statement = "Syncs survive a power loss."
     if_broken = "The queue can lose confirmed jobs."
@@ -779,7 +773,7 @@ ael.Invariant("durable") {
     title = "Durable", statement = "Wait for sync."
     scope = [ref.component("queue").operation("enqueue")]
     assumes = [ref.assumption("storage")]
-    when = [ael.ConfigGate { config = ref.component("queue").config("mode"), any_of = ["stable"] }]
+    holds_in = [Regime {mode = ["stable"]}]
 }
 impl.Bind(ref.invariant("durable")) {
     verifiers = [impl.file("tests/sync.rs", purpose = "A receipt survives a restart.")]
@@ -892,7 +886,7 @@ impl.Bind(ref.component("queue").operation("inspect")) {
         );
         assert!(store.get("observed_import_lines").is_none());
         assert!(store.get("via").is_none());
-        assert_eq!(wire["invariants"][0]["when"][0]["any_of"][0], "stable");
+        assert_eq!(wire["invariants"][0]["holds_in"][0]["mode"][0], "stable");
         assert_eq!(wire["invariants"][0]["scope"], "symbol");
         assert_eq!(wire["assumptions"][0]["key"]["id"], "storage");
         let [decision] = contract.decisions.as_slice() else {

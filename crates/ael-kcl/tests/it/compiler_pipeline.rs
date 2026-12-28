@@ -999,7 +999,7 @@ fn load_ignore_patterns_works_without_ael_dir_and_without_touching_gen() {
 #[test]
 fn multilevel_extension_inheritance_and_root_import_isolation() {
     // 1. Multi-level extension hierarchy (`ChildOp` -> `BaseOp` -> `ael.Operation`) in `.ael/ext/`,
-    //    plus 2-arg `State` and `Config` extension subclasses inheriting `id` and `component` automatically.
+    //    plus a 2-arg `State` extension subclass inheriting `id` and `component` automatically.
     let repo = workspace(&[
         (
             ".ael/ext/ops.k",
@@ -1013,22 +1013,16 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
              schema DomainState[comp: ael.ComponentRef, slug: str](ael.State):\n    \
                  id = \"${comp.id}::${slug}\" if (comp and len(slug) > 0) else \"\"\n    \
                  subtype = \"domain_state\"\n    \
-                 sharded: bool = True\n\n\
-             schema DomainConfig[comp: ael.ComponentRef, slug: str](ael.Config):\n    \
-                 id = \"${comp.id}::${slug}\" if (comp and len(slug) > 0) else \"\"\n    \
-                 subtype = \"domain_config\"\n    \
-                 hot_reload: bool = True\n",
+                 sharded: bool = True\n",
         ),
         (
             ".ael/system.k",
             "import ael\nimport ael.ref\nimport ext\n\n\
              ael.Component(\"svc\") { title = \"Fixture\", statement = \"Core service.\" }\n\
              ext.DomainState(ref.component(\"svc\"), \"store\") { form = \"store\", title = \"Fixture\", statement = \"Sharded state store.\" }\n\
-             ext.DomainConfig(ref.component(\"svc\"), \"mode\") { values = [\"fast\", \"safe\"], default = \"safe\", title = \"Fixture\", statement = \"Service execution mode.\" }\n\
              ext.ChildOp(ref.component(\"svc\"), \"handle\") {\n    \
                  title = \"Fixture\", statement = \"Handle inbound request.\"\n    \
                  reads = [ref.component(\"svc\").state(\"store\")]\n    \
-                 when = [ael.ConfigGate { config = ref.component(\"svc\").config(\"mode\"), any_of = [\"fast\"] }]\n    \
                  priority = 42\n\
              }\n\
              ael.Operation(ref.component(\"svc\"), \"caller\") {\n    \
@@ -1060,14 +1054,6 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
         .expect("state.svc::store");
     assert_eq!(store.subtype.as_deref(), Some("domain_state"));
     assert_eq!(store.extra.get("sharded"), Some(&serde_json::json!(true)));
-
-    let mode = ws
-        .graph
-        .entities
-        .get(&EntityKey::new(EntityKind::Config, "svc::mode"))
-        .expect("config.svc::mode");
-    assert_eq!(mode.subtype.as_deref(), Some("domain_config"));
-    assert_eq!(mode.extra.get("hot_reload"), Some(&serde_json::json!(true)));
 
     // 2. Root live file importing a subsystem directory directly is rejected.
     let bad = workspace(&[
