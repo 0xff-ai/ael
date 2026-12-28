@@ -11,8 +11,8 @@ ael.Component("auth") {
     forbids = [ref.component("secret")]
 }
 ael.Component("secret") { title = "Secret", statement = "Secret." }
-impl.Bind(ref.component("gateway")) { code = [impl.glob("src/server/**")] }
+impl.Bind(ref.component("gateway")) { code = [impl.Glob("src/server/**")] }
 impl.Bind(ref.component("auth")) {
-    code = [impl.symbol("verify_jwt"), impl.symbol("crate::server::middleware::auth_scope")]
+    code = [impl.Symbol("verify_jwt"), impl.Symbol("crate::server::middleware::auth_scope")]
 }
-impl.Bind(ref.component("secret")) { code = [impl.glob("src/secret/**")] }
+impl.Bind(ref.component("secret")) { code = [impl.Glob("src/secret/**")] }

@@ -540,7 +540,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "import ael\nimport ael.impl\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
              ael.Requirement(\"req\") { title = \"Fixture\", statement = \"Req.\" }\n\
-             impl.Bind(ref.requirement(\"req\")) { code = [impl.symbol(\"x\")] }\n",
+             impl.Bind(ref.requirement(\"req\")) { code = [impl.Symbol(\"x\")] }\n",
             "impl.Bind.code is only valid on architecture or behavior targets",
         ),
         (
@@ -850,7 +850,7 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
                  retries = 3\n\
              }\n\n\
              impl.Bind(ref.component(\"worker\")) {\n    \
-                 code = [impl.glob(\"src/core/**\")]\n\
+                 code = [impl.Glob(\"src/core/**\")]\n\
              }\n",
         ),
         (
@@ -1109,23 +1109,23 @@ fn ref_constructors_and_impl_bind_slots() {
          ael.Operation(ref.component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.component(\"auth\").state(\"tokens\")]\n}\n\n\
          impl.Bind(ref.component(\"auth\").operation(\"issue\")) {\n    \
              code = [\n        \
-                 impl.file(\"src/auth/issue.rs\"),\n        \
-                 impl.file(\"src/auth/mod.rs\"),\n        \
-                 impl.symbol(\"issue_token\"),\n        \
-                 impl.symbol(\"sign_jwt\"),\n        \
-                 impl.label(\"issue-entry\"),\n    \
+                 impl.File(\"src/auth/issue.rs\"),\n        \
+                 impl.File(\"src/auth/mod.rs\"),\n        \
+                 impl.Symbol(\"issue_token\"),\n        \
+                 impl.Symbol(\"sign_jwt\"),\n        \
+                 impl.Label(\"issue-entry\"),\n    \
              ]\n\
          }\n\n\
          impl.Bind(ref.component(\"tanstack\")) {\n    \
-             code = [impl.package(\"@tanstack/react-query\", purpose = \"Client data cache\")]\n\
+             code = [impl.Package(\"@tanstack/react-query\") {purpose = \"Client data cache\"}]\n\
          }\n\n\
          impl.Bind(ref.invariant(\"inv_1\")) {\n    \
              verifiers = [\n        \
-                 impl.label(\"token-expiry\"),\n        \
-                 impl.label(\"jwt-alg\"),\n        \
-                 impl.symbol(\"test_issue_token\"),\n        \
-                 impl.symbol(\"test_ttl\"),\n        \
-                 impl.file(\"fuzz/corpus/jwt.bin\"),\n    \
+                 impl.Label(\"token-expiry\"),\n        \
+                 impl.Label(\"jwt-alg\"),\n        \
+                 impl.Symbol(\"test_issue_token\"),\n        \
+                 impl.Symbol(\"test_ttl\"),\n        \
+                 impl.File(\"fuzz/corpus/jwt.bin\"),\n    \
              ]\n\
          }\n",
     )]);

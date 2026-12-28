@@ -161,11 +161,11 @@ ael.Operation(ref.component("core"), "run") {
 }
 
 impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/**")]
+    code = [impl.Glob("src/**")]
 }
 
 impl.Bind(ref.component("core").operation("run")) {
-    code = [impl.symbol("alpha")]
+    code = [impl.Symbol("alpha")]
 }
 "#,
         )

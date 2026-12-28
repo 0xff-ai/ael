@@ -14,13 +14,13 @@ ael.Operation(ref.component("fixture"), "tick") {
 }
 
 impl.Bind(ref.component("fixture")) {
-    code = [impl.glob("src/**")]
+    code = [impl.Glob("src/**")]
 }
 
 impl.Bind(ref.component("fixture").operation("tick")) {
     code = [
-        impl.file("src/lib.rs")
-        impl.symbol("tick")
+        impl.File("src/lib.rs")
+        impl.Symbol("tick")
     ]
 }
 "#;

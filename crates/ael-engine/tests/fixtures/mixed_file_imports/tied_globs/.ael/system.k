@@ -11,6 +11,6 @@ ael.Component("b") {
     forbids = [ref.component("secret")]
 }
 ael.Component("secret") { title = "Secret", statement = "Secret." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/shared/**")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/shared/**")] }
-impl.Bind(ref.component("secret")) { code = [impl.glob("src/secret/**")] }
+impl.Bind(ref.component("a")) { code = [impl.Glob("src/shared/**")] }
+impl.Bind(ref.component("b")) { code = [impl.Glob("src/shared/**")] }
+impl.Bind(ref.component("secret")) { code = [impl.Glob("src/secret/**")] }

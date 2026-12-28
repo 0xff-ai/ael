@@ -36,8 +36,8 @@ In `.ael/system.k`, declare:
 
 - `ael.System`: what the system is, its organising idea, and what the spec intentionally leaves out or models as ownership-only.
 - `ael.Term`: any overloaded or project-specific word a newcomer would misread.
-- `ael.Component`: one per real architectural boundary—a build unit, package, or distinct runtime/trust layer with its own dependency rules—not individual files, so new files added to an existing package are owned automatically. Bind each with repo-relative `/` `impl.glob` patterns (logical parent components need no globs). Put vendored, generated, and fixture paths in `[ael] ignore` inside `.ael/kcl.mod`, not test directories—ignored paths are excluded from indexing, so tests under them cannot be bound as symbol verifiers.
-- `ael.Extern`: a dependency outside this repository that the spec needs to name, such as a database a component uses or a library only one component may import—not every third-party package. Refer to it with `ref.component("<id>")` and bind its packages with `impl.package`.
+- `ael.Component`: one per real architectural boundary—a build unit, package, or distinct runtime/trust layer with its own dependency rules—not individual files, so new files added to an existing package are owned automatically. Bind each with repo-relative `/` `impl.Glob` patterns (logical parent components need no globs). Put vendored, generated, and fixture paths in `[ael] ignore` inside `.ael/kcl.mod`, not test directories—ignored paths are excluded from indexing, so tests under them cannot be bound as symbol verifiers.
+- `ael.Extern`: a dependency outside this repository that the spec needs to name, such as a database a component uses or a library only one component may import—not every third-party package. Refer to it with `ref.component("<id>")` and bind its packages with `impl.Package`.
 - `uses` for actual cross-component dependencies and for the interfaces a component depends on, and `forbids` only for intentional architectural boundaries backed by docs, history, or a `Decision`. Say why on the reference: `per` when the boundary follows from a recorded requirement, invariant or decision, `reason` for a local explanation. An observed absence of imports is not by itself a rule.
 
 Without source files, skip globs, `ael vet`, and bindings. Otherwise run `ael vet` until every production file has an owner and every live cross-component dependency is accounted for.
@@ -83,7 +83,7 @@ Follow five rules while reading the code:
 
 ## 4. Bind public contracts and verify test claims
 
-Find exact anchor names with `ael scan --path <file> --anchors`. Write the short name (`impl.symbol("append")`, or `Type::method` for a method), and add qualifiers (`impl.symbol("wal::append")`) only when `ael check` reports an ambiguity.
+Find exact anchor names with `ael scan --path <file> --anchors`. Write the short name (`impl.Symbol("append")`, or `Type::method` for a method), and add qualifiers (`impl.Symbol("wal::append")`) only when `ael check` reports an ambiguity.
 
 - **Code anchors:** Bind public entry points and types (or cross-module entry points where nothing is exported publicly). Leave private helpers unbound and describe their role in prose—`ael pin` hashes bound signatures, so binding private helpers turns harmless internal refactors into spurious check failures.
 - **Test verifiers:** Read each test to its end before binding it by symbol name. State in `purpose` *only* what its assertions actually prove. If a broken implementation could still pass the test, keep the partial verifier and add an `impl.Gap` naming the regression that would escape; omit the verifier if it proves none of the claim.
@@ -195,16 +195,16 @@ ael.Operation(ref.component("ledger"), "seal_log") {
     writes = [ref.component("ledger").state("entry_log")]
 }
 
-impl.Bind(ref.component("api")) {code = [impl.glob("src/api/**")]}
-impl.Bind(ref.component("ledger")) {code = [impl.glob("src/ledger/**")]}
-impl.Bind(ref.component("ledger").state("entry_log")) {code = [impl.symbol("EntryLog")]}
+impl.Bind(ref.component("api")) {code = [impl.Glob("src/api/**")]}
+impl.Bind(ref.component("ledger")) {code = [impl.Glob("src/ledger/**")]}
+impl.Bind(ref.component("ledger").state("entry_log")) {code = [impl.Symbol("EntryLog")]}
 impl.Bind(ref.component("ledger").operation("post_entry")) {
-    code = [impl.symbol("post_entry")]
-    verifiers = [impl.symbol("rejects_unbalanced_entry", purpose = "Returns unbalanced error when debits differ from credits.")]
+    code = [impl.Symbol("post_entry")]
+    verifiers = [impl.Symbol("rejects_unbalanced_entry") {purpose = "Returns unbalanced error when debits differ from credits."}]
     gaps = [impl.Gap {reason = "No test reads the log after rejection, so a partial write would still pass."}]
 }
 impl.Bind(ref.component("ledger").operation("seal_log")) {
-    code = [impl.symbol("seal_log")]
+    code = [impl.Symbol("seal_log")]
     gaps = [impl.Gap {reason = "No test verifies postings fail after sealing."}]
 }
 impl.Bind(ref.invariant("log_is_balanced")) {

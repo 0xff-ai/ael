@@ -9,9 +9,9 @@ ael.Component("auth") {
 ael.Component("secret") { title = "Secret", statement = "Private data." }
 impl.Bind(ref.component("auth")) {
     code = [
-        impl.file("src/exact.rs", purpose = "Owned by exact file claim."),
-        impl.symbol("claimed", purpose = "Claims one symbol."),
-        impl.symbol("only", purpose = "Claims the whole file."),
+        impl.File("src/exact.rs") {purpose = "Owned by exact file claim."},
+        impl.Symbol("claimed") {purpose = "Claims one symbol."},
+        impl.Symbol("only") {purpose = "Claims the whole file."},
     ]
 }
-impl.Bind(ref.component("secret")) { code = [impl.glob("src/secret/**")] }
+impl.Bind(ref.component("secret")) { code = [impl.Glob("src/secret/**")] }

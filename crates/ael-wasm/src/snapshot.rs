@@ -975,10 +975,10 @@ import ael.ref
 
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
 ael.Operation(ref.component("queue"), "send") { title = "Send", statement = "Send a job." }
-impl.Bind(ref.component("queue")) { code = [impl.symbol("Queue")] }
+impl.Bind(ref.component("queue")) { code = [impl.Symbol("Queue")] }
 impl.Bind(ref.component("queue").operation("send")) {
-    code = [impl.symbol("Queue.send"), impl.symbol("flush"), impl.symbol("unpinned")]
-    verifiers = [impl.symbol("sends_once")]
+    code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
+    verifiers = [impl.Symbol("sends_once")]
 }
 "#,
         );
@@ -1079,8 +1079,8 @@ import ael.impl
 import ael.ref
 ael.Component("core") { title = "Core", statement = "Core." }
 impl.Bind(ref.component("core")) {
-    code = [impl.file(".ael/sub/../../secret"), impl.file(".ael/.gen/secret"),
-            impl.file(".ael//system.k"), impl.file(".ael/link"), impl.file(".ael/dir/secret")]
+    code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
+            impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
 }
 "#,
         );
@@ -1115,7 +1115,7 @@ import ael.impl
 import ael.ref
 ael.Component("core") { title = "Core", statement = "Core." }
 impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/**"), impl.glob("src/["), impl.file("src/a.rs")]
+    code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]
 }
 "#,
         );

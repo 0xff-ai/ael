@@ -167,8 +167,8 @@ ael.Decision("threaded_io_not_execution") {
     affects = [ref.component("event_loop"), ref.component("networking")]
 }
 
-impl.Bind(ref.component("event_loop")) { code = [impl.glob("src/ae*")] }
-impl.Bind(ref.component("networking")) { code = [impl.glob("src/networking.c"), impl.glob("src/connection.*")] }
+impl.Bind(ref.component("event_loop")) { code = [impl.Glob("src/ae*")] }
+impl.Bind(ref.component("networking")) { code = [impl.Glob("src/networking.c"), impl.Glob("src/connection.*")] }
 ```
 
 An edit in `src/ae.c` pulls in the networking layer:
@@ -285,7 +285,7 @@ AEL checks only what is declared, bound, and statically observable:
 
 ## Language support
 
-Architecture modeling (`.ael/`), file-level bindings (`impl.file`, `impl.glob`), `@ael-label` sections, and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature pinning:
+Architecture modeling (`.ael/`), file-level bindings (`impl.File`, `impl.Glob`), `@ael-label` sections, and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature pinning:
 
 | Language | Status | Coverage | Notes |
 | --- | --- | --- | --- |

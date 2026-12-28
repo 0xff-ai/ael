@@ -14,9 +14,9 @@ import ael.impl
 import ael.ref
 ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
 ael.Operation(ref.component("fixture"), "tick") { title = "Tick", statement = "Run a tick." }
-impl.Bind(ref.component("fixture")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("fixture")) { code = [impl.Glob("src/**")] }
 impl.Bind(ref.component("fixture").operation("tick")) {
-    code = [impl.file("src/lib.rs")]
+    code = [impl.File("src/lib.rs")]
 }
 "#;
 
@@ -79,10 +79,10 @@ fn typescript_verifier_requires_registration_in_test_files() {
         "export function replacer() {}\nit('works', () => {});",
     );
     for (name, resolved) in [("replacer", 0), ("works", 1)] {
-        let proof = format!(r#"verifiers = [impl.symbol("{name}")]"#);
+        let proof = format!(r#"verifiers = [impl.Symbol("{name}")]"#);
         let spec = PORTABLE_SYSTEM_K.replace(
-            "    code = [impl.file(\"src/lib.rs\")]",
-            &format!("    {proof}\n    code = [impl.file(\"src/lib.rs\")]"),
+            "    code = [impl.File(\"src/lib.rs\")]",
+            &format!("    {proof}\n    code = [impl.File(\"src/lib.rs\")]"),
         );
         repo.spec("system.k", &spec);
         repo.commit(name);
@@ -159,8 +159,8 @@ ael.Decision("isolation") {
     rationale = "Avoid coupling."
     affects = [ref.requirement("standalone")]
 }
-impl.Bind(ref.component("caller")) { code = [impl.glob("caller/**")] }
-impl.Bind(ref.component("legacy")) { code = [impl.glob("legacy/**")] }
+impl.Bind(ref.component("caller")) { code = [impl.Glob("caller/**")] }
+impl.Bind(ref.component("legacy")) { code = [impl.Glob("legacy/**")] }
 "#,
     );
     repo.with_kcl_mod("fixture", &[])
@@ -291,18 +291,18 @@ fn check_distinguishes_a_spec_only_workspace_from_deleted_sources() {
 fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
     let repo = portable_repo();
     let spec = PORTABLE_SYSTEM_K.replace(
-        "impl.file(\"src/lib.rs\")",
-        "impl.file(\"src/lib.rs\", purpose = \"Whole-file tick entrypoint.\")",
+        "impl.File(\"src/lib.rs\")",
+        "impl.File(\"src/lib.rs\") {purpose = \"Whole-file tick entrypoint.\"}",
     );
     let proof = r#"ael.Invariant("once") {
     category = "safety", title = "Once", statement = "Never duplicate ticks."
     scope = [ref.component("fixture")]
 }
 impl.Bind(ref.component("fixture").operation("tick")) {
-    verifiers = [impl.file("tests/tick.rs", purpose = "Exercises tick.")]
+    verifiers = [impl.File("tests/tick.rs") {purpose = "Exercises tick."}]
 }
 impl.Bind(ref.invariant("once")) {
-    verifiers = [impl.file("tests/tick.rs", purpose = "Checks timing.")]
+    verifiers = [impl.File("tests/tick.rs") {purpose = "Checks timing."}]
 }"#;
     repo.write("tests/tick.rs", "#[test] fn tick_test() {}")
         .spec("system.k", &format!("{spec}\n{proof}"));

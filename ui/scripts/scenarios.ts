@@ -111,7 +111,7 @@ const serverSources: Step[] = [
   {
     op: 'write',
     file: '.ael/ownership.k',
-    text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("command_table")) {\n    code = [impl.glob("src/server.c")]\n}\n',
+    text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("command_table")) {\n    code = [impl.Glob("src/server.c")]\n}\n',
   },
 ];
 
@@ -526,8 +526,8 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'replace',
         file: '.ael/behavior.k',
-        from: '        impl.symbol("server::processCommand")\n',
-        to: '        impl.symbol("server::processCommand")\n        impl.label("propagate")\n',
+        from: '        impl.Symbol("server::processCommand")\n',
+        to: '        impl.Symbol("server::processCommand")\n        impl.Label("propagate")\n',
       },
       check,
     ],
@@ -547,8 +547,8 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'replace',
         file: '.ael/behavior.k',
-        from: '        impl.symbol("server::processCommand")\n',
-        to: '        impl.symbol("server::processCommand")\n        impl.label("propagate")\n',
+        from: '        impl.Symbol("server::processCommand")\n',
+        to: '        impl.Symbol("server::processCommand")\n        impl.Label("propagate")\n',
       },
       { op: 'commit', message: 'add server sources and label propagation' },
       {
@@ -573,8 +573,8 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'replace',
         file: '.ael/intent.k',
-        from: 'verifiers = [impl.symbol("aof::test_aof_always_durable")]',
-        to: 'verifiers = [impl.file("tests/integration/aof.tcl")]',
+        from: 'verifiers = [impl.Symbol("aof::test_aof_always_durable")]',
+        to: 'verifiers = [impl.File("tests/integration/aof.tcl")]',
       },
       pin,
       { op: 'commit', message: 'bind the aof durability verifier and pin it' },
@@ -608,7 +608,7 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'write',
         file: '.ael/ownership.k',
-        text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("os_kernel")) {\n    code = [impl.glob("src/kernel/**")]\n}\n',
+        text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("os_kernel")) {\n    code = [impl.Glob("src/kernel/**")]\n}\n',
       },
       check,
     ],

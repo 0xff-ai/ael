@@ -71,7 +71,7 @@ Give a `Component` a distinct responsibility or dependency boundary. A logical p
 
 A `parent` does not restrict who may use its children. A component may use any other until an entry in its own or an inherited `forbids` rules it out, and `ael check` tests that entry against source imports as well as the spec. To reserve a component for some callers, forbid it in the others: `forbids = [ref.component("etcd", reason = "Only the API server talks to etcd.")]`. Put the entry on a parent that the excluded components share, so that children added later inherit it. A new component outside that parent can use the reserved one until someone adds the entry there too.
 
-Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.component("etcd")`, and bind its packages with `impl.package`.
+Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.component("etcd")`, and bind its packages with `impl.Package`.
 
 Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, its lifecycle or what its readers can count on affects a correct edit.
 
@@ -174,7 +174,7 @@ Write a limit in the `statement` of the requirement or invariant that promises i
     }
 
     impl.Bind(ref.requirement("bounded_confirm_latency")) {
-        verifiers = [impl.symbol("bench_confirm_p99_peak")]
+        verifiers = [impl.Symbol("bench_confirm_p99_peak")]
     }
 
 - Copy the number from a source such as an SLO, a quota or a benchmark threshold. "Completes quickly" gives a reader nothing to check a change against.
@@ -359,15 +359,15 @@ ael.Decision("append_only_ledger") {
 }
 
 impl.Bind(ref.component("ledger")) {
-    code = [impl.glob("src/ledger/**"), impl.symbol("Ledger")]
+    code = [impl.Glob("src/ledger/**"), impl.Symbol("Ledger")]
 }
 
 impl.Bind(ref.component("accounts").operation("read_balance")) {
-    code = [impl.symbol("read_balance")]
+    code = [impl.Symbol("read_balance")]
 }
 
 impl.Bind(ref.invariant("balanced_double_entry")) {
-    verifiers = [impl.symbol("rejects_unbalanced_entry", purpose = "Submits unequal totals and asserts that the journal length stays unchanged.")]
+    verifiers = [impl.Symbol("rejects_unbalanced_entry") {purpose = "Submits unequal totals and asserts that the journal length stays unchanged."}]
 }
 
 impl.Bind(ref.invariant("durable_before_ack")) {
@@ -377,7 +377,7 @@ impl.Bind(ref.invariant("durable_before_ack")) {
 
 An anchor takes one argument: a symbol name, glob pattern, file path, label tag or package name. Say what it does for the entity with `purpose` in its block.
 
-Write the short name of a symbol, or `Type::method` for a method. When several declarations share it, `ael check` lists a longer name for each, such as `impl.symbol("posting::Ledger")`; add those qualifiers only then. Two files that differ only in their extension can leave a declaration without a unique name. Bind such a file with `impl.file`, or mark the code with an `@ael-label` and bind `impl.label`.
+Write the short name of a symbol, or `Type::method` for a method. When several declarations share it, `ael check` lists a longer name for each, such as `impl.Symbol("posting::Ledger")`; add those qualifiers only then. Two files that differ only in their extension can leave a declaration without a unique name. Bind such a file with `impl.File`, or mark the code with an `@ael-label` and bind `impl.Label`.
 
 Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.ledger::post_entry` to see which claims are bound to code.
 

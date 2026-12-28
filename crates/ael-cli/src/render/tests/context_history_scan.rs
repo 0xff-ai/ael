@@ -350,14 +350,14 @@ ael.Operation(ref.component("ledger"), "transfer") {
 }
 
 impl.Bind(ref.component("ledger").operation("transfer")) {
-    code = [impl.symbol("Ledger::transfer")]
+    code = [impl.Symbol("Ledger::transfer")]
 }
 
 impl.Bind(ref.invariant("wal_before_balance")) {
     verifiers = [
-        impl.symbol("test_wal_before_balance"),
-        impl.label("wal_barrier"),
-        impl.file("proofs/wal.tla"),
+        impl.Symbol("test_wal_before_balance"),
+        impl.Label("wal_barrier"),
+        impl.File("proofs/wal.tla"),
     ]
 }
 "#),
@@ -442,13 +442,13 @@ ael.Invariant("no_blocking") {
     scope = [ref.component("core")]
 }
 impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/**")] + [impl.symbol("h${i}") for i in range(1, 8)]
+    code = [impl.Glob("src/**")] + [impl.Symbol("h${i}") for i in range(1, 8)]
 }
 impl.Bind(ref.component("core").operation("hot_path")) {
-    code = [impl.symbol("hot_fn")]
+    code = [impl.Symbol("hot_fn")]
 }
 impl.Bind(ref.invariant("no_blocking")) {
-    verifiers = [impl.symbol("test_no_blocking")]
+    verifiers = [impl.Symbol("test_no_blocking")]
 }
 
 ael.Flow("hot_loop") {
@@ -515,14 +515,14 @@ fn inspect_renders_inherited_forbids_and_ranks_root_checks_first() {
         .collect();
     let extra_verifiers: String = peers
         .iter()
-        .map(|p| format!("impl.symbol(\"tests::peer_tests::{p}\"), "))
+        .map(|p| format!("impl.Symbol(\"tests::peer_tests::{p}\"), "))
         .collect();
     let (_repo, mut engine) = engine_with(
         &format!(
             r#"{KCL_IMPORTS}
 
 ael.Component("net") {{ title = "Fixture", statement = "Network transport." }}
-impl.Bind(ref.component("net")) {{ code = [impl.glob("src/net/**")] }}
+impl.Bind(ref.component("net")) {{ code = [impl.Glob("src/net/**")] }}
 
 ael.Component("storage") {{
     title = "Fixture", statement = "Durable storage parent."
@@ -539,8 +539,8 @@ ael.Operation(ref.component("writer"), "append") {{
     preserves = [ref.invariant("wal_order")]
 }}
 impl.Bind(ref.component("writer").operation("append")) {{
-    code = [impl.symbol("writer::append")]
-    verifiers = [impl.symbol("tests::writer_tests::zzz_writer_append_durable")]
+    code = [impl.Symbol("writer::append")]
+    verifiers = [impl.Symbol("tests::writer_tests::zzz_writer_append_durable")]
 }}
 
 ael.Invariant("wal_order") {{
@@ -711,7 +711,7 @@ fn history_follows_verifier_bindings_through_multiple_renames() {
 import ael.ref
 
 impl.Bind(ref.component("{name}")) {{
-    verifiers = [impl.file("tests/store.rs")]
+    verifiers = [impl.File("tests/store.rs")]
 }}
 "#
             ),

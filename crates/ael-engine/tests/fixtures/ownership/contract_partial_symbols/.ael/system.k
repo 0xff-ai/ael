@@ -4,5 +4,5 @@ import ael.ref
 
 ael.Component("auth") { title = "Auth", statement = "Authentication." }
 impl.Bind(ref.component("auth")) {
-    code = [impl.symbol("claimed", purpose = "Claims one symbol.")]
+    code = [impl.Symbol("claimed") {purpose = "Claims one symbol."}]
 }

@@ -170,7 +170,7 @@ ael.Flow("ingest") {
     title = "Ingest", statement = "Moves entries.", mode = "pipeline"
     steps = [ref.component("core", reason = "Dropped.").operation("write")]
 }
-impl.Bind(ref.component("api", reason = "Bound.")) {code = [impl.glob("src/**")]}
+impl.Bind(ref.component("api", reason = "Bound.")) {code = [impl.Glob("src/**")]}
 "#,
     );
     let mut errors = schema_errors(&workspace);
@@ -269,7 +269,7 @@ ael.Operation(ref.component("core"), "write") {
     calls = [ref.component("leaf", purpose = "Dropped.").operation("read")]
 }
 ael.Operation(ref.component("leaf"), "read") { title = "Read", statement = "Reads an entry." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**", purpose = "Another argument.")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/**") {purpose = "Another argument."}] }
 "#
     ));
     let mut errors = schema_errors(&workspace);

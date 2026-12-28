@@ -11,8 +11,8 @@ ael.Component("auth") {
     forbids = [ref.component("secret")]
 }
 ael.Component("secret") { title = "Secret", statement = "Secret." }
-impl.Bind(ref.component("gateway")) { code = [impl.glob("middleware/**")] }
+impl.Bind(ref.component("gateway")) { code = [impl.Glob("middleware/**")] }
 impl.Bind(ref.component("auth")) {
-    code = [impl.symbol("VerifyJWT")]
+    code = [impl.Symbol("VerifyJWT")]
 }
-impl.Bind(ref.component("secret")) { code = [impl.glob("secret/**")] }
+impl.Bind(ref.component("secret")) { code = [impl.Glob("secret/**")] }

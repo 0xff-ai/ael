@@ -423,7 +423,7 @@ ael.Component("store") {
 }
 
 impl.Bind(ref.component("store")) {
-    code = [impl.glob("src/lib.rs"), impl.symbol("store")]
+    code = [impl.Glob("src/lib.rs"), impl.Symbol("store")]
 }
 "#,
             )
