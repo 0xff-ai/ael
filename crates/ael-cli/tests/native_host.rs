@@ -8,11 +8,11 @@ use std::process::{Command, Output};
 
 fn workspace() -> TestRepo {
     let repo = TestRepo::new();
-    repo.with_kcl_mod("native", &[]).spec(
-        "system.k",
-        r#"import ael
-ael.Component("native") { title = "CLI", statement = "Run on the host." }
-"#,
+    repo.with_kcl_mod("native", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("native") { title = "CLI", statement = "Run on the host." }
+        "#,
     );
     repo
 }

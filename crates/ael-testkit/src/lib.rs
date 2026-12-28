@@ -5,8 +5,10 @@
 //! [`AelCommand`] runs the `ael` binary with the same isolation.
 
 mod cli;
+mod fixture;
 mod git;
 pub use cli::{AelCommand, CliOutput, DaemonGuard};
+pub use fixture::FixtureError;
 pub use git::git_cmd;
 use serde_json::Value;
 pub mod middleware;
@@ -19,15 +21,19 @@ pub const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
 pub const KCL_CHANGE_IMPORTS: &str = "import ael.change\nimport ael.ref";
 
 /// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
+///
+/// The indentation shared by all lines of `body` is removed.
 #[must_use]
 pub fn kcl(body: &str) -> String {
-    format!("{KCL_IMPORTS}\n\n{body}")
+    format!("{KCL_IMPORTS}\n\n{}", unindent::unindent(body))
 }
 
 /// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
+///
+/// The indentation shared by all lines of `body` is removed.
 #[must_use]
 pub fn kcl_change(body: &str) -> String {
-    format!("{KCL_CHANGE_IMPORTS}\n\n{body}")
+    format!("{KCL_CHANGE_IMPORTS}\n\n{}", unindent::unindent(body))
 }
 
 /// The path of `$name` under the calling crate's `tests/fixtures/`.

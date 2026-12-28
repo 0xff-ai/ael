@@ -146,26 +146,24 @@ pub fn graph(entities: Vec<Entity>, binds: Vec<ImplBinding>) -> Graph {
 }
 
 pub fn write_minimal_workspace(repo: &TestRepo) {
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+    repo.with_kcl_mod("repo", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {
+                title = "Fixture", statement = "Core service."
+                binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+            }
 
-ael.Component("core") {
-    title = "Fixture", statement = "Core service."
-    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
-}
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Fixture", statement = "Run primary logic."
+                binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
+            }
 
-ael.Operation("run") {
-    owner = ref.Component("core")
-    title = "Fixture", statement = "Run primary logic."
-    binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
-}
-"#,
-        )
-        .write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");
+            //- src/lib.rs
+            pub fn alpha() -> i32 { 1 }
+        "#,
+    );
 }
 
 pub fn strict_opts() -> CheckOptions {

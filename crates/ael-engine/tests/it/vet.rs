@@ -1,6 +1,6 @@
 use crate::open_engine;
 use ael_engine::{VetOptions, init_workspace_with_auto_ignores};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::TestRepo;
 
 #[test]
 fn vet_handles_empty_workspace_without_k_files() {
@@ -31,17 +31,17 @@ fn vet_uses_primary_owners_for_nested_globs_cohesion_none_and_excludes_externals
         )
         .write("src/core/sub/b.ts", "export const b = 2;\n");
     init_workspace_with_auto_ignores(repo.root(), Some("nested_demo"), &[], &[]).unwrap();
-    repo.spec(
-        "system.k",
-        &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Core parent.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
-ael.Component("core_sub") {
-    title = "Core Sub", statement = "Nested child subsystem."
-    parent = ref.Component("core"), uses = [ref.Extern("axios")]
-    binds = [impl.Bind {code = [impl.Glob("src/core/sub/**")]}]
-}
-ael.Extern("axios") { title = "Axios", statement = "External HTTP client.", binds = [impl.Bind {code = [impl.Package("axios")]}] }
-"#),
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Core", statement = "Core parent.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+            ael.Component("core_sub") {
+                title = "Core Sub", statement = "Nested child subsystem."
+                parent = ref.Component("core"), uses = [ref.Extern("axios")]
+                binds = [impl.Bind {code = [impl.Glob("src/core/sub/**")]}]
+            }
+            ael.Extern("axios") { title = "Axios", statement = "External HTTP client.", binds = [impl.Bind {code = [impl.Package("axios")]}] }
+        "#,
     );
 
     let mut engine = open_engine(&repo);
@@ -72,23 +72,27 @@ ael.Extern("axios") { title = "Axios", statement = "External HTTP client.", bind
 fn erased_imports_confirm_declared_uses_without_adding_divergences() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("erased", &[])
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App", statement = "Caller."
-    uses = [ref.Component("types")], forbids = [ref.Component("private")]
-    binds = [impl.Bind {code = [impl.Glob("app/**")]}]
-}
-ael.Component("types") { title = "Types", statement = "Shared types.", binds = [impl.Bind {code = [impl.Glob("types/**")]}] }
-ael.Component("private") { title = "Private", statement = "Implementation.", binds = [impl.Bind {code = [impl.Glob("private/**")]}] }
-"#),
-        )
-        .write("types/api.ts", "export type Id = string;\n")
-        .write("private/api.ts", "export type Secret = string;\n")
-        .write(
-            "app/main.ts",
-            "import type { Id } from '../types/api';\nimport type { Secret } from '../private/api';\n",
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("app") {
+                    title = "App", statement = "Caller."
+                    uses = [ref.Component("types")], forbids = [ref.Component("private")]
+                    binds = [impl.Bind {code = [impl.Glob("app/**")]}]
+                }
+                ael.Component("types") { title = "Types", statement = "Shared types.", binds = [impl.Bind {code = [impl.Glob("types/**")]}] }
+                ael.Component("private") { title = "Private", statement = "Implementation.", binds = [impl.Bind {code = [impl.Glob("private/**")]}] }
+
+                //- types/api.ts
+                export type Id = string;
+
+                //- private/api.ts
+                export type Secret = string;
+
+                //- app/main.ts
+                import type { Id } from '../types/api';
+                import type { Secret } from '../private/api';
+            "#,
         );
     let mut engine = open_engine(&repo);
     let edges = |rows: &[ael_engine::VetEdgeRow]| -> Vec<_> {
@@ -125,23 +129,27 @@ ael.Component("private") { title = "Private", statement = "Implementation.", bin
 fn vet_notes_umbrella_header_mediated_c_absences() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("c_umbrella", &[])
-        .write("src/b.h", "int b_fn(void);\n")
-        .write("src/server.h", "#include \"b.h\"\n")
-        .write(
-            "src/a.c",
-            "#include \"server.h\"\nint a_fn(void) { return b_fn(); }\n",
-        )
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("comp_a") {
-    title = "A", statement = "Calls B through umbrella header."
-    uses = [ref.Component("comp_b", purpose = "Runtime call via server.h.")]
-    binds = [impl.Bind {code = [impl.Glob("src/a.c")]}]
-}
-ael.Component("comp_b") { title = "B", statement = "B header.", binds = [impl.Bind {code = [impl.Glob("src/b.h")]}] }
-ael.Component("umbrella") { title = "Umbrella", statement = "Shared header.", binds = [impl.Bind {code = [impl.Glob("src/server.h")]}] }
-"#),
+        .write_fixture(
+            r#"
+                //- src/b.h
+                int b_fn(void);
+
+                //- src/server.h
+                #include "b.h"
+
+                //- src/a.c
+                #include "server.h"
+                int a_fn(void) { return b_fn(); }
+
+                //- .ael/system.k
+                ael.Component("comp_a") {
+                    title = "A", statement = "Calls B through umbrella header."
+                    uses = [ref.Component("comp_b", purpose = "Runtime call via server.h.")]
+                    binds = [impl.Bind {code = [impl.Glob("src/a.c")]}]
+                }
+                ael.Component("comp_b") { title = "B", statement = "B header.", binds = [impl.Bind {code = [impl.Glob("src/b.h")]}] }
+                ael.Component("umbrella") { title = "Umbrella", statement = "Shared header.", binds = [impl.Bind {code = [impl.Glob("src/server.h")]}] }
+            "#,
         );
 
     let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();
@@ -158,28 +166,30 @@ ael.Component("umbrella") { title = "Umbrella", statement = "Shared header.", bi
 fn vet_ignores_an_interface_in_uses_that_shares_its_id_with_a_component() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("shared_id", &[])
-        .write(
-            "src/api.ts",
-            "import { put } from './store';\nexport const api = put;\n",
-        )
-        .write("src/store.ts", "export const put = 1;\n")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Interface("store") { title = "Store", statement = "Accepts jobs.", mechanism = "api" }
-ael.Component("store") {
-    title = "Store"
-    statement = "Stores jobs."
-    implements = [ref.Interface("store")]
-    binds = [impl.Bind {code = [impl.Glob("src/store.ts")]}]
-}
-ael.Component("api") {
-    title = "API"
-    statement = "Submits jobs."
-    uses = [ref.Interface("store")]
-    binds = [impl.Bind {code = [impl.Glob("src/api.ts")]}]
-}
-"#),
+        .write_fixture(
+            r#"
+                //- src/api.ts
+                import { put } from './store';
+                export const api = put;
+
+                //- src/store.ts
+                export const put = 1;
+
+                //- .ael/system.k
+                ael.Interface("store") { title = "Store", statement = "Accepts jobs.", mechanism = "api" }
+                ael.Component("store") {
+                    title = "Store"
+                    statement = "Stores jobs."
+                    implements = [ref.Interface("store")]
+                    binds = [impl.Bind {code = [impl.Glob("src/store.ts")]}]
+                }
+                ael.Component("api") {
+                    title = "API"
+                    statement = "Submits jobs."
+                    uses = [ref.Interface("store")]
+                    binds = [impl.Bind {code = [impl.Glob("src/api.ts")]}]
+                }
+            "#,
         );
     let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();
     assert!(report.agreements.items.is_empty());

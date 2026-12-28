@@ -92,47 +92,44 @@ fn vet_suppresses_sole_file_evidence_only_for_purposed_non_ast_verifiers() {
             "void test_ast_suite(void) {}\n",
         )
         .with_kcl_mod("redis_like", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("server") {
+                    title = "Server"
+                    statement = "Serves commands."
+                    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+                }
 
-ael.Component("server") {
-    title = "Server"
-    statement = "Serves commands."
-    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
-}
+                ael.Invariant("purposed_tcl") {
+                    title = "Purposed Tcl"
+                    statement = "Expired keys disappear before reads."
+                    scope = [ref.Component("server")]
+                    binds = [
+                        impl.Bind {
+                            verifiers = [impl.File("tests/unit/expire.tcl") {purpose = "Asserts GET returns nil after PEXPIRE elapses."}]
+                        }
+                    ]
+                }
 
-ael.Invariant("purposed_tcl") {
-    title = "Purposed Tcl"
-    statement = "Expired keys disappear before reads."
-    scope = [ref.Component("server")]
-    binds = [
-        impl.Bind {
-            verifiers = [impl.File("tests/unit/expire.tcl") {purpose = "Asserts GET returns nil after PEXPIRE elapses."}]
-        }
-    ]
-}
+                ael.Invariant("unpurposed_tcl") {
+                    title = "Unpurposed Tcl"
+                    statement = "Replica DEL propagates on expiry."
+                    scope = [ref.Component("server")]
+                    binds = [impl.Bind {verifiers = [impl.File("tests/unit/raw.tcl")]}]
+                }
 
-ael.Invariant("unpurposed_tcl") {
-    title = "Unpurposed Tcl"
-    statement = "Replica DEL propagates on expiry."
-    scope = [ref.Component("server")]
-    binds = [impl.Bind {verifiers = [impl.File("tests/unit/raw.tcl")]}]
-}
-
-ael.Invariant("purposed_c") {
-    title = "Purposed C"
-    statement = "C unit suite checks timer wheel bounds."
-    scope = [ref.Component("server")]
-    binds = [
-        impl.Bind {
-            verifiers = [impl.File("tests/unit/ast_suite.c") {purpose = "Runs all timer wheel assertions."}]
-        }
-    ]
-}
-"#,
+                ael.Invariant("purposed_c") {
+                    title = "Purposed C"
+                    statement = "C unit suite checks timer wheel bounds."
+                    scope = [ref.Component("server")]
+                    binds = [
+                        impl.Bind {
+                            verifiers = [impl.File("tests/unit/ast_suite.c") {purpose = "Runs all timer wheel assertions."}]
+                        }
+                    ]
+                }
+            "#,
         );
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");

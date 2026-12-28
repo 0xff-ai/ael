@@ -62,22 +62,21 @@ fn validate(report: &CheckReport, repo: &TestRepo) -> Vec<Value> {
 #[test]
 fn sarif_findings_across_commits() {
     let mut repo = TestRepo::new();
-    let spec = kcl(
-        r#"ael.Requirement("portable_core") { title="Core", statement="Every host runs the middleware." }
-ael.Component("middleware") {
-    title="Middleware", statement="Portable."
-    forbids=[ref.Component("adapter", per=ref.Requirement("portable_core"))]
-    satisfies=[ref.Requirement("portable_core")]
-    binds = [impl.Bind {code = [impl.Glob("src/middleware.ts")]}]
-}
-ael.Component("adapter") { title="Adapter", statement="Host.", binds = [impl.Bind {code = [impl.Glob("src/adapter.ts")]}] }
-ael.Decision("adapter_boundary") {
-    title="Boundary", statement="Host types stay in adapters."
-    rationale="Middleware should run on every host."
-    motivated_by=[ref.Requirement("portable_core")], affects = [ref.Component("adapter")]
-}
-"#,
-    );
+    let spec = kcl(r#"
+            ael.Requirement("portable_core") { title="Core", statement="Every host runs the middleware." }
+            ael.Component("middleware") {
+                title="Middleware", statement="Portable."
+                forbids=[ref.Component("adapter", per=ref.Requirement("portable_core"))]
+                satisfies=[ref.Requirement("portable_core")]
+                binds = [impl.Bind {code = [impl.Glob("src/middleware.ts")]}]
+            }
+            ael.Component("adapter") { title="Adapter", statement="Host.", binds = [impl.Bind {code = [impl.Glob("src/adapter.ts")]}] }
+            ael.Decision("adapter_boundary") {
+                title="Boundary", statement="Host types stay in adapters."
+                rationale="Middleware should run on every host."
+                motivated_by=[ref.Requirement("portable_core")], affects = [ref.Component("adapter")]
+            }
+        "#);
     repo.with_kcl_mod("repo", &[])
         .spec("system.k", &spec)
         .write(FILE, "export function auth() {}\n")

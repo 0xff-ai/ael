@@ -1431,25 +1431,23 @@ mod tests {
             "[package]\nname = \"labels\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .with_kcl_mod("labels", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Operation("alpha") {
-    owner = ref.Component("core")
-    title = "Alpha"
-    statement = "Alpha."
-    binds = [impl.Bind {code = [impl.Label("alpha")]}]
-}
-ael.Operation("beta") {
-    owner = ref.Component("core")
-    title = "Beta"
-    statement = "Beta."
-    binds = [impl.Bind {code = [impl.Label("beta")]}]
-}
-"#,
-            ),
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Operation("alpha") {
+                    owner = ref.Component("core")
+                    title = "Alpha"
+                    statement = "Alpha."
+                    binds = [impl.Bind {code = [impl.Label("alpha")]}]
+                }
+                ael.Operation("beta") {
+                    owner = ref.Component("core")
+                    title = "Beta"
+                    statement = "Beta."
+                    binds = [impl.Bind {code = [impl.Label("beta")]}]
+                }
+            "#,
         );
         let source = "pub fn first() -> i32 {\n    // @ael-label alpha\n    1\n}\npub fn second() -> i32 {\n    // @ael-label beta\n    2\n}\n";
         repo.write("src/lib.rs", source);
@@ -1476,35 +1474,41 @@ ael.Operation("beta") {
             "[package]\nname = \"owner_shift\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .with_kcl_mod("owner_shift", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("caller") {
-    title = "Caller"
-    statement = "Caller."
-    uses = [ref.Component("providers")]
-    binds = [impl.Bind {code = [impl.Glob("src/caller.rs")]}]
-}
-ael.Component("providers") { title = "Providers", statement = "Providers.", binds = [impl.Bind {code = [impl.Glob("src/providers/**")]}] }
-ael.Component("special") {
-    title = "Special"
-    statement = "Symbol-claimed component."
-    binds = [impl.Bind {code = [impl.Symbol("special_hook")]}]
-}
-"#,
-            ),
-        )
-        .write("src/lib.rs", "pub mod caller;\npub mod providers;\n")
-        .write("src/providers/mod.rs", "pub mod a;\npub mod b;\n")
-        .write(
-            "src/providers/a.rs",
-            "pub fn helper_a() {}\npub fn special_hook() {}\n",
-        )
-        .write("src/providers/b.rs", "pub fn helper_b() {}\n")
-        .write(
-            "src/caller.rs",
-            "use crate::providers::b::*;\npub fn call() { helper_b(); }\n",
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("caller") {
+                    title = "Caller"
+                    statement = "Caller."
+                    uses = [ref.Component("providers")]
+                    binds = [impl.Bind {code = [impl.Glob("src/caller.rs")]}]
+                }
+                ael.Component("providers") { title = "Providers", statement = "Providers.", binds = [impl.Bind {code = [impl.Glob("src/providers/**")]}] }
+                ael.Component("special") {
+                    title = "Special"
+                    statement = "Symbol-claimed component."
+                    binds = [impl.Bind {code = [impl.Symbol("special_hook")]}]
+                }
+
+                //- src/lib.rs
+                pub mod caller;
+                pub mod providers;
+
+                //- src/providers/mod.rs
+                pub mod a;
+                pub mod b;
+
+                //- src/providers/a.rs
+                pub fn helper_a() {}
+                pub fn special_hook() {}
+
+                //- src/providers/b.rs
+                pub fn helper_b() {}
+
+                //- src/caller.rs
+                use crate::providers::b::*;
+                pub fn call() { helper_b(); }
+            "#,
         );
         repo.commit("baseline");
 
