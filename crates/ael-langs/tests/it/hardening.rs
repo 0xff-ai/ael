@@ -1,5 +1,5 @@
 use crate::support::TestRepo;
-use ael_ast::RepoFileKind::*;
+use ael_ast::Role;
 
 #[test]
 fn repository_paths_are_lossless() {
@@ -21,21 +21,15 @@ fn repository_scope_and_classification() {
     assert!(files.contains("spec/Foo.lean") && files.contains("src/lib.rs"));
     assert!(!files.contains("vendor/dep.rs"));
     let lang = |id| ael_langs::builtins().language_id(id).unwrap();
+    let index = ael_langs::builtins().new_index();
     assert_eq!(
-        ael_langs::builtins().classify_repo_path("pkg/widget.spec.ts"),
-        Test(lang("typescript"))
+        index.language_for_file("pkg/widget.spec.ts"),
+        Some(lang("typescript"))
     );
-    assert_eq!(
-        ael_langs::builtins().classify_repo_path("cmd/main.go"),
-        Source(lang("go"))
-    );
-    assert_eq!(
-        ael_langs::builtins().classify_repo_path("spec/Foo.lean"),
-        Other
-    );
-    assert_eq!(
-        ael_langs::builtins().classify_repo_path("ci/build.yml"),
-        Other
-    );
+    assert_eq!(index.classify_path("pkg/widget.spec.ts"), Role::Test);
+    assert_eq!(index.language_for_file("cmd/main.go"), Some(lang("go")));
+    assert_eq!(index.classify_path("cmd/main.go"), Role::Production);
+    assert_eq!(index.language_for_file("spec/Foo.lean"), None);
+    assert_eq!(index.language_for_file("ci/build.yml"), None);
     assert_eq!(ael_langs::builtins().language_id("ts"), None);
 }

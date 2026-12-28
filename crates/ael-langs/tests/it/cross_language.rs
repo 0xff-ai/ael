@@ -147,7 +147,7 @@ fn extension_owners() {
     builder.language(Stub(Box::leak(Box::new(second))));
     let registry = builder.build();
     let ids = BTreeSet::from([first.id, second.id]);
-    let error = registry.select(ids).unwrap_err();
+    let error = registry.select_languages(ids).unwrap_err();
     let CatalogBindError::DuplicateExtension { extension, .. } = error else {
         panic!()
     };

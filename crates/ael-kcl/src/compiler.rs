@@ -31,8 +31,10 @@ use serde_json::Value;
 use crate::KclError;
 use crate::cache::Snapshot;
 use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
-use crate::discovery::{ContextKind, DiscoveredContext, DiscoveredEntity, SchemaHierarchy};
-use crate::isolation::KCL_STDLIB_PACKAGES;
+use crate::discovery::{
+    ContextKind, DiscoveredContext, DiscoveredEntity, DiscoveredOverlays, SchemaHierarchy,
+};
+use crate::isolation::{KCL_STDLIB_PACKAGES, KclImportPath};
 use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
     reject_if_symlink, write_if_changed,
@@ -298,6 +300,15 @@ impl WorkspaceLayout {
         live_and_ext.failed_files.extend(live.failed_files);
         let changes = self.parse_kcl_files(&self.change_files, &mut diagnostics)?;
 
+        self.check_import_isolation(&live_and_ext.modules, &mut diagnostics);
+        self.check_import_isolation(&changes.modules, &mut diagnostics);
+        if diagnostics
+            .iter()
+            .any(|d| d.rule == Rule::SpecImportIsolation)
+        {
+            return Ok(Workspace::from_diagnostics(diagnostics));
+        }
+
         if let Some(snapshot) = &snapshot {
             let mut explicit = self.manifest.dep_paths();
             if !self.manifest.ael.packs.is_empty() {
@@ -311,18 +322,9 @@ impl WorkspaceLayout {
                     .modules
                     .iter()
                     .chain(&changes.modules)
-                    .any(|parsed| { uses_ambient_kcl(parsed, &explicit, snapshot.vendor_empty) }),
+                    .any(|parsed| uses_ambient_kcl(parsed, &explicit, snapshot.vendor_empty)),
                 "non-portable KCL import"
             );
-        }
-
-        self.check_import_isolation(&live_and_ext.modules, &mut diagnostics);
-        self.check_import_isolation(&changes.modules, &mut diagnostics);
-        if diagnostics
-            .iter()
-            .any(|d| d.rule == Rule::SpecImportIsolation)
-        {
-            return Ok(Workspace::from_diagnostics(diagnostics));
         }
 
         let hierarchy = SchemaHierarchy::from_modules(&live_and_ext.modules);
@@ -333,7 +335,7 @@ impl WorkspaceLayout {
                 .filter(|m| self.live_files.contains(&m.path)),
         );
         let discovered = hierarchy.discover_entities(&live_and_ext.modules, &mut diagnostics);
-        let discovered_binds = hierarchy.discover_impl_binds(&live_and_ext.modules);
+        let discovered_overlays = hierarchy.discover_overlays(&live_and_ext.modules);
         if diagnostics
             .iter()
             .any(|d| d.severity == Severity::Error && d.rule != Rule::SpecSchema)
@@ -385,7 +387,7 @@ impl WorkspaceLayout {
         let declarations = bundle.decode(
             discovered,
             discovered_context,
-            discovered_binds,
+            discovered_overlays,
             &prepared.layout.ael_dir,
         )?;
         let context =
@@ -397,23 +399,19 @@ impl WorkspaceLayout {
 
         dedup_schema_diagnostics(&mut diagnostics);
 
-        let mut graph = Graph::build_with_overlays(
+        let graph = Graph::build_with_overlays(
             declarations.entities,
             declarations.impl_binds,
             declarations.security_binds,
             prepared.enabled_packs,
             diagnostics,
         );
+        let mut ws = Workspace::new(context, graph, active_changes);
         if !failed_dir_keys.is_empty() {
-            suppress_cascading_unresolved_refs(&mut graph.diagnostics, &failed_dir_keys);
+            suppress_cascading_unresolved_refs(&mut ws.graph.diagnostics, &failed_dir_keys);
         }
 
-        Ok(Workspace {
-            context,
-            graph,
-            active_changes,
-            ..Workspace::default()
-        })
+        Ok(ws)
     }
 
     fn parse_kcl_files(
@@ -483,10 +481,13 @@ fn uses_ambient_kcl(
         let Stmt::Import(import) = &stmt.node else {
             return false;
         };
-        let path = import.path.node.as_str();
-        let root = path.trim_start_matches('.').split('.').next().unwrap();
-        // KCL resolves builtins before its explicit package map. Even `net` has
-        // hostname and DNS operations, so its evaluation can vary across invocations.
+        let import_path = KclImportPath::new(import.path.node.as_str());
+        let Some(root) = import_path.root_package() else {
+            return !vendor_empty;
+        };
+        // Ambient KCL builtins can produce host/time-dependent output even when a local
+        // directory or `kcl.mod` dependency shares the same name (KCL resolves builtins first);
+        // unmapped packages fall back to KCL's ambient vendor directory when non-empty.
         matches!(
             root,
             "manifests"
@@ -499,9 +500,7 @@ fn uses_ambient_kcl(
                 | "runtime"
                 | "net"
                 | "kcl_plugin"
-        ) || (!vendor_empty
-            && !KCL_STDLIB_PACKAGES.contains(&path)
-            && (path.starts_with('.') || !explicit.contains_key(root)))
+        ) || (!vendor_empty && !KCL_STDLIB_PACKAGES.contains(&root) && !explicit.contains_key(root))
     })
 }
 
@@ -578,7 +577,9 @@ impl PreparedWorkspace {
         let path = self.gen_dir.join("_collect_changes.k");
         write_if_changed(
             &path,
-            "import ael.change\n\nael_changes = change.Change.instances(True)\n",
+            &format!(
+                "import ael.change\n\n{CHANGES_SELECTOR} = {{\n    changes = change.Change.instances(True)\n}}\n"
+            ),
         )?;
         Ok(path)
     }
@@ -788,7 +789,10 @@ impl PreparedWorkspace {
                     continue;
                 }
             };
-            let values = parse_kcl_instances_json(&raw_json, CHANGES_SELECTOR)?;
+            let mut obj = parse_kcl_bundle_json(&raw_json, CHANGES_SELECTOR)?;
+            let Some(Value::Array(values)) = obj.remove("changes") else {
+                continue;
+            };
 
             for val in values {
                 let mut chg: Change = serde_json::from_value(val)
@@ -803,11 +807,6 @@ impl PreparedWorkspace {
                         .with_loc(Some(file_loc.clone())),
                     );
                 }
-                for waiver in &chg.waivers {
-                    if let Some(diag) = waiver.rule.validate(&chg.id, Some(file_loc.clone())) {
-                        diagnostics.push(diag);
-                    }
-                }
                 out.push(chg);
             }
         }
@@ -821,7 +820,7 @@ impl LiveEvalBundle {
         self,
         discovered: Vec<DiscoveredEntity>,
         discovered_context: Vec<DiscoveredContext>,
-        discovered_binds: BTreeMap<EntityKey, Vec<SourceLoc>>,
+        discovered_overlays: DiscoveredOverlays,
         ael_dir: &Path,
     ) -> Result<CompiledDeclarations> {
         let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
@@ -887,39 +886,31 @@ impl LiveEvalBundle {
             entities.push(entity);
         }
 
-        let mut bind_locs: BTreeMap<EntityKey, BTreeMap<PathBuf, VecDeque<SourceLoc>>> =
-            BTreeMap::new();
-        for (key, locs) in discovered_binds {
-            let by_dir = bind_locs.entry(key).or_default();
-            for loc in locs {
-                let dir = loc.file.parent().unwrap_or(ael_dir).to_path_buf();
-                by_dir.entry(dir).or_default().push_back(loc);
-            }
-        }
+        let mut bind_locs = build_overlay_loc_pool(discovered_overlays.impl_binds, ael_dir);
         let mut impl_binds = Vec::with_capacity(self.impl_binds.len());
         for (val, fallback_loc) in self.impl_binds {
             let mut bind: ImplBinding = serde_json::from_value(val)
                 .map_err(|err| anyhow!("decoding impl.Bind from KCL output: {err}"))?;
-            let target_dir = if fallback_loc.file.is_dir() {
-                fallback_loc.file.as_path()
-            } else {
-                fallback_loc.file.parent().unwrap_or(ael_dir)
-            };
-            let resolved_loc = bind_locs.get_mut(&bind.target).and_then(|by_dir| {
-                by_dir
-                    .get_mut(target_dir)
-                    .and_then(VecDeque::pop_front)
-                    .or_else(|| by_dir.values_mut().find_map(VecDeque::pop_front))
-            });
-            bind.loc = Some(resolved_loc.unwrap_or(fallback_loc));
+            bind.loc = Some(claim_overlay_loc(
+                &mut bind_locs,
+                &bind.target,
+                fallback_loc,
+                ael_dir,
+            ));
             impl_binds.push(bind);
         }
 
+        let mut sec_locs = build_overlay_loc_pool(discovered_overlays.security_binds, ael_dir);
         let mut security_binds = Vec::with_capacity(self.security_binds.len());
-        for (val, loc) in self.security_binds {
+        for (val, fallback_loc) in self.security_binds {
             let mut bind: SecurityBinding = serde_json::from_value(val)
                 .map_err(|err| anyhow!("decoding security.Label from KCL output: {err}"))?;
-            bind.loc = Some(loc);
+            bind.loc = Some(claim_overlay_loc(
+                &mut sec_locs,
+                &bind.target,
+                fallback_loc,
+                ael_dir,
+            ));
             security_binds.push(bind);
         }
 
@@ -931,6 +922,44 @@ impl LiveEvalBundle {
             security_binds,
         })
     }
+}
+
+type OverlayLocPool = BTreeMap<EntityKey, BTreeMap<PathBuf, VecDeque<SourceLoc>>>;
+
+fn build_overlay_loc_pool(
+    discovered: BTreeMap<EntityKey, Vec<SourceLoc>>,
+    ael_dir: &Path,
+) -> OverlayLocPool {
+    let mut pool: OverlayLocPool = BTreeMap::new();
+    for (key, locs) in discovered {
+        let by_dir = pool.entry(key).or_default();
+        for loc in locs {
+            let dir = loc.file.parent().unwrap_or(ael_dir).to_path_buf();
+            by_dir.entry(dir).or_default().push_back(loc);
+        }
+    }
+    pool
+}
+
+fn claim_overlay_loc(
+    pool: &mut OverlayLocPool,
+    target: &EntityKey,
+    fallback_loc: SourceLoc,
+    ael_dir: &Path,
+) -> SourceLoc {
+    let target_dir = if fallback_loc.file.is_dir() {
+        fallback_loc.file.as_path()
+    } else {
+        fallback_loc.file.parent().unwrap_or(ael_dir)
+    };
+    pool.get_mut(target)
+        .and_then(|by_dir| {
+            by_dir
+                .get_mut(target_dir)
+                .and_then(VecDeque::pop_front)
+                .or_else(|| by_dir.values_mut().find_map(VecDeque::pop_front))
+        })
+        .unwrap_or(fallback_loc)
 }
 
 type ContextLocPool = BTreeMap<(PathBuf, ContextKind), Vec<(Option<String>, SourceLoc)>>;
@@ -1090,13 +1119,14 @@ fn suppress_cascading_unresolved_refs(
 }
 
 fn is_cascading_unresolved_ref(message: &str, failed_dir_keys: &BTreeSet<EntityKey>) -> bool {
-    const MARKER: &str = "unresolved target ";
-    let Some(pos) = message.find(MARKER) else {
-        return false;
-    };
-    let rest = &message[pos + MARKER.len()..];
-    let target = rest.split_whitespace().next().unwrap_or("");
-    failed_dir_keys.iter().any(|key| key.to_string() == target)
+    for marker in ["unresolved target ", "unresolved scope entity "] {
+        if let Some(pos) = message.find(marker) {
+            let rest = &message[pos + marker.len()..];
+            let target = rest.split_whitespace().next().unwrap_or("");
+            return failed_dir_keys.iter().any(|key| key.to_string() == target);
+        }
+    }
+    false
 }
 
 fn parse_kcl_bundle_json(raw: &str, selector: &str) -> Result<serde_json::Map<String, Value>> {
@@ -1104,8 +1134,7 @@ fn parse_kcl_bundle_json(raw: &str, selector: &str) -> Result<serde_json::Map<St
     if trimmed.is_empty() {
         return Ok(serde_json::Map::new());
     }
-    let mut val: Value =
-        serde_json::from_str(trimmed).context("parsing KCL live bundle JSON output")?;
+    let mut val: Value = serde_json::from_str(trimmed).context("parsing KCL bundle JSON output")?;
     if let Value::Object(ref mut obj) = val {
         if let Some(Value::Object(inner)) = obj.remove(selector) {
             return Ok(inner);
@@ -1113,37 +1142,6 @@ fn parse_kcl_bundle_json(raw: &str, selector: &str) -> Result<serde_json::Map<St
         return Ok(std::mem::take(obj));
     }
     bail!("expected JSON object from KCL `{selector}` collector")
-}
-
-fn parse_kcl_instances_json(raw: &str, selector: &str) -> Result<Vec<Value>> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    if trimmed.starts_with('[') {
-        let arr: Vec<Value> =
-            serde_json::from_str(trimmed).context("parsing KCL JSON array output")?;
-        return Ok(arr);
-    }
-
-    let stream: Result<Vec<Value>, _> = serde_json::Deserializer::from_str(trimmed)
-        .into_iter::<Value>()
-        .collect();
-    if let Ok(mut values) = stream {
-        if values.len() == 1
-            && let Value::Object(ref mut obj) = values[0]
-            && let Some(Value::Array(arr)) = obj.remove(selector)
-        {
-            return Ok(arr);
-        }
-        return Ok(values);
-    }
-
-    let wrapped = format!("[{trimmed}]");
-    let arr: Vec<Value> =
-        serde_json::from_str(&wrapped).context("parsing KCL JSON object sequence output")?;
-    Ok(arr)
 }
 
 fn strip_repo_root_prefix(path: &mut PathBuf, repo_root: &Path) {
@@ -1158,13 +1156,87 @@ fn relativize_loc(loc: &mut SourceLoc, repo_root: Option<&Path>) {
     }
 }
 
-/// Normalize every `SourceLoc.file` and `Change.source_file` in `ws` to a repo-relative path
-/// (stripping the canonical repository root parent of `ael_dir`) so CLI, MCP, and JSON outputs
-/// never leak host-absolute or temporary export paths.
+fn relativize_text_with_root(text: &str, root: &str) -> String {
+    if root.is_empty() {
+        return text.to_owned();
+    }
+    let trimmed = root.trim_end_matches(['/', '\\']);
+    let is_fs_root = trimmed.is_empty();
+    let needle = if is_fs_root { "/" } else { trimmed };
+    let mut out = String::new();
+    let mut start = 0;
+    // A diagnostic can contain several paths, or a sibling with the same prefix.
+    for (i, _) in text.match_indices(needle) {
+        if i < start {
+            continue;
+        }
+        if i != 0 && !text[..i].ends_with(|c: char| c.is_whitespace() || "`'\"(:=[,{".contains(c)) {
+            continue;
+        }
+        let end = i + needle.len();
+        let rest = &text[end..];
+        if is_fs_root {
+            if rest.is_empty()
+                || rest.starts_with(|c: char| c.is_whitespace() || "`'\"),:]}".contains(c))
+            {
+                out.push_str(&text[start..i]);
+                out.push('.');
+                start = end;
+            } else {
+                out.push_str(&text[start..i]);
+                start = end;
+            }
+        } else if rest.starts_with(['/', '\\']) {
+            out.push_str(&text[start..i]);
+            start = end + 1;
+        } else if rest.is_empty()
+            || rest.starts_with(|c: char| c.is_whitespace() || "`'\"),:]}".contains(c))
+        {
+            out.push_str(&text[start..i]);
+            out.push('.');
+            start = end;
+        }
+    }
+    out.push_str(&text[start..]);
+    out
+}
+
+fn relativize_text(text: &str, root: &Path) -> String {
+    let raw = root.to_string_lossy();
+    let mut out = relativize_text_with_root(text, &raw);
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        out = relativize_text_with_root(&out, stripped);
+        if stripped.contains('\\') {
+            out = relativize_text_with_root(&out, &stripped.replace('\\', "/"));
+        }
+    } else if raw.contains('\\') {
+        out = relativize_text_with_root(&out, &raw.replace('\\', "/"));
+    }
+    out
+}
+
+/// Normalize every `SourceLoc.file`, `Change.source_file`, and embedded root path inside
+/// diagnostic messages in `ws` to a repo-relative path (stripping the canonical repository root
+/// parent of `ael_dir`) so CLI, cache, WASI, and JSON outputs never leak host-absolute or
+/// temporary staging paths.
 fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
     let Some(repo_root) = ael_dir.parent() else {
         return;
     };
+    relativize_workspace_locs_against(ws, repo_root);
+}
+
+pub(crate) fn relativize_workspace_locs_against(ws: &mut Workspace, repo_root: &Path) {
+    if let Some(sys) = ws.context.system.as_mut()
+        && let Some(loc) = sys.loc.as_mut()
+    {
+        strip_repo_root_prefix(&mut loc.file, repo_root);
+    }
+    for term in &mut ws.context.terms {
+        if let Some(loc) = term.loc.as_mut() {
+            strip_repo_root_prefix(&mut loc.file, repo_root);
+        }
+    }
     for entity in ws.graph.entities.values_mut() {
         if let Some(loc) = entity.loc.as_mut() {
             strip_repo_root_prefix(&mut loc.file, repo_root);
@@ -1179,6 +1251,7 @@ fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
         if let Some(loc) = diag.loc.as_mut() {
             strip_repo_root_prefix(&mut loc.file, repo_root);
         }
+        diag.message = relativize_text(&diag.message, repo_root);
     }
     for chg in &mut ws.active_changes {
         if let Some(file) = chg.source_file.as_mut() {
@@ -1207,6 +1280,31 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn relativize_text_rewrites_only_complete_root_paths() {
+        assert_eq!(
+            relativize_text("at /workspace", Path::new("/workspace")),
+            "at ."
+        );
+        assert_eq!(relativize_text("at /", Path::new("/")), "at .");
+        assert_eq!(relativize_text("/.ael/a.k:1", Path::new("/")), ".ael/a.k:1");
+        assert_eq!(
+            relativize_text("in [/workspace/a.k]", Path::new("/workspace")),
+            "in [a.k]"
+        );
+        assert_eq!(
+            relativize_text("at C:/repo/.ael/a.k:1", Path::new(r"\\?\C:\repo")),
+            "at .ael/a.k:1"
+        );
+        assert_eq!(
+            relativize_text(
+                "at /workspace/a/b, /workspace_extra/c",
+                Path::new("/workspace")
+            ),
+            "at a/b, /workspace_extra/c"
+        );
+    }
 
     #[test]
     fn live_collector_is_deterministic_with_and_without_security() {

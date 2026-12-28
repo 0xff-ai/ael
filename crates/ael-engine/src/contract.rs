@@ -21,7 +21,7 @@ use ael_model::views::{DecisionRefDto, ScopeLevel, ScopedRuleDto};
 use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, Pinfile, VerifierRef};
 use serde::{Deserialize, Serialize};
 
-use crate::bound::{AnchorResolution, BoundWorkspace};
+use crate::bound::{AnchorLoc, BoundWorkspace, ResolvedVerifier, SpanLoc};
 use crate::git::GitRepo;
 use crate::map::CorpusStatus;
 use crate::refs::{ImporterIndex, summarize_importers_direct};
@@ -208,17 +208,23 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .map(Path::canonicalize)
             .transpose()
             .map_err(ItemError::workspace)?;
-        let custom = root
-            .as_ref()
-            .map(|root| ael_kcl::load_ignore_patterns(&root.join(".ael")))
-            .transpose()
-            .map_err(ItemError::workspace)?
-            .unwrap_or_default();
+        let ignore = match bound.path_ignore() {
+            Some(ignore) => ignore.clone(),
+            None => {
+                let custom = root
+                    .as_ref()
+                    .map(|root| ael_kcl::load_ignore_patterns(&root.join(".ael")))
+                    .transpose()
+                    .map_err(ItemError::workspace)?
+                    .unwrap_or_default();
+                IgnoreFilter::new(custom)
+            }
+        };
         Ok(Self {
             bound,
             pin,
             root,
-            ignore: IgnoreFilter::new(custom),
+            ignore,
             forbidden_origins: ForbiddenOrigins::new(),
             batch_importers,
             importers: std::cell::OnceCell::new(),
@@ -803,36 +809,42 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         entities: impl Iterator<Item = &'k EntityKey>,
         only_file: Option<&str>,
     ) -> Vec<BoundVerifierDto> {
+        let graph = self.bound.graph();
         let mut verifiers = Vec::new();
         for key in entities {
-            for verifier in self.bound.graph().verifier_refs(key) {
-                let mut locations: Vec<(Option<String>, Option<usize>, Option<SymbolSpan>)> =
+            for (verifier, resolved) in graph
+                .verifier_refs(key)
+                .iter()
+                .zip(self.bound.entity_resolved_verifiers(key))
+            {
+                let mut locations: Vec<(Option<String>, Option<usize>, Option<&SymbolSpan>)> =
                     Vec::new();
-                match verifier {
-                    VerifierRef::File(file) => {
-                        locations.push((
-                            Some(normalize_repo_path(&file.path).into_owned()),
-                            None,
-                            None,
-                        ));
+                match (verifier, resolved) {
+                    (VerifierRef::File(_), ResolvedVerifier::File { norm_path, .. }) => {
+                        locations.push((Some(norm_path.clone()), None, None));
                     }
-                    VerifierRef::Symbol(symbol) => {
-                        let (resolution, matches) = self.bound.resolve_verification_symbol(symbol);
-                        let location = |span: &SymbolSpan| {
+                    (
+                        VerifierRef::Symbol(sym),
+                        ResolvedVerifier::Symbol {
+                            resolution,
+                            matches,
+                        },
+                    ) => {
+                        let location = |loc: &SpanLoc| {
+                            let span = self.bound.span_at(loc);
                             (
                                 Some(span.file.as_str().to_owned()),
                                 Some(span.start_line()),
-                                Some(span.clone()),
+                                Some(span),
                             )
                         };
                         match resolution {
-                            AnchorResolution::Unique(span) => locations.push(location(span)),
-                            AnchorResolution::Ambiguous if only_file.is_some() => {
-                                locations.extend(matches.into_iter().map(location));
+                            AnchorLoc::Unique(loc) => locations.push(location(loc)),
+                            AnchorLoc::Ambiguous if only_file.is_some() => {
+                                locations.extend(matches.iter().map(location));
                             }
                             _ => locations.push((
-                                symbol
-                                    .file
+                                sym.file
                                     .as_deref()
                                     .map(|file| normalize_repo_path(file).into_owned()),
                                 None,
@@ -840,28 +852,22 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                             )),
                         }
                     }
-                    VerifierRef::Label(label) => {
-                        let files = self.bound.verifier_scoped_files(key);
-                        locations.extend(
-                            self.bound
-                                .index()
-                                .resolve_label(&files, label.as_str())
-                                .into_iter()
-                                .map(|span| {
-                                    (Some(span.file.as_str().to_owned()), Some(span.line), None)
-                                }),
-                        );
+                    (VerifierRef::Label(_), ResolvedVerifier::Label { matches }) => {
+                        locations.extend(matches.iter().map(|loc| {
+                            let span = self.bound.label_at(loc);
+                            (Some(span.file.as_str().to_owned()), Some(span.line), None)
+                        }));
                         if locations.is_empty() {
                             locations.push((None, None, None));
                         }
                     }
+                    _ => {}
                 }
                 for (file, line, span) in locations {
                     if !only_file.is_none_or(|path| file.as_deref() == Some(path)) {
                         continue;
                     }
-                    let pin_state =
-                        verifier_pin_state(self.bound, self.pin, key, verifier, span.as_ref());
+                    let pin_state = verifier_pin_state(self.bound, self.pin, key, verifier, span);
                     verifiers.push(BoundVerifierDto {
                         file,
                         line,

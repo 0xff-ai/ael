@@ -169,4 +169,13 @@ export function withOverlay(search: ShellSearch, overlay: Overlay, on: boolean):
   return { ...search, overlays: same ? undefined : next.length === 0 ? 'none' : next.join(',') };
 }
 
-export { atDocument, atMap, atSpec, carried } from './moves';
+export {
+  atDocument,
+  atMap,
+  atPlace,
+  atSpec,
+  carried,
+  navigateToEntity,
+  type Place,
+  placeForView,
+} from './moves';

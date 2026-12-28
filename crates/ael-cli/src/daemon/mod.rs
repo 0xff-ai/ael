@@ -30,7 +30,6 @@ use tokio::sync::{Mutex, Notify};
 use self::client::{
     DaemonClient, DaemonPaths, current_binary_id, ensure_runtime_dir, stop_existing_daemon,
 };
-use self::protocol::DaemonInfo;
 pub(crate) use self::router::NamedWorkspace;
 use self::router::{DaemonState, build_http_router, build_uds_router, resolve_named_workspaces};
 
@@ -196,7 +195,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
     let state = Arc::new(
         DaemonState::new(
             canonical_root.clone(),
-            binary_id.clone(),
+            binary_id,
             socket_path.clone(),
             advertised_url.clone(),
             ui_dir,
@@ -206,13 +205,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         .with_named_workspaces(named_workspaces),
     );
 
-    let info = DaemonInfo {
-        pid: std::process::id(),
-        binary_id,
-        root: canonical_root.clone(),
-        socket: socket_path.clone(),
-        http_url: advertised_url.clone(),
-    };
+    let info = state.daemon_info();
     let info_path = paths.info();
     let mut pending = tempfile::NamedTempFile::new_in(run_dir)?;
     serde_json::to_writer_pretty(&mut pending, &info)?;

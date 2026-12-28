@@ -1,15 +1,13 @@
 //! Active `Change` migration rules: Git-backed `arch/deprecated-caller` base-revision loading paired
-//! with [`ael_model::Workspace`] verification and waiver evaluation.
+//! with [`ael_model::Workspace`] waiver evaluation.
 
-use std::collections::BTreeSet;
-
-use ael_model::{ChangeReport, Diagnostic, EntityKey, Graph, Rule, SourceLoc, Workspace};
+use ael_model::{ChangeReport, Diagnostic, Graph, Rule, SourceLoc, Workspace};
 
 use crate::git::GitRev;
 
-/// Evaluate active `Change` rules (`spec/unresolved-ref`, `spec/invalid-waiver`,
-/// `lint/challenged-assumption`, Git-backed `arch/deprecated-caller`) and apply scoped waivers,
-/// delegating `base` graph compilation to `load_base_graph`.
+/// Evaluate Git-backed `arch/deprecated-caller` across active `Change`s and apply scoped waivers
+/// (static `Change` reference/waiver validation and `lint/challenged-assumption` are already
+/// evaluated once on [`Workspace`]), delegating `base` graph compilation to `load_base_graph`.
 pub(crate) fn evaluate_changes_with_base_loader<F>(
     ws: &Workspace,
     diagnostics: &mut Vec<Diagnostic>,
@@ -18,20 +16,6 @@ pub(crate) fn evaluate_changes_with_base_loader<F>(
 where
     F: FnMut(&GitRev) -> Result<Graph, String>,
 {
-    // Supersede static `lint/challenged-assumption` findings with change-aware tracking.
-    diagnostics.retain(|d| d.rule != Rule::LintChallengedAssumption);
-
-    let mut seen: BTreeSet<(Rule, Option<EntityKey>, String)> = diagnostics
-        .iter()
-        .map(|d| (d.rule, d.entity.clone(), d.message.clone()))
-        .collect();
-    for diag in ws.validate_changes() {
-        if seen.insert((diag.rule, diag.entity.clone(), diag.message.clone())) {
-            diagnostics.push(diag);
-        }
-    }
-    diagnostics.extend(ws.evaluate_challenged_assumptions());
-
     for chg in &ws.active_changes {
         if chg.deprecates.is_empty() {
             continue;

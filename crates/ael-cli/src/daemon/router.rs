@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ael_engine::schema::RenderedDiff;
 use ael_engine::{
     CheckOptions, DEFAULT_HISTORY_COMMIT_LIMIT, DiffTarget, EditContractItem, Engine, EngineConfig,
-    EngineError, GitRev, SharedEngineCache, ShowQuery, VetOptions,
+    EngineError, GitRepo, GitRev, SharedEngineCache, ShowQuery, VetOptions,
 };
 use ael_model::ResolveEntityError;
 use ael_model::views::ItemErrorCode;
@@ -115,6 +115,29 @@ impl DaemonState {
         self.shutdown.notify_waiters();
     }
 
+    pub(crate) fn serves_ui(&self) -> bool {
+        self.http_url.is_some()
+            && !self.api_only
+            && match &self.ui_dir {
+                Some(dir) => dir
+                    .join("index.html")
+                    .canonicalize()
+                    .is_ok_and(|target| target.starts_with(dir) && target.is_file()),
+                None => has_embedded_ui(),
+            }
+    }
+
+    pub(crate) fn daemon_info(&self) -> DaemonInfo {
+        DaemonInfo {
+            pid: std::process::id(),
+            binary_id: self.binary_id.clone(),
+            root: self.root.clone(),
+            socket: self.socket.clone(),
+            http_url: self.http_url.clone(),
+            serves_ui: self.serves_ui(),
+        }
+    }
+
     fn workspace(&self, ws: &str) -> Result<&Workspace, ApiRejection> {
         self.workspaces.get(ws).ok_or_else(|| {
             ApiRejection::new(
@@ -142,16 +165,25 @@ impl DaemonState {
             .map_err(|err| ApiRejection::from_engine(err, &root))
     }
 
-    async fn run_stateless<T, F>(&self, ws: &str, f: F) -> Result<(PathBuf, T), ApiRejection>
+    async fn run_workspace<T, F>(&self, ws: &str, f: F) -> Result<(PathBuf, T), ApiRejection>
     where
         T: Send + 'static,
-        F: FnOnce(&Engine) -> ael_engine::EngineResult<T> + Send + 'static,
+        F: FnOnce(&Path) -> ael_engine::EngineResult<T> + Send + 'static,
     {
         self.touch();
         let root = self.workspace(ws)?.root.clone();
         let work_root = root.clone();
-        self.spawn_engine(root, move || f(&Engine::new(EngineConfig::new(work_root))?))
-            .await
+        self.spawn_engine(root, move || {
+            let canon =
+                work_root
+                    .canonicalize()
+                    .map_err(|source| EngineError::InvalidRepoRoot {
+                        path: work_root,
+                        source,
+                    })?;
+            f(&canon)
+        })
+        .await
     }
 
     async fn run_shared_read<T, F>(&self, ws: &str, f: F) -> Result<(PathBuf, T), ApiRejection>
@@ -367,13 +399,7 @@ async fn api_fallback(method: Method) -> Response {
 
 async fn daemon_health(State(state): State<Arc<DaemonState>>) -> impl IntoResponse {
     state.touch();
-    Json(DaemonInfo {
-        pid: std::process::id(),
-        binary_id: state.binary_id.clone(),
-        root: state.root.clone(),
-        socket: state.socket.clone(),
-        http_url: state.http_url.clone(),
-    })
+    Json(state.daemon_info())
 }
 
 async fn daemon_shutdown(
@@ -393,9 +419,15 @@ async fn cli_rpc<R: CliRpc>(
     State(state): State<Arc<DaemonState>>,
     Json(req): Json<R>,
 ) -> Result<Response, ApiRejection> {
-    let (_, response) = state
-        .run_engine("self", move |engine| req.evaluate(engine))
-        .await?;
+    let (_, response) = if R::READ_ONLY_SHARED {
+        state
+            .run_shared_read("self", move |engine| req.evaluate(engine))
+            .await?
+    } else {
+        state
+            .run_engine("self", move |engine| req.evaluate(engine))
+            .await?
+    };
     Ok(json_response(StatusCode::OK, response))
 }
 
@@ -643,7 +675,7 @@ async fn api_source(
         return Err(ApiRejection::bad_request("end precedes start"));
     }
     let (_, slice) = state
-        .run_stateless(&ws, move |engine| {
+        .run_shared_read(&ws, move |engine| {
             engine.read_source_slice(&file, start, end)
         })
         .await?;
@@ -655,7 +687,7 @@ async fn api_git(
     AxumPath(ws): AxumPath<String>,
 ) -> Result<Response, ApiRejection> {
     let (_, git) = state
-        .run_stateless(&ws, |engine| Ok(engine.git_state()))
+        .run_workspace(&ws, |root| Ok(GitRepo::new(root).status_summary()))
         .await?;
     Ok(json_response(StatusCode::OK, git))
 }
@@ -671,8 +703,8 @@ async fn api_revisions(
     AxumPath(ws): AxumPath<String>,
 ) -> Result<Response, ApiRejection> {
     let (_, revisions) = state
-        .run_stateless(&ws, |engine| {
-            Ok(engine.git_revisions(REVISION_REF_LIMIT, REVISION_COMMIT_LIMIT))
+        .run_workspace(&ws, |root| {
+            Ok(GitRepo::new(root).revisions(REVISION_REF_LIMIT, REVISION_COMMIT_LIMIT))
         })
         .await?;
     Ok(json_response(StatusCode::OK, revisions))
@@ -1613,6 +1645,94 @@ mod tests {
         assert_eq!(map["total_entities"], 2);
         server.client.shutdown().await.unwrap();
         (&mut server.task).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn uds_read_only_cli_rpcs_complete_while_check_and_general_own_their_engines() {
+        let repo = fixture_repo();
+        let sock_dir = tempfile::TempDir::new().unwrap();
+        let sock_path = sock_dir.path().join("ael.sock");
+        let state = Arc::new(test_state(&repo, &sock_path, None, false));
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        let shutdown = Arc::clone(&state.shutdown);
+        let router_state = Arc::clone(&state);
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, build_uds_router(router_state))
+                .with_graceful_shutdown(async move { shutdown.notified().await })
+                .await;
+        });
+        let client = DaemonClient::new(sock_path);
+
+        let (check_entered, check_working) = tokio::sync::oneshot::channel();
+        let (check_resume, check_paused) = tokio::sync::oneshot::channel();
+        let check_state = Arc::clone(&state);
+        let check = tokio::spawn(async move {
+            check_state
+                .run_check("self", move |engine| {
+                    check_entered.send(()).unwrap();
+                    check_paused.blocking_recv().ok();
+                    engine.check(&CheckOptions::default())
+                })
+                .await
+                .unwrap_or_else(|err| panic!("check failed: {}", err.message))
+        });
+
+        let (general_entered, general_working) = tokio::sync::oneshot::channel();
+        let (general_resume, general_paused) = tokio::sync::oneshot::channel();
+        let general_state = Arc::clone(&state);
+        let general = tokio::spawn(async move {
+            general_state
+                .run_engine("self", move |engine| {
+                    general_entered.send(()).unwrap();
+                    general_paused.blocking_recv().ok();
+                    engine.scan()
+                })
+                .await
+                .unwrap_or_else(|err| panic!("scan failed: {}", err.message))
+        });
+
+        check_working.await.unwrap();
+        general_working.await.unwrap();
+
+        let map_req = CliMapRequest::default();
+        let show_req = CliShowRequest { kind: None };
+        let contracts_req = CliContractsRequest {
+            paths: vec!["src/lib.rs".into()],
+            symbols: Vec::new(),
+        };
+        let context_req = CliContextRequest {
+            compact: false,
+            targets: vec!["component.fixture".into()],
+            snippets: false,
+            scope: ael_engine::ContextScope::Essential,
+        };
+        let reads = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(
+                client.post_json_rpc::<_, Value>(CliMapRequest::PATH, &map_req),
+                client.post_json_rpc::<_, Value>(CliShowRequest::PATH, &show_req),
+                client.post_json_rpc::<_, Value>(CliContractsRequest::PATH, &contracts_req),
+                client.post_json_rpc::<_, Value>(CliContextRequest::PATH, &context_req),
+            )
+        })
+        .await;
+
+        check_resume.send(()).unwrap();
+        general_resume.send(()).unwrap();
+        check.await.unwrap();
+        general.await.unwrap();
+
+        let (map, show, contracts, context) =
+            reads.expect("read-only UDS CLI RPCs queued behind check or general");
+        assert_eq!(map.unwrap()["system"], "fixture");
+        assert_eq!(show.unwrap()["matches"].as_array().map(Vec::len), Some(2));
+        assert_eq!(
+            contracts.unwrap()["items"].as_array().map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(context.unwrap()["envelope"]["roots"][0]["id"], "fixture");
+
+        state.request_shutdown();
+        server.await.unwrap();
     }
 
     #[tokio::test]

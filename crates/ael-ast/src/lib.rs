@@ -40,7 +40,7 @@ pub use crate::paths::{
     strip_utf8_bom, workdir_prefix, workspace_globs,
 };
 pub use crate::query::parse_tree;
-pub use crate::repo_files::{RepoFileKind, RepoFiles};
+pub use crate::repo_files::RepoFiles;
 pub use crate::resolve::{FileFlags, ParseRecoverySummary, ProbeStatus, Role};
 pub use crate::source::{
     ContentId, DirSource, LoweringCache, RegularFileProbe, SourceEntry, SourceSet,

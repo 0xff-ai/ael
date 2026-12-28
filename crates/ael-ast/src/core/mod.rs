@@ -12,7 +12,7 @@ mod tests;
 pub use self::id::{LanguageId, ProjectModelId};
 pub use self::import::{ExternalImport, ExternalMatchFn, ImportData, ImportFlags, ImportRef};
 pub use self::language::{
-    CoreFileView, Extracted, Impact, Language, LanguageDelta, ModelViews, ResolveCx, SyntaxRules,
+    Extracted, FilesView, Impact, Language, LanguageDelta, ResolveCx, SyntaxRules,
 };
 pub use self::project_model::{
     CoreBuildUnit, ManifestFiles, ModelLoad, ModelSlot, ModelStore, NameCandidate, ProjectModel,
@@ -20,6 +20,6 @@ pub use self::project_model::{
 };
 pub use self::providers::ImportProviders;
 pub use self::registry::{
-    CatalogBindError, CatalogSchema, EnabledCatalog, LanguageMeta, ParsedFile, Registry,
-    RegistryBuilder, SlotCx, hash_schema, root_filenames_of, select_enabled,
+    CatalogBindError, CatalogSchema, EnabledLanguages, LanguageMeta, ParsedFile, Registry,
+    RegistryBuilder, hash_schema, root_filenames_of, select_enabled,
 };

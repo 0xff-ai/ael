@@ -380,6 +380,18 @@ mod suite {
                 .body_hash(),
             decls("App::size")[0].body_hash(),
         );
+
+        let interleaved = "class App:\n    @property\n    def size(self) -> int:\n        return 1\n\n    def unrelated(self) -> int:\n        return 42\n\n    @size.setter\n    def size(self, value: int) -> None:\n        pass\n";
+        let interleaved_spans = REGISTRY.extract_symbols("pkg/app.py".as_ref(), interleaved);
+        let touched = |line: usize| -> Vec<&str> {
+            ael_ast::symbols_touching_lines(&interleaved_spans, &[line].into())
+                .into_iter()
+                .map(|s| s.qualified.as_str())
+                .collect()
+        };
+        assert_eq!(touched(7), ["pkg::app", "App", "App::unrelated"]);
+        assert_eq!(touched(4), ["pkg::app", "App", "App::size"]);
+        assert_eq!(touched(11), ["pkg::app", "App", "App::size"]);
     }
 
     #[test]
@@ -689,6 +701,16 @@ mod suite {
         );
         assert_eq!(imports[1].2, ["app/plugins/__init__.py"]);
         assert!(imports[2].2.is_empty(), "{imports:?}");
+
+        let late = loader_imports(
+            "def load_first():\n    return importlib.import_module(\"app.plugins\")\n\ndef load_second():\n    return im(\"app.plugins\")\n\nimport importlib\nfrom importlib import import_module as im\n",
+        );
+        let resolved_lines: Vec<_> = late
+            .iter()
+            .filter(|(_, _, targets)| targets == &["app/plugins/__init__.py"])
+            .map(|(line, _, _)| *line)
+            .collect();
+        assert_eq!(resolved_lines, [2, 5], "{late:?}");
     }
 
     #[test]

@@ -702,6 +702,56 @@ mod suite {
             glob.insert(&path, &format!("use crate::facade::*;\n{local}\npub fn f() -> usize {{ std::mem::size_of::<Secret>() }}"));
             assert_eq!(glob.imports(&path), want);
         }
+
+        let nested_glob = REGISTRY.test_index(&[
+            (
+                "src/lib.rs",
+                "pub mod sub;\nmod types;\npub use types::Mode;\npub mod nested {\n    use crate::*;\n    use Mode as Local;\n    pub fn pick() -> Local { sub::run(); Local::On }\n}\npub mod self_glob {\n    use self::*;\n    pub use Missing;\n}\n",
+            ),
+            ("src/sub.rs", "pub fn run() {}\n"),
+            ("src/types.rs", "pub enum Mode { On, Off }\n"),
+        ]);
+        let imports: Vec<_> = nested_glob.file_imports("src/lib.rs").collect();
+        let alias = imports
+            .iter()
+            .copied()
+            .find(|imp| imp.name == "Mode" && imp.module_path == "crate::nested")
+            .expect("nested `use Mode as Local` import");
+        let alias_res = nested_glob.resolve_import(alias);
+        assert!(
+            alias_res.external.is_empty(),
+            "local glob alias must not emit false external package: {alias_res:?}"
+        );
+        assert_eq!(
+            alias_res.files,
+            vec![ResolvedImportTarget {
+                file: "src/types.rs".into(),
+                via_reexport: Some(ReexportHop::new("src/lib.rs", 3)),
+            }]
+        );
+        let inline = imports
+            .iter()
+            .copied()
+            .find(|imp| imp.name == "sub::run" && imp.module_path == "crate::nested")
+            .expect("nested `sub::run` inline path");
+        let inline_res = nested_glob.resolve_import(inline);
+        assert!(inline_res.external.is_empty());
+        assert_eq!(
+            inline_res.files,
+            vec![ResolvedImportTarget {
+                file: "src/sub.rs".into(),
+                via_reexport: None,
+            }]
+        );
+        let self_missing = imports
+            .iter()
+            .copied()
+            .find(|imp| imp.name == "Missing" && imp.module_path == "crate::self_glob")
+            .expect("self_glob `pub use Missing`");
+        let missing_res = nested_glob.resolve_import(self_missing);
+        assert!(missing_res.files.is_empty());
+        assert_eq!(missing_res.external.len(), 1);
+        assert_eq!(missing_res.external[0].import.specifier(), "Missing");
     }
 
     #[test]
@@ -760,13 +810,17 @@ mod suite {
         let index = REGISTRY.test_index(&[
             (
                 "src/lib.rs",
-                "mod shell; mod dry_run; mod keyword; pub use shell::Shell; pub use dry_run::DryRun;",
+                "mod shell; mod dry_run; mod keyword; mod inner_test; pub use shell::Shell; pub use dry_run::DryRun;",
             ),
             ("src/shell.rs", "pub struct Shell;"),
             ("src/dry_run.rs", "pub struct DryRun;"),
             (
                 "src/keyword.rs",
-                "use super::*; enum Keyword { Shell, Run(DryRun) }",
+                "use super::*; enum Keyword { Shell, Run(DryRun) } mod tests { #![cfg(test)] fn t(_: Shell) {} }",
+            ),
+            (
+                "src/inner_test.rs",
+                "#![cfg(test)]\nuse super::*;\nfn only_test(_: Shell) {}\n",
             ),
         ]);
         let targets: Vec<_> = index
@@ -775,6 +829,7 @@ mod suite {
             .collect();
         assert!(targets.iter().any(|t| t == "src/dry_run.rs"), "{targets:?}");
         assert!(!targets.iter().any(|t| t == "src/shell.rs"), "{targets:?}");
+        assert!(index.file_imports("src/inner_test.rs").next().is_none());
     }
 
     #[test]
@@ -973,4 +1028,54 @@ mod suite {
             meta.notes
         );
     }
+}
+
+#[test]
+fn many_external_globs_do_not_blow_up_and_chained_local_globs_resolve() {
+    let mut deps = String::from("[package]\nname = 'app'\n[dependencies]\n");
+    let mut src = String::new();
+    for n in 1..=14 {
+        deps.push_str(&format!("ext{n:02} = '1'\n"));
+        src.push_str(&format!("use ext{n:02}::prelude::*;\n"));
+    }
+    deps.push_str("ext99 = '1'\n");
+    src.push_str("use ext99::Thing;\n");
+
+    let index = index_with![
+        "crates/app/Cargo.toml" => &deps,
+        "crates/app/src/lib.rs" => &src,
+    ];
+    let mut saw_ext99 = false;
+    for imp in index.file_imports("crates/app/src/lib.rs") {
+        let res = index.resolve_import(imp);
+        if res.external.iter().any(|e| e.import.specifier() == "ext99") {
+            saw_ext99 = true;
+        }
+    }
+    assert!(saw_ext99, "expected ext99::Thing to resolve as external");
+
+    // Out-of-order chained local globs: `use sub_mod::*;` appears before `use crate::provider::*;`
+    let chained = index_with![
+        "crates/app/Cargo.toml" => "[package]\nname = 'app'\n",
+        "crates/app/src/lib.rs" => "pub mod provider;\npub mod consumer;\n",
+        "crates/app/src/provider.rs" => "pub mod sub_mod { pub struct Secret; }\n",
+        "crates/app/src/consumer.rs" => "use sub_mod::*;\nuse crate::provider::*;\nuse Secret as LocalSecret;\n",
+    ];
+    let alias = chained
+        .file_imports("crates/app/src/consumer.rs")
+        .find(|s| s.name == "Secret")
+        .expect("alias import span");
+    let res = chained.resolve_import(alias);
+    assert!(
+        res.external.is_empty(),
+        "chained local glob should not resolve as external: {:?}",
+        res.external
+    );
+    assert!(
+        res.files
+            .iter()
+            .any(|f| f.file == "crates/app/src/provider.rs"),
+        "expected crates/app/src/provider.rs, got: {:?}",
+        res.files
+    );
 }

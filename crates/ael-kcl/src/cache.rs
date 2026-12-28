@@ -19,16 +19,13 @@ pub(crate) use native::load;
 #[cfg(unix)]
 mod native {
     use super::Snapshot;
-    use std::borrow::Cow;
-    use std::collections::BTreeSet;
     use std::env;
     use std::fs::{self, DirBuilder, File};
     use std::io::{self, Read as _, Write as _};
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     use std::path::{Component, Path, PathBuf};
 
-    use ael_model::{Change, Graph, IndexSettings, PackId, Workspace, WorkspaceContext};
-    use serde::{Deserialize, Serialize};
+    use ael_model::Workspace;
     use tempfile::TempDir;
     use walkdir::WalkDir;
 
@@ -39,7 +36,7 @@ mod native {
     use crate::layout::{KclManifest, WorkspaceLayout, reject_symlinks_under};
 
     // Bump whenever evaluation semantics or the private wire representation change.
-    const FORMAT: &[u8] = b"ael-kcl-workspace-v8";
+    const FORMAT: &[u8] = b"ael-kcl-workspace-v11";
 
     pub(crate) fn load(ael_dir: &Path) -> anyhow::Result<Workspace> {
         if let Some(workspace) = load_portable(ael_dir) {
@@ -103,18 +100,20 @@ mod native {
             .tempdir_in(dir)
             .ok()?;
         let staged = inputs.stage(&snapshot).ok()?;
-        let workspace = WorkspaceLayout::discover(&staged)
+        let mut workspace = WorkspaceLayout::discover(&staged)
             .ok()?
             .compile(Some(Snapshot {
                 live: &layout,
                 vendor_empty,
             }))
             .ok()?;
-        // KCL can embed absolute filenames in its rendered error text. Let the live compile
-        // report those errors with their original filenames.
+        // Also strip the uncanonicalized snapshot path (e.g., macOS /var -> /private/var).
+        crate::compiler::relativize_workspace_locs_against(&mut workspace, snapshot.path());
+        // Safety guard: never persist a workspace that still contains the staging snapshot path
+        // or an absolute SourceLoc (broken specs whose paths were relativized still cache).
+        let snap_str = snapshot.path().to_string_lossy();
         if workspace.graph.diagnostics.iter().any(|diag| {
-            diag.message
-                .contains(snapshot.path().to_str().unwrap_or_default())
+            (!snap_str.is_empty() && diag.message.contains(snap_str.as_ref()))
                 || diag.loc.as_ref().is_some_and(|loc| loc.file.is_absolute())
         }) {
             return None;
@@ -328,23 +327,6 @@ mod native {
         meta.uid() == rustix::process::getuid().as_raw() && meta.mode() & 0o022 == 0
     }
 
-    #[derive(Serialize, Deserialize)]
-    struct CachedWorkspace<'a> {
-        #[serde(default)]
-        context: Cow<'a, WorkspaceContext>,
-        graph: Cow<'a, Graph>,
-        changes: Vec<CachedChange<'a>>,
-        packs: Cow<'a, BTreeSet<PackId>>,
-        settings: Cow<'a, IndexSettings>,
-    }
-
-    #[derive(Serialize, Deserialize)]
-    struct CachedChange<'a> {
-        change: Cow<'a, Change>,
-        // The public Change wire format omits this compiler-owned provenance.
-        source_file: Option<Cow<'a, Path>>,
-    }
-
     fn read_entry(path: &Path, key: &str) -> Option<Workspace> {
         let directory = fs::symlink_metadata(path.parent()?).ok()?;
         if !directory.is_dir() || !private_metadata(&directory) {
@@ -372,40 +354,23 @@ mod native {
         if digest != entry_digest(key, payload).to_hex().as_bytes() {
             return None;
         }
-        let wire: CachedWorkspace<'_> = serde_json::from_slice(payload).ok()?;
-        Some(Workspace {
-            context: wire.context.into_owned(),
-            graph: wire.graph.into_owned(),
-            active_changes: wire
-                .changes
-                .into_iter()
-                .map(|cached| {
-                    let mut change = cached.change.into_owned();
-                    change.source_file = cached.source_file.map(Cow::into_owned);
-                    change
-                })
-                .collect(),
-            packs: wire.packs.into_owned(),
-            settings: wire.settings.into_owned(),
-        })
+        // `Change.source_file` is omitted from the public wire format (`#[serde(skip)]`),
+        // so store it alongside `Workspace` without mirroring `Workspace` fields.
+        let (mut workspace, change_files): (Workspace, Vec<Option<PathBuf>>) =
+            serde_json::from_slice(payload).ok()?;
+        for (change, source_file) in workspace.active_changes.iter_mut().zip(change_files) {
+            change.source_file = source_file;
+        }
+        Some(workspace)
     }
 
     fn write_entry(path: &Path, key: &str, workspace: &Workspace) -> anyhow::Result<()> {
-        let wire = CachedWorkspace {
-            context: Cow::Borrowed(&workspace.context),
-            graph: Cow::Borrowed(&workspace.graph),
-            changes: workspace
-                .active_changes
-                .iter()
-                .map(|change| CachedChange {
-                    change: Cow::Borrowed(change),
-                    source_file: change.source_file.as_deref().map(Cow::Borrowed),
-                })
-                .collect::<Vec<_>>(),
-            packs: Cow::Borrowed(&workspace.packs),
-            settings: Cow::Borrowed(workspace.index_settings()),
-        };
-        let payload = serde_json::to_vec(&wire)?;
+        let change_files: Vec<Option<&Path>> = workspace
+            .active_changes
+            .iter()
+            .map(|change| change.source_file.as_deref())
+            .collect();
+        let payload = serde_json::to_vec(&(workspace, change_files))?;
         let digest = entry_digest(key, &payload);
         let mut tmp = tempfile::Builder::new()
             .prefix(&format!("{key}.{}.", std::process::id()))
@@ -427,6 +392,8 @@ mod native {
 
     #[test]
     fn manifest_gates_survive_cache() {
+        use ael_model::IndexSettings;
+        use std::collections::BTreeSet;
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("cache");
         DirBuilder::new().mode(0o700).create(&cache).unwrap();
