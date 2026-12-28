@@ -929,7 +929,7 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         .op_with(
             "bad",
             "priv",
-            json!({ "interface": ri("ext_in"), "effects": ["blocking"] }),
+            json!({ "exposed_on": ri("ext_in"), "effects": ["blocking"] }),
         )
         .flow_with(
             "fast_path",

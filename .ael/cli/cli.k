@@ -19,7 +19,7 @@ ael.Interface("local_control") {
 ael.Operation(ref.component("ael_cli"), "dispatch_cli") {
     title = "Dispatch CLI requests"
     statement = "Routes commands to local or daemon execution and translates reports into human or machine output and exit status."
-    interface = ref.interface("command_line")
+    exposed_on = ref.interface("command_line")
     calls = [
         ref.component("ael_engine").operation("run_check")
         ref.component("ael_engine").operation("record_pins")
@@ -51,7 +51,7 @@ impl.Bind(ref.component("ael_cli").operation("dispatch_cli")) {
 ael.Operation(ref.component("ael_cli"), "setup_workspace") {
     title = "Initialize a workspace"
     statement = "Initializes a missing workspace scaffold under a lock, leaves an existing workspace untouched and installs agent skills for a repository."
-    interface = ref.interface("command_line")
+    exposed_on = ref.interface("command_line")
     effects = ["io"]
     description = "Setup writes no declarations or pins: the coding agent authors the first specification. Repositories that only want the skills use the skill installer instead."
     errors = {initialization = "Roll back files created by the failed initialization. Resolve the cause and retry. Previously existing files must survive."}
@@ -84,7 +84,7 @@ impl.Bind(ref.invariant("local_hooks")) {
 ael.Operation(ref.component("ael_cli"), "enforce_agent_and_git_hooks") {
     title = "Enforce edit and commit hooks"
     statement = "Agent hooks report violations during a session and the Git hook checks the staged tree before commit."
-    interface = ref.interface("command_line")
+    exposed_on = ref.interface("command_line")
     calls = [ref.component("ael_engine").operation("run_check")]
     effects = ["io"]
     errors = {staged_violation = "Reject the commit while preserving staged and unstaged work. Correct the staged content before retrying."}
@@ -104,7 +104,7 @@ impl.Bind(ref.component("ael_cli").operation("enforce_agent_and_git_hooks")) {
 ael.Operation(ref.component("ael_cli"), "serve_uds_daemon") {
     title = "Serve local commands"
     statement = "Acquires a worktree-specific daemon, reuses engine state across local calls and removes the endpoint on orderly shutdown."
-    interface = ref.interface("local_control")
+    exposed_on = ref.interface("local_control")
     description = "Startup is serialized. The client compares executable identity before reusing a background daemon. Runtime metadata stays outside the compiler's generated directory."
     calls = [
         ref.component("ael_engine").operation("run_check")
@@ -139,7 +139,7 @@ impl.Bind(ref.invariant("read_only_http")) {
 ael.Operation(ref.component("ael_cli"), "serve_workbench_http") {
     title = "Serve Workbench reports"
     statement = "Serves workspace-scoped GET requests for graph, source, check and review data with repository-relative paths."
-    interface = ref.interface("workbench_reports")
+    exposed_on = ref.interface("workbench_reports")
     calls = [
         ref.component("ael_engine").operation("run_check")
         ref.component("ael_engine").operation("edit_contracts")

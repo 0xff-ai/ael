@@ -41,7 +41,7 @@ impl.Bind(ref.component("ael_engine").state("engine_session")) {
 ael.Operation(ref.component("ael_engine"), "refresh_inputs") {
     title = "Refresh stale inputs"
     statement = "Refreshes stale workspace and source data independently and reports which layers changed."
-    interface = ref.interface("engine_api")
+    exposed_on = ref.interface("engine_api")
     reads = [ref.component("ael_engine").state("engine_session")]
     writes = [ref.component("ael_engine").state("engine_session")]
     calls = [ref.component("ael_kcl").operation("load_workspace"), ref.component("ael_ast").operation("extract_and_index")]
@@ -86,7 +86,7 @@ ael.State(ref.component("ael_engine"), "pins") {
 ael.Operation(ref.component("ael_engine"), "run_check") {
     title = "Run check"
     statement = "Combines graph diagnostics, source boundaries, migration rules and evidence drift into a verdict against one resolved base."
-    interface = ref.interface("engine_api")
+    exposed_on = ref.interface("engine_api")
     description = "Only implicit HEAD may be absent. Outstanding graph errors block code and drift phases. Strict mode counts warnings as failures. Incremental mode compares matching baseline diagnostics and reports known counts separately."
     calls = [
         ref.component("ael_kcl").operation("load_workspace")
@@ -164,7 +164,7 @@ impl.Bind(ref.invariant("pin_preflight")) {
 ael.Operation(ref.component("ael_engine"), "record_pins") {
     title = "Record accepted pins"
     statement = "Validates candidate bindings independently of old pins and atomically replaces the pin file with fresh hashes."
-    interface = ref.interface("engine_api")
+    exposed_on = ref.interface("engine_api")
     description = "A corrupt old file can be regenerated. Review the delta and rerun verification because preflight checks only compilation and binding resolution."
     reads = [ref.component("ael_engine").state("pins")]
     writes = [ref.component("ael_engine").state("pins"), ref.component("ael_engine").state("engine_session")]

@@ -106,7 +106,7 @@
         "crates::ael-kcl::tests::it::compiler_pipeline::multi_bind_security_pack_effects_and_init_workspace_e2e": {
           "file": "crates/ael-kcl/tests/it/compiler_pipeline.rs",
           "signature_hash": "13f5631981689d4ed8f6838e0274de15295b0eb120edf6bf91da5cff7b01848c",
-          "body_hash": "a368db900a2e19c0b484cb39c8cb08e4da6e6d8315be2fa6580f32dafc953e7e"
+          "body_hash": "33b9fab34a32a3de7c0b9bf77aabb46b7b9d18de606960aa912e233d096e7481"
         }
       }
     },
@@ -564,7 +564,7 @@
         "crates::ael-model::src::tests::static_checks_and_agent_diagnostics_fire_accurately": {
           "file": "crates/ael-model/src/tests.rs",
           "signature_hash": "fbeda227a75b6947193b6d7ccdb6df1d9c2fe7adc1cc49d492db154de595908c",
-          "body_hash": "1550f6d89c6bc4c5bb535d2c8e00b614428892956b3fa8885c232f4c2e97889f"
+          "body_hash": "e629663c4c541d2e94f59d6a24fdd11ac27081c3e4bf1ea58a55d5e542f3d0a6"
         }
       }
     },
