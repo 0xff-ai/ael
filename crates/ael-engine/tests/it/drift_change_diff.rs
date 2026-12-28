@@ -1183,13 +1183,13 @@ impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
 fn shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight() {
     let spec = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation(ref.Component("core"), "run") { title = "Fixture", statement = "Run." }
-ael.Operation(ref.Component("core"), "run2") { title = "Fixture", statement = "Run again." }
+ael.Operation("run") { owner = ref.Component("core"), title = "Fixture", statement = "Run." }
+ael.Operation("run2") { owner = ref.Component("core"), title = "Fixture", statement = "Run again." }
 impl.Bind(ref.Component("core")) {
     code = [impl.Glob("src/**"), impl.Symbol("run")]
 }
-impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("run")] }
-impl.Bind(ref.Component("core").operation("run2")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Operation("run")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Operation("run2")) { code = [impl.Symbol("run")] }
 "#;
     let mut fixture = DriftFixture::pinned(spec, &[("src/lib.rs", "pub fn run() -> i32 { 1 }\n")]);
 
@@ -1209,11 +1209,7 @@ impl.Bind(ref.Component("core").operation("run2")) { code = [impl.Symbol("run")]
     let owner = signature.entity.as_ref().map(|e| e.kind);
     assert_eq!(owner, Some(EntityKind::Operation));
     assert!(cites(signature.loc.as_ref(), "src/lib.rs"));
-    assert!(
-        signature
-            .message
-            .contains("also bound to operation.core::run2")
-    );
+    assert!(signature.message.contains("also bound to operation.run2"));
 
     // A corrupt prior pinfile recovers; a broken anchor is refused without clobbering the pin.
     let pin_path = fixture.repo.path(PINS_REL_PATH);
@@ -1870,7 +1866,7 @@ fn pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
     let pin: Value = serde_json::from_slice(&raw).unwrap();
     let entities = pin["entities"].as_object().unwrap();
     assert!(!entities.contains_key("component.core"));
-    let key = "operation.core::run";
+    let key = "operation.run";
     let entry = entities[key].as_object().unwrap();
     assert_eq!(entry.keys().collect::<Vec<_>>(), ["signatures"], "{key}");
     let signatures = entry["signatures"].as_object().unwrap();

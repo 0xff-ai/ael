@@ -1023,14 +1023,14 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
         (
             ".ael/ext/ops.k",
             "import ael\n\n\
-             schema BaseOp[comp: ael.ComponentRef, slug: str](ael.Operation):\n    \
-                 id = \"${comp.id}::${slug}\" if (comp and len(slug) > 0) else \"\"\n    \
+             schema BaseOp[_id: str](ael.Operation):\n    \
+                 id = _id\n    \
                  base_tag: str = \"v1\"\n\n\
-             schema ChildOp[comp: ael.ComponentRef, slug: str](BaseOp):\n    \
+             schema ChildOp[_id: str](BaseOp):\n    \
                  subtype = \"child_op\"\n    \
                  priority: int = 10\n\n\
-             schema DomainState[comp: ael.ComponentRef, slug: str](ael.State):\n    \
-                 id = \"${comp.id}::${slug}\" if (comp and len(slug) > 0) else \"\"\n    \
+             schema DomainState[_id: str](ael.State):\n    \
+                 id = _id\n    \
                  subtype = \"domain_state\"\n    \
                  sharded: bool = True\n",
         ),
@@ -1038,15 +1038,17 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
             ".ael/system.k",
             "import ael\nimport ael.ref\nimport ext\n\n\
              ael.Component(\"svc\") { title = \"Fixture\", statement = \"Core service.\" }\n\
-             ext.DomainState(ref.Component(\"svc\"), \"store\") { title = \"Fixture\", statement = \"Sharded state store.\", guarantees = { durability = \"None.\", isolation = \"Readers see whole entries.\" } }\n\
-             ext.ChildOp(ref.Component(\"svc\"), \"handle\") {\n    \
+             ext.DomainState(\"store\") { owner = ref.Component(\"svc\"), title = \"Fixture\", statement = \"Sharded state store.\", guarantees = { durability = \"None.\", isolation = \"Readers see whole entries.\" } }\n\
+             ext.ChildOp(\"handle\") {\n    \
+                 owner = ref.Component(\"svc\")\n    \
                  title = \"Fixture\", statement = \"Handle inbound request.\"\n    \
-                 reads = [ref.Component(\"svc\").state(\"store\")]\n    \
+                 reads = [ref.State(\"store\")]\n    \
                  priority = 42\n\
              }\n\
-             ael.Operation(ref.Component(\"svc\"), \"caller\") {\n    \
+             ael.Operation(\"caller\") {\n    \
+                 owner = ref.Component(\"svc\")\n    \
                  title = \"Fixture\", statement = \"Call handle operation.\"\n    \
-                 calls = [ref.Component(\"svc\").operation(\"handle\")]\n\
+                 calls = [ref.Operation(\"handle\")]\n\
              }\n",
         ),
     ]);
@@ -1060,8 +1062,8 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
     let handle = ws
         .graph
         .entities
-        .get(&EntityKey::new(EntityKind::Operation, "svc::handle"))
-        .expect("operation.svc::handle");
+        .get(&EntityKey::new(EntityKind::Operation, "handle"))
+        .expect("operation.handle");
     assert_eq!(handle.subtype.as_deref(), Some("child_op"));
     assert_eq!(handle.extra.get("priority"), Some(&serde_json::json!(42)));
     assert_eq!(handle.extra.get("base_tag"), Some(&serde_json::json!("v1")));
@@ -1069,8 +1071,8 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
     let store = ws
         .graph
         .entities
-        .get(&EntityKey::new(EntityKind::State, "svc::store"))
-        .expect("state.svc::store");
+        .get(&EntityKey::new(EntityKind::State, "store"))
+        .expect("state.store");
     assert_eq!(store.subtype.as_deref(), Some("domain_state"));
     assert_eq!(store.extra.get("sharded"), Some(&serde_json::json!(true)));
 
@@ -1302,9 +1304,9 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
          ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge proxy.\", uses = [ref.Component(\"core\")], preserves = [ref.Invariant(\"valid_input\")] }\n\
          ael.Component(\"core\") { title = \"Fixture\", statement = \"Privileged core.\", preserves = [ref.Invariant(\"valid_input\")] }\n\
          ael.Interface(\"http\") { mechanism = \"api\", title = \"Fixture\", statement = \"Public HTTP API.\" }\n\
-         ael.Operation(ref.Component(\"edge\"), \"ingest\") {\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.Interface(\"http\")\n    calls = [ref.Component(\"edge\").operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
-         ael.Operation(ref.Component(\"edge\"), \"sanitize\") {\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.Component(\"core\").operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
-         ael.Operation(ref.Component(\"core\"), \"exec\") {\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
+         ael.Operation(\"ingest\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.Interface(\"http\")\n    calls = [ref.Operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
+         ael.Operation(\"sanitize\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.Operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
+         ael.Operation(\"exec\") {\n    owner = ref.Component(\"core\")\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
          impl.Bind(ref.Component(\"edge\")) { code = [impl.Glob(\"src/edge/**\")] }\n\
          security.Label(ref.Interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
     )
@@ -1314,7 +1316,7 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
          impl.Bind(ref.Component(\"edge\")) {\n    code = [impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]\n}\n\
          impl.Bind(ref.Invariant(\"valid_input\")) {\n    verifiers = [impl.Symbol(\"test_valid\")]\n}\n\
          security.Label(ref.Component(\"core\")) { privilege = \"privileged\" }\n\
-         security.Label(ref.Component(\"edge\").operation(\"sanitize\")) { sanitizes = [ref.Invariant(\"valid_input\")] }\n",
+         security.Label(ref.Operation(\"sanitize\")) { sanitizes = [ref.Invariant(\"valid_input\")] }\n",
     );
 
     let ws = load_workspace(repo.root()).expect("compile scaffolded workspace with security pack");
@@ -1355,7 +1357,7 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     assert_eq!(
         ws.graph
             .entities
-            .get(&EntityKey::new(EntityKind::Operation, "edge::ingest"))
+            .get(&EntityKey::new(EntityKind::Operation, "ingest"))
             .unwrap()
             .as_operation()
             .unwrap()

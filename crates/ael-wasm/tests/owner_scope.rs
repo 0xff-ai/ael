@@ -92,8 +92,8 @@ ael.Component("alpha") { title = "Alpha", statement = "Save jobs.", uses = [ref.
 ael.Component("beta") { title = "Beta", statement = "Log jobs.", uses = [ref.Component("audit")] }
 impl.Bind(ref.Component("alpha")) { code = [impl.Glob("src/leaf/**")] }
 impl.Bind(ref.Component("beta")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.Component("alpha"), "enqueue") { title = "Enqueue", statement = "Queue a job." }
-impl.Bind(ref.Component("alpha").operation("enqueue")) {
+ael.Operation("enqueue") { owner = ref.Component("alpha"), title = "Enqueue", statement = "Queue a job." }
+impl.Bind(ref.Operation("enqueue")) {
     code = [impl.File("src/leaf/shared.rs") {purpose = "Queue a job."}]
 }
 "#,

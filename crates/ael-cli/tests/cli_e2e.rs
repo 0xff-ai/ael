@@ -4250,7 +4250,7 @@ fn per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly() {
 
     let context_json: Value = serde_json::from_str(&ael_daemon_stdout(
         root,
-        &["inspect", "operation.fixture::tick", "--json"],
+        &["inspect", "operation.tick", "--json"],
     ))
     .unwrap();
     assert!(
@@ -4441,7 +4441,7 @@ fn ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries() {
     let (status, _, body) = http_request(
         &addr,
         "GET",
-        "/api/w/self/context/operation.fixture%3A%3Atick?scope=essential",
+        "/api/w/self/context/operation.tick?scope=essential",
     );
     assert_eq!(status, 200);
     assert_eq!(body["scope"], "essential");
@@ -4477,7 +4477,7 @@ fn ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries() {
     let (status, _, body) = http_request(
         &addr,
         "GET",
-        "/api/w/self/context/operation.fixture%3A%3Atick?scope=unknown",
+        "/api/w/self/context/operation.tick?scope=unknown",
     );
     assert_eq!(status, 400);
     assert_eq!(body["error"]["code"], "bad_request");
