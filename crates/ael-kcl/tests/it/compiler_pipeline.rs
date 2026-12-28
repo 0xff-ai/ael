@@ -442,230 +442,182 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
     }
 }
 
-#[test]
-fn ontology_kcl_checks_reject_invalid_declarations() {
-    let cases = [
-        (
-            "empty_entity_title",
-            "import ael\n\
-             ael.Component(\"core\") { title = \"\", statement = \"Core.\" }\n",
-            "title must be non-empty",
-        ),
-        (
-            "state_removed_field",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", form = \"cache\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
-            "Cannot add member 'form' to schema 'State'",
-        ),
-        (
-            "state_missing_guarantees",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", access = \"owner_only\" }\n",
-            "attribute 'guarantees' of State is required",
-        ),
-        (
-            "state_missing_isolation",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\" } }\n",
-            "State must answer `guarantees.isolation`",
-        ),
-        (
-            "state_blank_durability",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \" \", isolation = \"Whole.\" } }\n",
-            "State must answer `guarantees.durability`",
-        ),
-        (
-            "state_copy_without_freshness",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", derived_from = ref.State(\"copy\"), guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
-            "State with `derived_from` must answer `guarantees.freshness`",
-        ),
-        (
-            "state_freshness_without_source",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", freshness = \"Current.\" } }\n",
-            "`guarantees.freshness` is only for a copy",
-        ),
-        (
-            "state_unknown_guarantee",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", ordering = \"FIFO.\" } }\n",
-            "Cannot add member 'ordering' to `guarantees`",
-        ),
-        (
-            "state_guarantees_not_a_block",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = \"Lost.\" }\n",
-            "expected a `guarantees` block",
-        ),
-        (
-            "effect_spec_overlap",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.Operation(\"op1\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Op1.\", effects = { has = [\"blocking\"], forbids = [\"blocking\"] } }\n",
-            "EffectSpec cannot both declare and forbid the same effect",
-        ),
-        (
-            "tradeoff_missing_rationale",
-            "import ael\nimport ael.ref\n\
-             ael.Requirement(\"r1\") { title = \"Fixture\", statement = \"R1.\" }\n\
-             ael.Requirement(\"r2\") { title = \"Fixture\", statement = \"R2.\" }\n\
-             ael.Tradeoff(\"t1\") {\n\
-                 title = \"Fixture\", statement = \"Tension.\"\n\
-                 sides = [\n\
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"improves\", explanation = \"better\" }\n\
-                     ael.TradeoffSide { item = ref.Requirement(\"r2\"), direction = \"degrades\", explanation = \"worse\" }\n\
-                 ]\n\
-             }\n",
-            "Tradeoff rationale must be non-empty",
-        ),
-        (
-            "waiver_empty_scope",
-            "import ael.change\n\
-             change.Change(\"mig\") {\n\
-                 title = \"Fixture\", statement = \"Migrate.\"\n\
-                 rationale = \"Why.\"\n\
-                 waivers = [change.Waiver { rule = \"arch/forbidden-dep\", scope = [], reason = \"temp\" }]\n\
-             }\n",
-            "Waiver scope must be non-empty",
-        ),
-        (
-            "change_empty_slug",
-            "import ael.change\n\
-             change.Change(\"\") {\n\
-                 title = \"Fixture\", statement = \"Migrate.\"\n\
-                 rationale = \"Why.\"\n\
-             }\n",
-            "Change slug must be non-empty",
-        ),
-        (
-            "empty_entity_statement",
-            "import ael\n\
-             ael.Component(\"oops\") { title = \"Fixture\", statement = \"\" }\n",
-            "statement must be non-empty",
-        ),
-        (
-            "empty_component_scoped_slug",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Empty slug\", guarantees = { durability = \"None.\", isolation = \"None.\" } }\n",
-            "Entity id must be non-empty",
-        ),
-        (
-            "tradeoff_duplicate_side_item",
-            "import ael\nimport ael.ref\n\
-             ael.Requirement(\"r1\") { title = \"Fixture\", statement = \"R1.\" }\n\
-             ael.Tradeoff(\"t_dup\") {\n\
-                 title = \"Fixture\", statement = \"Duplicate side tension.\"\n\
-                 rationale = \"Why.\"\n\
-                 sides = [\n\
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"improves\", explanation = \"better\" }\n\
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"degrades\", explanation = \"worse\" }\n\
-                 ]\n\
-             }\n",
-            "Tradeoff sides must reference distinct items",
-        ),
-        (
-            "use_blank_purpose",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"rdb\") { title = \"Fixture\", statement = \"Snapshot writer.\" }\n\
-             ael.Component(\"replication\") {\n\
-                 title = \"Fixture\", statement = \"Primary-to-replica streaming.\"\n\
-                 uses = [ref.Component(\"rdb\", purpose = \"   \")]\n\
-             }\n",
-            "`purpose` on `ref.Component(\"rdb\")` must be non-empty when set",
-        ),
-        (
-            "forbid_blank_reason",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge.\" }\n\
-             ael.Component(\"core\") {\n\
-                 title = \"Fixture\", statement = \"Core.\"\n\
-                 forbids = [ref.Component(\"edge\", reason = \"   \")]\n\
-             }\n",
-            "`reason` on `ref.Component(\"edge\")` must be non-empty when set",
-        ),
-        (
-            "step_empty_context",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge.\" }\n\
-             ael.Flow(\"bad_flow\") {\n\
-                 mode = \"pipeline\"\n\
-                 title = \"Fixture\", statement = \"Bad flow.\"\n\
-                 steps = [ael.Step(ref.Component(\"edge\")) {}]\n\
-             }\n",
-            "Step must declare at least one of action or on_error",
-        ),
-        (
-            "step_blank_action",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge.\" }\n\
-             ael.Flow(\"bad_flow\") {\n\
-                 mode = \"pipeline\"\n\
-                 title = \"Fixture\", statement = \"Bad flow.\"\n\
-                 steps = [ael.Step(ref.Component(\"edge\")) { action = \"   \" }]\n\
-             }\n",
-            "Step action must be non-empty when set",
-        ),
-    ];
-
-    for (name, kcl_src, expected_msg) in cases {
-        let repo = workspace(&[(".ael/system.k", kcl_src)]);
-        let ws = load_workspace(repo.root()).unwrap_or_else(|e| {
-            panic!("case `{name}` expected SpecSchema diagnostic, got Err: {e:#}")
-        });
-        let schema_diags: Vec<_> = ws
-            .graph
-            .diagnostics
-            .iter()
-            .filter(|d| d.rule == Rule::SpecSchema && d.severity == Severity::Error)
-            .collect();
-        assert!(
-            !schema_diags.is_empty(),
-            "case `{name}` expected SpecSchema diagnostic, got {:?}",
-            ws.graph.diagnostics
-        );
-        let matching = schema_diags
-            .iter()
-            .find(|d| d.message.contains(expected_msg))
-            .unwrap_or_else(|| {
-                panic!(
-                    "case `{name}` SpecSchema diagnostic did not contain `{expected_msg}`: {:?}",
-                    schema_diags
-                )
-            });
-        let loc = matching
-            .loc
-            .as_ref()
-            .unwrap_or_else(|| panic!("case `{name}` missing source location: {matching:?}"));
-        assert!(
-            loc.file.ends_with("system.k"),
-            "case `{name}` must locate authored system.k (not .gen/), got {}",
-            loc.file.display()
-        );
-        assert!(
-            loc.line >= 1,
-            "case `{name}` expected valid 1-based line, got {}",
-            loc.line
-        );
-        if name != "effect_spec_overlap" {
-            // Direct schema instantiations carry exact instance line spans from KCL config_meta.
-            assert!(
-                loc.line >= 2,
-                "case `{name}` expected exact instance line >= 2, got {}",
-                loc.line
-            );
+#[rstest]
+#[case::empty_entity_title(
+    r#"
+        //- .ael/system.k
+        ael.Component("core") { title = "", statement = "Core." } # error: spec/schema title must be non-empty
+    "#
+)]
+#[case::state_removed_field(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, form = "cache", guarantees = { durability = "Lost.", isolation = "Whole." } } # error: spec/schema Cannot add member 'form' to schema 'State'
+    "#
+)]
+#[case::state_missing_guarantees(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, access = "owner_only" } # error: spec/schema attribute 'guarantees' of State is required
+    "#
+)]
+#[case::state_missing_isolation(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = { durability = "Lost." } } # error: spec/schema State must answer `guarantees.isolation`
+    "#
+)]
+#[case::state_blank_durability(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = { durability = " ", isolation = "Whole." } } # error: spec/schema State must answer `guarantees.durability`
+    "#
+)]
+#[case::state_copy_without_freshness(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, derived_from = ref.State("copy"), guarantees = { durability = "Lost.", isolation = "Whole." } } # error: spec/schema State with `derived_from` must answer `guarantees.freshness`
+    "#
+)]
+#[case::state_freshness_without_source(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = { durability = "Lost.", isolation = "Whole.", freshness = "Current." } } # error: spec/schema `guarantees.freshness` is only for a copy
+    "#
+)]
+#[case::state_unknown_guarantee(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = { durability = "Lost.", isolation = "Whole.", ordering = "FIFO." } } # error: spec/schema Cannot add member 'ordering' to `guarantees`
+    "#
+)]
+#[case::state_guarantees_not_a_block(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = "Lost." } # error: spec/schema expected a `guarantees` block
+    "#
+)]
+#[case::effect_spec_overlap(
+    r#"
+        //- .ael/system.k
+        import ael # error: spec/schema EffectSpec cannot both declare and forbid the same effect
+        import ael.ref
+        ael.Component("c") { title = "Fixture", statement = "C." }
+        ael.Operation("op1") { owner = ref.Component("c"), title = "Fixture", statement = "Op1.", effects = { has = ["blocking"], forbids = ["blocking"] } }
+    "#
+)]
+#[case::tradeoff_missing_rationale(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("r1") { **_doc }
+        ael.Requirement("r2") { **_doc }
+        ael.Tradeoff("t1") { # error: spec/schema Tradeoff rationale must be non-empty
+            **_doc
+            sides = [
+                ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "better" }
+                ael.TradeoffSide { item = ref.Requirement("r2"), direction = "degrades", explanation = "worse" }
+            ]
         }
-    }
+    "#
+)]
+#[case::waiver_empty_scope(
+    r#"
+        //- .ael/changes/fixture.k
+        change.Change("mig") {
+            **_doc
+            rationale = "Why."
+            waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [], reason = "temp" }] # error: spec/schema Waiver scope must be non-empty
+        }
+    "#
+)]
+#[case::change_empty_id(
+    r#"
+        //- .ael/changes/fixture.k
+        change.Change("") { # error: spec/schema Change slug must be non-empty
+            **_doc
+            rationale = "Why."
+        }
+    "#
+)]
+#[case::empty_entity_statement(
+    r#"
+        //- .ael/system.k
+        ael.Component("oops") { title = "Fixture", statement = "" } # error: spec/schema statement must be non-empty
+    "#
+)]
+#[case::empty_entity_id(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("") { owner = ref.Component("c"), title = "Fixture", statement = "Empty ID.", guarantees = { durability = "None.", isolation = "None." } } # error: spec/schema Entity id must be non-empty
+    "#
+)]
+#[case::tradeoff_duplicate_side_item(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("r1") { **_doc }
+        ael.Tradeoff("t_dup") { # error: spec/schema Tradeoff sides must reference distinct items
+            title = "Fixture", statement = "Duplicate side tension."
+            rationale = "Why."
+            sides = [
+                ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "better" }
+                ael.TradeoffSide { item = ref.Requirement("r1"), direction = "degrades", explanation = "worse" }
+            ]
+        }
+    "#
+)]
+#[case::use_blank_purpose(
+    r#"
+        //- .ael/system.k
+        ael.Component("rdb") { title = "Fixture", statement = "Snapshot writer." }
+        ael.Component("replication") {
+            title = "Fixture", statement = "Primary-to-replica streaming."
+            uses = [ref.Component("rdb", purpose = "   ")] # error: spec/schema `purpose` on `ref.Component("rdb")` must be non-empty when set
+        }
+    "#
+)]
+#[case::forbid_blank_reason(
+    r#"
+        //- .ael/system.k
+        ael.Component("edge") { **_doc }
+        ael.Component("core") {
+            **_doc
+            forbids = [ref.Component("edge", reason = "   ")] # error: spec/schema `reason` on `ref.Component("edge")` must be non-empty when set
+        }
+    "#
+)]
+#[case::step_empty_context(
+    r#"
+        //- .ael/system.k
+        ael.Component("edge") { **_doc }
+        ael.Flow("bad_flow") {
+            mode = "pipeline"
+            title = "Fixture", statement = "Bad flow."
+            steps = [ael.Step(ref.Component("edge")) {}] # error: spec/schema Step must declare at least one of action or on_error
+        }
+    "#
+)]
+#[case::step_blank_action(
+    r#"
+        //- .ael/system.k
+        ael.Component("edge") { **_doc }
+        ael.Flow("bad_flow") {
+            mode = "pipeline"
+            title = "Fixture", statement = "Bad flow."
+            steps = [ael.Step(ref.Component("edge")) { action = "   " }] # error: spec/schema Step action must be non-empty when set
+        }
+    "#
+)]
+fn ontology_kcl_checks_reject_invalid_declarations(#[case] fixture: &str) {
+    check(fixture);
 }
 
 #[test]
@@ -1800,52 +1752,45 @@ schema Regime(ael.Regime):
     synchronous?: ["NORMAL" | "FULL"]
 "#;
 
-#[test]
-fn removed_measure_and_bound_names_fail_at_the_authored_line() {
-    for (case, body, line, message) in [
-        (
-            "measure",
-            "ael.Measure(\"lag\") { title = \"Lag\", statement = \"Write delay.\" }\n",
-            4,
-            "attribute 'Measure' not found",
-        ),
-        (
-            "bound",
-            "limit = ael.Bound { op = \"<=\", limit = 400 }\n",
-            4,
-            "attribute 'Bound' not found",
-        ),
-        (
-            "ref_measure",
-            "target = ref.Measure(\"lag\")\n",
-            4,
-            "attribute 'Measure' not found in 'module 'ael.ref''",
-        ),
-        (
-            "bounds",
-            "ael.Requirement(\"fast\") {\n    title = \"Fast\", statement = \"Fast.\"\n    bounds = []\n}\n",
-            6,
-            "Cannot add member 'bounds' to schema 'Requirement'",
-        ),
-        (
-            "side_measures",
-            "side = ael.TradeoffSide {\n    item = ref.Requirement(\"a\"), direction = \"improves\", explanation = \"x\"\n    measures = []\n}\n",
-            6,
-            "Cannot add member 'measures' to schema 'TradeoffSide'",
-        ),
-    ] {
-        let spec = format!("import ael\nimport ael.ref\n\n{body}");
-        let repo = workspace(&[(".ael/system.k", &spec)]);
-        let ws = load_workspace(repo.root()).unwrap();
-        let found: Vec<_> = ws
-            .graph
-            .diagnostics
-            .iter()
-            .filter(|d| d.rule == Rule::SpecSchema && d.message.contains(message))
-            .filter_map(|d| d.loc.as_ref().map(|loc| loc.line))
-            .collect();
-        assert_eq!(found, [line], "{case}: {:?}", ws.graph.diagnostics);
-    }
+#[rstest]
+#[case::measure(
+    r#"
+        //- .ael/system.k
+        ael.Measure("lag") { title = "Lag", statement = "Write delay." } # error: spec/schema attribute 'Measure' not found
+    "#
+)]
+#[case::bound(
+    r#"
+        //- .ael/system.k
+        limit = ael.Bound { op = "<=", limit = 400 } # error: spec/schema attribute 'Bound' not found
+    "#
+)]
+#[case::ref_measure(
+    r#"
+        //- .ael/system.k
+        target = ref.Measure("lag") # error: spec/schema attribute 'Measure' not found in 'module 'ael.ref''
+    "#
+)]
+#[case::bounds(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("fast") {
+            title = "Fast", statement = "Fast."
+            bounds = [] # error: spec/schema Cannot add member 'bounds' to schema 'Requirement'
+        }
+    "#
+)]
+#[case::side_measures(
+    r#"
+        //- .ael/system.k
+        side = ael.TradeoffSide {
+            item = ref.Requirement("a"), direction = "improves", explanation = "x"
+            measures = [] # error: spec/schema Cannot add member 'measures' to schema 'TradeoffSide'
+        }
+    "#
+)]
+fn removed_measure_and_bound_names_fail_at_the_authored_line(#[case] fixture: &str) {
+    check(fixture);
 }
 
 /// Compile one invariant whose `holds_in` is the KCL expression `holds_in`.
