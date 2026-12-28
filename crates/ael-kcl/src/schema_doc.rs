@@ -819,7 +819,6 @@ impl SchemaDoc {
     fn edge_check(&self) -> Option<&'static str> {
         match self.name.as_str() {
             "Use" => Some("requires a nonblank purpose, via, or parts. Omit purpose if blank"),
-            "Forbid" => Some("requires nonempty per or reason. Omit reason if blank"),
             _ => None,
         }
     }

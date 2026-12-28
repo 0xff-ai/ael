@@ -180,7 +180,7 @@ function Notes({ notes }: { notes: EdgeNotes }) {
   const named: [string, readonly EntityKey[] | undefined][] = [
     ['via', notes.via],
     ['parts', notes.parts],
-    ['per', notes.per],
+    ['per', notes.per === undefined ? undefined : [notes.per]],
   ];
   return (
     <div className="flex min-w-0 flex-col gap-1">

@@ -4,7 +4,7 @@
 // carrying the relation's name, then a bus that ticks off to each target. Every row has a fixed
 // height, so the connectors are drawn from this layout alone, with nothing measured.
 import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
-import type { ComponentSpec } from '../ael/schema';
+import { type ComponentSpec, forbidTarget } from '../ael/schema';
 import type { FieldOf } from './fields';
 
 /** What the chart draws: every component field, so the field table is left empty. */
@@ -67,7 +67,7 @@ export interface EdgeNotes {
   via?: readonly EntityKey[];
   parts?: readonly EntityKey[];
   reason?: string;
-  per?: readonly EntityKey[];
+  per?: EntityKey;
 }
 
 export interface BoundaryEdge {
@@ -110,9 +110,7 @@ export function boundaryEdges(spec: ComponentSpec): BoundaryEdges {
     ),
     forbids: once(
       (spec.forbids ?? []).map((f) =>
-        'target' in f
-          ? edge('forbids', f.target, { reason: f.reason, per: f.per })
-          : edge('forbids', f),
+        edge('forbids', forbidTarget(f), { reason: f.reason, per: f.per }),
       ),
     ),
   };

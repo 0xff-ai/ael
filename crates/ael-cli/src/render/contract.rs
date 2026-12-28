@@ -233,7 +233,7 @@ fn item(contract: &EditContract, file: &str, full: bool, batched: bool) -> Strin
             label.push_str(&format!(" — {reason}"));
         }
         forbids
-            .entry(rule.per.join(", "))
+            .entry(rule.per.clone().unwrap_or_default())
             .or_insert_with(Vec::new)
             .push(label);
     }

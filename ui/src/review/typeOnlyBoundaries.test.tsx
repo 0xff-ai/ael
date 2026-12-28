@@ -14,7 +14,7 @@ it('shows the exemption on declared and effective Workbench boundaries', () => {
       createElement(WorkspaceScope, { ws: 'self', graph, links: 'inert', children }),
     );
   const target = { kind: 'component' as const, id: 'target' };
-  const option = { target, reason: 'Rank', allow_explicit_type_only_imports: true };
+  const option = { ...target, reason: 'Rank', allow_explicit_type_only_imports: true };
   expect(render(createElement(FieldValue, { field: 'forbids', value: [option] }))).toContain(
     'Allows explicit type-only imports/exports.',
   );
@@ -36,7 +36,7 @@ it('shows the exemption on declared and effective Workbench boundaries', () => {
               target: 'component.target',
               declared_by: 'component.parent',
               reason: 'Rank',
-              per: [],
+              per: null,
               allow_explicit_type_only_imports: true,
             },
           ],

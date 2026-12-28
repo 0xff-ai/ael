@@ -1173,137 +1173,71 @@ impl<'de> Deserialize<'de> for ComponentUse {
 }
 
 define_ref_union! {
-    /// Governing rule entity referenced by [`ComponentForbid::per`]
-    /// (`RequirementRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`).
-    pub enum ForbidRule ("Forbid.per must be requirement, invariant, or decision") {
+    /// Recorded entity that a prohibition follows from ([`ComponentForbid::per`],
+    /// `ComponentRef.per` in `schema/ael/base.k`).
+    pub enum ForbidRule ("`per` must be a requirement, invariant or decision") {
         Requirement(RequirementRef),
         Invariant(InvariantRef),
         Decision(DecisionRef),
     }
 }
 
-/// Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `schema/ael/arch.k`.
+/// `Component.forbids` entry: a `ComponentRef` with the arguments that describe the prohibition
+/// (`schema/ael/base.k`).
 ///
-/// Deserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying
-/// `per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing
-/// unannotated corpora produce identical JSON representations.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+/// Unset arguments are absent from the wire form, so an entry without them serializes as a plain
+/// `ComponentRef`. Decoding rejects a blank `reason`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(into = "ComponentForbidWire")]
-#[cfg_attr(feature = "schema", schemars(with = "ComponentForbidWire"))]
 pub struct ComponentForbid {
+    #[serde(flatten)]
     pub target: ComponentRef,
-    pub per: Vec<ForbidRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required))]
+    pub per: Option<ForbidRule>,
+    #[serde(
+        default,
+        deserialize_with = "non_blank_reason",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(required))]
     pub reason: Option<String>,
     /// Ignore explicit TypeScript `import type` / `export type` declarations at this boundary.
     /// Value imports and inline type specifiers still count.
+    #[serde(
+        default,
+        deserialize_with = "null_as_false",
+        skip_serializing_if = "is_false"
+    )]
     pub allow_explicit_type_only_imports: bool,
 }
 
 impl ComponentForbid {
-    /// Construct an unannotated `Component.forbids` entry targeting `target`.
-    #[must_use]
-    pub const fn bare(target: ComponentRef) -> Self {
-        Self {
-            target,
-            per: Vec::new(),
-            reason: None,
-            allow_explicit_type_only_imports: false,
-        }
-    }
-
     /// Canonical [`EntityKey`] of the forbidden target component.
     #[must_use]
     pub fn key(&self) -> EntityKey {
         self.target.key()
     }
 
-    /// True if this entry carries no `per`, `reason`, or import-mode context.
+    /// True if this entry carries `per`, `reason`, or import-mode context.
     #[must_use]
-    pub fn is_bare(&self) -> bool {
-        self.per.is_empty() && self.reason.is_none() && !self.allow_explicit_type_only_imports
-    }
-
-    /// True if this entry carries `per` or `reason` context.
-    #[must_use]
-    pub fn has_context(&self) -> bool {
-        !self.is_bare()
+    pub const fn has_context(&self) -> bool {
+        self.per.is_some() || self.reason.is_some() || self.allow_explicit_type_only_imports
     }
 }
 
-#[derive(Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-enum ComponentForbidWire {
-    Bare(ComponentRef),
-    Annotated {
-        target: ComponentRef,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        per: Vec<ForbidRule>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(required, default))]
-        reason: Option<String>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        allow_explicit_type_only_imports: bool,
-    },
+fn non_blank_reason<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let reason = Option::<String>::deserialize(deserializer)?;
+    if reason.as_deref().is_some_and(|text| text.trim().is_empty()) {
+        return Err(de::Error::custom("`reason` must be non-empty when set"));
+    }
+    Ok(reason)
 }
 
-impl From<ComponentForbid> for ComponentForbidWire {
-    fn from(entry: ComponentForbid) -> Self {
-        if entry.is_bare() {
-            return Self::Bare(entry.target);
-        }
-        Self::Annotated {
-            target: entry.target,
-            per: entry.per,
-            reason: entry.reason,
-            allow_explicit_type_only_imports: entry.allow_explicit_type_only_imports,
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for ComponentForbid {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[serde_as]
-        #[derive(Deserialize)]
-        struct RawStructuredForbid {
-            target: ComponentRef,
-            #[serde(default)]
-            #[serde_as(deserialize_as = "DefaultOnNull")]
-            per: Vec<ForbidRule>,
-            #[serde(default)]
-            reason: Option<String>,
-            #[serde(default)]
-            allow_explicit_type_only_imports: bool,
-        }
-
-        let raw = Value::deserialize(deserializer)?;
-        if raw.as_object().is_some_and(|m| m.contains_key("target")) {
-            let parsed: RawStructuredForbid =
-                serde_json::from_value(raw).map_err(de::Error::custom)?;
-            if let Some(ref text) = parsed.reason
-                && text.trim().is_empty()
-            {
-                return Err(de::Error::custom(
-                    "Forbid reason must be non-empty when set",
-                ));
-            }
-            if parsed.reason.is_none() && parsed.per.is_empty() {
-                return Err(de::Error::custom(
-                    "Forbid must declare at least one of per or reason",
-                ));
-            }
-            Ok(Self {
-                target: parsed.target,
-                per: parsed.per,
-                reason: parsed.reason,
-                allow_explicit_type_only_imports: parsed.allow_explicit_type_only_imports,
-            })
-        } else {
-            let target: ComponentRef = serde_json::from_value(raw).map_err(de::Error::custom)?;
-            Ok(Self::bare(target))
-        }
-    }
+fn null_as_false<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // Serde omission predicates take references.
@@ -1958,7 +1892,7 @@ impl Entity {
                 }
                 for f in &c.forbids {
                     refs.push((EdgeRel::Forbids, f.target.key()));
-                    for rule in &f.per {
+                    if let Some(rule) = &f.per {
                         refs.push((EdgeRel::ForbidsPer, rule.key()));
                     }
                 }

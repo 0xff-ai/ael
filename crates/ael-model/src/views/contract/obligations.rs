@@ -156,11 +156,7 @@ impl<'a> ContractObligations<'a> {
                 target: target.to_string(),
                 declared_by: declared_by.to_string(),
                 reason: entry.reason.clone(),
-                per: entry
-                    .per
-                    .iter()
-                    .map(|rule| rule.key().to_string())
-                    .collect(),
+                per: entry.per.as_ref().map(ToString::to_string),
             })
             .collect()
     }

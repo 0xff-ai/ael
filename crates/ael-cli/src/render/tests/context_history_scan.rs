@@ -157,10 +157,7 @@ ael.Invariant("card_vault_inv") {
 
 ael.Component("billing") {
     title = "Fixture", statement = "Invoice calculation subsystem."
-    forbids = [ael.Forbid(ref.component("card_vault")) {
-        per = [ref.requirement("pci_isolation")]
-        reason = "Billing works on opaque tokens only."
-    }]
+    forbids = [ref.component("card_vault", per = ref.requirement("pci_isolation"), reason = "Billing works on opaque tokens only.")]
 }
 
 ael.Flow("charge_flow") {
@@ -208,7 +205,7 @@ ael.Flow("charge_flow") {
     let show = render_show_query(&graph, "replication");
     assert_md(&show, &["parts: operation.rdb::bgsave]"], &[]);
 
-    // `Forbid.per` never widens the first hop, and both `context` and `show` annotate it.
+    // `per` never widens the first hop, and both `context` and `show` annotate it.
     let billing = inspect(
         &mut engine,
         &["component.billing"],
@@ -223,10 +220,9 @@ ael.Flow("charge_flow") {
         .first()
         .expect("declared forbid edge");
     assert_eq!(forbid.key(), key(EntityKind::Component, "card_vault"));
-    assert_eq!(forbid.per.len(), 1);
     assert_eq!(
-        forbid.per[0].key(),
-        key(EntityKind::Requirement, "pci_isolation")
+        forbid.per.as_ref().map(ael_model::ForbidRule::key),
+        Some(key(EntityKind::Requirement, "pci_isolation"))
     );
     assert_eq!(
         forbid.reason.as_deref(),
@@ -527,7 +523,7 @@ impl.Bind(ref.component("net")) {{ code = [impl.glob("src/net/**")] }}
 
 ael.Component("storage") {{
     title = "Fixture", statement = "Durable storage parent."
-    forbids = [ael.Forbid(ref.component("net")) {{ reason = "Storage must stay offline." }}]
+    forbids = [ref.component("net", reason = "Storage must stay offline.")]
 }}
 
 ael.Component("writer") {{

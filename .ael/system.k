@@ -13,13 +13,13 @@ ael.Component("ael_model") {
     parent = ref.component("core")
     satisfies = [ref.requirement("deterministic_verification"), ref.requirement("portable_compilation")]
     forbids = [
-        ael.Forbid(ref.component("ael_kcl")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("ael_ast")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("ael_langs")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("ael_engine")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("ael_cli")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("gix")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("kcl_runner")) {per = [ref.decision("layered_workspace")]}
+        ref.component("ael_kcl", per = ref.decision("layered_workspace"))
+        ref.component("ael_ast", per = ref.decision("layered_workspace"))
+        ref.component("ael_langs", per = ref.decision("layered_workspace"))
+        ref.component("ael_engine", per = ref.decision("layered_workspace"))
+        ref.component("ael_cli", per = ref.decision("layered_workspace"))
+        ref.component("gix", per = ref.decision("layered_workspace"))
+        ref.component("kcl_runner", per = ref.decision("layered_workspace"))
     ]
 }
 
@@ -36,13 +36,13 @@ ael.Component("ael_ast") {
         ref.component("tree_sitter")
     ]
     forbids = [
-        ael.Forbid(ref.component("ael_langs")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_model")) {per = [ref.decision("neutral_index")]}
-        ael.Forbid(ref.component("ael_kcl")) {per = [ref.decision("neutral_index")]}
-        ael.Forbid(ref.component("ael_engine")) {per = [ref.decision("neutral_index")]}
-        ael.Forbid(ref.component("ael_cli")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("gix")) {per = [ref.decision("neutral_index")]}
-        ael.Forbid(ref.component("kcl_runner")) {per = [ref.decision("neutral_index")]}
+        ref.component("ael_langs", per = ref.decision("isolated_language_packs"))
+        ref.component("ael_model", per = ref.decision("neutral_index"))
+        ref.component("ael_kcl", per = ref.decision("neutral_index"))
+        ref.component("ael_engine", per = ref.decision("neutral_index"))
+        ref.component("ael_cli", per = ref.decision("layered_workspace"))
+        ref.component("gix", per = ref.decision("neutral_index"))
+        ref.component("kcl_runner", per = ref.decision("neutral_index"))
     ]
 }
 
@@ -70,12 +70,12 @@ ael.Component("ael_langs") {
         ref.component("ael_lang_typescript")
     ]
     forbids = [
-        ael.Forbid(ref.component("ael_model")) {per = [ref.decision("neutral_index")]}
-        ael.Forbid(ref.component("ael_kcl")) {per = [ref.decision("neutral_index")]}
-        ael.Forbid(ref.component("ael_engine")) {per = [ref.decision("neutral_index")]}
-        ael.Forbid(ref.component("ael_cli")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("gix")) {per = [ref.decision("neutral_index")]}
-        ael.Forbid(ref.component("kcl_runner")) {per = [ref.decision("neutral_index")]}
+        ref.component("ael_model", per = ref.decision("neutral_index"))
+        ref.component("ael_kcl", per = ref.decision("neutral_index"))
+        ref.component("ael_engine", per = ref.decision("neutral_index"))
+        ref.component("ael_cli", per = ref.decision("layered_workspace"))
+        ref.component("gix", per = ref.decision("neutral_index"))
+        ref.component("kcl_runner", per = ref.decision("neutral_index"))
     ]
 }
 
@@ -84,16 +84,24 @@ impl.Bind(ref.component("ael_langs")) {
 }
 
 _lang_packs = [
-    "ael_lang_c", "ael_lang_cuda", "ael_lang_csharp", "ael_lang_gdscript", "ael_lang_go", "ael_lang_java", "ael_lang_luau", "ael_lang_python", "ael_lang_rust"
-    "ael_lang_solidity"
-    "ael_lang_typescript"
+    ref.component("ael_lang_c")
+    ref.component("ael_lang_cuda")
+    ref.component("ael_lang_csharp")
+    ref.component("ael_lang_gdscript")
+    ref.component("ael_lang_go")
+    ref.component("ael_lang_java")
+    ref.component("ael_lang_luau")
+    ref.component("ael_lang_python")
+    ref.component("ael_lang_rust")
+    ref.component("ael_lang_solidity")
+    ref.component("ael_lang_typescript")
 ]
 
-_forbid_others = lambda self_id: str, extras: [str] = [] -> [ael.Forbid] {
+_forbid_others = lambda pack: ael.ComponentRef, extras: [ael.ComponentRef] = [] -> [ael.ComponentRef] {
     [
-        ael.Forbid(ref.component(other)) {per = [ref.decision("isolated_language_packs")]}
+        ref.component(other.id, per = ref.decision("isolated_language_packs"))
         for other in extras + _lang_packs
-        if other != self_id
+        if other.id != pack.id
     ]
 }
 
@@ -103,8 +111,8 @@ ael.Component("ael_project_npm") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast")]
-    forbids = _forbid_others("ael_project_npm") + [
-        ael.Forbid(ref.component("tree_sitter")) {per = [ref.decision("isolated_language_packs")]}
+    forbids = _forbid_others(ref.component("ael_project_npm")) + [
+        ref.component("tree_sitter", per = ref.decision("isolated_language_packs"))
     ]
 }
 
@@ -118,7 +126,7 @@ ael.Component("ael_lang_c") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_c", ["ael_project_npm"])
+    forbids = _forbid_others(ref.component("ael_lang_c"), [ref.component("ael_project_npm")])
 }
 
 impl.Bind(ref.component("ael_lang_c")) {code = [impl.glob("crates/ael-lang-c/**")]}
@@ -129,7 +137,7 @@ ael.Component("ael_lang_csharp") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_csharp", ["ael_project_npm"])
+    forbids = _forbid_others(ref.component("ael_lang_csharp"), [ref.component("ael_project_npm")])
 }
 
 impl.Bind(ref.component("ael_lang_csharp")) {code = [impl.glob("crates/ael-lang-csharp/**")]}
@@ -139,7 +147,7 @@ ael.Component("ael_lang_gdscript") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_gdscript", ["ael_project_npm"])
+    forbids = _forbid_others(ref.component("ael_lang_gdscript"), [ref.component("ael_project_npm")])
 }
 
 impl.Bind(ref.component("ael_lang_gdscript")) {code = [impl.glob("crates/ael-lang-gdscript/**")]}
@@ -149,7 +157,7 @@ ael.Component("ael_lang_cuda") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_cuda", ["ael_project_npm"])
+    forbids = _forbid_others(ref.component("ael_lang_cuda"), [ref.component("ael_project_npm")])
 }
 
 impl.Bind(ref.component("ael_lang_cuda")) {code = [impl.glob("crates/ael-lang-cuda/**")]}
@@ -160,7 +168,7 @@ ael.Component("ael_lang_go") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_go", ["ael_project_npm"])
+    forbids = _forbid_others(ref.component("ael_lang_go"), [ref.component("ael_project_npm")])
 }
 
 impl.Bind(ref.component("ael_lang_go")) {code = [impl.glob("crates/ael-lang-go/**")]}
@@ -171,7 +179,7 @@ ael.Component("ael_lang_java") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_java", ["ael_project_npm"])
+    forbids = _forbid_others(ref.component("ael_lang_java"), [ref.component("ael_project_npm")])
 }
 
 impl.Bind(ref.component("ael_lang_java")) {code = [impl.glob("crates/ael-lang-java/**")]}
@@ -181,7 +189,7 @@ ael.Component("ael_lang_luau") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_luau", ["ael_project_npm"])
+    forbids = _forbid_others(ref.component("ael_lang_luau"), [ref.component("ael_project_npm")])
 }
 
 impl.Bind(ref.component("ael_lang_luau")) {code = [impl.glob("crates/ael-lang-luau/**")]}
@@ -192,7 +200,7 @@ ael.Component("ael_lang_python") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_python", ["ael_project_npm"])
+    forbids = _forbid_others(ref.component("ael_lang_python"), [ref.component("ael_project_npm")])
 }
 
 impl.Bind(ref.component("ael_lang_python")) {code = [impl.glob("crates/ael-lang-python/**")]}
@@ -203,7 +211,7 @@ ael.Component("ael_lang_rust") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_rust", ["ael_project_npm"])
+    forbids = _forbid_others(ref.component("ael_lang_rust"), [ref.component("ael_project_npm")])
 }
 
 impl.Bind(ref.component("ael_lang_rust")) {code = [impl.glob("crates/ael-lang-rust/**")]}
@@ -214,7 +222,7 @@ ael.Component("ael_lang_solidity") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("ael_project_npm"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_solidity")
+    forbids = _forbid_others(ref.component("ael_lang_solidity"))
 }
 
 impl.Bind(ref.component("ael_lang_solidity")) {code = [impl.glob("crates/ael-lang-solidity/**")]}
@@ -225,7 +233,7 @@ ael.Component("ael_lang_typescript") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("ael_project_npm"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_typescript")
+    forbids = _forbid_others(ref.component("ael_lang_typescript"))
 }
 
 impl.Bind(ref.component("ael_lang_typescript")) {code = [impl.glob("crates/ael-lang-typescript/**")]}
@@ -241,11 +249,11 @@ ael.Component("ael_kcl") {
         ref.component("kcl_runner")
     ]
     forbids = [
-        ael.Forbid(ref.component("ael_engine")) {per = [ref.decision("portable_projection")]}
-        ael.Forbid(ref.component("ael_ast")) {per = [ref.decision("portable_projection")]}
-        ael.Forbid(ref.component("ael_langs")) {per = [ref.decision("portable_projection")]}
-        ael.Forbid(ref.component("gix")) {per = [ref.decision("portable_projection")]}
-        ael.Forbid(ref.component("tree_sitter")) {per = [ref.decision("portable_projection")]}
+        ref.component("ael_engine", per = ref.decision("portable_projection"))
+        ref.component("ael_ast", per = ref.decision("portable_projection"))
+        ref.component("ael_langs", per = ref.decision("portable_projection"))
+        ref.component("gix", per = ref.decision("portable_projection"))
+        ref.component("tree_sitter", per = ref.decision("portable_projection"))
     ]
 }
 
@@ -267,7 +275,7 @@ ael.Component("ael_engine") {
         ael.Use(ref.component("ael_testkit")) {purpose = "Builds isolated middleware repositories in contract tests only."}
     ]
     forbids = [
-        ael.Forbid(ref.component("ael_cli")) {per = [ref.decision("layered_workspace")]}
+        ref.component("ael_cli", per = ref.decision("layered_workspace"))
     ]
 }
 
@@ -291,13 +299,13 @@ ael.Component("ael_cli") {
         ref.component("ael_model")
     ]
     forbids = [
-        ael.Forbid(ref.component("ael_ast")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("ael_langs")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("ael_kcl")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("gix")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("tree_sitter")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("kcl_runner")) {per = [ref.decision("layered_workspace")]}
-        ael.Forbid(ref.component("workbench")) {per = [ref.decision("layered_workspace")]}
+        ref.component("ael_ast", per = ref.decision("layered_workspace"))
+        ref.component("ael_langs", per = ref.decision("layered_workspace"))
+        ref.component("ael_kcl", per = ref.decision("layered_workspace"))
+        ref.component("gix", per = ref.decision("layered_workspace"))
+        ref.component("tree_sitter", per = ref.decision("layered_workspace"))
+        ref.component("kcl_runner", per = ref.decision("layered_workspace"))
+        ref.component("workbench", per = ref.decision("layered_workspace"))
     ]
 }
 
@@ -317,11 +325,11 @@ ael.Component("ael_wasm") {
         ref.component("ael_model")
     ]
     forbids = [
-        ael.Forbid(ref.component("ael_engine")) {per = [ref.decision("portable_projection")]}
-        ael.Forbid(ref.component("ael_ast")) {per = [ref.decision("portable_projection")]}
-        ael.Forbid(ref.component("ael_langs")) {per = [ref.decision("portable_projection")]}
-        ael.Forbid(ref.component("gix")) {per = [ref.decision("portable_projection")]}
-        ael.Forbid(ref.component("tree_sitter")) {per = [ref.decision("portable_projection")]}
+        ref.component("ael_engine", per = ref.decision("portable_projection"))
+        ref.component("ael_ast", per = ref.decision("portable_projection"))
+        ref.component("ael_langs", per = ref.decision("portable_projection"))
+        ref.component("gix", per = ref.decision("portable_projection"))
+        ref.component("tree_sitter", per = ref.decision("portable_projection"))
     ]
 }
 
@@ -345,13 +353,13 @@ ael.Component("workbench") {
     satisfies = [ref.requirement("explore_workspace")]
     preserves = [ref.invariant("selection_survives_navigation")]
     forbids = [
-        ael.Forbid(ref.component("core")) {per = [ref.decision("browser_report_boundary")]}
-        ael.Forbid(ref.component("ael_cli")) {per = [ref.decision("browser_report_boundary")]}
-        ael.Forbid(ref.component("gix")) {per = [ref.decision("browser_report_boundary")]}
-        ael.Forbid(ref.component("tree_sitter")) {per = [ref.decision("browser_report_boundary")]}
-        ael.Forbid(ref.component("kcl_runner")) {per = [ref.decision("browser_report_boundary")]}
-        ael.Forbid(ref.component("node_fs")) {per = [ref.decision("browser_report_boundary")]}
-        ael.Forbid(ref.component("node_processes")) {per = [ref.decision("browser_report_boundary")]}
+        ref.component("core", per = ref.decision("browser_report_boundary"))
+        ref.component("ael_cli", per = ref.decision("browser_report_boundary"))
+        ref.component("gix", per = ref.decision("browser_report_boundary"))
+        ref.component("tree_sitter", per = ref.decision("browser_report_boundary"))
+        ref.component("kcl_runner", per = ref.decision("browser_report_boundary"))
+        ref.component("node_fs", per = ref.decision("browser_report_boundary"))
+        ref.component("node_processes", per = ref.decision("browser_report_boundary"))
     ]
     uses = [
         ref.component("workspace_data")

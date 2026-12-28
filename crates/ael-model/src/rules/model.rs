@@ -87,7 +87,7 @@ impl RuleRunner<'_> {
                     self.emit(
                         Rule::SpecInvalidDependency,
                         format!(
-                            "{key} declares duplicate `forbids` entries targeting {target}; merge annotations into a single `ael.Forbid` entry"
+                            "{key} declares duplicate `forbids` entries targeting {target}; keep one `ref.component(...)` with both `per` and `reason` if needed"
                         ),
                         entity,
                     );

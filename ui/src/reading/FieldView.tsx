@@ -10,6 +10,7 @@ import {
   ComponentUse,
   EffectSpec,
   forbidTarget,
+  isExplained,
   Regime,
   type ShowEntityDetail,
   useTarget,
@@ -156,7 +157,7 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   if (name === 'forbids') {
     const forbids = z.array(ComponentForbid).safeParse(value);
     if (forbids.success) {
-      if (forbids.data.every((f) => !('target' in f))) {
+      if (!forbids.data.some(isExplained)) {
         const keys = forbids.data.map(forbidTarget);
         return <RefsField d={d} name={name} keys={keys} tone="forbid" />;
       }

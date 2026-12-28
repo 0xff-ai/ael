@@ -445,7 +445,7 @@ interface RowProps {
   onLink: (link: AelLink) => void;
 }
 
-/** The extent rule beside the code: inside an anchor, accent; on a Forbid line, coral. */
+/** The extent rule beside the code: inside an anchor, accent; on a `forbids` target, coral. */
 function Rail({ on, forbid }: { on: boolean; forbid: boolean }) {
   return (
     <span

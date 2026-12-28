@@ -855,13 +855,13 @@ fn contract_batches_preserve_shared_owner_rules_and_refresh_between_requests() {
         build_graph(
             vec![
                 entity(
-                    json!({"kind":"component","id":"policy","forbids":[{"target":{"kind":"component","id":"blocked"},"reason":reason}]}),
+                    json!({"kind":"component","id":"policy","forbids":[{"kind":"component","id":"blocked","reason":reason}]}),
                 ),
                 entity(
                     json!({"kind":"component","id":"caller","parent":{"kind":"component","id":"policy"}}),
                 ),
                 entity(
-                    json!({"kind":"component","id":"other","parent":{"kind":"component","id":"policy"},"forbids":[{"target":{"kind":"component","id":"blocked_child"},"reason":"Specific child rule"}]}),
+                    json!({"kind":"component","id":"other","parent":{"kind":"component","id":"policy"},"forbids":[{"kind":"component","id":"blocked_child","reason":"Specific child rule"}]}),
                 ),
                 entity(json!({"kind":"component","id":"blocked"})),
                 entity(

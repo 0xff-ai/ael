@@ -7,7 +7,7 @@ const SPEC = [
   '',
   'ael.Component("vdbe") {',
   '    uses = [ael.Use(ref.component("btree")) { purpose = "Cursors." }]',
-  '    forbids = [ael.Forbid(ref.component("wal")) { reason = "No direct WAL." }]',
+  '    forbids = [ref.component("wal", reason = "No direct WAL.")]',
   '}',
   'impl.Bind(ref.component("vdbe")) {',
   '    code = [impl.glob("src/vdbe.c", purpose = "Interpreter")]',
@@ -33,7 +33,7 @@ describe('analyzeAelLines', () => {
     const lines = [
       'ael.Component("vdbe") {',
       '    uses = [ael.Use(ref.component("pager").operation("get_page"))]',
-      '    forbids = [ael.Forbid(ref.component("wal"))]',
+      '    forbids = [ref.component("wal")]',
       '}',
       'impl.Bind(ref.component("vdbe")) {',
       '    code = [impl.glob("src/vdbe.c"), impl.glob("src/vdbe*.c")]',
@@ -52,6 +52,33 @@ describe('analyzeAelLines', () => {
     ]);
     // Concrete file links are clickable; wildcard globs are not.
     expect([...(meta[5]?.links.values() ?? [])]).toEqual([{ kind: 'file', path: 'src/vdbe.c' }]);
+  });
+
+  it('keeps links and forbid marks on references with arguments', () => {
+    const meta = analyzeAelLines([
+      '    uses = [ref.component("btree")]',
+      '    forbids = [',
+      '        ref.component("api", per = ref.decision("log_first"))',
+      '        ref.component(',
+      '            "ui", reason = "No (HTTP] layer."',
+      '        )',
+      '    ]',
+      '    implements = [ref.interface("sql")]',
+    ]);
+    expect(meta.map((line) => line.forbid)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect([...(meta[2]?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.api' },
+      { kind: 'entity', key: 'decision.log_first' },
+    ]);
   });
 
   it('detects anonymous Context blocks (ael.System and ael.Term)', () => {

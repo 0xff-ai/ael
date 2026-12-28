@@ -8,7 +8,7 @@ import ael.impl
 import ael.ref
 ael.Component("parent") {
     title = "Parent", statement = "Parent."
-    forbids = [ael.Forbid(ref.component("target")) {reason = "Rank", allow_explicit_type_only_imports = False}]
+    forbids = [ref.component("target", reason = "Rank", allow_explicit_type_only_imports = False)]
 }
 ael.Component("child") {title = "Child", statement = "Child.", parent = ref.component("parent")}
 ael.Component("target") {title = "Target", statement = "Target."}
@@ -23,7 +23,7 @@ impl.Bind(ref.component("target")) {code = [impl.glob("private/**")]}
         )
         .write("private/main.ts", "export type Secret = string;");
     repo.commit("strict baseline");
-    let relaxed = spec.replace("parent = ref.component(\"parent\")}","parent = ref.component(\"parent\"), forbids = [ael.Forbid(ref.component(\"target\")) {reason = \"Type boundary\", allow_explicit_type_only_imports = True}]}");
+    let relaxed = spec.replace("parent = ref.component(\"parent\")}","parent = ref.component(\"parent\"), forbids = [ref.component(\"target\", reason = \"Type boundary\", allow_explicit_type_only_imports = True)]}");
     assert_ne!(spec, relaxed);
     repo.spec("system.k", &relaxed);
     repo.commit("allow explicit types at child boundary");
@@ -70,13 +70,13 @@ fn pr_comments_render_added_overrides_and_reparented_targets() {
 import ael.ref
 ael.Component("parent") {
     title = "Parent", statement = "Parent."
-    forbids = [ael.Forbid(ref.component("target")) {reason = "Rank"}]
+    forbids = [ref.component("target", reason = "Rank")]
 }
 ael.Component("target") {title = "Target", statement = "Target."}
 "#,
             r#"ael.Component("child") {
     title = "Child", statement = "Child.", parent = ref.component("parent")
-    forbids = [ael.Forbid(ref.component("target")) {reason = "Types", allow_explicit_type_only_imports = True}]
+    forbids = [ref.component("target", reason = "Types", allow_explicit_type_only_imports = True)]
 }
 "#,
             "child",
@@ -88,8 +88,8 @@ import ael.ref
 ael.Component("caller") {
     title = "Caller", statement = "Caller."
     forbids = [
-        ael.Forbid(ref.component("strict")) {reason = "Rank"},
-        ael.Forbid(ref.component("types")) {reason = "Types", allow_explicit_type_only_imports = True},
+        ref.component("strict", reason = "Rank"),
+        ref.component("types", reason = "Types", allow_explicit_type_only_imports = True),
     ]
 }
 ael.Component("strict") {title = "Strict", statement = "Strict."}

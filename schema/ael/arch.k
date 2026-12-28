@@ -1,4 +1,4 @@
-"""Architecture Facet — Boundaries and state (`Use`, `Forbid`, `Component`, `Interface`, `State`, `Transition`).
+"""Architecture Facet — Boundaries and state (`Use`, `Component`, `Interface`, `State`, `Transition`).
 
 Models static subsystems, permitted/forbidden dependency boundaries, interfaces, and shared/durable state.
 Attach file globs, symbol anchors, and security tiers separately via `impl.Bind` and `security.Label`.
@@ -44,10 +44,12 @@ schema Use[comp: ComponentRef]:
         len(purpose.strip()) > 0 if purpose is not Undefined and purpose is not None, "Use purpose must be non-empty when set"
         (purpose and len(purpose.strip()) > 0) or (via and len(via) > 0) or (parts and len(parts) > 0), "Use must declare at least one of purpose, via, or parts"
 
-schema Forbid[comp: ComponentRef]:
-    """Contextual `Component.forbids` edge linking a forbidden dependency to governing `per` rules or a `reason`.
+schema Component[slug: str](Entity):
+    """Bounded subsystem, crate, package, service, or external dependency.
 
-    `allow_explicit_type_only_imports` applies only to whole TypeScript workspace
+    Bind repo files to internal components via `impl.Bind.code` globs; set `external = True` for third-party deps outside this repo and bind their packages via `impl.Bind.code`.
+
+    `allow_explicit_type_only_imports` on a `forbids` entry applies only to whole TypeScript workspace
     `import type` / `export type` declarations, including `export type *` and
     `export type * as X`. Inline `{ type T }` specifiers and dynamic `import()`
     remain strict. Nearest declarations override inherited boundary options.
@@ -57,25 +59,16 @@ schema Forbid[comp: ComponentRef]:
     Examples
     --------
     ```kcl
-    ael.Forbid(ref.component("kcl_runtime")) {
-        per = [ref.invariant("model_zero_kcl_deps")]
-        reason = "Model crate must remain KCL-agnostic."
+    ael.Component("storage") {
+        title = "Storage"
+        statement = "Persists entries in an append-only log."
+        forbids = [
+            ref.component("hyper")
+            ref.component("api", per = ref.decision("log_first"))
+            ref.component("ui", reason = "The store must work without the HTTP layer.")
+        ]
     }
     ```
-    """
-    target: ComponentRef = comp
-    per?: [RequirementRef | InvariantRef | DecisionRef] # Governing `Requirement`, `Invariant`, or `Decision` establishing this boundary.
-    reason?: str # Concise explanation surfaced in `arch/forbidden-dep` diagnostics.
-    allow_explicit_type_only_imports: bool = False # Ignore explicit TypeScript `import type` / `export type` declarations at this boundary only.
-
-    check:
-        len(reason.strip()) > 0 if reason is not Undefined and reason is not None, "Forbid reason must be non-empty when set"
-        (reason and len(reason.strip()) > 0) or (per and len(per) > 0), "Forbid must declare at least one of per or reason"
-
-schema Component[slug: str](Entity):
-    """Bounded subsystem, crate, package, service, or external dependency.
-
-    Bind repo files to internal components via `impl.Bind.code` globs; set `external = True` for third-party deps outside this repo and bind their packages via `impl.Bind.code`.
     """
     id = slug
     kind = "component"
@@ -84,7 +77,7 @@ schema Component[slug: str](Entity):
     visibility: Visibility = "public" # `"public"` or `"internal"` (private to `parent`'s subtree, enforced by `arch/visibility`).
     runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
     uses?: [ComponentRef | Use] # Permitted direct dependencies (bare `ComponentRef` or `ael.Use(...)`).
-    forbids?: [ComponentRef | Forbid] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`).
+    forbids?: [ComponentRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.component("x", per = ref.decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.
     implements?: [InterfaceRef] # `Interface`s provided or served by this component.
     consumes?: [InterfaceRef] # `Interface`s called or consumed by this component.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this component.
