@@ -928,9 +928,9 @@ ael.Operation(ref.component("core"), "run") {
 ael.Invariant("safe") {
     category = "safety", title = "Safe", statement = "Safe.", scope = [ref.component("core")]
 }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run_task")] }
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("verifies_run_task")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.component("core").operation("run")) { code = [impl.Symbol("run_task")] }
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.Symbol("verifies_run_task")] }
 "#,
         ),
     )
@@ -999,9 +999,9 @@ fn symbol_focused_contract_on_test_file_scopes_verifiers_to_focus() {
 ael.Component("core") { title = "Core", statement = "Core." }
 ael.Invariant("inv_a") { category = "safety", title = "A", statement = "A.", scope = [ref.component("core")] }
 ael.Invariant("inv_b") { category = "safety", title = "B", statement = "B.", scope = [ref.component("core")] }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.invariant("inv_a")) { verifiers = [impl.symbol("test_a")] }
-impl.Bind(ref.invariant("inv_b")) { verifiers = [impl.symbol("test_b")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.invariant("inv_a")) { verifiers = [impl.Symbol("test_a")] }
+impl.Bind(ref.invariant("inv_b")) { verifiers = [impl.Symbol("test_b")] }
 "#,
         ),
     )
@@ -1055,10 +1055,10 @@ ael.Flow("checkout") {
         ref.component("billing").operation("charge")
     ]
 }
-impl.Bind(ref.component("cart")) { code = [impl.glob("src/cart.rs"), impl.file("src/lib.rs")] }
-impl.Bind(ref.component("billing")) { code = [impl.glob("src/billing.rs")] }
-impl.Bind(ref.component("admin")) { code = [impl.glob("src/admin.rs")] }
-impl.Bind(ref.flow("checkout")) { code = [impl.label("tx")] }
+impl.Bind(ref.component("cart")) { code = [impl.Glob("src/cart.rs"), impl.File("src/lib.rs")] }
+impl.Bind(ref.component("billing")) { code = [impl.Glob("src/billing.rs")] }
+impl.Bind(ref.component("admin")) { code = [impl.Glob("src/admin.rs")] }
+impl.Bind(ref.flow("checkout")) { code = [impl.Label("tx")] }
 "#,
         ),
     )
@@ -1094,7 +1094,7 @@ impl.Bind(ref.flow("checkout")) { code = [impl.label("tx")] }
 fn incremental_check_baseline_matches_directory_file_anchor_and_classifies_compile_errors() {
     use ael_engine::{CheckOptions, Engine, EngineConfig, ErrorCode, KnownFindings};
 
-    // 1. Pre-existing directory `impl.file("src")` error must match baseline `FindingId` and be suppressed.
+    // 1. Pre-existing directory `impl.File("src")` error must match baseline `FindingId` and be suppressed.
     let mut repo = TestRepo::new();
     repo.write(
         "Cargo.toml",
@@ -1107,8 +1107,8 @@ fn incremental_check_baseline_matches_directory_file_anchor_and_classifies_compi
             r#"
 ael.Component("core") { title = "Core", statement = "Core." }
 ael.Operation(ref.component("core"), "op") { title = "Op", statement = "Op." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("op")) { code = [impl.file("src")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.component("core").operation("op")) { code = [impl.File("src")] }
 "#,
         ),
     )
@@ -1158,9 +1158,9 @@ impl.Bind(ref.component("core").operation("op")) { code = [impl.file("src")] }
         &ael_testkit::kcl(
             r#"
 ael.Component("c") { title = "C", statement = "C." }
-impl.Bind(ref.component("c")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("c")) { code = [impl.Glob("src/**")] }
 ael.Operation(ref.component("c"), "op") { title = "Op", statement = "Op." }
-impl.Bind(ref.component("c").operation("op")) { code = [impl.symbol("missing_sym")] }
+impl.Bind(ref.component("c").operation("op")) { code = [impl.Symbol("missing_sym")] }
 "#,
         ),
     );

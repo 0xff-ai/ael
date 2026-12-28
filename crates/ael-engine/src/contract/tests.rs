@@ -80,8 +80,8 @@ scope = [ref.component("middleware")]
 }
 impl.Bind(ref.invariant("buffer_size")) {
 verifiers = [
-    impl.symbol("checks_buffer"),
-    impl.file("src/middleware/jwt/jwt.test.ts")
+    impl.Symbol("checks_buffer"),
+    impl.File("src/middleware/jwt/jwt.test.ts")
 ]
 }
 "#),
@@ -151,7 +151,7 @@ title = "Fixture", statement = "Call application services."
 forbids = [ref.component("callee")]
 }
 ael.Component("callee") { title = "Fixture", statement = "Provide an isolated service." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/*.ts")] }
+impl.Bind(ref.component("caller")) { code = [impl.Glob("src/*.ts")] }
 "#),
         );
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
@@ -364,12 +364,12 @@ fn contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner() {
             &kcl(r#"
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
 impl.Bind(ref.component("queue")) {
-    code = [impl.glob("src/**"), impl.symbol("route", purpose = "Public entry point.")]
+    code = [impl.Glob("src/**"), impl.Symbol("route") {purpose = "Public entry point."}]
 }
 ael.Requirement("ticket") {
     title = "Submission receipt", statement = "Callers can track a submitted job."
 }
-impl.Bind(ref.requirement("ticket")) { verifiers = [impl.file("tests/ticket.rs")] }
+impl.Bind(ref.requirement("ticket")) { verifiers = [impl.File("tests/ticket.rs")] }
 ael.Operation(ref.component("queue"), "enqueue") {
     title = "Enqueue", statement = "Queue a job."
     description = "Retries reuse the same ticket."
@@ -380,10 +380,10 @@ ael.Operation(ref.component("queue"), "enqueue") {
 }
 impl.Bind(ref.component("queue").operation("enqueue")) {
     code = [
-        impl.symbol("route", purpose = "Read the job.")
-        impl.symbol("route", purpose = "Reject invalid tickets.")
-        impl.symbol("store", purpose = "Persist the job.")
-        impl.symbol("store", purpose = "Queue a job.")
+        impl.Symbol("route") {purpose = "Read the job."}
+        impl.Symbol("route") {purpose = "Reject invalid tickets."}
+        impl.Symbol("store") {purpose = "Persist the job."}
+        impl.Symbol("store") {purpose = "Queue a job."}
     ]
 }
 ael.Operation(ref.component("queue"), "inspect") {
@@ -392,8 +392,8 @@ ael.Operation(ref.component("queue"), "inspect") {
 }
 impl.Bind(ref.component("queue").operation("inspect")) {
     code = [
-        impl.symbol("route", purpose = "Read the ticket.")
-        impl.file("src/queue.rs", purpose = "Look up a ticket.")
+        impl.Symbol("route") {purpose = "Read the ticket."}
+        impl.File("src/queue.rs") {purpose = "Look up a ticket."}
     ]
 }
 "#),
@@ -457,10 +457,10 @@ fn contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_sy
             &kcl(r#"
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
 impl.Bind(ref.component("queue")) {
-    code = [impl.glob("src/queue.rs", purpose = "Records job IDs.")]
+    code = [impl.Glob("src/queue.rs") {purpose = "Records job IDs."}]
 }
 ael.Component("other") { title = "Other", statement = "Serves reports." }
-impl.Bind(ref.component("other")) { code = [impl.glob("src/other.rs")] }
+impl.Bind(ref.component("other")) { code = [impl.Glob("src/other.rs")] }
 ael.Operation(ref.component("queue"), "submit") {
     title = "Submit", statement = "Return the original ticket on retry."
     preserves = [ref.invariant("recoverable")]
@@ -470,14 +470,14 @@ ael.Invariant("recoverable") {
     scope = [ref.component("queue").operation("submit")]
 }
 impl.Bind(ref.component("queue").operation("submit")) {
-    code = [impl.file("src/queue.rs", purpose = "Records job IDs.")]
-    verifiers = [impl.file("tests/queue.rs", purpose = "Resubmits a job.")]
+    code = [impl.File("src/queue.rs") {purpose = "Records job IDs."}]
+    verifiers = [impl.File("tests/queue.rs") {purpose = "Resubmits a job."}]
 }
 ael.Operation(ref.component("queue"), "confirm") {
     title = "Confirm", statement = "Wait for commit."
 }
 impl.Bind(ref.component("queue").operation("confirm")) {
-    code = [impl.label("receipt", purpose = "Releases the receipt.")]
+    code = [impl.Label("receipt") {purpose = "Releases the receipt."}]
 }
 "#),
         );
@@ -534,14 +534,14 @@ fn contract_keeps_component_checks_when_the_same_rule_applies_through_a_file_bin
             "system.k",
             &kcl(r#"
 ael.Component("modules") { title = "Modules", statement = "Runs extensions." }
-impl.Bind(ref.component("modules")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("modules")) { code = [impl.Glob("src/**")] }
 ael.Interface("abi") { title = "ABI", statement = "Loads modules.", mechanism = "plugin" }
-impl.Bind(ref.interface("abi")) { code = [impl.file("src/module.h")] }
+impl.Bind(ref.interface("abi")) { code = [impl.File("src/module.h")] }
 ael.Invariant("stable") {
     title = "Stable ABI", statement = "Older modules still load."
     scope = [ref.interface("abi"), ref.component("modules")]
 }
-impl.Bind(ref.invariant("stable")) { verifiers = [impl.file("tests/abi.rs")] }
+impl.Bind(ref.invariant("stable")) { verifiers = [impl.File("tests/abi.rs")] }
 "#),
         );
     let contract = scope_contract(&repo, "src/module.h");
@@ -570,8 +570,8 @@ ael.Interface("format") {
     title = "Format", statement = "Reads previous messages.", mechanism = "api"
 }
 impl.Bind(ref.interface("format")) {
-    code = [impl.file("wire.txt")]
-    verifiers = [impl.file("tests/compat.rs")]
+    code = [impl.File("wire.txt")]
+    verifiers = [impl.File("tests/compat.rs")]
 }
 "#),
         );
@@ -597,7 +597,7 @@ ael.Component("tasks") {
     title = "Tasks", statement = "Queue jobs."
     preserves = [ref.invariant("recoverable")]
 }
-impl.Bind(ref.component("tasks")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("tasks")) { code = [impl.Glob("src/**")] }
 schema Regime(ael.Regime):
     mode?: ["offline" | "local" | "remote"]
     confirm?: ["early" | "synced"]
@@ -606,12 +606,12 @@ ael.Operation(ref.component("tasks"), "publish") {
     title = "Publish", statement = "Accept a job."
     preserves = [ref.invariant("durable")]
 }
-impl.Bind(ref.component("tasks").operation("publish")) { code = [impl.symbol("publish")] }
+impl.Bind(ref.component("tasks").operation("publish")) { code = [impl.Symbol("publish")] }
 ael.Operation(ref.component("tasks"), "confirm") {
     title = "Confirm", statement = "Confirm the job."
     preserves = [ref.invariant("durable")]
 }
-impl.Bind(ref.component("tasks").operation("confirm")) { code = [impl.symbol("confirm")] }
+impl.Bind(ref.component("tasks").operation("confirm")) { code = [impl.Symbol("confirm")] }
 ael.Operation(ref.component("tasks"), "deduplicate") {
     title = "Deduplicate", statement = "Reject duplicate job IDs."
     preserves = [ref.invariant("unique_ticket")]
@@ -623,7 +623,7 @@ ael.Invariant("unique_ticket") {
         ref.component("tasks").operation("deduplicate")
     ]
 }
-impl.Bind(ref.invariant("unique_ticket")) { verifiers = [impl.file("tests/ids.rs")] }
+impl.Bind(ref.invariant("unique_ticket")) { verifiers = [impl.File("tests/ids.rs")] }
 ael.Assumption("storage") {
     title = "Stable medium", statement = "The device honors a sync."
     status = "challenged", if_broken = "A confirmed job can disappear."
@@ -713,12 +713,12 @@ ael.Component("storage") {
     title = "Storage", statement = "Owns durable journal."
     implements = [ref.interface("jobs")]
 }
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage.rs")] }
+impl.Bind(ref.component("storage")) { code = [impl.Glob("src/storage.rs")] }
 ael.State(ref.component("storage"), "journal") { title = "Journal", access = "shared_read", statement = "Durable log.", guarantees = { durability = "Acknowledged jobs survive power loss.", isolation = "Readers see only complete jobs." } }
 ael.Operation(ref.component("storage"), "put") { title = "Put", statement = "Append one job." }
 ael.Operation(ref.component("storage"), "list") { title = "List", statement = "List jobs." }
-impl.Bind(ref.component("storage").operation("put")) { code = [impl.symbol("put")] }
-impl.Bind(ref.component("storage").operation("list")) { code = [impl.symbol("list")] }
+impl.Bind(ref.component("storage").operation("put")) { code = [impl.Symbol("put")] }
+impl.Bind(ref.component("storage").operation("list")) { code = [impl.Symbol("list")] }
 
 ael.Invariant("bounded_memory") {
     title = "Bounded memory", statement = "Accepted writes stay within one allowance of the limit."
@@ -730,12 +730,12 @@ ael.Component("api") {
     preserves = [ref.invariant("bounded_memory")]
     uses = [ref.component("storage"), ref.interface("jobs", purpose = "Submits jobs.")]
 }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api.rs")] }
+impl.Bind(ref.component("api")) { code = [impl.Glob("src/api.rs")] }
 ael.Operation(ref.component("api"), "submit") {
     title = "Submit", statement = "Submit a job."
     calls = [ref.component("storage").operation("put")]
 }
-impl.Bind(ref.component("api").operation("submit")) { code = [impl.symbol("submit")] }
+impl.Bind(ref.component("api").operation("submit")) { code = [impl.Symbol("submit")] }
 "#),
         );
 
@@ -783,27 +783,27 @@ fn protection_and_symbol_repo() -> TestRepo {
             "system.k",
             &kcl(r#"
 ael.Component("core") { title = "Core", statement = "Runs core work." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
 ael.Requirement("req_run") { title = "Run", statement = "Run executes safely." }
 ael.Operation(ref.component("core"), "run") {
     title = "Run", statement = "Execute core work."
     satisfies = [ref.requirement("req_run")]
 }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] }
-impl.Bind(ref.requirement("req_run")) { verifiers = [impl.symbol("pinned_one")] }
+impl.Bind(ref.component("core").operation("run")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.requirement("req_run")) { verifiers = [impl.Symbol("pinned_one")] }
 ael.Invariant("whole_a") { title = "Whole A", statement = "Check A.", scope = [ref.component("core")] }
 ael.Invariant("whole_b") { title = "Whole B", statement = "Check B.", scope = [ref.component("core")] }
 ael.Invariant("whole_c") { title = "Whole C", statement = "Check C.", scope = [ref.component("core")] }
 ael.Invariant("whole_d") { title = "Whole D", statement = "Check D.", scope = [ref.component("core")] }
-impl.Bind(ref.invariant("whole_a")) { verifiers = [impl.file("tests/whole.rs")] }
-impl.Bind(ref.invariant("whole_b")) { verifiers = [impl.file("tests/whole.rs")] }
-impl.Bind(ref.invariant("whole_c")) { verifiers = [impl.file("tests/whole.rs")] }
-impl.Bind(ref.invariant("whole_d")) { verifiers = [impl.file("tests/whole.rs")] }
+impl.Bind(ref.invariant("whole_a")) { verifiers = [impl.File("tests/whole.rs")] }
+impl.Bind(ref.invariant("whole_b")) { verifiers = [impl.File("tests/whole.rs")] }
+impl.Bind(ref.invariant("whole_c")) { verifiers = [impl.File("tests/whole.rs")] }
+impl.Bind(ref.invariant("whole_d")) { verifiers = [impl.File("tests/whole.rs")] }
 ael.Invariant("pinned") { title = "Pinned", statement = "Pinned check.", scope = [ref.component("core")] }
 impl.Bind(ref.invariant("pinned")) {
     verifiers = [
-        impl.symbol("pinned_one")
-        impl.symbol("pinned_two")
+        impl.Symbol("pinned_one")
+        impl.Symbol("pinned_two")
     ]
 }
 "#),

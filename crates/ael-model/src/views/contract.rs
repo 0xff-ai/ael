@@ -131,7 +131,7 @@ pub struct EditContract {
     pub ownership: OwnershipOutcome,
     pub exists: bool,
     pub owners: Vec<OwnerRef>,
-    /// Per-symbol ownership for files with explicit `impl.symbol(...)` claims.
+    /// Per-symbol ownership for files with explicit `impl.Symbol(...)` claims.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub symbol_owners: Vec<SymbolOwnerDto>,
     pub boundaries_enforced: bool,
@@ -328,10 +328,10 @@ pub struct OwnerRef {
     /// Explicit claim precedence when it is not a matching glob.
     #[serde(default, skip_serializing_if = "OwnerClaim::is_glob")]
     pub claim: OwnerClaim,
-    /// Exact `impl.file(...)` path when this component claims the file directly.
+    /// Exact `impl.File(...)` path when this component claims the file directly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    /// Declarations in this file explicitly claimed via `impl.symbol(...)`.
+    /// Declarations in this file explicitly claimed via `impl.Symbol(...)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub symbols: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -367,7 +367,7 @@ impl OwnerRef {
     }
 }
 
-/// Ownership of one declaration in a file with explicit `impl.symbol(...)` claims.
+/// Ownership of one declaration in a file with explicit `impl.Symbol(...)` claims.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SymbolOwnerDto {

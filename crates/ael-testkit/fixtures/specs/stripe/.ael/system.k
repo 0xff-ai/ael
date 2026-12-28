@@ -342,11 +342,11 @@ ael.Assumption("merchants_handle_unordered_webhooks") {
 # --- Implementation Bindings ---
 
 impl.Bind(ref.invariant("zero_sum_double_entry")) {
-    verifiers = [impl.symbol("ledger_tests::double_entry_conservation")]
+    verifiers = [impl.Symbol("ledger_tests::double_entry_conservation")]
 }
 
 impl.Bind(ref.invariant("idempotent_retry_safety")) {
-    verifiers = [impl.symbol("idempotency_tests::idempotency_race")]
+    verifiers = [impl.Symbol("idempotency_tests::idempotency_race")]
 }
 
 impl.Bind(ref.invariant("no_raw_pan_outside_vault")) {
@@ -354,27 +354,27 @@ impl.Bind(ref.invariant("no_raw_pan_outside_vault")) {
 }
 
 impl.Bind(ref.invariant("pan_never_leaves_pci_zone")) {
-    verifiers = [impl.symbol("pci_audit_tests::pci_boundary_audit")]
+    verifiers = [impl.Symbol("pci_audit_tests::pci_boundary_audit")]
 }
 
 impl.Bind(ref.invariant("authenticated_payment_request")) {
-    verifiers = [impl.symbol("auth_tests::rejects_unauthenticated_payment")]
+    verifiers = [impl.Symbol("auth_tests::rejects_unauthenticated_payment")]
 }
 
 impl.Bind(ref.requirement("bounded_confirm_latency")) {
-    verifiers = [impl.symbol("latency_benches::bench_confirm_p99_peak")]
+    verifiers = [impl.Symbol("latency_benches::bench_confirm_p99_peak")]
 }
 
 impl.Bind(ref.component("payment_intents").operation("confirm_payment_intent")) {
-    code = [impl.symbol("payment_intents::confirm")]
+    code = [impl.Symbol("payment_intents::confirm")]
 }
 
 impl.Bind(ref.component("payment_intents").operation("refund_payment")) {
-    code = [impl.symbol("payment_intents::refund")]
+    code = [impl.Symbol("payment_intents::refund")]
 }
 
 impl.Bind(ref.component("ledger").operation("post_ledger_journal")) {
-    code = [impl.symbol("ledger::post_journal")]
+    code = [impl.Symbol("ledger::post_journal")]
 }
 
 # --- Security Pack Bindings ---

@@ -172,13 +172,13 @@ fn only_match<'a>(
     }
 }
 
-/// Pinned BLAKE3 file content digest for an `impl.file(...)` verifier.
+/// Pinned BLAKE3 file content digest for an `impl.File(...)` verifier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedFile {
     pub content_hash: String,
 }
 
-/// Pinned BLAKE3 signature digest for an anchored `code` `impl.symbol(...)` entry, keyed by
+/// Pinned BLAKE3 signature digest for an anchored `code` `impl.Symbol(...)` entry, keyed by
 /// canonical AST symbol name.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PinnedSignature {
@@ -210,7 +210,7 @@ impl PartialEq for PinnedSignature {
 
 impl Eq for PinnedSignature {}
 
-/// Pinned BLAKE3 signature and AST body token digests for an `impl.symbol(...)` verifier,
+/// Pinned BLAKE3 signature and AST body token digests for an `impl.Symbol(...)` verifier,
 /// keyed by canonical AST symbol name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedSymbol {
@@ -221,7 +221,7 @@ pub struct PinnedSymbol {
     pub body_hash: Option<String>,
 }
 
-/// Pinned `@ael-label` BLAKE3 AST scope hash multiset (sorted) for an `impl.label(...)` entry.
+/// Pinned `@ael-label` BLAKE3 AST scope hash multiset (sorted) for an `impl.Label(...)` entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedLabel {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

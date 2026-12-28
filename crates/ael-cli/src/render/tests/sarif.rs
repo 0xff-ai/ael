@@ -75,8 +75,8 @@ ael.Decision("adapter_boundary") {
     rationale="Middleware should run on every host."
     motivated_by=[ref.requirement("portable_core")], affects = [ref.component("adapter")]
 }
-impl.Bind(ref.component("middleware")) { code = [impl.glob("src/middleware.ts")] }
-impl.Bind(ref.component("adapter")) { code = [impl.glob("src/adapter.ts")] }
+impl.Bind(ref.component("middleware")) { code = [impl.Glob("src/middleware.ts")] }
+impl.Bind(ref.component("adapter")) { code = [impl.Glob("src/adapter.ts")] }
 "#,
     );
     repo.with_kcl_mod("repo", &[])

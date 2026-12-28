@@ -36,7 +36,7 @@ impl AnchorScope<'_> {
         }
     }
 
-    /// The shortest `impl.symbol` name that resolves to `span` in this scope, or `None` when every
+    /// The shortest `impl.Symbol` name that resolves to `span` in this scope, or `None` when every
     /// suffix of its canonical name also matches another declaration.
     pub(crate) fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
         let resolves = |reference: &SymbolRef| {
@@ -48,7 +48,7 @@ impl AnchorScope<'_> {
         span.anchor_suffixes()
             .into_iter()
             .find(|name| resolves(&SymbolRef::new(name)))
-            .map(|name| format!("impl.symbol({})", quoted(&name)))
+            .map(|name| format!("impl.Symbol({})", quoted(&name)))
     }
 
     /// Describe an ambiguous anchor by its candidates, in index order. The author has to choose,
@@ -255,7 +255,7 @@ pub struct BoundByEntry {
     pub pin_state: Option<AnchorPinStatus>,
 }
 
-/// Uniqueness of an indexed declaration for `impl.symbol(...)` binding.
+/// Uniqueness of an indexed declaration for `impl.Symbol(...)` binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AnchorResolutionStatus {
@@ -312,7 +312,7 @@ impl MacroTestSuiteRow {
     fn new(file: &str) -> Self {
         Self {
             file: file.to_owned(),
-            note: "0 indexed test entries (macro-generated or unindexed suite). Bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
+            note: "0 indexed test entries (macro-generated or unindexed suite). Bind in `verifiers` with `impl.File` (never `@ael-label` in test-role files)".to_owned(),
             recipe: suite_recipe(file),
         }
     }
@@ -960,17 +960,17 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
 
 pub(crate) fn suite_recipe(file: &str) -> String {
     format!(
-        "impl.file({}, purpose = \"<name the assertion>\")",
+        "impl.File({}) {{purpose = \"<name the assertion>\"}}",
         quoted(file)
     )
 }
 
 pub(crate) fn file_recipe(path: &str) -> String {
-    format!("impl.file({})", quoted(path))
+    format!("impl.File({})", quoted(path))
 }
 
 fn label_recipe(tag: &str) -> String {
-    format!("impl.label({})", quoted(tag))
+    format!("impl.Label({})", quoted(tag))
 }
 
 fn quoted(value: &str) -> Value {

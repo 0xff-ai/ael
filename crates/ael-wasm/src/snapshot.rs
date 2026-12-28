@@ -727,7 +727,7 @@ ael.Decision("dec_split") {
 }
 
 impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/core/**"), impl.file("src/core/lib.rs")]
+    code = [impl.Glob("src/core/**"), impl.File("src/core/lib.rs")]
 }
 "#,
         );
@@ -792,7 +792,7 @@ ael.Operation(ref.component("store"), "put") {
 }
 ael.Requirement("receipt") { title = "Receipt", statement = "Every submission gets a ticket." }
 impl.Bind(ref.requirement("receipt")) { gaps = [impl.Gap { reason = "Duplicate submissions" }] }
-impl.Bind(ref.component("queue")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("queue")) { code = [impl.Glob("src/**")] }
 schema Regime(ael.Regime):
     mode?: ["stable" | "fast"]
 
@@ -807,7 +807,7 @@ ael.Invariant("durable") {
     holds_in = [Regime {mode = ["stable"]}]
 }
 impl.Bind(ref.invariant("durable")) {
-    verifiers = [impl.file("tests/sync.rs", purpose = "A receipt survives a restart.")]
+    verifiers = [impl.File("tests/sync.rs") {purpose = "A receipt survives a restart."}]
 }
 ael.Decision("confirm_after_sync") {
     title = "Confirmation order", statement = "Sync before sending the receipt."
@@ -837,15 +837,15 @@ ael.Operation(ref.component("queue"), "unrelated") {
     effects = { forbids = ["io"] }
 }
 impl.Bind(ref.component("queue").operation("unrelated")) {
-    code = [impl.file("src/poll.rs", purpose = "Reads job counters."), impl.label("counter")]
-    verifiers = [impl.file("tests/poll.rs")]
+    code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}, impl.Label("counter")]
+    verifiers = [impl.File("tests/poll.rs")]
 }
 ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
 impl.Bind(ref.component("queue").operation("enqueue")) {
-    code = [impl.symbol("route", purpose = "Read the job."), impl.symbol("store")]
+    code = [impl.Symbol("route") {purpose = "Read the job."}, impl.Symbol("store")]
 }
 impl.Bind(ref.component("queue").operation("inspect")) {
-    code = [impl.symbol("route", purpose = "Read the ticket.")]
+    code = [impl.Symbol("route") {purpose = "Read the ticket."}]
 }
 "#,
         )
@@ -975,10 +975,10 @@ import ael.ref
 
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
 ael.Operation(ref.component("queue"), "send") { title = "Send", statement = "Send a job." }
-impl.Bind(ref.component("queue")) { code = [impl.symbol("Queue")] }
+impl.Bind(ref.component("queue")) { code = [impl.Symbol("Queue")] }
 impl.Bind(ref.component("queue").operation("send")) {
-    code = [impl.symbol("Queue.send"), impl.symbol("flush"), impl.symbol("unpinned")]
-    verifiers = [impl.symbol("sends_once")]
+    code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
+    verifiers = [impl.Symbol("sends_once")]
 }
 "#,
         );
@@ -1079,8 +1079,8 @@ import ael.impl
 import ael.ref
 ael.Component("core") { title = "Core", statement = "Core." }
 impl.Bind(ref.component("core")) {
-    code = [impl.file(".ael/sub/../../secret"), impl.file(".ael/.gen/secret"),
-            impl.file(".ael//system.k"), impl.file(".ael/link"), impl.file(".ael/dir/secret")]
+    code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
+            impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
 }
 "#,
         );
@@ -1115,7 +1115,7 @@ import ael.impl
 import ael.ref
 ael.Component("core") { title = "Core", statement = "Core." }
 impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/**"), impl.glob("src/["), impl.file("src/a.rs")]
+    code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]
 }
 "#,
         );

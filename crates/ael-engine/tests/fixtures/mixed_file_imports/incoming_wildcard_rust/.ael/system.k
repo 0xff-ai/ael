@@ -8,8 +8,8 @@ ael.Component("caller") {
 }
 ael.Component("gateway") { title = "Gateway", statement = "Gateway." }
 ael.Component("auth") { title = "Auth", statement = "Auth." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller/**")] }
-impl.Bind(ref.component("gateway")) { code = [impl.glob("src/server/**")] }
+impl.Bind(ref.component("caller")) { code = [impl.Glob("src/caller/**")] }
+impl.Bind(ref.component("gateway")) { code = [impl.Glob("src/server/**")] }
 impl.Bind(ref.component("auth")) {
-    code = [impl.symbol("verify_jwt")]
+    code = [impl.Symbol("verify_jwt")]
 }

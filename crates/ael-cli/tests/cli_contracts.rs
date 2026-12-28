@@ -14,10 +14,10 @@ ael.Component("api") { title = "API", statement = "Handles incoming requests.", 
 ael.Component("storage") { title = "Storage", statement = "Persists durable records." }
 ael.Invariant("isolated_storage") { title = "Isolated storage", statement = "API never imports storage directly.", scope = [ref.component("api")] }
 ael.Operation(ref.component("api"), "handle") { title = "Handle", statement = "Serve one API request.", preserves = [ref.invariant("isolated_storage")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api*.rs"), impl.glob("src/lib.rs")] }
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage*.rs")] }
-impl.Bind(ref.component("api").operation("handle")) { code = [impl.symbol("handle", purpose = "Request handler.")] }
-impl.Bind(ref.invariant("isolated_storage")) { verifiers = [impl.file("src/api.rs")] }
+impl.Bind(ref.component("api")) { code = [impl.Glob("src/api*.rs"), impl.Glob("src/lib.rs")] }
+impl.Bind(ref.component("storage")) { code = [impl.Glob("src/storage*.rs")] }
+impl.Bind(ref.component("api").operation("handle")) { code = [impl.Symbol("handle") {purpose = "Request handler."}] }
+impl.Bind(ref.invariant("isolated_storage")) { verifiers = [impl.File("src/api.rs")] }
 "#;
 
 const VIEWS_SPEC: &str = r#"ael.Interface("store") { title = "Store", statement = "Write records.", mechanism = "api" }
@@ -26,8 +26,8 @@ ael.Component("api") {
     title = "API", statement = "Handle requests."
     uses = [ref.component("storage"), ref.interface("store")]
 }
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage.rs")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api.rs")] }
+impl.Bind(ref.component("storage")) { code = [impl.Glob("src/storage.rs")] }
+impl.Bind(ref.component("api")) { code = [impl.Glob("src/api.rs")] }
 ael.Operation(ref.component("storage"), "persist") { title = "Persist", statement = "Write." }
 ael.Operation(ref.component("storage"), "list") { title = "List", statement = "Read." }
 ael.Operation(ref.component("api"), "handle") {
@@ -35,7 +35,7 @@ ael.Operation(ref.component("api"), "handle") {
     calls = [ref.component("storage").operation("persist")], preserves = [ref.invariant("latency")]
     rationale = "Clients time out."
 }
-impl.Bind(ref.component("api").operation("handle")) { code = [impl.symbol("handle")] }
+impl.Bind(ref.component("api").operation("handle")) { code = [impl.Symbol("handle")] }
 schema Regime(ael.Regime):
     mode?: ["sync" | "async"]
 

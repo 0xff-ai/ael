@@ -326,35 +326,35 @@ impl.Bind(ref.invariant("apiserver_only_etcd_writer")) {
 }
 
 impl.Bind(ref.invariant("optimistic_concurrency_rv")) {
-    verifiers = [impl.symbol("apply_test::TestOptimisticConcurrencyRV")]
+    verifiers = [impl.Symbol("apply_test::TestOptimisticConcurrencyRV")]
 }
 
 impl.Bind(ref.invariant("watch_monotonic_rv")) {
-    verifiers = [impl.symbol("cacher_test::TestWatchMonotonicRV")]
+    verifiers = [impl.Symbol("cacher_test::TestWatchMonotonicRV")]
 }
 
 impl.Bind(ref.invariant("pod_sandbox_isolation")) {
-    verifiers = [impl.symbol("security_context_test::TestPodSandboxIsolation")]
+    verifiers = [impl.Symbol("security_context_test::TestPodSandboxIsolation")]
 }
 
 impl.Bind(ref.component("apiserver").operation("resource_crud")) {
     code = [
-        impl.symbol("handlers::CreateResource")
-        impl.symbol("handlers::UpdateResource")
-        impl.symbol("handlers::PatchResource")
-        impl.symbol("handlers::DeleteResource")
+        impl.Symbol("handlers::CreateResource")
+        impl.Symbol("handlers::UpdateResource")
+        impl.Symbol("handlers::PatchResource")
+        impl.Symbol("handlers::DeleteResource")
     ]
 }
 
 impl.Bind(ref.component("apiserver").operation("list_watch")) {
     code = [
-        impl.symbol("cacher::Cacher::GetList")
-        impl.symbol("cacher::Cacher::Watch")
+        impl.Symbol("cacher::Cacher::GetList")
+        impl.Symbol("cacher::Cacher::Watch")
     ]
 }
 
 impl.Bind(ref.component("scheduler").operation("bind_pod")) {
-    code = [impl.symbol("scheduler::Scheduler::bind")]
+    code = [impl.Symbol("scheduler::Scheduler::bind")]
 }
 
 # --- Security Pack Bindings ---

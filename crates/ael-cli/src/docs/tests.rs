@@ -274,7 +274,13 @@ fn compact_templates_are_deduplicated_and_include_extension_anchors() {
     let md = report.render_markdown();
     assert!(!md.contains("# AEL ontology schema reference"));
     assert_contains_all(&md, ["# auto-set:", "# inherits Entity:", "# check:"]);
-    assert_contains_all(&md, ["impl.glob(", "impl.symbol("]);
+    assert_contains_all(
+        &md,
+        [
+            "`impl.Glob(glob: str) {purpose?: str}` — ",
+            "`impl.Symbol(symbol: str) {purpose?: str}` — ",
+        ],
+    );
     for needle in ["## Module `ael.arch`", "- `EffectSpec`"] {
         assert_eq!(md.matches(needle).count(), 1, "{needle:?}");
     }

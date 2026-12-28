@@ -8,6 +8,6 @@ ael.Component("auth") {
 }
 ael.Component("secret") { title = "Secret", statement = "Private data." }
 impl.Bind(ref.component("auth")) {
-    code = [impl.file("src/exact.rs", purpose = "Owned by exact file claim.")]
+    code = [impl.File("src/exact.rs") {purpose = "Owned by exact file claim."}]
 }
-impl.Bind(ref.component("secret")) { code = [impl.glob("src/secret/**")] }
+impl.Bind(ref.component("secret")) { code = [impl.Glob("src/secret/**")] }

@@ -42,7 +42,7 @@ pub(super) fn boundary(caller: &str, binding: &str, extra: &str) -> TestRepo {
     let spec = format!(
         r#"ael.Component("caller") {{ title="Caller", statement="Use public APIs.", forbids=[ref.component("secret")] }}
 ael.Component("secret") {{ title="Secret", statement="Private API." }}
-impl.Bind(ref.component("caller")) {{ code = [impl.glob("{caller}")] }}
+impl.Bind(ref.component("caller")) {{ code = [impl.Glob("{caller}")] }}
 impl.Bind(ref.component("secret")) {{ {binding} }}
 {extra}"#
     );
@@ -50,7 +50,7 @@ impl.Bind(ref.component("secret")) {{ {binding} }}
     r
 }
 fn app() -> TestRepo {
-    let r = boundary("app/**", "code = [impl.glob('private/**')]", "");
+    let r = boundary("app/**", "code = [impl.Glob('private/**')]", "");
     r.write("app/main.py", "import shared\n");
     r.write("private/marker.py", "");
     r
@@ -189,7 +189,7 @@ fn config_compile_and_ignore() {
 #[test]
 fn config_provider_and_manifests() {
     let caller = "caller.ts";
-    let provider = "code=[impl.glob('store.ts'), impl.symbol('save')]";
+    let provider = "code=[impl.Glob('store.ts'), impl.Symbol('save')]";
     let mut r = boundary(caller, provider, "");
     fixture!(r, caller => "import './store';", "store.ts" => "export function read() {}");
     let base = commit(&mut r);
@@ -246,8 +246,8 @@ pub(super) fn operation(r: &TestRepo, owner: &str, code: &str) {
 #[case::c("c", "app/main.c", "#include <shared.h>", "shared.h")]
 fn root_edits(#[case] lang: &str, #[case] caller: &str, #[case] import: &str, #[case] file: &str) {
     let safe = r#"ael.Component("safe") {title="Safe", statement="Public API."}
-impl.Bind(ref.component("safe")) {code = [impl.glob("a/**")]}"#;
-    let mut r = boundary("app/**", "code = [impl.glob('b/**')]", safe);
+impl.Bind(ref.component("safe")) {code = [impl.Glob("a/**")]}"#;
+    let mut r = boundary("app/**", "code = [impl.Glob('b/**')]", safe);
     r.write(caller, import)
         .write(&format!("a/{file}"), "")
         .write(&format!("b/{file}"), "");
@@ -310,9 +310,9 @@ fn root_presence() {
 #[test]
 fn root_hints() {
     let caller = "src_root/pkg/core/rules.py";
-    let models = "code = [impl.glob('src_root/pkg/models/**')]";
+    let models = "code = [impl.Glob('src_root/pkg/models/**')]";
     let r = boundary("src_root/pkg/core/**", models, "");
-    operation(&r, "caller", "impl.symbol('run')");
+    operation(&r, "caller", "impl.Symbol('run')");
     fixture!(r,
         caller => "from pkg.models.order import Order\ndef run(): return Order()",
         "src_root/pkg/models/order.py" => "class Order: pass",
@@ -338,7 +338,7 @@ fn root_hints() {
 }
 #[test]
 fn standard_library_imports_get_no_root_hint() {
-    let r = boundary("app/**", "code = [impl.glob('other/**')]", "");
+    let r = boundary("app/**", "code = [impl.Glob('other/**')]", "");
     fixture!(r,
         "app/main.py" => "import io\nimport json.decoder\nimport helpers",
         "app/utils/io.py" => "def read(): ...",
@@ -359,9 +359,9 @@ fn standard_library_imports_get_no_root_hint() {
 fn root_shadow() {
     let r = boundary(
         "app/**",
-        "code = [impl.glob('local/**')]",
+        "code = [impl.Glob('local/**')]",
         r#"ael.Extern("outside") {title="Outside",statement="External package."}
-impl.Bind(ref.component("outside")) {code = [impl.package("pkg")]}
+impl.Bind(ref.component("outside")) {code = [impl.Package("pkg")]}
 ael.Extern("vendor.h") {title="Header",statement="External header."}"#,
     );
     fixture!(r,

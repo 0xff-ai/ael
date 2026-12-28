@@ -123,7 +123,7 @@ impl ImportPrecedence {
 /// Static empty file scope used when a component declares no ownership files.
 static EMPTY_FILES: BTreeSet<String> = BTreeSet::new();
 
-/// Resolve a `Component`'s `impl.symbol(...)` ownership claim against every production declaration.
+/// Resolve a `Component`'s `impl.Symbol(...)` ownership claim against every production declaration.
 pub(crate) fn resolve_component_symbol<'a>(
     index: &'a SymbolIndex,
     sym: &SymbolRef,
@@ -149,9 +149,9 @@ fn insert_scope(map: &mut BTreeMap<EntityKey, usize>, key: EntityKey, spec: usiz
 pub(crate) struct ComponentOwnership {
     globs: Vec<(EntityKey, usize, CompiledGlobSet)>,
     scopes: BTreeMap<String, BTreeMap<EntityKey, usize>>,
-    /// Normalized paths explicitly claimed through a component's `impl.file(...)`.
+    /// Normalized paths explicitly claimed through a component's `impl.File(...)`.
     file_claims: BTreeMap<String, BTreeSet<EntityKey>>,
-    /// Files directly declared by each component through `impl.glob(...)` or `impl.file(...)`.
+    /// Files directly declared by each component through `impl.Glob(...)` or `impl.File(...)`.
     direct_files: BTreeMap<EntityKey, BTreeSet<String>>,
     /// Components declaring at least one `Glob`, `File`, or `Symbol` code entry.
     declares_ownership: BTreeSet<EntityKey>,
@@ -364,7 +364,7 @@ pub struct BoundWorkspace<'a> {
     pub(crate) snapshot: Arc<SourceSnapshot>,
     concrete_bindings: BTreeMap<&'a SymbolSpan, SymbolBindings<'a>>,
     file_bindings: BTreeMap<Cow<'a, str>, FileBindings<'a>>,
-    /// Explicit `Component` `impl.symbol` claims grouped by file and declaration span.
+    /// Explicit `Component` `impl.Symbol` claims grouped by file and declaration span.
     symbol_claims: BTreeMap<String, BTreeMap<SymbolSpan, BTreeSet<EntityKey>>>,
     /// Resolved ownership files per component, including inherited and symbol-claimed files.
     owned_files: BTreeMap<EntityKey, BTreeSet<String>>,
@@ -773,7 +773,7 @@ impl<'a> BoundWorkspace<'a> {
         self.repo_root.map(SpecDir::new)
     }
 
-    /// Files owned by `cmp_key`, including glob matches, `impl.file` claims, symbol-claimed files,
+    /// Files owned by `cmp_key`, including glob matches, `impl.File` claims, symbol-claimed files,
     /// and inheritance from the nearest ancestor declaring ownership code when this component
     /// declares none.
     #[must_use]
@@ -1240,7 +1240,7 @@ impl<'a> BoundWorkspace<'a> {
         (whole_file_claims, pinned_symbols)
     }
 
-    /// Resolve a `Component`'s `impl.symbol(...)` ownership claim against production declarations.
+    /// Resolve a `Component`'s `impl.Symbol(...)` ownership claim against production declarations.
     #[must_use]
     pub(crate) fn resolve_component_symbol(
         &self,
@@ -1462,7 +1462,7 @@ impl<'a> BoundWorkspace<'a> {
         if source_only {
             let glob = serde_json::Value::String(format!("{}/*", ael_ast::escape_glob_path(dir)));
             hint.push_str(&format!(
-                " If future files belong there too, consider `impl.glob({glob})`."
+                " If future files belong there too, consider `impl.Glob({glob})`."
             ));
         }
         Some(hint)
@@ -1501,7 +1501,7 @@ impl<'a> BoundWorkspace<'a> {
         owners
     }
 
-    /// Highest-precedence file-level owner(s) for `path`: explicit `impl.file(...)` claims on a
+    /// Highest-precedence file-level owner(s) for `path`: explicit `impl.File(...)` claims on a
     /// component outrank every glob, and the narrowest matching `Glob` wins over broader ones.
     /// Equal-precedence ties return all tied owners.
     ///
@@ -1522,7 +1522,7 @@ impl<'a> BoundWorkspace<'a> {
             .collect()
     }
 
-    /// All components with an explicit `impl.symbol(...)` ownership claim on a production
+    /// All components with an explicit `impl.Symbol(...)` ownership claim on a production
     /// declaration in `path`. Used together with [`Self::file_default_owners`] to detect
     /// mixed-owner files in O(1) per path.
     #[must_use]

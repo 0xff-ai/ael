@@ -334,48 +334,48 @@ impl.Bind(ref.invariant("backward_compat_file_format")) {
 
 impl.Bind(ref.invariant("atomic_commit_on_power_loss")) {
     verifiers = [
-        impl.symbol("crash::test_crash_recovery")
-        impl.symbol("crash8::test_crash_8k_pages")
-        impl.symbol("crash::test_power_loss_atomic_commit")
+        impl.Symbol("crash::test_crash_recovery")
+        impl.Symbol("crash8::test_crash_8k_pages")
+        impl.Symbol("crash::test_power_loss_atomic_commit")
     ]
 }
 
 impl.Bind(ref.invariant("wal_commit_durable")) {
-    verifiers = [impl.symbol("walcrash::test_wal_commit_survives_power_loss")]
+    verifiers = [impl.Symbol("walcrash::test_wal_commit_survives_power_loss")]
 }
 
 impl.Bind(ref.invariant("single_writer_serialization")) {
     verifiers = [
-        impl.symbol("lock::test_single_writer_lock")
-        impl.symbol("wal::test_wal_writer_serialization")
+        impl.Symbol("lock::test_single_writer_lock")
+        impl.Symbol("wal::test_wal_writer_serialization")
     ]
 }
 
 impl.Bind(ref.invariant("wal_snapshot_isolation")) {
     verifiers = [
-        impl.symbol("wal2::test_wal_snapshot_isolation")
-        impl.symbol("walcksum::test_wal_frame_checksums")
+        impl.Symbol("wal2::test_wal_snapshot_isolation")
+        impl.Symbol("walcksum::test_wal_frame_checksums")
     ]
 }
 
 impl.Bind(ref.component("vdbe").operation("sql_prepare_step")) {
     code = [
-        impl.symbol("prepare::sqlite3_prepare_v2")
-        impl.symbol("vdbeapi::sqlite3_step")
-        impl.symbol("vdbeapi::sqlite3_finalize")
+        impl.Symbol("prepare::sqlite3_prepare_v2")
+        impl.Symbol("vdbeapi::sqlite3_step")
+        impl.Symbol("vdbeapi::sqlite3_finalize")
     ]
 }
 
 impl.Bind(ref.component("pager").operation("pager_commit")) {
     code = [
-        impl.symbol("pager::sqlite3PagerCommitPhaseOne")
-        impl.symbol("pager::sqlite3PagerCommitPhaseTwo")
+        impl.Symbol("pager::sqlite3PagerCommitPhaseOne")
+        impl.Symbol("pager::sqlite3PagerCommitPhaseTwo")
     ]
 }
 
 impl.Bind(ref.component("wal").operation("wal_checkpoint")) {
     code = [
-        impl.symbol("wal::sqlite3WalCheckpoint")
-        impl.symbol("wal::walCheckpoint")
+        impl.Symbol("wal::sqlite3WalCheckpoint")
+        impl.Symbol("wal::walCheckpoint")
     ]
 }

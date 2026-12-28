@@ -113,8 +113,8 @@ fn several_matches_elsewhere_are_listed_with_no_preferred_fix() {
     ];
     let message = anchor(&files, "go").unwrap_err();
     for candidate in [
-        r#"`impl.symbol("io::go")` (src/b/io.rs:1)"#,
-        r#"`impl.symbol("net::go")` (src/b/net.rs:1)"#,
+        r#"`impl.Symbol("io::go")` (src/b/io.rs:1)"#,
+        r#"`impl.Symbol("net::go")` (src/b/net.rs:1)"#,
     ] {
         assert!(message.contains(candidate), "{message}");
     }
@@ -123,7 +123,7 @@ fn several_matches_elsewhere_are_listed_with_no_preferred_fix() {
     // The leaf exists under two modules, neither of them the one written.
     let message = anchor(&files, "gone::go").unwrap_err();
     assert!(message.contains("matches no declaration"), "{message}");
-    assert!(message.contains(r#"near: impl.symbol("io::go"), impl.symbol("net::go")"#));
+    assert!(message.contains(r#"near: impl.Symbol("io::go"), impl.Symbol("net::go")"#));
     assert!(!message.contains("fix:"), "{message}");
 }
 
@@ -154,7 +154,7 @@ fn a_declaration_no_name_can_tell_apart_is_listed_with_its_file() {
                 ("tools/cli/io.py", "def go(): pass"),
             ],
             &["cli/io.py"][..],
-            Some(r#"`impl.symbol("tools::cli::io::go")` (tools/cli/io.py:1)"#),
+            Some(r#"`impl.Symbol("tools::cli::io::go")` (tools/cli/io.py:1)"#),
         ),
     ] {
         let [first, second] = files;
@@ -168,7 +168,7 @@ fn a_declaration_no_name_can_tell_apart_is_listed_with_its_file() {
         assert!(message.contains("is ambiguous across"), "{message}");
         for file in unnameable {
             let entry = format!(
-                r#"({file}:1, no name is unique to it, bind `impl.file("{file}")` instead)"#
+                r#"({file}:1, no name is unique to it, bind `impl.File("{file}")` instead)"#
             );
             assert!(message.contains(&entry), "{message}");
         }
@@ -200,10 +200,10 @@ import ael.ref
 
 ael.Component("a") { title = "A", statement = "Owns a." }
 ael.Operation(ref.component("a"), "run") { title = "Run", statement = "Runs." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("a")) { code = [impl.Glob("src/**")] }
 impl.Bind(ref.component("a").operation("run")) {
-    code = [impl.symbol("go")]
-    verifiers = [impl.symbol("goes")]
+    code = [impl.Symbol("go")]
+    verifiers = [impl.Symbol("goes")]
 }
 "#,
         )
@@ -268,19 +268,19 @@ fn suggestions_use_the_shortest_unique_suffix_also_in_flat_namespaces() {
         .write("src/a/io.c", "void go(void) {}\n")
         .write("src/b/io.c", "void go(void) {}\n");
     for (name, want) in [
-        ("append", &[("src/wal.c", r#"impl.symbol("append")"#)][..]),
+        ("append", &[("src/wal.c", r#"impl.Symbol("append")"#)][..]),
         (
             "init",
             &[
-                ("src/pager.c", r#"impl.symbol("pager::init")"#),
-                ("src/wal.c", r#"impl.symbol("wal::init")"#),
+                ("src/pager.c", r#"impl.Symbol("pager::init")"#),
+                ("src/wal.c", r#"impl.Symbol("wal::init")"#),
             ],
         ),
         (
             "go",
             &[
-                ("src/a/io.c", r#"impl.symbol("a::io::go")"#),
-                ("src/b/io.c", r#"impl.symbol("b::io::go")"#),
+                ("src/a/io.c", r#"impl.Symbol("a::io::go")"#),
+                ("src/b/io.c", r#"impl.Symbol("b::io::go")"#),
             ],
         ),
     ] {
@@ -321,10 +321,10 @@ ael.Component("a") { title = "A", statement = "Owns a." }
 ael.Component("b") { title = "B", statement = "Owns b." }
 ael.Operation(ref.component("a"), "run") { title = "Run", statement = "Runs." }
 ael.Operation(ref.component("a"), "stop") { title = "Stop", statement = "Stops." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
-impl.Bind(ref.component("a").operation("run")) { code = [impl.symbol("go")] }
-impl.Bind(ref.component("a").operation("stop")) { code = [impl.symbol("halt")] }
+impl.Bind(ref.component("a")) { code = [impl.Glob("src/a/**")] }
+impl.Bind(ref.component("b")) { code = [impl.Glob("src/b/**")] }
+impl.Bind(ref.component("a").operation("run")) { code = [impl.Symbol("go")] }
+impl.Bind(ref.component("a").operation("stop")) { code = [impl.Symbol("halt")] }
 "#,
         )
         .write("src/a/io.rs", "pub fn halt() {}\n")

@@ -540,7 +540,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "import ael\nimport ael.impl\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
              ael.Requirement(\"req\") { title = \"Fixture\", statement = \"Req.\" }\n\
-             impl.Bind(ref.requirement(\"req\")) { code = [impl.symbol(\"x\")] }\n",
+             impl.Bind(ref.requirement(\"req\")) { code = [impl.Symbol(\"x\")] }\n",
             "impl.Bind.code is only valid on architecture or behavior targets",
         ),
         (
@@ -850,7 +850,7 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
                  retries = 3\n\
              }\n\n\
              impl.Bind(ref.component(\"worker\")) {\n    \
-                 code = [impl.glob(\"src/core/**\")]\n\
+                 code = [impl.Glob(\"src/core/**\")]\n\
              }\n",
         ),
         (
@@ -1109,23 +1109,23 @@ fn ref_constructors_and_impl_bind_slots() {
          ael.Operation(ref.component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.component(\"auth\").state(\"tokens\")]\n}\n\n\
          impl.Bind(ref.component(\"auth\").operation(\"issue\")) {\n    \
              code = [\n        \
-                 impl.file(\"src/auth/issue.rs\"),\n        \
-                 impl.file(\"src/auth/mod.rs\"),\n        \
-                 impl.symbol(\"issue_token\"),\n        \
-                 impl.symbol(\"sign_jwt\"),\n        \
-                 impl.label(\"issue-entry\"),\n    \
+                 impl.File(\"src/auth/issue.rs\"),\n        \
+                 impl.File(\"src/auth/mod.rs\"),\n        \
+                 impl.Symbol(\"issue_token\"),\n        \
+                 impl.Symbol(\"sign_jwt\"),\n        \
+                 impl.Label(\"issue-entry\"),\n    \
              ]\n\
          }\n\n\
          impl.Bind(ref.component(\"tanstack\")) {\n    \
-             code = [impl.package(\"@tanstack/react-query\", purpose = \"Client data cache\")]\n\
+             code = [impl.Package(\"@tanstack/react-query\") {purpose = \"Client data cache\"}]\n\
          }\n\n\
          impl.Bind(ref.invariant(\"inv_1\")) {\n    \
              verifiers = [\n        \
-                 impl.label(\"token-expiry\"),\n        \
-                 impl.label(\"jwt-alg\"),\n        \
-                 impl.symbol(\"test_issue_token\"),\n        \
-                 impl.symbol(\"test_ttl\"),\n        \
-                 impl.file(\"fuzz/corpus/jwt.bin\"),\n    \
+                 impl.Label(\"token-expiry\"),\n        \
+                 impl.Label(\"jwt-alg\"),\n        \
+                 impl.Symbol(\"test_issue_token\"),\n        \
+                 impl.Symbol(\"test_ttl\"),\n        \
+                 impl.File(\"fuzz/corpus/jwt.bin\"),\n    \
              ]\n\
          }\n",
     )]);
@@ -1176,56 +1176,108 @@ fn ref_constructors_and_impl_bind_slots() {
     );
 }
 
+/// Schema errors of a component whose `code` list holds `anchor`, as `(line, message)`. The list
+/// starts on line 7.
+fn anchor_errors(anchor: &str) -> Vec<(u64, String)> {
+    let repo = workspace(&[(
+        ".ael/system.k",
+        &format!(
+            "import ael\nimport ael.impl\nimport ael.ref\n\n\
+             ael.Component(\"core\") {{ title = \"Core\", statement = \"Core.\" }}\n\
+             impl.Bind(ref.component(\"core\")) {{ code = [\n{anchor}\n] }}\n"
+        ),
+    )]);
+    let ws = load_workspace(repo.root()).expect("load workspace");
+    ws.compile_errors()
+        .into_iter()
+        .map(|error| {
+            assert_eq!(error.rule, Rule::SpecSchema, "{anchor}");
+            let loc = error.loc.as_ref().expect("located error");
+            assert!(loc.file.ends_with(".ael/system.k"), "{anchor}: {loc:?}");
+            (loc.line, error.message.clone())
+        })
+        .collect()
+}
+
 #[test]
-fn a_file_on_a_symbol_is_an_error_where_it_is_written() {
-    for (symbol, line, detail) in [
-        (
-            r#"impl.symbol("run", file = "src/a.rs")"#,
-            7,
-            "unexpected keyword argument 'file'",
-        ),
-        (
-            "impl.symbol(\n    \"run\",\n    \"src/a.rs\"\n)",
-            9,
-            "takes only the name by position",
-        ),
-        // KCL alone would drop the path here.
-        (
-            r#"impl.symbol("run", "src/a.rs", purpose = "Runs.")"#,
-            7,
-            "takes only the name by position",
-        ),
-        (
-            r#"impl.Symbol { name = "run", file = "src/a.rs" }"#,
-            7,
-            "Cannot add member 'file' to schema 'Symbol'",
-        ),
+fn every_anchor_reports_wrong_values_where_they_are_written() {
+    for (schema, field) in [
+        ("Symbol", "name"),
+        ("Glob", "pattern"),
+        ("File", "path"),
+        ("Label", "tag"),
+        ("Package", "name"),
     ] {
-        let repo = workspace(&[(
-            ".ael/system.k",
-            &format!(
-                "import ael\nimport ael.impl\nimport ael.ref\n\n\
-                 ael.Component(\"core\") {{ title = \"Core\", statement = \"Core.\" }}\n\
-                 impl.Bind(ref.component(\"core\")) {{ code = [\n{symbol}\n] }}\n"
+        for (arguments, detail) in [
+            // No config block: KCL alone would report the line of the `check` in the schema.
+            (r#"("")"#, format!("{schema} {field} must be non-empty")),
+            (
+                r#"("") {purpose = "Runs."}"#,
+                format!("{schema} {field} must be non-empty"),
             ),
-        )]);
-        let ws = load_workspace(repo.root()).expect("load workspace");
-        let errors = ws.compile_errors();
-        let [error] = errors.as_slice() else {
-            panic!("{symbol}: expected one error, got {errors:?}");
-        };
-        assert_eq!(error.rule, Rule::SpecSchema, "{symbol}");
-        assert!(
-            error.message.contains(detail),
-            "{symbol}: {}",
-            error.message
-        );
-        let loc = error.loc.as_ref().expect("located error");
-        assert!(loc.file.ends_with(".ael/system.k"), "{loc:?}");
-        assert_eq!(loc.line, line, "{symbol}");
+            (
+                r#"("a") {purpose = ""}"#,
+                format!("{schema} purpose must be non-empty when specified"),
+            ),
+            ("()", "expected 1 positional argument, found 0".to_owned()),
+            (
+                r#" {purpose = "Runs."}"#,
+                "expected 1 positional argument, found 0".to_owned(),
+            ),
+            (
+                r#"("a", "Runs.")"#,
+                "takes 1 positional argument but 2 were given".to_owned(),
+            ),
+            (
+                r#"("a", purpose = "Runs.")"#,
+                "unexpected keyword argument 'purpose'".to_owned(),
+            ),
+            (
+                &format!(r#"("a") {{{field} = "b"}}"#),
+                format!("`impl.{schema}` takes the {field} as its argument: remove `{field}`"),
+            ),
+            (
+                r#"("a") {file = "src/a.rs"}"#,
+                format!("Cannot add member 'file' to schema '{schema}'"),
+            ),
+        ] {
+            let anchor = format!("impl.File(\"src/ok.rs\")\nimpl.{schema}{arguments}");
+            let errors = anchor_errors(&anchor);
+            let [(line, message)] = errors.as_slice() else {
+                panic!("{anchor}: expected one error, got {errors:?}");
+            };
+            assert_eq!(*line, 8, "{anchor}: {message}");
+            assert!(message.contains(&detail), "{anchor}: {message}");
+        }
     }
 }
 
+#[test]
+fn an_anchor_built_from_a_variable_or_helper_reports_the_line_of_its_schema() {
+    for (anchor, line) in [
+        (r#"*[impl.Symbol(name) for name in ["run", ""]]"#, 7),
+        ("if True:\n    impl.File(\"\")", 8),
+        ("impl.Symbol(\n    \"\"\n)", 7),
+    ] {
+        let errors = anchor_errors(anchor);
+        assert!(
+            matches!(errors.as_slice(), [(at, message)]
+                if *at == line && message.contains("must be non-empty")),
+            "{anchor}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn lowercase_anchor_functions_fail_where_they_are_written() {
+    for function in ["symbol", "glob", "file", "label", "package"] {
+        let errors = anchor_errors(&format!("impl.File(\"src/ok.rs\")\nimpl.{function}(\"a\")"));
+        assert!(
+            matches!(errors.as_slice(), [(8, _)]),
+            "{function}: {errors:?}"
+        );
+    }
+}
 #[test]
 fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     let repo = TestRepo::non_git();
@@ -1252,14 +1304,14 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
          ael.Operation(ref.component(\"edge\"), \"ingest\") {\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.interface(\"http\")\n    calls = [ref.component(\"edge\").operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
          ael.Operation(ref.component(\"edge\"), \"sanitize\") {\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.component(\"core\").operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
          ael.Operation(ref.component(\"core\"), \"exec\") {\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
-         impl.Bind(ref.component(\"edge\")) { code = [impl.glob(\"src/edge/**\")] }\n\
+         impl.Bind(ref.component(\"edge\")) { code = [impl.Glob(\"src/edge/**\")] }\n\
          security.Label(ref.interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
     )
     .spec(
         "bindings.k",
         "import ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         impl.Bind(ref.component(\"edge\")) {\n    code = [impl.glob(\"src/http/**\"), impl.symbol(\"EdgeServer\")]\n}\n\
-         impl.Bind(ref.invariant(\"valid_input\")) {\n    verifiers = [impl.symbol(\"test_valid\")]\n}\n\
+         impl.Bind(ref.component(\"edge\")) {\n    code = [impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]\n}\n\
+         impl.Bind(ref.invariant(\"valid_input\")) {\n    verifiers = [impl.Symbol(\"test_valid\")]\n}\n\
          security.Label(ref.component(\"core\")) { privilege = \"privileged\" }\n\
          security.Label(ref.component(\"edge\").operation(\"sanitize\")) { sanitizes = [ref.invariant(\"valid_input\")] }\n",
     );

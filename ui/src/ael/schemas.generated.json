@@ -328,7 +328,7 @@
         "type": "string"
       },
       "AnchorResolutionStatus": {
-        "description": "Uniqueness of an indexed declaration for `impl.symbol(...)` binding.",
+        "description": "Uniqueness of an indexed declaration for `impl.Symbol(...)` binding.",
         "enum": ["unique", "ambiguous", "unbindable"],
         "type": "string"
       },
@@ -1508,11 +1508,11 @@
         "type": "string"
       },
       "CodeRef": {
-        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).",
+        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.Symbol(\"append\")`, `impl.Symbol(\"wal::append\")`).",
             "properties": {
               "kind": {
                 "const": "symbol",
@@ -1530,7 +1530,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
             "properties": {
               "kind": {
                 "const": "label",
@@ -1548,7 +1548,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "description": "Reference to an exact repository-relative file (`impl.File(\"migrations/001.sql\")`).",
             "properties": {
               "kind": {
                 "const": "file",
@@ -1566,7 +1566,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Repository-relative ownership glob pattern (`impl.glob(\"src/storage/**\")`).",
+            "description": "Repository-relative ownership glob pattern (`impl.Glob(\"src/storage/**\")`).",
             "properties": {
               "kind": {
                 "const": "glob",
@@ -1584,7 +1584,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an external package, crate, or module specifier\n(`impl.package(\"@tanstack/react-query\")`).",
+            "description": "Reference to an external package, crate, or module specifier\n(`impl.Package(\"@tanstack/react-query\")`).",
             "properties": {
               "kind": {
                 "const": "package",
@@ -2661,11 +2661,11 @@
         "type": "object"
       },
       "SourceAnchor": {
-        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
+        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...) | impl.Label(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.Symbol(\"append\")`, `impl.Symbol(\"wal::append\")`).",
             "properties": {
               "kind": {
                 "const": "symbol",
@@ -2683,7 +2683,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
             "properties": {
               "kind": {
                 "const": "label",
@@ -2701,7 +2701,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "description": "Reference to an exact repository-relative file (`impl.File(\"migrations/001.sql\")`).",
             "properties": {
               "kind": {
                 "const": "file",
@@ -5469,7 +5469,7 @@
             "type": ["string", "null"]
           },
           "symbol_owners": {
-            "description": "Per-symbol ownership for files with explicit `impl.symbol(...)` claims.",
+            "description": "Per-symbol ownership for files with explicit `impl.Symbol(...)` claims.",
             "items": {
               "$ref": "#/$defs/SymbolOwnerDto"
             },
@@ -5829,7 +5829,7 @@
             "type": "object"
           },
           "file": {
-            "description": "Exact `impl.file(...)` path when this component claims the file directly.",
+            "description": "Exact `impl.File(...)` path when this component claims the file directly.",
             "type": ["string", "null"]
           },
           "glob": {
@@ -5846,7 +5846,7 @@
             "type": ["string", "null"]
           },
           "symbols": {
-            "description": "Declarations in this file explicitly claimed via `impl.symbol(...)`.",
+            "description": "Declarations in this file explicitly claimed via `impl.Symbol(...)`.",
             "items": {
               "type": "string"
             },
@@ -6022,7 +6022,7 @@
       },
       "SymbolOwnerDto": {
         "additionalProperties": false,
-        "description": "Ownership of one declaration in a file with explicit `impl.symbol(...)` claims.",
+        "description": "Ownership of one declaration in a file with explicit `impl.Symbol(...)` claims.",
         "properties": {
           "lines": {
             "items": {
@@ -8013,11 +8013,11 @@
         "type": "string"
       },
       "CodeRef": {
-        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).",
+        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.Symbol(\"append\")`, `impl.Symbol(\"wal::append\")`).",
             "properties": {
               "kind": {
                 "const": "symbol",
@@ -8035,7 +8035,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
             "properties": {
               "kind": {
                 "const": "label",
@@ -8053,7 +8053,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "description": "Reference to an exact repository-relative file (`impl.File(\"migrations/001.sql\")`).",
             "properties": {
               "kind": {
                 "const": "file",
@@ -8071,7 +8071,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Repository-relative ownership glob pattern (`impl.glob(\"src/storage/**\")`).",
+            "description": "Repository-relative ownership glob pattern (`impl.Glob(\"src/storage/**\")`).",
             "properties": {
               "kind": {
                 "const": "glob",
@@ -8089,7 +8089,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an external package, crate, or module specifier\n(`impl.package(\"@tanstack/react-query\")`).",
+            "description": "Reference to an external package, crate, or module specifier\n(`impl.Package(\"@tanstack/react-query\")`).",
             "properties": {
               "kind": {
                 "const": "package",
@@ -9252,11 +9252,11 @@
         "type": "object"
       },
       "SourceAnchor": {
-        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
+        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...) | impl.Label(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.Symbol(\"append\")`, `impl.Symbol(\"wal::append\")`).",
             "properties": {
               "kind": {
                 "const": "symbol",
@@ -9274,7 +9274,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
             "properties": {
               "kind": {
                 "const": "label",
@@ -9292,7 +9292,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "description": "Reference to an exact repository-relative file (`impl.File(\"migrations/001.sql\")`).",
             "properties": {
               "kind": {
                 "const": "file",
@@ -11548,11 +11548,11 @@
         "type": "string"
       },
       "CodeRef": {
-        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).",
+        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.Symbol(\"append\")`, `impl.Symbol(\"wal::append\")`).",
             "properties": {
               "kind": {
                 "const": "symbol",
@@ -11570,7 +11570,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
             "properties": {
               "kind": {
                 "const": "label",
@@ -11588,7 +11588,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "description": "Reference to an exact repository-relative file (`impl.File(\"migrations/001.sql\")`).",
             "properties": {
               "kind": {
                 "const": "file",
@@ -11606,7 +11606,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Repository-relative ownership glob pattern (`impl.glob(\"src/storage/**\")`).",
+            "description": "Repository-relative ownership glob pattern (`impl.Glob(\"src/storage/**\")`).",
             "properties": {
               "kind": {
                 "const": "glob",
@@ -11624,7 +11624,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an external package, crate, or module specifier\n(`impl.package(\"@tanstack/react-query\")`).",
+            "description": "Reference to an external package, crate, or module specifier\n(`impl.Package(\"@tanstack/react-query\")`).",
             "properties": {
               "kind": {
                 "const": "package",
@@ -12571,11 +12571,11 @@
         "type": "object"
       },
       "SourceAnchor": {
-        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
+        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...) | impl.Label(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.Symbol(\"append\")`, `impl.Symbol(\"wal::append\")`).",
             "properties": {
               "kind": {
                 "const": "symbol",
@@ -12593,7 +12593,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
             "properties": {
               "kind": {
                 "const": "label",
@@ -12611,7 +12611,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "description": "Reference to an exact repository-relative file (`impl.File(\"migrations/001.sql\")`).",
             "properties": {
               "kind": {
                 "const": "file",

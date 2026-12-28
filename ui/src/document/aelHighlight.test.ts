@@ -10,7 +10,7 @@ const SPEC = [
   '    forbids = [ref.component("wal", reason = "No direct WAL.")]',
   '}',
   'impl.Bind(ref.component("vdbe")) {',
-  '    code = [impl.glob("src/vdbe.c", purpose = "Interpreter")]',
+  '    code = [impl.Glob("src/vdbe.c") {purpose = "Interpreter"}]',
   '}',
 ].join('\n');
 
@@ -36,7 +36,7 @@ describe('analyzeAelLines', () => {
       '    forbids = [ref.component("wal")]',
       '}',
       'impl.Bind(ref.component("vdbe")) {',
-      '    code = [impl.glob("src/vdbe.c"), impl.glob("src/vdbe*.c")]',
+      '    code = [impl.Glob("src/vdbe.c"), impl.Glob("src/vdbe*.c")]',
       '}',
     ];
     const meta = analyzeAelLines(lines);
@@ -128,6 +128,18 @@ describe('structuralBreaks', () => {
       'via',
       'condition',
       '}',
+    ]);
+  });
+
+  it('starts each anchor of an inline list on its own line', () => {
+    const line =
+      '    code = [impl.File("src/wal.rs") {purpose = "Appends records."}, impl.Symbol("replay") {purpose = "Reads them back."}]';
+    const [tokens] = tokenizeAel(line);
+    const breaks = structuralBreaks(tokens ?? [], line);
+    expect([...(breaks?.keys() ?? [])].map((idx) => tokens?.[idx]?.content)).toEqual([
+      'impl',
+      'impl',
+      ']',
     ]);
   });
 });

@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::codegen::{ONTOLOGY_FILES, PACK_FILES};
 
+/// Doc of an auto-set field that neither its schema nor an ancestor documents.
+const CONSTRUCTOR_ARG_DOC: &str = "Auto-set from constructor.";
+
 /// Complete extracted schema reference across all embedded AEL ontology and pack modules.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OntologyReference {
@@ -44,8 +47,7 @@ pub struct TypeAliasDoc {
     pub doc: Option<String>,
 }
 
-/// Documentation for a top-level KCL helper or constructor lambda (e.g. `ref.component`,
-/// `impl.symbol`).
+/// Documentation for a top-level KCL helper or constructor lambda (e.g. `ref.component`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionDoc {
     pub name: String,
@@ -195,7 +197,7 @@ impl OntologyReference {
         let dotted = query.rsplit_once('.');
 
         // Tier 1: exact case-sensitive item matches (unqualified `Ref`/`Change`, or qualified
-        // `ael.Ref`/`security.Label`/`ref.component`/`impl.symbol`) take precedence over
+        // `ael.Ref`/`security.Label`/`ref.component`/`impl.Symbol`) take precedence over
         // case-insensitive module collisions (e.g. `ael.Ref` vs module `ael.ref`).
         let mut exact_item_modules = Vec::new();
         for module in &self.modules {
@@ -364,7 +366,7 @@ impl OntologyReference {
 
     /// Render a compact, deterministic Markdown index (< 8 KB) listing every module, its schemas
     /// (name, constructor args, and first sentence of doc), type aliases (name and first sentence),
-    /// and helper functions (`ref.*`, `impl.*`).
+    /// and helper functions (`ref.*`).
     #[must_use]
     pub fn render_compact_index(&self) -> String {
         let mut out = String::new();
@@ -644,6 +646,10 @@ impl OntologyReference {
                     );
                 }
 
+                for (arg, doc) in schema.documented_args() {
+                    let _ = writeln!(out, "    # {arg}: {}", one_line(doc));
+                }
+
                 let auto_fields: Vec<String> = schema
                     .fields
                     .iter()
@@ -844,6 +850,19 @@ impl SchemaDoc {
         sig
     }
 
+    /// Names of the constructor arguments that a field stores unchanged, with the doc of that field.
+    fn documented_args(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.args.iter().filter_map(|arg| {
+            let name = arg.split(':').next().unwrap_or(arg).trim();
+            let field = self
+                .fields
+                .iter()
+                .find(|field| field.default.as_deref() == Some(name))?;
+            let doc = field.doc.as_deref()?;
+            (doc != CONSTRUCTOR_ARG_DOC).then_some((name, doc))
+        })
+    }
+
     fn signature(&self) -> String {
         let mut sig = self.compact_signature();
         if let Some(parent) = &self.parent {
@@ -944,17 +963,20 @@ fn collect_type_identifiers(ty: &str, out: &mut Vec<String>) {
 
 fn format_inlined_helper_schema(module: &ModuleDoc, schema: &SchemaDoc) -> String {
     let prefix = module_import_prefix(&module.module);
-    // Prefer the matching helper constructor function when one exists (e.g. `impl.glob`,
-    // `impl.symbol`, `impl.file`, `impl.label`).
-    if let Some(func) = module
-        .functions
-        .iter()
-        .find(|f| f.name.eq_ignore_ascii_case(&schema.name))
-    {
-        let qualified = format!("{prefix}.{}{}", func.name, func.signature);
+    if !schema.args.is_empty() {
+        let fields: Vec<String> = schema
+            .fields
+            .iter()
+            .filter(|f| f.requirement != FieldRequirement::Auto)
+            .map(FieldDoc::compact_line)
+            .collect();
+        let mut constructor = format!("{prefix}.{}({})", schema.name, schema.args.join(", "));
+        if !fields.is_empty() {
+            let _ = write!(constructor, " {{{}}}", fields.join(", "));
+        }
         return match schema.doc.as_deref().and_then(first_sentence) {
-            Some(summary) => format!("{} — {summary}", inline_code(&qualified)),
-            None => inline_code(&qualified),
+            Some(summary) => format!("{} — {summary}", inline_code(&constructor)),
+            None => inline_code(&constructor),
         };
     }
 
@@ -1195,7 +1217,7 @@ fn populate_inherited_fields(modules: &mut [ModuleDoc]) {
                     }) {
                         field.doc = Some(inherited_doc);
                     } else {
-                        field.doc = Some("Auto-set from constructor.".to_owned());
+                        field.doc = Some(CONSTRUCTOR_ARG_DOC.to_owned());
                     }
                 }
             }

@@ -1,5 +1,5 @@
 //! Symbol-first component ownership precedence, hierarchical unclaimed-code diagnostics, and
-//! component-level `impl.file` / `impl.symbol` validation.
+//! component-level `impl.File` / `impl.Symbol` validation.
 
 use std::collections::BTreeSet;
 
@@ -96,7 +96,7 @@ fn ownership_precedence_ties_and_file_queries() {
         ["component.narrow"]
     );
 
-    // Stage 2: explicit component `impl.file` outranks every glob.
+    // Stage 2: explicit component `impl.File` outranks every glob.
     components.push(component("exact_file"));
     binds.push(comp_bind("exact_file", vec![file(path)]));
     let g = graph(components.clone(), binds.clone());
@@ -115,7 +115,7 @@ fn ownership_precedence_ties_and_file_queries() {
         ]
     );
 
-    // Stage 3: explicit component `impl.symbol` outranks `impl.file` and globs.
+    // Stage 3: explicit component `impl.Symbol` outranks `impl.File` and globs.
     components.push(component("exact_symbol"));
     binds.push(comp_bind("exact_symbol", vec![symbol("target")]));
     let g = graph(components.clone(), binds.clone());
@@ -513,8 +513,8 @@ fn unowned_sibling_suggests_only_unambiguous_file_owners() {
             .unwrap();
         assert_eq!(finding.severity(), ael_model::Severity::Error);
         assert!(finding.message().contains("component.exact"), "{finding:?}");
-        assert!(finding.message().contains(r#"impl.file("src/new.rs")"#));
-        assert!(finding.message().contains(r#"impl.glob("src/*")"#));
+        assert!(finding.message().contains(r#"impl.File("src/new.rs")"#));
+        assert!(finding.message().contains(r#"impl.Glob("src/*")"#));
     }
     assert_hint(check.diagnostics());
     assert_hint(&diff.drift_findings);
@@ -526,7 +526,7 @@ fn unowned_sibling_suggests_only_unambiguous_file_owners() {
         .find(|d| d.rule == Rule::BindUnboundFile)
         .unwrap();
     assert!(finding.message.contains("component.exact"));
-    assert!(!finding.message.contains("impl.glob"));
+    assert!(!finding.message.contains("impl.Glob"));
     repo.write("src/another.rs", "fn other() {}\n");
     let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
     assert_eq!(
@@ -568,8 +568,8 @@ import ael.impl
 import ael.ref
 ael.Component("core") { title = "Core", statement = "Core.", forbids = [ref.component("cli")] }
 ael.Component("cli") { title = "Cli", statement = "Cli." }
-impl.Bind(ref.component("core")) { code = [impl.file("src/[core]/owned.ts")] }
-impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
+impl.Bind(ref.component("core")) { code = [impl.File("src/[core]/owned.ts")] }
+impl.Bind(ref.component("cli")) { code = [impl.File("src/cli.ts")] }
 "#;
     let message = || {
         let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
@@ -582,7 +582,7 @@ impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
             .clone()
     };
     repo.spec("system.k", spec);
-    assert!(message().contains(r#"impl.glob("src/[[]core[]]/*")"#));
+    assert!(message().contains(r#"impl.Glob("src/[[]core[]]/*")"#));
     repo.write(
         "src/[core]/new.ts",
         "import { cli } from '../cli'; export const x = cli;",
@@ -592,7 +592,7 @@ impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
     repo.spec(
         "system.k",
         &format!(
-            "{spec}\nimpl.Bind(ref.component(\"cli\")) {{ code = [impl.glob(\"**/special.ts\")] }}"
+            "{spec}\nimpl.Bind(ref.component(\"cli\")) {{ code = [impl.Glob(\"**/special.ts\")] }}"
         ),
     );
     repo.write("src/special.ts", "export const special = 1;");

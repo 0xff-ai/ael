@@ -86,24 +86,24 @@ impl.Bind(ref.invariant("single_threaded_keyspace")) {
 }
 
 impl.Bind(ref.invariant("no_expired_key_visible")) {
-    verifiers = [impl.symbol("expire::test_no_expired_key_visible")]
+    verifiers = [impl.Symbol("expire::test_no_expired_key_visible")]
 }
 
 impl.Bind(ref.invariant("deterministic_propagation")) {
     verifiers = [
-        impl.symbol("replication::test_deterministic_propagation")
-        impl.symbol("aofrw::test_aof_rewrite_propagation")
+        impl.Symbol("replication::test_deterministic_propagation")
+        impl.Symbol("aofrw::test_aof_rewrite_propagation")
     ]
 }
 
 impl.Bind(ref.invariant("io_threads_no_keyspace_access")) {
-    verifiers = [impl.symbol("tracking::test_io_threads_no_keyspace_access")]
+    verifiers = [impl.Symbol("tracking::test_io_threads_no_keyspace_access")]
 }
 
 impl.Bind(ref.invariant("watched_key_aborts_exec")) {
-    verifiers = [impl.symbol("multi::test_watched_key_aborts_exec")]
+    verifiers = [impl.Symbol("multi::test_watched_key_aborts_exec")]
 }
 
 impl.Bind(ref.invariant("aof_always_durable")) {
-    verifiers = [impl.symbol("aof::test_aof_always_durable")]
+    verifiers = [impl.Symbol("aof::test_aof_always_durable")]
 }
