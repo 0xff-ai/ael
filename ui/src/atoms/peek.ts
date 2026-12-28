@@ -39,8 +39,6 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
           ...fact('category', body.spec.category, true),
           ...fact('scope', body.spec.scope),
         ];
-      case 'measure':
-        return [...fact('unit', body.spec.unit, true), ...fact('scope', body.spec.scope)];
       case 'component':
         return [
           ...fact('parent', body.spec.parent),

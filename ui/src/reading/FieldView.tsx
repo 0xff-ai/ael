@@ -5,7 +5,6 @@ import { z } from 'zod';
 import { historyQuery } from '../ael/api';
 import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
 import {
-  Bound,
   bodyOf,
   ComponentForbid,
   ComponentUse,
@@ -17,7 +16,6 @@ import {
 } from '../ael/schema';
 import {
   Anchor,
-  BoundExpr,
   ForbidIcon,
   HoldsIn,
   isForbidRel,
@@ -43,8 +41,7 @@ const Named = z.record(z.string(), z.string());
 
 /** Fields that are one short value: they read as facts, several to a line. */
 export function isFact(d: ShowEntityDetail, field: FieldId): boolean {
-  if (!field.startsWith('body.') || field === 'body.holds_in' || field === 'body.bounds')
-    return false;
+  if (!field.startsWith('body.') || field === 'body.holds_in') return false;
   const value = bodyValue(d, field.slice(5));
   if (!Scalar.safeParse(value).success) return false;
   return !classifyFields(d.entity).prose.some((p) => p.field === field.slice(5));
@@ -227,18 +224,6 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   if (name === 'holds_in') {
     const regimes = z.array(Regime).safeParse(value);
     if (regimes.success) return <HoldsIn regimes={regimes.data} />;
-  }
-  if (name === 'bounds') {
-    const bounds = z.array(Bound).safeParse(value);
-    if (bounds.success) {
-      return (
-        <div className="flex flex-col gap-0.5">
-          {bounds.data.map((b) => (
-            <BoundExpr key={`${b.measure.id}${b.op}${b.limit}`} bound={b} />
-          ))}
-        </div>
-      );
-    }
   }
   return (
     <Labelled label={label} inline={false}>

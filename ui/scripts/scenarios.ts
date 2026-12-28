@@ -586,35 +586,6 @@ ael.Flow("bgsave_snapshot") {
     expect: (o) => wantRules(o, ['drift/verifier-modified']),
   },
   {
-    name: 'unverified-measure',
-    intent: 'sub_ms_hot_path bounds a latency measure that no verifier covers (warning only)',
-    steps: [
-      {
-        op: 'append',
-        file: '.ael/intent.k',
-        text: `
-ael.Measure("command_latency_p99") {
-    title = "Command latency p99"
-    statement = "99th-percentile server-side latency of single-key commands."
-    scope = [ref.component("command_table")]
-    unit = "ms"
-}
-`,
-      },
-      {
-        op: 'replace',
-        file: '.ael/intent.k',
-        from: 'statement = "Single-key memory-resident reads and writes complete in sub-millisecond latency."\n',
-        to: 'statement = "Single-key memory-resident reads and writes complete in sub-millisecond latency."\n    bounds = [ael.Bound { measure = ref.measure("command_latency_p99"), op = "<", limit = 1 }]\n',
-      },
-      check,
-    ],
-    expect: (o) => [
-      ...wantRules(o, ['lint/unverified-measure']),
-      ...wantStatus(o.check, 'evaluated'),
-    ],
-  },
-  {
     name: 'duplicate-id',
     intent: 'a second requirement is declared under an existing id',
     steps: [

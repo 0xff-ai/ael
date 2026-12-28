@@ -13,7 +13,6 @@ import {
 
 /** A relation read from its target's side, as a heading over the sources: "called by", "hosts". */
 const PHRASE: Record<CoreEdgeRel, string> = {
-  bounds: 'bounded by',
   scope: 'in scope of',
   assumes: 'assumed by',
   parent: 'parent of',

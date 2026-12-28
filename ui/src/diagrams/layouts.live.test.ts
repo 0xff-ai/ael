@@ -212,11 +212,6 @@ describe('layoutTradeoffBeam', () => {
         } else {
           expect(s.box.x).toBeGreaterThanOrEqual(g.fulcrum.x + g.fulcrum.w);
         }
-        expect(
-          tally(
-            s.measures.flatMap((l) => (l.content.kind === 'ref' ? [keyOf(l.content.key)] : [])),
-          ),
-        ).toEqual(tally((side?.measures ?? []).map(keyOf)));
       }
       expect(g.width).toBeGreaterThanOrEqual(BEAM_WIDTH);
       if (measurer !== 'wide') expect(g.width).toBe(BEAM_WIDTH);

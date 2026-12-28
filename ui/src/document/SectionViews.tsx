@@ -204,12 +204,6 @@ function Side({ side }: { side: TradeoffSide }) {
     <li className="flex flex-col gap-0.5">
       <Ref entityKey={side.item} />
       <p className="t-body">{side.explanation}</p>
-      {side.measures !== undefined && side.measures.length > 0 && (
-        <span className="flex flex-wrap items-baseline gap-x-3">
-          <Note>measured by</Note>
-          <RefList keys={side.measures} />
-        </span>
-      )}
     </li>
   );
 }

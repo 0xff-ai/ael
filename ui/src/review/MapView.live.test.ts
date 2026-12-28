@@ -89,16 +89,6 @@ it('keeps the active modes, premise and workload with the rule they limit', () =
         description: 'A receipt alone never confirms a job.',
         holds_in: [{ mode: ['local', 'remote'] }],
         assumes: ['assumption.storage'],
-        bounds: [
-          {
-            owner: { kind: 'invariant', id: 'durable' },
-            measure: { kind: 'measure', id: 'lag' },
-            op: '<=',
-            limit: 20,
-            unit: 'ms',
-            workload: 'single job',
-          },
-        ],
       },
     ],
   });
@@ -113,9 +103,6 @@ it('keeps the active modes, premise and workload with the rule they limit', () =
     'remote',
     'local',
     'assumption.storage',
-    'measure.lag',
-    '≤ 20 ms',
-    'single job',
   ]) {
     expect(invariants).toContain(detail);
   }
