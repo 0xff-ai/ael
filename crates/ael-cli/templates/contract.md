@@ -97,12 +97,8 @@ No matching component.
 {%- endif %}
 {%- for dep in dependencies %}
 - May use {% if full || multiple_owners %}{{ dep.from }} → {% endif %}{{ dep.to }}
-  {%- if !dep.usage.via.is_empty() %} via {{ dep.usage.via|join(", ") }}{% endif %}
   {%- if full && let Some(purpose) = dep.purpose %} — {{ purpose }}{% endif %}
   {%- for (part, origin) in dep.usage.parts %}
-    {%- if origin.declared %}
-  - Use.parts {{ part }}
-    {%- endif %}
     {%- for source in origin.declared_callers %}
   - Operation.calls {{ source }} → {{ part }}
     {%- endfor %}

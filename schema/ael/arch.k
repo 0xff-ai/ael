@@ -1,4 +1,4 @@
-"""Architecture Facet — Boundaries and state (`Use`, `Component`, `Extern`, `Interface`, `State`, `Transition`).
+"""Architecture Facet — Boundaries and state (`Component`, `Extern`, `Interface`, `State`, `Transition`).
 
 Models static subsystems, permitted/forbidden dependency boundaries, interfaces, and shared/durable state.
 Attach file globs, symbol anchors, and security tiers separately via `impl.Bind` and `security.Label`.
@@ -9,28 +9,6 @@ type Mechanism = "api" | "wire" | "format" | "plugin" | "stream"
 
 # Cross-component `State` access policy (`arch/state-access`).
 type StateAccess = "owner_only" | "shared_read" | "shared_write"
-
-schema Use[comp: ComponentRef]:
-    """Contextual `Component.uses` edge naming `purpose`, crossed `via` interfaces, or target-owned `parts`.
-
-    Examples
-    --------
-    ```kcl
-    ael.Use(ref.component("rdb")) {
-        purpose = "Streams full RDB snapshots on PSYNC2 fallback."
-        via = [ref.interface("rdb_format")]
-        parts = [ref.component("rdb").operation("bgsave_cmd")]
-    }
-    ```
-    """
-    target: ComponentRef = comp
-    purpose?: str # Concise present-tense explanation of why the caller depends on `target`.
-    via?: [InterfaceRef] # Interfaces implemented by `target` (or its subtree) crossed by this dependency.
-    parts?: [OperationRef | StateRef] # Target-owned `Operation` or `State` parts relied on.
-
-    check:
-        len(purpose.strip()) > 0 if purpose is not Undefined and purpose is not None, "Use purpose must be non-empty when set"
-        (purpose and len(purpose.strip()) > 0) or (via and len(via) > 0) or (parts and len(parts) > 0), "Use must declare at least one of purpose, via, or parts"
 
 schema Component[slug: str](Entity):
     """Bounded subsystem, crate, package, or service that this repository owns.
@@ -46,12 +24,20 @@ schema Component[slug: str](Entity):
     A component may use any other that neither it nor an ancestor `forbids`. To reserve a component for some
     callers, add a `forbids` entry to the others or to a parent they share, and to each caller added later.
 
+    `uses` takes components and interfaces. An `Interface` in `uses` records which contract this component
+    depends on. It does not permit a call or an import into the component that implements the interface: that
+    still needs the component itself in `uses`.
+
     Examples
     --------
     ```kcl
     ael.Component("storage") {
         title = "Storage"
         statement = "Persists entries in an append-only log."
+        uses = [
+            ref.component("clock")
+            ref.interface("block_device", purpose = "Reads and writes log segments.")
+        ]
         forbids = [
             ref.component("hyper")
             ref.component("api", per = ref.decision("log_first"))
@@ -64,10 +50,9 @@ schema Component[slug: str](Entity):
     kind = "component"
     parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids`. Does not restrict who may use the children.
     runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
-    uses?: [ComponentRef | Use] # Permitted direct dependencies (bare `ComponentRef` or `ael.Use(...)`).
+    uses?: [ComponentRef | InterfaceRef] # Direct dependencies: each `Component` or `Extern` this one may call or import, and each `Interface` it depends on. Say why with `ref.component("x", purpose = "...")` or `ref.interface("x", purpose = "...")`.
     forbids?: [ComponentRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.component("x", per = ref.decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.
     implements?: [InterfaceRef] # `Interface`s provided or served by this component.
-    consumes?: [InterfaceRef] # `Interface`s called or consumed by this component.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this component.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this component.
 

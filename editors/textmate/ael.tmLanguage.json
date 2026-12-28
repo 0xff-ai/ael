@@ -87,7 +87,7 @@
       ]
     },
     "relations": {
-      "match": "\\b(ael)\\.(Use|Step|Side|Change|Transition|Effect|Regime)\\b",
+      "match": "\\b(ael)\\.(Step|Side|Change|Transition|Effect|Regime)\\b",
       "captures": {
         "1": { "name": "support.namespace.ael" },
         "2": { "name": "entity.name.type.constructor.ael" }

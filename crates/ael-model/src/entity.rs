@@ -341,7 +341,7 @@ define_entities! {
         layer: Architecture,
         fields: [
             "parent", "external", "runtime",
-            "uses", "forbids", "implements", "consumes", "satisfies", "preserves",
+            "uses", "forbids", "implements", "satisfies", "preserves",
         ],
     },
     Interface {
@@ -1045,132 +1045,71 @@ pub struct InvariantSpec {
 }
 
 define_ref_union! {
-    /// Concrete target-owned entity referenced by [`ComponentUse::parts`]
-    /// (`OperationRef | StateRef`, matching `schema/ael/arch.k`).
-    pub enum UsePart ("Use.parts must be operation or state") {
-        Operation(OperationRef),
-        State(StateRef),
+    /// Target of a [`ComponentUse`] (`ComponentRef | InterfaceRef`, matching `schema/ael/arch.k`).
+    pub enum UseTarget ("Component.uses must reference a component or interface") {
+        Component(ComponentRef),
+        Interface(InterfaceRef),
     }
 }
 
-/// Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.
+/// `Component.uses` entry: a `ComponentRef` or `InterfaceRef` with the argument that describes the
+/// dependency (`schema/ael/base.k`).
 ///
-/// Deserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying
-/// `purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so
-/// existing unannotated corpora produce identical JSON representations.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+/// Only a component target permits calls and imports. An interface target records the contract the
+/// component depends on and permits nothing into the component that implements it.
+///
+/// An unset `purpose` is absent from the wire form, so an entry without one serializes as a plain
+/// reference. Decoding rejects a blank `purpose`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(into = "ComponentUseWire")]
 #[cfg_attr(feature = "schema", schemars(with = "ComponentUseWire"))]
 pub struct ComponentUse {
-    pub target: ComponentRef,
+    #[serde(flatten)]
+    pub target: UseTarget,
+    #[serde(
+        default,
+        deserialize_with = "non_blank_purpose",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub purpose: Option<String>,
-    pub via: Vec<InterfaceRef>,
-    pub parts: Vec<UsePart>,
+}
+
+/// JSON Schema of [`ComponentUse`], with one alternative per target kind.
+///
+/// Each alternative states its own `kind`, so a consumer can discriminate on it. Flattening the
+/// [`UseTarget`] union would leave the alternatives untagged.
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "only its JSON Schema is used")]
+enum ComponentUseWire {
+    Component {
+        #[serde(flatten)]
+        target: ComponentRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        purpose: Option<String>,
+    },
+    Interface {
+        #[serde(flatten)]
+        target: InterfaceRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(required)]
+        purpose: Option<String>,
+    },
 }
 
 impl ComponentUse {
-    /// Construct an unannotated `Component.uses` entry targeting `target`.
-    #[must_use]
-    pub const fn bare(target: ComponentRef) -> Self {
-        Self {
-            target,
-            purpose: None,
-            via: Vec::new(),
-            parts: Vec::new(),
-        }
-    }
-
-    /// Canonical [`EntityKey`] of the target component.
+    /// Canonical [`EntityKey`] of the target component or interface.
     #[must_use]
     pub fn key(&self) -> EntityKey {
         self.target.key()
     }
 
-    /// True if this entry carries no `purpose`, `via`, or `parts` context.
+    /// True if this entry carries a `purpose`.
     #[must_use]
-    pub fn is_bare(&self) -> bool {
-        self.purpose.is_none() && self.via.is_empty() && self.parts.is_empty()
-    }
-
-    /// True if this entry carries `purpose`, `via`, or `parts` context.
-    #[must_use]
-    pub fn has_context(&self) -> bool {
-        !self.is_bare()
-    }
-}
-
-#[derive(Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-enum ComponentUseWire {
-    Bare(ComponentRef),
-    Annotated {
-        target: ComponentRef,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(required, default))]
-        purpose: Option<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        via: Vec<InterfaceRef>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        parts: Vec<UsePart>,
-    },
-}
-
-impl From<ComponentUse> for ComponentUseWire {
-    fn from(entry: ComponentUse) -> Self {
-        if entry.is_bare() {
-            return Self::Bare(entry.target);
-        }
-        Self::Annotated {
-            target: entry.target,
-            purpose: entry.purpose,
-            via: entry.via,
-            parts: entry.parts,
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for ComponentUse {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[serde_as]
-        #[derive(Deserialize)]
-        struct RawStructuredUse {
-            target: ComponentRef,
-            #[serde(default)]
-            purpose: Option<String>,
-            #[serde(default)]
-            #[serde_as(deserialize_as = "DefaultOnNull")]
-            via: Vec<InterfaceRef>,
-            #[serde(default)]
-            #[serde_as(deserialize_as = "DefaultOnNull")]
-            parts: Vec<UsePart>,
-        }
-
-        let raw = Value::deserialize(deserializer)?;
-        if raw.as_object().is_some_and(|m| m.contains_key("target")) {
-            let parsed: RawStructuredUse =
-                serde_json::from_value(raw).map_err(de::Error::custom)?;
-            if let Some(ref text) = parsed.purpose
-                && text.trim().is_empty()
-            {
-                return Err(de::Error::custom("Use purpose must be non-empty when set"));
-            }
-            if parsed.purpose.is_none() && parsed.via.is_empty() && parsed.parts.is_empty() {
-                return Err(de::Error::custom(
-                    "Use must declare at least one of purpose, via, or parts",
-                ));
-            }
-            Ok(Self {
-                target: parsed.target,
-                purpose: parsed.purpose,
-                via: parsed.via,
-                parts: parsed.parts,
-            })
-        } else {
-            let target: ComponentRef = serde_json::from_value(raw).map_err(de::Error::custom)?;
-            Ok(Self::bare(target))
-        }
+    pub const fn has_context(&self) -> bool {
+        self.purpose.is_some()
     }
 }
 
@@ -1223,11 +1162,26 @@ impl ComponentForbid {
 fn non_blank_reason<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
-    let reason = Option::<String>::deserialize(deserializer)?;
-    if reason.as_deref().is_some_and(|text| text.trim().is_empty()) {
-        return Err(de::Error::custom("`reason` must be non-empty when set"));
+    non_blank(deserializer, "reason")
+}
+
+fn non_blank_purpose<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    non_blank(deserializer, "purpose")
+}
+
+fn non_blank<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    argument: &str,
+) -> Result<Option<String>, D::Error> {
+    let value = Option::<String>::deserialize(deserializer)?;
+    if value.as_deref().is_some_and(|text| text.trim().is_empty()) {
+        return Err(de::Error::custom(format!(
+            "`{argument}` must be non-empty when set"
+        )));
     }
-    Ok(reason)
+    Ok(value)
 }
 
 /// Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).
@@ -1254,9 +1208,6 @@ pub struct ComponentSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub implements: Vec<InterfaceRef>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub consumes: Vec<InterfaceRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub satisfies: Vec<RequirementRef>,
@@ -1883,11 +1834,7 @@ impl Entity {
                     refs.push((EdgeRel::Parent, parent.key()));
                 }
                 for u in &c.uses {
-                    refs.push((EdgeRel::Uses, u.target.key()));
-                    push_typed(&mut refs, EdgeRel::Consumes, &u.via);
-                    for part in &u.parts {
-                        refs.push((EdgeRel::UsesPart, part.key()));
-                    }
+                    refs.push((EdgeRel::Uses, u.key()));
                 }
                 for f in &c.forbids {
                     refs.push((EdgeRel::Forbids, f.target.key()));
@@ -1896,7 +1843,6 @@ impl Entity {
                     }
                 }
                 push_typed(&mut refs, EdgeRel::Implements, &c.implements);
-                push_typed(&mut refs, EdgeRel::Consumes, &c.consumes);
                 push_typed(&mut refs, EdgeRel::Satisfies, &c.satisfies);
                 push_typed(&mut refs, EdgeRel::Preserves, &c.preserves);
             }

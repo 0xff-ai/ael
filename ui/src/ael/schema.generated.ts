@@ -792,29 +792,9 @@ export const ComponentForbid = z.strictObject({
 });
 export type ComponentForbid = z.infer<typeof ComponentForbid>;
 
-export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
-export type ComponentRef = z.infer<typeof ComponentRef>;
-
-export const OperationRef = z.strictObject({ id: EntityId, kind: z.literal('operation') });
-export type OperationRef = z.infer<typeof OperationRef>;
-
-export const StateRef = z.strictObject({ id: EntityId, kind: z.literal('state') });
-export type StateRef = z.infer<typeof StateRef>;
-
-export const UsePart = z.union([OperationRef, StateRef]);
-export type UsePart = z.infer<typeof UsePart>;
-
-export const InterfaceRef = z.strictObject({ id: EntityId, kind: z.literal('interface') });
-export type InterfaceRef = z.infer<typeof InterfaceRef>;
-
 export const ComponentUse = z.union([
-  ComponentRef,
-  z.strictObject({
-    parts: z.array(UsePart).optional(),
-    purpose: z.string().optional(),
-    target: ComponentRef,
-    via: z.array(InterfaceRef).optional(),
-  }),
+  z.strictObject({ id: EntityId, kind: z.literal('component'), purpose: z.string().optional() }),
+  z.strictObject({ id: EntityId, kind: z.literal('interface'), purpose: z.string().optional() }),
 ]);
 export type ComponentUse = z.infer<typeof ComponentUse>;
 
@@ -824,8 +804,13 @@ export const ComponentDeps = z.strictObject({
 });
 export type ComponentDeps = z.infer<typeof ComponentDeps>;
 
+export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
+export type ComponentRef = z.infer<typeof ComponentRef>;
+
+export const InterfaceRef = z.strictObject({ id: EntityId, kind: z.literal('interface') });
+export type InterfaceRef = z.infer<typeof InterfaceRef>;
+
 export const ComponentSpec = z.strictObject({
-  consumes: z.array(InterfaceRef).optional(),
   external: z.boolean(),
   forbids: z.array(ComponentForbid).optional(),
   implements: z.array(InterfaceRef).optional(),
@@ -888,6 +873,9 @@ export const StateGuarantees = z.strictObject({
 });
 export type StateGuarantees = z.infer<typeof StateGuarantees>;
 
+export const OperationRef = z.strictObject({ id: EntityId, kind: z.literal('operation') });
+export type OperationRef = z.infer<typeof OperationRef>;
+
 export const Transition = z.strictObject({
   condition: z.string().optional(),
   from: z.string(),
@@ -915,6 +903,9 @@ export const EffectSpec = z.strictObject({
   has: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
 });
 export type EffectSpec = z.infer<typeof EffectSpec>;
+
+export const StateRef = z.strictObject({ id: EntityId, kind: z.literal('state') });
+export type StateRef = z.infer<typeof StateRef>;
 
 export const OperationSpec = z.strictObject({
   calls: z.array(OperationRef).optional(),
@@ -1196,7 +1187,6 @@ export const DeclaredEdgeRow = z.strictObject({
 export type DeclaredEdgeRow = z.infer<typeof DeclaredEdgeRow>;
 
 export const PartOrigin = z.strictObject({
-  declared: z.boolean(),
   declared_callers: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
 });
 export type PartOrigin = z.infer<typeof PartOrigin>;
@@ -1213,7 +1203,6 @@ export const DependencyDto = z.strictObject({
   parts: safeRecord(PartOrigin).optional(),
   purpose: z.string().nullable().optional(),
   to: z.string(),
-  via: z.array(z.string()).optional(),
 });
 export type DependencyDto = z.infer<typeof DependencyDto>;
 
@@ -1693,11 +1682,9 @@ export const EdgeRel = z.union([
     'assumes',
     'parent',
     'uses',
-    'uses_part',
     'forbids',
     'forbids_per',
     'implements',
-    'consumes',
     'satisfies',
     'preserves',
     'derived_from',

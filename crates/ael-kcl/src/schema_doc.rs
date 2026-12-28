@@ -702,12 +702,8 @@ impl OntologyReference {
                     }
                 }
 
-                if let Some(summary) = schema.edge_check() {
-                    let _ = writeln!(out, "    # check: {summary}");
-                } else {
-                    for check in &schema.checks {
-                        let _ = writeln!(out, "    # check: {}", one_line(check));
-                    }
+                for check in &schema.checks {
+                    let _ = writeln!(out, "    # check: {}", one_line(check));
                 }
 
                 out.push_str("}\n```\n");
@@ -824,13 +820,6 @@ fn module_import_prefix(module: &str) -> &str {
 }
 
 impl SchemaDoc {
-    fn edge_check(&self) -> Option<&'static str> {
-        match self.name.as_str() {
-            "Use" => Some("requires a nonblank purpose, via, or parts. Omit purpose if blank"),
-            _ => None,
-        }
-    }
-
     fn is_inlineable_helper(&self) -> bool {
         if matches!(self.name.as_str(), "Ref" | "Entity" | "Documented")
             || self.name.ends_with("Ref")
@@ -981,9 +970,7 @@ fn format_inlined_helper_schema(module: &ModuleDoc, schema: &SchemaDoc) -> Strin
     if !fields.is_empty() {
         let _ = write!(rendered, " — {}", fields.join(", "));
     }
-    if let Some(summary) = schema.edge_check() {
-        let _ = write!(rendered, " ({summary})");
-    } else if !schema.checks.is_empty() {
+    if !schema.checks.is_empty() {
         let check_blocks = schema
             .checks
             .iter()

@@ -118,14 +118,10 @@ impl ContextNeighborhood {
             let neighbors = graph
                 .outgoing(root)
                 .iter()
-                .map(|edge| (&edge.rel, &edge.dst))
-                .chain(
-                    graph
-                        .incoming(root)
-                        .iter()
-                        .map(|edge| (&edge.rel, &edge.src)),
-                );
-            for (rel, other) in neighbors {
+                .map(|edge| (edge, &edge.dst))
+                .chain(graph.incoming(root).iter().map(|edge| (edge, &edge.src)));
+            for (edge, other) in neighbors {
+                let rel = &edge.rel;
                 if matches!(rel, EdgeRel::Forbids | EdgeRel::ForbidsPer) {
                     continue;
                 }
@@ -134,7 +130,7 @@ impl ContextNeighborhood {
                     direct_invariants.insert(other.clone());
                     record_dist(&mut entity_distance, other, 1);
                     non_peer_entities.insert(other.clone());
-                } else if matches!(rel, EdgeRel::Uses | EdgeRel::UsesPart) {
+                } else if *rel == EdgeRel::Uses && edge.dst.kind == EntityKind::Component {
                     record_dist(&mut entity_distance, other, 2);
                 } else {
                     non_peer_entities.insert(other.clone());
@@ -143,7 +139,8 @@ impl ContextNeighborhood {
             }
         }
 
-        // Peer components reached only through uses do not contribute their internals.
+        // Components reached only by using them, or by their using a root, do not contribute their
+        // internals. An interface and the components that use it are not such peers.
         let first_hop: Vec<_> = non_peer_entities.iter().cloned().collect();
         for key in &first_hop {
             if matches!(

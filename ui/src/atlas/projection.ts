@@ -21,7 +21,8 @@ export type AtlasRel =
   | 'uses'
   | 'forbids'
   | 'implements'
-  | 'consumes'
+  /** `uses` whose target is an interface. */
+  | 'uses_interface'
   | 'calls'
   | 'reads'
   | 'writes'
@@ -359,20 +360,15 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
     const src = standsFor.get(k(c));
     if (src === undefined) continue;
     for (const e of graph.outgoing(k(c), 'uses')) {
+      if (e.dst.kind === 'interface') {
+        // Without ports an interface stands as its implementer, which this use does not reach.
+        if (view.ports) push({ src, dst: keyOf(e.dst), rel: 'uses_interface', upper: src });
+        continue;
+      }
       const dst = roll(keyOf(e.dst));
       if (dst !== undefined) push({ src, dst, rel: 'uses', upper: src });
     }
-    // Using part of a component (an operation, a state) is using that component.
-    for (const e of graph.outgoing(k(c), 'uses_part')) {
-      const dst = standsFor.get(keyOf(e.dst));
-      if (dst !== undefined && componentKeys.has(dst)) {
-        push({ src, dst, rel: 'uses', upper: src });
-      }
-    }
     if (view.ports) {
-      for (const e of graph.outgoing(k(c), 'consumes')) {
-        push({ src, dst: keyOf(e.dst), rel: 'consumes', upper: src });
-      }
       for (const e of graph.outgoing(k(c), 'implements')) {
         const dst = keyOf(e.dst);
         push({ src, dst, rel: 'implements', upper: dst });

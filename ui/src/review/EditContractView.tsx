@@ -365,17 +365,10 @@ function Dependencies({ contract }: { contract: EditContract }) {
         <ByOwner items={dependencies} owner={(dep) => dep.from}>
           {(group) => (
             <ul className="flex flex-col gap-3">
-              {group.map(({ to, purpose, via, parts, observed_import_lines }) => (
+              {group.map(({ to, purpose, parts, observed_import_lines }) => (
                 <li key={to} className="flex min-w-0 flex-col gap-1.5">
                   <ContractRefs keys={[to]} />
                   {purpose && <Prose text={purpose} />}
-                  {via && (
-                    <dl>
-                      <ContractField label="Via">
-                        <ContractRefs keys={via} />
-                      </ContractField>
-                    </dl>
-                  )}
                   {!!observed_import_lines?.length && (
                     <dl>
                       <ContractField label="Observed import lines">
@@ -388,7 +381,6 @@ function Dependencies({ contract }: { contract: EditContract }) {
                       {Object.entries(parts).map(([id, source]) => (
                         <li key={id} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                           <ContractRefs keys={[id]} />
-                          {source.declared && <span className="t-label">declared</span>}
                           {source.declared_callers && (
                             <>
                               <span className="t-label">modeled callers</span>

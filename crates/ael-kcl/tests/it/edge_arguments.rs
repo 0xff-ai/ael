@@ -1,4 +1,5 @@
-//! Arguments of `ref.component(...)` that describe a `Component.forbids` entry.
+//! Arguments of `ref.component(...)` and `ref.interface(...)` that describe one `Component.forbids` or
+//! `Component.uses` entry.
 
 use ael_kcl::load_workspace;
 use ael_model::{EntityKey, Rule, Severity, SourceLoc, Workspace};
@@ -236,4 +237,123 @@ change.Change("retire_api") {
         (Some(".ael/changes/retire_api.k"), 8),
         "{error:?}"
     );
+}
+
+const INTERFACE: &str = r#"ael.Interface("sql") { title = "SQL", statement = "Runs queries.", mechanism = "api" }
+"#;
+
+#[test]
+fn purpose_outside_uses_fails_at_the_authored_line() {
+    let (_repo, workspace) = compile(&format!(
+        "{INTERFACE}{}",
+        r#"_explained = lambda target: str, why: str -> ael.InterfaceRef {
+    ref.interface(target, purpose = why)
+}
+ael.Component("core") {
+    title = "Core", statement = "Stores entries.", preserves = [ref.invariant("layered")]
+    uses = [_explained("sql", "Accepted."), ref.component("leaf", purpose = "Accepted.")]
+    implements = [
+        ref.interface("sql", purpose = "Not here.")
+    ]
+    forbids = [
+        ref.component("api", purpose = "Not here either.")
+    ]
+}
+ael.Component("leaf") {
+    title = "Leaf", statement = "Ends the chain."
+    implements = [_explained("sql", "Through a helper.")]
+}
+ael.Operation(ref.component("core"), "write") {
+    title = "Write", statement = "Appends an entry."
+    exposed_on = ref.interface("sql", "By position.")
+    calls = [ref.component("leaf", purpose = "Dropped.").operation("read")]
+}
+ael.Operation(ref.component("leaf"), "read") { title = "Read", statement = "Reads an entry." }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**", purpose = "Another argument.")] }
+"#
+    ));
+    let mut errors = schema_errors(&workspace);
+    errors.sort();
+    let not_in = |target: &str, field: &str, owner: &str| {
+        format!(
+            "`purpose` on `ref.{target}` is valid only in `Component.uses`, not in `{field}` of {owner}"
+        )
+    };
+    assert_eq!(
+        errors,
+        [
+            (
+                3,
+                not_in("interface(\"sql\")", "implements", "component.leaf")
+            ),
+            (
+                9,
+                not_in("interface(\"sql\")", "implements", "component.core")
+            ),
+            (
+                12,
+                not_in("component(\"api\")", "forbids", "component.core")
+            ),
+            (
+                21,
+                not_in(
+                    "interface(\"sql\")",
+                    "exposed_on",
+                    "operation.core::write"
+                )
+            ),
+            (
+                22,
+                "`purpose` describes a component reference in `Component.uses`; `.operation()` does not carry it over".into()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn unusable_use_forms_fail_at_the_authored_line() {
+    for (field, entry, message) in [
+        (
+            "uses",
+            r#"ael.Use(ref.component("api")) {purpose = "Calls it."}"#,
+            "attribute 'Use' not found in 'module 'ael''",
+        ),
+        (
+            "uses",
+            r#"ref.component("api", purpose = "  ")"#,
+            "`purpose` on `ref.component(\"api\")` must be non-empty when set",
+        ),
+        (
+            "uses",
+            r#"ref.interface("sql", purpose = "")"#,
+            "`purpose` on `ref.interface(\"sql\")` must be non-empty when set",
+        ),
+        (
+            "uses",
+            r#"ref.component("api", reason = "Calls it.")"#,
+            "`reason` on `ref.component(\"api\")` is valid only in `Component.forbids`, not in `uses`",
+        ),
+        (
+            "uses",
+            r#"ref.component("api").operation("serve")"#,
+            "got [OperationRef]",
+        ),
+        (
+            "uses",
+            r#"ref.component("api").state("sessions")"#,
+            "got [StateRef]",
+        ),
+        ("consumes", r#"ref.interface("sql")"#, "consumes"),
+    ] {
+        let (_repo, workspace) = compile(&format!(
+            "{INTERFACE}ael.Component(\"core\") {{\n    title = \"Core\", statement = \"Stores entries.\"\n    {field} = [{entry}]\n}}\n"
+        ));
+        let errors = schema_errors(&workspace);
+        assert!(
+            errors
+                .iter()
+                .any(|(line, text)| *line == 4 && text.contains(message)),
+            "{entry}: {errors:#?}"
+        );
+    }
 }

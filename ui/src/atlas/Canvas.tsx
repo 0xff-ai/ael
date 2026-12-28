@@ -1020,7 +1020,7 @@ const ENDS: Record<AtlasRel, [EndMark | undefined, EndMark | undefined]> = {
   uses: [undefined, 'arrow'],
   forbids: [undefined, 'prohibit'],
   implements: [undefined, 'triangle'],
-  consumes: [undefined, 'socket'],
+  uses_interface: [undefined, 'socket'],
   calls: [undefined, 'arrow'],
   // Reading flows from the state into the operation.
   reads: ['arrow', undefined],
@@ -1032,7 +1032,7 @@ export const REL_LABEL: Record<AtlasRel, string> = {
   uses: 'uses',
   forbids: 'forbids',
   implements: 'implements',
-  consumes: 'consumes',
+  uses_interface: 'uses interface',
   calls: 'calls',
   reads: 'reads',
   writes: 'writes',

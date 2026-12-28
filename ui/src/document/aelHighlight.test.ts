@@ -6,7 +6,7 @@ const SPEC = [
   'import ael',
   '',
   'ael.Component("vdbe") {',
-  '    uses = [ael.Use(ref.component("btree")) { purpose = "Cursors." }]',
+  '    uses = [ref.component("btree", purpose = "Cursors.")]',
   '    forbids = [ref.component("wal", reason = "No direct WAL.")]',
   '}',
   'impl.Bind(ref.component("vdbe")) {',
@@ -32,7 +32,7 @@ describe('analyzeAelLines', () => {
   it('detects block headers, forbid lines, and clickable links for every segment of a ref chain', () => {
     const lines = [
       'ael.Component("vdbe") {',
-      '    uses = [ael.Use(ref.component("pager").operation("get_page"))]',
+      '    calls = [ref.component("pager").operation("get_page")]',
       '    forbids = [ref.component("wal")]',
       '}',
       'impl.Bind(ref.component("vdbe")) {',

@@ -154,7 +154,7 @@ ael.Component("event_loop") {
 ael.Component("networking") {
     title = "Networking & I/O threads"
     statement = "Owns client lifecycle, RESP parsing, reply buffering, and I/O-thread barriers."
-    uses = [ael.Use(ref.component("event_loop")) { purpose = "Registers read/write callbacks on the reactor." }]
+    uses = [ref.component("event_loop", purpose = "Registers read/write callbacks on the reactor.")]
 }
 
 ael.Decision("threaded_io_not_execution") {

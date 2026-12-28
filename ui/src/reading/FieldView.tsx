@@ -146,7 +146,7 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   if (name === 'uses') {
     const uses = z.array(ComponentUse).safeParse(value);
     if (uses.success) {
-      if (uses.data.every((u) => !('target' in u))) {
+      if (uses.data.every((u) => u.purpose === undefined)) {
         return <RefsField d={d} name={name} keys={uses.data.map(useTarget)} />;
       }
       return (

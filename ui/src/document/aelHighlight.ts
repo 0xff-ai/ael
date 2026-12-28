@@ -34,7 +34,6 @@ const KIND_COLOR: Record<string, string> = {
   Extern: C.architecture,
   Interface: C.architecture,
   State: C.architecture,
-  Use: C.architecture,
   Operation: C.behavior,
   Flow: C.behavior,
   Transition: C.behavior,
@@ -305,7 +304,7 @@ function tokenizeCodeSlice(
       pendingRefParens = false;
       const rest = slice.slice(i);
 
-      // `ael.<Kind>` / `ael.Use`
+      // `ael.<Kind>`
       const aelMatch = /^(ael)(\.)([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
       if (aelMatch !== null) {
         const ns = aelMatch[1] as string;
@@ -413,7 +412,7 @@ function tokenizeCodeSlice(
 
 /**
  * Computes structural soft-break points for long single-line KCL constructs (inline `{ field = … }`
- * structs such as `ael.Transition { … }` and `ael.Use(…) { … }`, long `[ref…(…), ref…(…)]` arrays,
+ * structs such as `ael.Transition { … }` and `ael.Step(…) { … }`, long `[ref…(…), ref…(…)]` arrays,
  * and the arguments of one `ref.component(…)`) when soft-wrap is enabled. Preserves 100% verbatim source tokens
  * and exact 1-based file line numbers while breaking at semantic boundaries instead of mid-word.
  *
@@ -453,7 +452,7 @@ export function structuralBreaks(
   };
   const breaks = new Map<number, number>();
 
-  // Case 1: Inline `{ ... }` struct on one line (`ael.Transition { ... }`, `ael.Use(...) { ... }`).
+  // Case 1: Inline `{ ... }` struct on one line (`ael.Transition { ... }`, `ael.Step(...) { ... }`).
   const openBrace = tokens.findIndex((t) => t.content === '{');
   const closeBrace = tokens.findLastIndex((t) => t.content === '}');
   if (openBrace !== -1 && closeBrace > openBrace + 1) {

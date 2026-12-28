@@ -59,11 +59,26 @@ describe('boundaryEdges', () => {
     expect(edges.forbids[0]?.notes).toBeUndefined();
   });
 
+  it('splits uses by the kind of the target, each with its purpose', () => {
+    const component = { kind: 'component', id: 'store' } as const;
+    const target = { kind: 'interface', id: 'store' } as const;
+    const purpose = 'Submits jobs.';
+    const edges = boundaryEdges({ external: false, uses: [{ ...target, purpose }, component] });
+    expect(edges.uses).toEqual([{ group: 'uses', target: component, key: 'component.store' }]);
+    expect(edges.uses_interface).toEqual([
+      { group: 'uses_interface', target, key: 'interface.store', notes: { purpose } },
+    ]);
+    expect(typesOf(edges)).toEqual([
+      { kind: 'component', groups: ['uses'] },
+      { kind: 'interface', groups: ['uses_interface'] },
+    ]);
+  });
+
   it('lists a target once per group', () => {
     const gix = { kind: 'component', id: 'gix' } as const;
     const edges = boundaryEdges({
       external: false,
-      uses: [gix, { target: gix, purpose: 'again' }],
+      uses: [gix, { ...gix, purpose: 'again' }],
     });
     expect(edges.uses).toHaveLength(1);
   });
@@ -134,7 +149,7 @@ describe('boundaryLayout', () => {
       satisfies: [],
       preserves: [],
       uses: [],
-      consumes: [],
+      uses_interface: [],
       implements: [],
       forbids: [],
     };

@@ -266,40 +266,22 @@ pub(super) fn render_tradeoff_heading(out: &mut String, trd: &ParsedTradeoff) {
     out.push('\n');
 }
 
-/// Format a [`ComponentUse`] dependency context suffix (`[via: ...; parts: ...] — purpose`).
+/// Format a [`ComponentUse`] dependency context suffix (`— purpose`).
 ///
 /// Returns an empty string when the entry has no context (`has_context()`).
 #[must_use]
-fn format_component_use_context(entry: &ComponentUse, backtick: bool) -> String {
-    let mut meta = Vec::new();
-    if !entry.via.is_empty() {
-        let via = format_ref_list(&entry.via, backtick);
-        meta.push(format!("via: {via}"));
-    }
-    if !entry.parts.is_empty() {
-        let parts = format_ref_list(&entry.parts, backtick);
-        meta.push(format!("parts: {parts}"));
-    }
-    let mut out = String::new();
-    if !meta.is_empty() {
-        let _ = write!(out, " [{}]", meta.join("; "));
-    }
-    if let Some(purpose) = entry.purpose.as_deref()
-        && !purpose.is_empty()
-    {
-        let _ = write!(out, " — {purpose}");
-    }
-    out
+fn format_component_use_context(entry: &ComponentUse) -> String {
+    entry
+        .purpose
+        .as_deref()
+        .map(|purpose| format!(" — {purpose}"))
+        .unwrap_or_default()
 }
 
-/// Format a [`ComponentUse`] entry as a single compact line (`` `target` [via: ...; parts: ...] — purpose``).
+/// Format a [`ComponentUse`] entry as a single compact line (`` `target` — purpose``).
 #[must_use]
 fn format_component_use_inline(entry: &ComponentUse) -> String {
-    format!(
-        "`{}`{}",
-        entry.target,
-        format_component_use_context(entry, true)
-    )
+    format!("`{}`{}", entry.target, format_component_use_context(entry))
 }
 
 fn format_ref_list<T: fmt::Display>(items: &[T], backtick: bool) -> String {

@@ -700,7 +700,7 @@ fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
 }
 
 #[test]
-fn contract_separates_declared_parts_calls_and_routes_from_imports() {
+fn contract_separates_calls_and_interfaces_from_imports() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("compact_fidelity", &[])
         .write("src/api.rs", "pub fn submit() {}\n")
@@ -728,13 +728,7 @@ ael.Invariant("bounded_memory") {
 ael.Component("api") {
     title = "API", statement = "Accepts jobs."
     preserves = [ref.invariant("bounded_memory")]
-    uses = [ael.Use(ref.component("storage")) {
-        via = [ref.interface("jobs")]
-        parts = [
-            ref.component("storage").state("journal"),
-            ref.component("storage").operation("list"),
-        ]
-    }]
+    uses = [ref.component("storage"), ref.interface("jobs", purpose = "Submits jobs.")]
 }
 impl.Bind(ref.component("api")) { code = [impl.glob("src/api.rs")] }
 ael.Operation(ref.component("api"), "submit") {
@@ -752,20 +746,29 @@ impl.Bind(ref.component("api").operation("submit")) { code = [impl.symbol("submi
         repo.write("src/api.rs", source);
         let contract = scope_contract(&repo, "src/api.rs");
         let wire = serde_json::to_value(contract).unwrap();
-        let dep = &wire["dependencies"][0];
-        assert_eq!(dep["via"][0], "interface.jobs");
-        assert_eq!(dep["parts"]["operation.storage::list"]["declared"], true);
-        assert!(
-            dep["parts"]["operation.storage::list"]
-                .get("declared_callers")
-                .is_none()
-        );
-        assert_eq!(dep["parts"]["operation.storage::put"]["declared"], false);
         assert_eq!(
-            dep["parts"]["operation.storage::put"]["declared_callers"][0],
-            "operation.api::submit"
+            wire["uses"],
+            serde_json::json!(["component.storage", "interface.jobs"])
         );
-        assert_eq!(dep["observed_import_lines"], serde_json::json!(expected));
+        // The import of `list` adds no called operation, and nothing reaches the interface edge.
+        assert_eq!(
+            wire["dependencies"],
+            serde_json::json!([
+                {
+                    "from": "component.api",
+                    "to": "component.storage",
+                    "parts": {
+                        "operation.storage::put": { "declared_callers": ["operation.api::submit"] }
+                    },
+                    "observed_import_lines": expected,
+                },
+                {
+                    "from": "component.api",
+                    "to": "interface.jobs",
+                    "purpose": "Submits jobs.",
+                },
+            ])
+        );
     }
 }
 

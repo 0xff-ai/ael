@@ -1707,12 +1707,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).",
         "properties": {
-          "consumes": {
-            "items": {
-              "$ref": "#/$defs/InterfaceRef"
-            },
-            "type": "array"
-          },
           "external": {
             "default": false,
             "description": "Declared with `ael.Extern`. Set by the compiler; no schema has a field of this name.",
@@ -1773,35 +1767,43 @@
       "ComponentUse": {
         "anyOf": [
           {
-            "$ref": "#/$defs/ComponentRef"
-          },
-          {
             "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
             "properties": {
-              "parts": {
-                "items": {
-                  "$ref": "#/$defs/UsePart"
-                },
-                "type": "array"
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["component"],
+                "type": "string"
               },
               "purpose": {
                 "type": "string"
-              },
-              "target": {
-                "$ref": "#/$defs/ComponentRef"
-              },
-              "via": {
-                "items": {
-                  "$ref": "#/$defs/InterfaceRef"
-                },
-                "type": "array"
               }
             },
-            "required": ["target"],
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["interface"],
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
             "type": "object"
           }
         ],
-        "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
+        "description": "`Component.uses` entry: a `ComponentRef` or `InterfaceRef` with the argument that describes the\ndependency (`schema/ael/base.k`).\n\nOnly a component target permits calls and imports. An interface target records the contract the\ncomponent depends on and permits nothing into the component that implements it.\n\nAn unset `purpose` is absent from the wire form, so an entry without one serializes as a plain\nreference. Decoding rejects a blank `purpose`."
       },
       "ContextScope": {
         "description": "Which entities to return around the requested roots.",
@@ -2943,17 +2945,6 @@
         },
         "required": ["entity", "anchor"],
         "type": "object"
-      },
-      "UsePart": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/OperationRef"
-          },
-          {
-            "$ref": "#/$defs/StateRef"
-          }
-        ],
-        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef`, matching `schema/ael/arch.k`)."
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5310,13 +5301,13 @@
       },
       "DependencyDto": {
         "additionalProperties": false,
-        "description": "A declared component edge with the origin of each referenced part.",
+        "description": "A declared `uses` edge to a component or interface, with the operations called over it.",
         "properties": {
           "from": {
             "type": "string"
           },
           "observed_import_lines": {
-            "description": "One-based lines of indexed source imports resolving to this component.\nAbsent without a source index. An import does not establish a call or interface route.",
+            "description": "One-based lines of indexed source imports resolving to this component.\nAbsent without a source index and for an interface. An import does not establish a call or\nthe use of an interface.",
             "items": {
               "format": "uint",
               "maximum": 18446744073709551615,
@@ -5330,6 +5321,7 @@
             "additionalProperties": {
               "$ref": "#/$defs/PartOrigin"
             },
+            "description": "Called operations by ID. Empty for an interface, which owns no operations.",
             "type": "object"
           },
           "purpose": {
@@ -5337,13 +5329,6 @@
           },
           "to": {
             "type": "string"
-          },
-          "via": {
-            "description": "Only explicitly declared interfaces. A call alone cannot establish the route.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
           }
         },
         "required": ["from", "to"],
@@ -5861,12 +5846,8 @@
       },
       "PartOrigin": {
         "additionalProperties": false,
-        "description": "A part can be named in `Use.parts`, called by an operation, or both.",
+        "description": "Local operations that call one operation of a dependency.",
         "properties": {
-          "declared": {
-            "description": "Listed in Use.parts.",
-            "type": "boolean"
-          },
           "declared_callers": {
             "description": "Local operations declaring this part in Operation.calls, independent of source observations.",
             "items": {
@@ -5876,7 +5857,6 @@
             "uniqueItems": true
           }
         },
-        "required": ["declared"],
         "type": "object"
       },
       "PinState": {
@@ -8206,12 +8186,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).",
         "properties": {
-          "consumes": {
-            "items": {
-              "$ref": "#/$defs/InterfaceRef"
-            },
-            "type": "array"
-          },
           "external": {
             "default": false,
             "description": "Declared with `ael.Extern`. Set by the compiler; no schema has a field of this name.",
@@ -8272,35 +8246,43 @@
       "ComponentUse": {
         "anyOf": [
           {
-            "$ref": "#/$defs/ComponentRef"
-          },
-          {
             "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
             "properties": {
-              "parts": {
-                "items": {
-                  "$ref": "#/$defs/UsePart"
-                },
-                "type": "array"
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["component"],
+                "type": "string"
               },
               "purpose": {
                 "type": "string"
-              },
-              "target": {
-                "$ref": "#/$defs/ComponentRef"
-              },
-              "via": {
-                "items": {
-                  "$ref": "#/$defs/InterfaceRef"
-                },
-                "type": "array"
               }
             },
-            "required": ["target"],
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["interface"],
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
             "type": "object"
           }
         ],
-        "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
+        "description": "`Component.uses` entry: a `ComponentRef` or `InterfaceRef` with the argument that describes the\ndependency (`schema/ael/base.k`).\n\nOnly a component target permits calls and imports. An interface target records the contract the\ncomponent depends on and permits nothing into the component that implements it.\n\nAn unset `purpose` is absent from the wire form, so an entry without one serializes as a plain\nreference. Decoding rejects a blank `purpose`."
       },
       "ContextEnvelope": {
         "additionalProperties": false,
@@ -9528,17 +9510,6 @@
         },
         "required": ["entity", "anchor"],
         "type": "object"
-      },
-      "UsePart": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/OperationRef"
-          },
-          {
-            "$ref": "#/$defs/StateRef"
-          }
-        ],
-        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef`, matching `schema/ael/arch.k`)."
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -11670,12 +11641,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Component` or `Extern` entity (`schema/ael/arch.k`).",
         "properties": {
-          "consumes": {
-            "items": {
-              "$ref": "#/$defs/InterfaceRef"
-            },
-            "type": "array"
-          },
           "external": {
             "default": false,
             "description": "Declared with `ael.Extern`. Set by the compiler; no schema has a field of this name.",
@@ -11736,35 +11701,43 @@
       "ComponentUse": {
         "anyOf": [
           {
-            "$ref": "#/$defs/ComponentRef"
-          },
-          {
             "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
             "properties": {
-              "parts": {
-                "items": {
-                  "$ref": "#/$defs/UsePart"
-                },
-                "type": "array"
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["component"],
+                "type": "string"
               },
               "purpose": {
                 "type": "string"
-              },
-              "target": {
-                "$ref": "#/$defs/ComponentRef"
-              },
-              "via": {
-                "items": {
-                  "$ref": "#/$defs/InterfaceRef"
-                },
-                "type": "array"
               }
             },
-            "required": ["target"],
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["interface"],
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
             "type": "object"
           }
         ],
-        "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
+        "description": "`Component.uses` entry: a `ComponentRef` or `InterfaceRef` with the argument that describes the\ndependency (`schema/ael/base.k`).\n\nOnly a component target permits calls and imports. An interface target records the contract the\ncomponent depends on and permits nothing into the component that implements it.\n\nAn unset `purpose` is absent from the wire form, so an entry without one serializes as a plain\nreference. Decoding rejects a blank `purpose`."
       },
       "DecisionRef": {
         "additionalProperties": false,
@@ -11837,11 +11810,9 @@
               "assumes",
               "parent",
               "uses",
-              "uses_part",
               "forbids",
               "forbids_per",
               "implements",
-              "consumes",
               "satisfies",
               "preserves",
               "derived_from",
@@ -12818,17 +12789,6 @@
         },
         "required": ["from", "to", "via"],
         "type": "object"
-      },
-      "UsePart": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/OperationRef"
-          },
-          {
-            "$ref": "#/$defs/StateRef"
-          }
-        ],
-        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef`, matching `schema/ael/arch.k`)."
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
