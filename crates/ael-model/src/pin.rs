@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 
-use crate::entity::EntityKey;
+use crate::entity::{EntityKey, SymbolRef};
 
 /// Fingerprint algorithms supported by this reader. The wire retains unknown versions
 /// so callers can diagnose unsupported pinfiles separately from malformed JSON.
@@ -132,6 +132,25 @@ pub struct PinnedEntity {
 }
 
 impl PinnedEntity {
+    /// File pinned for the `code` anchor `symbol`, or `None` unless exactly one signature has
+    /// that name.
+    #[must_use]
+    pub fn code_file(&self, symbol: &SymbolRef) -> Option<&str> {
+        let files = self.signatures.iter().map(|(name, pin)| (name, &pin.file));
+        only_match(symbol, files)
+    }
+
+    /// File pinned for the verifier `symbol`, or `None` unless exactly one verifier symbol has
+    /// that name.
+    #[must_use]
+    pub fn verifier_file(&self, symbol: &SymbolRef) -> Option<&str> {
+        let files = self
+            .verifier_symbols
+            .iter()
+            .map(|(name, pin)| (name, &pin.file));
+        only_match(symbol, files)
+    }
+
     /// True iff this entity has no pinned signatures, verifiers, or labels.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -139,6 +158,17 @@ impl PinnedEntity {
             && self.verifier_files.is_empty()
             && self.verifier_symbols.is_empty()
             && self.labels.is_empty()
+    }
+}
+
+fn only_match<'a>(
+    symbol: &SymbolRef,
+    files: impl Iterator<Item = (&'a String, &'a String)>,
+) -> Option<&'a str> {
+    let mut matches = files.filter(|(canonical, _)| symbol.matches_canonical(canonical));
+    match (matches.next(), matches.next()) {
+        (Some((_, file)), None) => Some(file),
+        _ => None,
     }
 }
 

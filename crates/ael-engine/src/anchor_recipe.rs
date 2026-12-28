@@ -36,8 +36,8 @@ impl AnchorScope<'_> {
         }
     }
 
-    /// The shortest `impl.symbol` name that resolves to `span` in this scope, or that name with
-    /// `file` when every suffix of the qualified name also matches another declaration.
+    /// The shortest `impl.symbol` name that resolves to `span` in this scope, or `None` when every
+    /// suffix of its canonical name also matches another declaration.
     pub(crate) fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
         let resolves = |reference: &SymbolRef| {
             matches!(
@@ -45,31 +45,27 @@ impl AnchorScope<'_> {
                 AnchorResolution::Unique(found) if declaration_key(found) == declaration_key(span)
             )
         };
-        if let Some(name) = span
-            .anchor_suffixes()
+        span.anchor_suffixes()
             .into_iter()
             .find(|name| resolves(&SymbolRef::new(name)))
-        {
-            return Some(format!("impl.symbol({})", quoted(&name)));
-        }
-        let file = span.file.as_str();
-        resolves(&SymbolRef::in_file(&span.qualified, file)).then(|| {
-            format!(
-                "impl.symbol({}, file={})",
-                quoted(&span.qualified),
-                quoted(file)
-            )
-        })
+            .map(|name| format!("impl.symbol({})", quoted(&name)))
     }
 
     /// Describe an ambiguous anchor by its candidates, in index order. The author has to choose,
     /// so none is offered as the fix.
     pub(crate) fn format_ambiguity(self, index: &SymbolIndex, matches: &[&SymbolSpan]) -> String {
         let candidates = matches.iter().map(|span| {
-            let name = self
-                .recipe(index, span)
-                .unwrap_or_else(|| span.canonical_name().into_owned());
-            format!("`{name}` ({}:{})", span.file, span.start_line())
+            let (file, line) = (span.file.as_str(), span.start_line());
+            self.recipe(index, span).map_or_else(
+                || {
+                    format!(
+                        "`{}` ({file}:{line}, no name is unique to it, bind `{}` instead)",
+                        span.canonical_name(),
+                        file_recipe(file)
+                    )
+                },
+                |recipe| format!("`{recipe}` ({file}:{line})"),
+            )
         });
         format!("is ambiguous across {}", candidates.format(", "))
     }
@@ -126,10 +122,7 @@ impl AnchorScope<'_> {
         rank_recipes(
             name,
             declarations.map(|span| (span.name.as_str(), span)),
-            |span| {
-                let other_file = missing.file.as_deref() != Some(span.file.as_str());
-                self.recipe(index, span).map(|recipe| (other_file, recipe))
-            },
+            |span| self.recipe(index, span),
         )
     }
 }
@@ -138,7 +131,7 @@ fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> Ne
     rank_recipes(
         missing,
         paths.into_iter().map(|path| (path, path)),
-        |path| Some((false, file_recipe(path))),
+        |path| Some(file_recipe(path)),
     )
 }
 
@@ -151,7 +144,7 @@ pub(crate) fn near_labels(
     rank_recipes(
         missing,
         labels.map(|label| (label.tag.as_str(), label.tag.as_str())),
-        |tag| Some((false, label_recipe(tag))),
+        |tag| Some(label_recipe(tag)),
     )
 }
 
@@ -185,7 +178,7 @@ impl NearRecipes {
 fn rank_recipes<'a, T>(
     missing: &str,
     candidates: impl IntoIterator<Item = (&'a str, T)>,
-    recipe: impl Fn(T) -> Option<(bool, String)>,
+    recipe: impl Fn(T) -> Option<String>,
 ) -> NearRecipes {
     let length = missing.chars().count();
     let max_distance = (length / 3 + 1).min(3);
@@ -196,9 +189,9 @@ fn rank_recipes<'a, T>(
         }
         let distance = strsim::osa_distance(missing, name);
         if distance <= max_distance
-            && let Some((other_file, recipe)) = recipe(value)
+            && let Some(recipe) = recipe(value)
         {
-            closest.insert((distance, other_file, recipe));
+            closest.insert((distance, recipe));
             if closest.len() > 2 {
                 closest.pop_last();
             }
@@ -207,10 +200,10 @@ fn rank_recipes<'a, T>(
     NearRecipes {
         ambiguous: closest
             .iter()
-            .filter(|(distance, ..)| *distance == 0)
+            .filter(|(distance, _)| *distance == 0)
             .count()
             > 1,
-        recipes: closest.into_iter().map(|(_, _, recipe)| recipe).collect(),
+        recipes: closest.into_iter().map(|(_, recipe)| recipe).collect(),
     }
 }
 

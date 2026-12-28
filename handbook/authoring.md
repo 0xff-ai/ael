@@ -127,7 +127,7 @@ Write a limit in the `statement` of the requirement or invariant that promises i
     }
 
     impl.Bind(ref.requirement("bounded_confirm_latency")) {
-        verifiers = [impl.symbol("latency_benches::bench_confirm_p99_peak")]
+        verifiers = [impl.symbol("bench_confirm_p99_peak")]
     }
 
 - Copy the number from a source such as an SLO, a quota or a benchmark threshold. "Completes quickly" gives a reader nothing to check a change against.
@@ -307,21 +307,23 @@ ael.Decision("append_only_ledger") {
 }
 
 impl.Bind(ref.component("ledger")) {
-    code = [impl.glob("src/ledger/**"), impl.symbol("posting::Ledger")]
+    code = [impl.glob("src/ledger/**"), impl.symbol("Ledger")]
 }
 
 impl.Bind(ref.component("accounts").operation("read_balance")) {
-    code = [impl.symbol("balance::read_balance")]
+    code = [impl.symbol("read_balance")]
 }
 
 impl.Bind(ref.invariant("balanced_double_entry")) {
-    verifiers = [impl.symbol("settlement::rejects_unbalanced_entry", purpose = "Submits unequal totals and asserts that the journal length stays unchanged.")]
+    verifiers = [impl.symbol("rejects_unbalanced_entry", purpose = "Submits unequal totals and asserts that the journal length stays unchanged.")]
 }
 
 impl.Bind(ref.invariant("durable_before_ack")) {
     gaps = [impl.Gap { reason = "No test holds fsync pending to catch an early acknowledgment." }]
 }
 ```
+
+Write the short name of a symbol, or `Type::method` for a method. When several declarations share it, `ael check` lists a longer name for each, such as `impl.symbol("posting::Ledger")`; add those qualifiers only then. Two files that differ only in their extension can leave a declaration without a unique name. Bind such a file with `impl.file`, or mark the code with an `@ael-label` and bind `impl.label`.
 
 Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.ledger::post_entry` to see which claims are bound to code.
 

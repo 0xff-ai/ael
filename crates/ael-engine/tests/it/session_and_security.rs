@@ -523,7 +523,7 @@ ael.Operation(ref.component("wal"), "commit") {
 }
 impl.Bind(ref.component("wal")) { code = [impl.glob("src/**")] }
 impl.Bind(ref.component("wal").operation("commit")) {
-    code = [impl.symbol("commit", file = "src/batch.rs")]
+    code = [impl.symbol("commit")]
 }
 impl.Bind(ref.invariant("wal_durability")) {
     verifiers = [impl.label("wal_fsync_barrier")]
@@ -619,7 +619,7 @@ ael.Component("core") { title = "Fixture", statement = "Core service v2." }
 ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run primary logic." }
 impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 impl.Bind(ref.component("core").operation("run")) {
-    code = [impl.symbol("alpha", file = "src/lib.rs")]
+    code = [impl.symbol("alpha")]
 }
 "#,
     );
@@ -668,7 +668,7 @@ fn first_query_honors_ignore_and_graph_only_queries_skip_the_index() {
 ael.Component("core") { title = "Fixture", statement = "Core service." }
 ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run primary logic." }
 impl.Bind(ref.component("core")) { code = [impl.glob("src/**"), impl.glob("generated/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
+impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("alpha")] }
 "#),
         )
         .write("generated/gen.rs", "pub fn generated_fn() -> i32 { 9 }\n");
@@ -746,7 +746,7 @@ fn verification_symbol_ref_resolves_callable_methods() {
     );
     index.insert_test("tests/consts.rs", "pub const THRESHOLD: usize = 42;\n");
 
-    let method = SymbolRef::in_file("CoreTestCase::test_alpha", "tests/test_core.py");
+    let method = SymbolRef::new("CoreTestCase::test_alpha");
     let (res, matches) = AnchorResolution::resolve_verification(&index, &method);
     assert_eq!(matches.len(), 1);
     assert!(
@@ -755,11 +755,8 @@ fn verification_symbol_ref_resolves_callable_methods() {
     );
 
     // A class and a const are not callable, so neither can verify an invariant.
-    for (name, file) in [
-        ("CoreTestCase", "tests/test_core.py"),
-        ("THRESHOLD", "tests/consts.rs"),
-    ] {
-        let symbol = SymbolRef::in_file(name, file);
+    for name in ["CoreTestCase", "THRESHOLD"] {
+        let symbol = SymbolRef::new(name);
         let (res, matches) = AnchorResolution::resolve_verification(&index, &symbol);
         assert!(
             matches!(res, AnchorResolution::Missing) && matches.is_empty(),
@@ -1162,8 +1159,8 @@ ael.Invariant("pure_core") {
     const BINDINGS: &str = r#"import ael.impl
 import ael.ref
 
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core.rs"), impl.symbol("double", file = "src/core.rs")] }
-impl.Bind(ref.invariant("pure_core")) { verifiers = [impl.symbol("computes_without_api", file = "src/core.rs")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/core.rs"), impl.symbol("double")] }
+impl.Bind(ref.invariant("pure_core")) { verifiers = [impl.symbol("computes_without_api")] }
 "#;
     const CORE_RS: &str = r#"pub fn double(value: u8) -> u16 {
     u16::from(value) * 2
@@ -2136,8 +2133,8 @@ fn warm_check_revalidates_file_anchors_outside_the_source_index() {
     repo.spec(
         "system.k",
         &system.replace(
-            r#"impl.symbol("alpha", file = "src/lib.rs")"#,
-            r#"impl.symbol("alpha", file = "src/lib.rs"), impl.file("README.md")"#,
+            r#"impl.symbol("alpha")"#,
+            r#"impl.symbol("alpha"), impl.file("README.md")"#,
         ),
     )
     .write("README.md", "Run instructions.\n");

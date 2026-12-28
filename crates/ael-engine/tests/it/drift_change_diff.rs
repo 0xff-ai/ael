@@ -252,7 +252,7 @@ fn signature_drift_severity_and_frozen_spec_files() {
         vec![component("core"), operation("core", "sealed_op"), check_inv],
         vec![
             bind_code("core", &["src/core/**"]),
-            bind_operation("core::sealed_op", &["src/core/a.rs#sealed_op"]),
+            bind_operation("core::sealed_op", &["sealed_op"]),
             bind_verified(EntityKind::Invariant, "check_inv", missing_verifier()),
         ],
     );
@@ -587,7 +587,7 @@ impl.Bind(ref.component("core")) {
 impl.Bind(ref.component("core").operation("process")) {
     code = [
         impl.file("config/settings.toml")
-        impl.symbol("process", file = "src/lib.rs")
+        impl.symbol("process")
     ]
 }
 
@@ -929,7 +929,7 @@ fn workspace_drift_in_monorepo_subdirectory_uses_relative_git_paths() {
         vec![component("svc"), operation("svc", "work")],
         vec![
             bind_code("svc", &["src/**"]),
-            bind_operation("svc::work", &["src/lib.rs#work"]),
+            bind_operation("svc::work", &["work"]),
         ],
     );
 
@@ -1420,7 +1420,7 @@ ael.Component("core") { title = "Fixture", statement = "Core." }
 ael.Operation(ref.component("core"), "first") { title = "Fixture", statement = "First." }
 ael.Operation(ref.component("core"), "second") { title = "Fixture", statement = "Second." }
 impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("first")) { code = [impl.symbol("run", file = "src/lib.rs")] }
+impl.Bind(ref.component("core").operation("first")) { code = [impl.symbol("run")] }
 impl.Bind(ref.component("core").operation("second")) { code = [impl.symbol("run")] }
 "#;
     let mut fixture = DriftFixture::new(spec, &[("src/lib.rs", RUN_U32)]);
@@ -1780,8 +1780,8 @@ ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Ru
 ael.Invariant("safe") {
     category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
 }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**"), impl.file("src/data.txt"), impl.symbol("run", file = "src/lib.rs")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", file = "src/lib.rs")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**"), impl.file("src/data.txt"), impl.symbol("run")] }
+impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] }
 impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("tests::spec::run_is_safe"), impl.file("proofs/safe.tla"), impl.label("guard")] }
 "#;
 
@@ -1903,7 +1903,7 @@ fn pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
 fn stale_pin_entries_warn_until_repinned() {
     let mut fixture = pin_fixture();
     let bind = "impl.Bind(ref.component(\"core\").operation(\"run\"))";
-    let bind = format!("{bind} {{ code = [impl.symbol(\"run\", file = \"src/lib.rs\")] }}\n");
+    let bind = format!("{bind} {{ code = [impl.symbol(\"run\")] }}\n");
     let proof = "impl.file(\"proofs/safe.tla\"), ";
     fixture.spec(&PIN_SPEC.replace(&bind, "").replace(proof, ""));
 
@@ -2595,7 +2595,7 @@ fn python_signature_fixture(symbol: &str, source: &str) -> DriftFixture {
 ael.Component("core") {{ title = "Fixture", statement = "Core." }}
 ael.Operation(ref.component("core"), "load") {{ title = "Fixture", statement = "Load." }}
 impl.Bind(ref.component("core")) {{ code = [impl.glob("pkg/**")] }}
-impl.Bind(ref.component("core").operation("load")) {{ code = [impl.symbol("{symbol}", file = "pkg/loading.py")] }}
+impl.Bind(ref.component("core").operation("load")) {{ code = [impl.symbol("{symbol}")] }}
 "#
     );
     DriftFixture::pinned(&spec, &[("pkg/loading.py", source)])

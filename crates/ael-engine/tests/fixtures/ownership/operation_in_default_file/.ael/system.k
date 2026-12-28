@@ -9,6 +9,6 @@ ael.Operation(ref.component("auth"), "verify_jwt") {
 }
 impl.Bind(ref.component("gateway")) { code = [impl.glob("src/server/**")] }
 impl.Bind(ref.component("auth")) {
-    code = [impl.glob("src/auth/**"), impl.symbol("verify_jwt", file = "src/server/middleware.ts")]
+    code = [impl.glob("src/auth/**"), impl.symbol("verify_jwt")]
 }
 impl.Bind(ref.component("auth").operation("verify_jwt")) { code = [impl.symbol("verify_jwt")] }

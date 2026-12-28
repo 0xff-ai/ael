@@ -110,13 +110,6 @@ pub fn entity(v: serde_json::Value) -> Entity {
     Entity::from_raw_map(fields).unwrap()
 }
 
-pub fn sym_ref(s: &str) -> SymbolRef {
-    match s.split_once('#') {
-        Some((file, name)) => SymbolRef::in_file(name, file),
-        None => SymbolRef::new(s),
-    }
-}
-
 pub fn empty_bind(kind: EntityKind, id: &str) -> ImplBinding {
     ImplBinding {
         target: EntityKey::new(kind, id),
@@ -132,7 +125,7 @@ pub fn impl_bind(kind: EntityKind, id: &str, globs: &[&str], symbols: &[&str]) -
         code: globs
             .iter()
             .map(|s| CodeRef::Glob(GlobRef::new(*s)))
-            .chain(symbols.iter().map(|s| CodeRef::Symbol(sym_ref(s))))
+            .chain(symbols.iter().map(|s| CodeRef::Symbol(SymbolRef::new(*s))))
             .collect(),
         ..empty_bind(kind, id)
     }
@@ -172,7 +165,7 @@ impl.Bind(ref.component("core")) {
 }
 
 impl.Bind(ref.component("core").operation("run")) {
-    code = [impl.symbol("alpha", file = "src/lib.rs")]
+    code = [impl.symbol("alpha")]
 }
 "#,
         )

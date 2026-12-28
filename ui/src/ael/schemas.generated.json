@@ -1514,11 +1514,8 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
             "properties": {
-              "file": {
-                "type": "string"
-              },
               "kind": {
                 "const": "symbol",
                 "type": "string"
@@ -2651,11 +2648,8 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
             "properties": {
-              "file": {
-                "type": "string"
-              },
               "kind": {
                 "const": "symbol",
                 "type": "string"
@@ -8041,11 +8035,8 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
             "properties": {
-              "file": {
-                "type": "string"
-              },
               "kind": {
                 "const": "symbol",
                 "type": "string"
@@ -9264,11 +9255,8 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
             "properties": {
-              "file": {
-                "type": "string"
-              },
               "kind": {
                 "const": "symbol",
                 "type": "string"
@@ -11582,11 +11570,8 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
             "properties": {
-              "file": {
-                "type": "string"
-              },
               "kind": {
                 "const": "symbol",
                 "type": "string"
@@ -12591,11 +12576,8 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "description": "Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified\nname when the short one is ambiguous (`impl.symbol(\"append\")`, `impl.symbol(\"wal::append\")`).",
             "properties": {
-              "file": {
-                "type": "string"
-              },
               "kind": {
                 "const": "symbol",
                 "type": "string"

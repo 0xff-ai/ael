@@ -531,12 +531,7 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
         ],
         vec![
             impl_bind(EntityKind::Component, "core", &["src/lib.rs"], &[]),
-            impl_bind(
-                EntityKind::Operation,
-                "core::demo",
-                &[],
-                &["src/lib.rs#demo"],
-            ),
+            impl_bind(EntityKind::Operation, "core::demo", &[], &["demo"]),
         ],
     );
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);

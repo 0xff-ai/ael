@@ -1073,7 +1073,7 @@ fn ref_constructors_and_impl_bind_slots() {
                  impl.file(\"src/auth/issue.rs\"),\n        \
                  impl.file(\"src/auth/mod.rs\"),\n        \
                  impl.symbol(\"issue_token\"),\n        \
-                 impl.symbol(\"sign_jwt\", file = \"src/auth/issue.rs\"),\n        \
+                 impl.symbol(\"sign_jwt\"),\n        \
                  impl.label(\"issue-entry\"),\n    \
              ]\n\
          }\n\n\
@@ -1085,7 +1085,7 @@ fn ref_constructors_and_impl_bind_slots() {
                  impl.label(\"token-expiry\"),\n        \
                  impl.label(\"jwt-alg\"),\n        \
                  impl.symbol(\"test_issue_token\"),\n        \
-                 impl.symbol(\"test_ttl\", file = \"tests/auth.rs\"),\n        \
+                 impl.symbol(\"test_ttl\"),\n        \
                  impl.file(\"fuzz/corpus/jwt.bin\"),\n    \
              ]\n\
          }\n",
@@ -1109,7 +1109,7 @@ fn ref_constructors_and_impl_bind_slots() {
     let f_mod = FileRef::new("src/auth/mod.rs");
     assert_eq!(ws.graph.file_refs(&op_key), vec![&f_issue, &f_mod]);
     let s_issue = SymbolRef::new("issue_token");
-    let s_jwt = SymbolRef::in_file("sign_jwt", "src/auth/issue.rs");
+    let s_jwt = SymbolRef::new("sign_jwt");
     assert_eq!(ws.graph.symbol_refs(&op_key), vec![&s_issue, &s_jwt]);
     let l_entry = LabelRef::new("issue-entry");
     assert_eq!(ws.graph.label_refs(&op_key), vec![&l_entry]);
@@ -1129,12 +1129,62 @@ fn ref_constructors_and_impl_bind_slots() {
         ws.graph.verifiers_for(&inv_key),
         vec![
             anchor(VerifierKind::Symbol, "test_issue_token"),
-            anchor(VerifierKind::Symbol, "tests/auth.rs#test_ttl"),
+            anchor(VerifierKind::Symbol, "test_ttl"),
             anchor(VerifierKind::Label, "jwt-alg"),
             anchor(VerifierKind::Label, "token-expiry"),
             anchor(VerifierKind::File, "fuzz/corpus/jwt.bin"),
         ]
     );
+}
+
+#[test]
+fn a_file_on_a_symbol_is_an_error_where_it_is_written() {
+    for (symbol, line, detail) in [
+        (
+            r#"impl.symbol("run", file = "src/a.rs")"#,
+            7,
+            "unexpected keyword argument 'file'",
+        ),
+        (
+            "impl.symbol(\n    \"run\",\n    \"src/a.rs\"\n)",
+            9,
+            "takes only the name by position",
+        ),
+        // KCL alone would drop the path here.
+        (
+            r#"impl.symbol("run", "src/a.rs", purpose = "Runs.")"#,
+            7,
+            "takes only the name by position",
+        ),
+        (
+            r#"impl.Symbol { name = "run", file = "src/a.rs" }"#,
+            7,
+            "Cannot add member 'file' to schema 'Symbol'",
+        ),
+    ] {
+        let repo = workspace(&[(
+            ".ael/system.k",
+            &format!(
+                "import ael\nimport ael.impl\nimport ael.ref\n\n\
+                 ael.Component(\"core\") {{ title = \"Core\", statement = \"Core.\" }}\n\
+                 impl.Bind(ref.component(\"core\")) {{ code = [\n{symbol}\n] }}\n"
+            ),
+        )]);
+        let ws = load_workspace(repo.root()).expect("load workspace");
+        let errors = ws.compile_errors();
+        let [error] = errors.as_slice() else {
+            panic!("{symbol}: expected one error, got {errors:?}");
+        };
+        assert_eq!(error.rule, Rule::SpecSchema, "{symbol}");
+        assert!(
+            error.message.contains(detail),
+            "{symbol}: {}",
+            error.message
+        );
+        let loc = error.loc.as_ref().expect("located error");
+        assert!(loc.file.ends_with(".ael/system.k"), "{loc:?}");
+        assert_eq!(loc.line, line, "{symbol}");
+    }
 }
 
 #[test]

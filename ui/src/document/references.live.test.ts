@@ -26,9 +26,6 @@ it('groups distinct sources per relation and separates decisions', () => {
 describe('refText', () => {
   it('prints each binding target as the engine does', () => {
     expect(refText({ kind: 'symbol', name: 'graph::Graph' })).toBe('graph::Graph');
-    expect(refText({ kind: 'symbol', name: 'Graph', file: 'src/graph.rs' })).toBe(
-      'src/graph.rs#Graph',
-    );
     expect(refText({ kind: 'label', tag: 'zero_deps' })).toBe('zero_deps');
     expect(refText({ kind: 'glob', pattern: 'crates/core/**' })).toBe('crates/core/**');
     expect(refText({ kind: 'package', name: '@tanstack/react-query' })).toBe(
@@ -49,11 +46,11 @@ describe('codeAnchors', () => {
     );
     const mixed: CodeRef[] = [
       { kind: 'file', path: 'src/lib.rs' },
-      { kind: 'symbol', name: 'check', file: 'src/session.rs' },
+      { kind: 'symbol', name: 'session::check' },
       { kind: 'label', tag: 'zero_deps' },
     ];
     expect(codeAnchors(runCheck, mixed, undefined)).toEqual([
-      { state: 'declared', symbol: 'src/session.rs#check' },
+      { state: 'declared', symbol: 'session::check' },
     ]);
   });
 

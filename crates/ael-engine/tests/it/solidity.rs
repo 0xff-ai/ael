@@ -34,9 +34,9 @@ impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
 impl.Bind(ref.component("oz")) { code = [impl.package("@openzeppelin/contracts")] }
 impl.Bind(ref.component("forge")) { code = [impl.package("forge-std")] }
 impl.Bind(ref.component("core").operation("deposit")) {
-    code=[impl.symbol(name,file="src/core/Vault.sol") for name in ["Vault::deposit","Vault.deposit","Vault::onlyOwner","Vault::Deposit"]]
+    code=[impl.symbol(name) for name in ["Vault::deposit","Vault.deposit","Vault::onlyOwner","Vault::Deposit"]]
 }
-impl.Bind(ref.invariant("owner")) { verifiers=[impl.symbol("VaultTest::test_Deposit",file="test/Vault.t.sol")] }
+impl.Bind(ref.invariant("owner")) { verifiers=[impl.symbol("VaultTest::test_Deposit")] }
 "#);
     let vault = r#"interface IVault { function deposit(uint256 n) external; }
 contract Vault is IVault {

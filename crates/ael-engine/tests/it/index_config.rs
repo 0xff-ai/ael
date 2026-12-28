@@ -189,7 +189,7 @@ fn config_compile_and_ignore() {
 #[test]
 fn config_provider_and_manifests() {
     let caller = "caller.ts";
-    let provider = "code=[impl.glob('store.ts'), impl.symbol('save',file='store.ts')]";
+    let provider = "code=[impl.glob('store.ts'), impl.symbol('save')]";
     let mut r = boundary(caller, provider, "");
     fixture!(r, caller => "import './store';", "store.ts" => "export function read() {}");
     let base = commit(&mut r);
@@ -312,7 +312,7 @@ fn root_hints() {
     let caller = "src_root/pkg/core/rules.py";
     let models = "code = [impl.glob('src_root/pkg/models/**')]";
     let r = boundary("src_root/pkg/core/**", models, "");
-    operation(&r, "caller", &format!("impl.symbol('run',file='{caller}')"));
+    operation(&r, "caller", "impl.symbol('run')");
     fixture!(r,
         caller => "from pkg.models.order import Order\ndef run(): return Order()",
         "src_root/pkg/models/order.py" => "class Order: pass",

@@ -13,6 +13,6 @@ ael.Component("auth") {
 ael.Component("secret") { title = "Secret", statement = "Secret." }
 impl.Bind(ref.component("gateway")) { code = [impl.glob("src/server/**")] }
 impl.Bind(ref.component("auth")) {
-    code = [impl.symbol("verify_jwt", file = "src/server/middleware.ts")]
+    code = [impl.symbol("verify_jwt")]
 }
 impl.Bind(ref.component("secret")) { code = [impl.glob("src/secret/**")] }

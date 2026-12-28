@@ -66,7 +66,7 @@ Follow five rules while reading the code:
 
 ## 4. Bind public contracts and verify test claims
 
-Find exact anchor names with `ael scan --path <file> --anchors`.
+Find exact anchor names with `ael scan --path <file> --anchors`. Write the short name (`impl.symbol("append")`, or `Type::method` for a method), and add qualifiers (`impl.symbol("wal::append")`) only when `ael check` reports an ambiguity.
 
 - **Code anchors:** Bind public entry points and types (or cross-module entry points where nothing is exported publicly). Leave private helpers unbound and describe their role in prose—`ael pin` hashes bound signatures, so binding private helpers turns harmless internal refactors into spurious check failures.
 - **Test verifiers:** Read each test to its end before binding it by symbol name. State in `purpose` *only* what its assertions actually prove. If a broken implementation could still pass the test, keep the partial verifier and add an `impl.Gap` naming the regression that would escape; omit the verifier if it proves none of the claim.
@@ -175,14 +175,14 @@ ael.Operation(ref.component("ledger"), "seal_log") {
 
 impl.Bind(ref.component("api")) {code = [impl.glob("src/api/**")]}
 impl.Bind(ref.component("ledger")) {code = [impl.glob("src/ledger/**")]}
-impl.Bind(ref.component("ledger").state("entry_log")) {code = [impl.symbol("EntryLog", "src/ledger/log.rs")]}
+impl.Bind(ref.component("ledger").state("entry_log")) {code = [impl.symbol("EntryLog")]}
 impl.Bind(ref.component("ledger").operation("post_entry")) {
-    code = [impl.symbol("post_entry", "src/ledger/log.rs")]
-    verifiers = [impl.symbol("rejects_unbalanced_entry", "tests/ledger.rs", purpose = "Returns unbalanced error when debits differ from credits.")]
+    code = [impl.symbol("post_entry")]
+    verifiers = [impl.symbol("rejects_unbalanced_entry", purpose = "Returns unbalanced error when debits differ from credits.")]
     gaps = [impl.Gap {reason = "No test reads the log after rejection, so a partial write would still pass."}]
 }
 impl.Bind(ref.component("ledger").operation("seal_log")) {
-    code = [impl.symbol("seal_log", "src/ledger/log.rs")]
+    code = [impl.symbol("seal_log")]
     gaps = [impl.Gap {reason = "No test verifies postings fail after sealing."}]
 }
 impl.Bind(ref.invariant("log_is_balanced")) {

@@ -14,8 +14,9 @@ use ael_model::{
     AgentDiagnostic, BoundVerifierDto, Change, ChangeReport, CheckPhases, ContextEnvelope,
     ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, Diagnostic,
     EditContractBatch, EditContractItem, Entity, EntityKey, EntityKind, FileKind, GitHistoryStatus,
-    GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport, MapPinStatus, MapReport,
-    OwnershipOutcome, PhaseState, RenderedContext, ShowEntityDetail, VerifierRef, Workspace,
+    GitRevisions, GitState, HistoryGitProvenance, HistoryReport, MapPinStatus, MapReport,
+    OwnershipOutcome, PhaseState, Pinfile, RenderedContext, ShowEntityDetail, VerifierRef,
+    Workspace,
 };
 use serde::Serialize;
 use walkdir::WalkDir;
@@ -138,6 +139,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         forbidden_origins: ws.graph.forbidden_component_origins(),
         globs: OwnerGlobSet::compile(&ws.graph),
         corpus_status: map.corpus_status,
+        pins: read_pins(root),
     };
 
     let mut entity_index = BTreeMap::new();
@@ -161,7 +163,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
             continue;
         };
         if entity.key.kind.is_anchorable() {
-            // Without a source index, only code anchors naming their file have a location.
+            // Without a source index, a symbol is located only where `.ael/ael.pins` recorded it.
             for file in binding.file_refs() {
                 bindings_by_file.entry(&file.path).or_default().whole.bind(
                     &entity.key,
@@ -170,7 +172,11 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
                 );
             }
             for sym in binding.symbol_refs() {
-                if let Some(file) = sym.file.as_deref() {
+                if let Some(file) = projection
+                    .pins
+                    .as_ref()
+                    .and_then(|pins| pins.entities.get(&entity.key)?.code_file(sym))
+                {
                     bindings_by_file
                         .entry(file)
                         .or_default()
@@ -182,7 +188,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
             }
         }
         for verifier in &binding.verifiers {
-            if let Some(file) = verifier.file_path() {
+            if let Some(file) = projection.verifier_file(&entity.key, verifier) {
                 bindings_by_file
                     .entry(file)
                     .or_default()
@@ -263,6 +269,8 @@ struct SnapshotProjection<'a> {
     forbidden_origins: ForbiddenOrigins,
     globs: OwnerGlobSet<'a>,
     corpus_status: CorpusStatus,
+    /// `None` when `.ael/ael.pins` is absent, unreadable, or of an unsupported scheme.
+    pins: Option<Pinfile>,
 }
 
 impl SnapshotProjection<'_> {
@@ -342,6 +350,37 @@ impl SnapshotProjection<'_> {
         )
     }
 
+    /// File of a declared verifier: written in the spec, or pinned for a symbol.
+    fn verifier_file<'v>(
+        &'v self,
+        owner: &EntityKey,
+        verifier: &'v VerifierRef,
+    ) -> Option<&'v str> {
+        match verifier {
+            VerifierRef::Symbol(sym) => self.pins.as_ref()?.entities.get(owner)?.verifier_file(sym),
+            VerifierRef::File(_) | VerifierRef::Label(_) => verifier.file_path(),
+        }
+    }
+
+    fn declared_verifier(&self, owner: &EntityKey, verifier: &VerifierRef) -> BoundVerifierDto {
+        BoundVerifierDto {
+            file: self.verifier_file(owner, verifier).map(str::to_owned),
+            ..BoundVerifierDto::declared(owner, verifier)
+        }
+    }
+
+    fn declared_verifiers<'k>(
+        &self,
+        owners: impl Iterator<Item = &'k EntityKey>,
+    ) -> Vec<BoundVerifierDto> {
+        owners
+            .flat_map(|owner| {
+                let verifiers = self.ws.graph.verifier_refs(owner).iter();
+                verifiers.map(move |verifier| self.declared_verifier(owner, verifier))
+            })
+            .collect()
+    }
+
     fn file_contract(
         &self,
         file: &str,
@@ -393,16 +432,15 @@ impl SnapshotProjection<'_> {
         };
         let verifiers = BoundVerifierDto::for_file(
             kind,
-            || declared_verifiers(graph, obligations.direct_verifier_owners()),
+            || self.declared_verifiers(obligations.direct_verifier_owners()),
             || {
                 verifiers
                     .into_iter()
-                    .map(|(key, verifier)| BoundVerifierDto::declared(key, verifier))
+                    .map(|(key, verifier)| self.declared_verifier(key, verifier))
                     .collect()
             },
         );
-        let component_verifiers =
-            declared_verifiers(graph, obligations.component_verifier_owners());
+        let component_verifiers = self.declared_verifiers(obligations.component_verifier_owners());
 
         let mut notes = Vec::new();
         if !exists {
@@ -580,18 +618,14 @@ struct DeclaredBindings<'a> {
     verifiers: Vec<(&'a EntityKey, &'a VerifierRef)>,
 }
 
-fn declared_verifiers<'a>(
-    graph: &Graph,
-    owners: impl Iterator<Item = &'a EntityKey>,
-) -> Vec<BoundVerifierDto> {
-    owners
-        .flat_map(|owner| {
-            graph
-                .verifier_refs(owner)
-                .iter()
-                .map(move |v| BoundVerifierDto::declared(owner, v))
-        })
-        .collect()
+fn read_pins(root: &Path) -> Option<Pinfile> {
+    let path = root.join(".ael/ael.pins");
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    serde_json::from_slice::<Pinfile>(&fs::read(path).ok()?)
+        .ok()
+        .filter(|pins| Pinfile::is_supported_scheme(pins.scheme))
 }
 
 #[cfg(test)]
@@ -918,6 +952,79 @@ impl.Bind(ref.component("queue").operation("inspect")) {
             wire["anchors"][0]["purposes"]["operation.queue::enqueue"][0],
             "Read the job."
         );
+    }
+
+    #[test]
+    fn symbols_are_located_by_their_pins_and_left_out_without_them() {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("shared", &[]).spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
+ael.Operation(ref.component("queue"), "send") { title = "Send", statement = "Send a job." }
+impl.Bind(ref.component("queue")) { code = [impl.symbol("Queue")] }
+impl.Bind(ref.component("queue").operation("send")) {
+    code = [impl.symbol("Queue.send"), impl.symbol("flush"), impl.symbol("unpinned")]
+    verifiers = [impl.symbol("sends_once")]
+}
+"#,
+        );
+        let build = || crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        let spec_only = [".ael/system.k"];
+
+        // Neither missing nor unsupported pins locate a symbol.
+        let paths = |bundle: &WorkbenchBundle| -> Vec<String> {
+            bundle.index.files.keys().cloned().collect()
+        };
+        assert_eq!(paths(&build()), spec_only);
+        let pins = |scheme: u32| {
+            format!(
+                r#"{{
+  "scheme": {scheme},
+  "entities": {{
+    "operation.queue::send": {{
+      "signatures": {{
+        "crate::queue::Queue::send": {{ "file": "src/queue.rs" }},
+        "crate::disk::flush": {{ "file": "src/disk.rs" }},
+        "crate::net::flush": {{ "file": "src/net.rs" }}
+      }},
+      "verifier_symbols": {{ "tests::queue::sends_once": {{ "file": "tests/queue.rs" }} }}
+    }}
+  }}
+}}"#
+            )
+        };
+        repo.write(".ael/ael.pins", &pins(u32::MAX));
+        assert_eq!(paths(&build()), spec_only);
+
+        // `flush` matches two pins, `unpinned` none, and component claims are never pinned.
+        repo.write(".ael/ael.pins", &pins(ael_model::CURRENT_PIN_SCHEME));
+        let bundle = build();
+        assert_eq!(
+            paths(&bundle),
+            [".ael/system.k", "src/queue.rs", "tests/queue.rs"]
+        );
+        let contract = |file: &str| {
+            let item = &bundle.files[bundle.index.files[file].index].contract.items[0];
+            let EditContractItem::Ok { contract, .. } = item else {
+                panic!("expected a contract for {file}");
+            };
+            contract
+        };
+        let source = contract("src/queue.rs");
+        assert_eq!(source.anchors.len(), 1);
+        assert_eq!(source.anchors[0].symbol, "Queue.send");
+        assert_eq!(source.anchors[0].entities, ["operation.queue::send"]);
+        for file in ["src/queue.rs", "tests/queue.rs"] {
+            let [verifier] = contract(file).verifiers.as_slice() else {
+                panic!("expected the verifier in {file}");
+            };
+            assert_eq!(verifier.target, "sends_once");
+            assert_eq!(verifier.file.as_deref(), Some("tests/queue.rs"));
+        }
     }
 
     #[test]

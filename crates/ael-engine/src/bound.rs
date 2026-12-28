@@ -15,7 +15,9 @@ use ael_ast::{
 #[cfg(any(test, feature = "test-support"))]
 use ael_model::EdgeRel;
 use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
-use ael_model::{CodeRef, Entity, EntityKey, EntityKind, Graph, Pinfile, SymbolRef, VerifierRef};
+use ael_model::{
+    CodeRef, Entity, EntityKey, EntityKind, Graph, Pinfile, PinnedEntity, SymbolRef, VerifierRef,
+};
 
 use crate::anchor_recipe::{AnchorBindingKind, BoundByEntry};
 use crate::drift::CoverageSummary;
@@ -68,8 +70,8 @@ impl<'a> AnchorResolution<'a> {
         (resolution, matches)
     }
 
-    /// Structurally resolve a [`SymbolRef`] without `file#name` round-tripping. Files outside
-    /// `owned_files` are searched only when nothing matches there
+    /// Resolve a [`SymbolRef`]. Files outside `owned_files` are searched only when nothing
+    /// matches there
     /// ([`SymbolIndex::resolve_scoped_in`]).
     #[must_use]
     pub fn resolve_scoped_ref(
@@ -77,7 +79,7 @@ impl<'a> AnchorResolution<'a> {
         owned_files: &BTreeSet<String>,
         sym: &SymbolRef,
     ) -> (Self, Vec<&'a SymbolSpan>) {
-        let matches = index.resolve_scoped_in(owned_files, sym.file.as_deref(), &sym.name);
+        let matches = index.resolve_scoped_in(owned_files, &sym.name);
         let resolution = Self::classify(&matches);
         (resolution, matches)
     }
@@ -91,7 +93,7 @@ impl<'a> AnchorResolution<'a> {
         sym: &SymbolRef,
     ) -> (Self, Vec<&'a SymbolSpan>) {
         let matches: Vec<&'a SymbolSpan> = index
-            .resolve_verification_target_in(sym.file.as_deref(), &sym.name)
+            .resolve_verification_target_in(None, &sym.name)
             .into_iter()
             .filter(|span| span.is_verifier_eligible())
             .collect();
@@ -121,15 +123,13 @@ impl ImportPrecedence {
 /// Static empty file scope used when a component declares no ownership files.
 static EMPTY_FILES: BTreeSet<String> = BTreeSet::new();
 
-/// Resolve a `Component`'s `impl.symbol(...)` ownership claim against production declarations.
-///
-/// An explicit `file` scopes the lookup to that file; otherwise the lookup is repository-wide.
+/// Resolve a `Component`'s `impl.symbol(...)` ownership claim against every production declaration.
 pub(crate) fn resolve_component_symbol<'a>(
     index: &'a SymbolIndex,
     sym: &SymbolRef,
 ) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
     let matches: Vec<&SymbolSpan> = index
-        .resolve_scoped_in(&EMPTY_FILES, sym.file.as_deref(), &sym.name)
+        .resolve_scoped_in(&EMPTY_FILES, &sym.name)
         .into_iter()
         .filter(|span| span.is_production())
         .collect();
@@ -370,6 +370,8 @@ pub struct BoundWorkspace<'a> {
     owned_files: BTreeMap<EntityKey, BTreeSet<String>>,
     symbol_anchors_resolve: bool,
     resolved_bindings: OnceLock<ResolvedBindings>,
+    /// Pins of the bound revision. A worktree reads them on first use.
+    pins: OnceLock<Option<Pinfile>>,
 }
 
 impl<'a> BoundWorkspace<'a> {
@@ -468,6 +470,32 @@ impl<'a> BoundWorkspace<'a> {
     pub(crate) const fn with_path_ignore(mut self, ignore: &'a IgnoreFilter) -> Self {
         self.path_ignore = Some(ignore);
         self
+    }
+
+    /// Use the pins of a revision, which has no `.ael/` directory to read them from.
+    pub(crate) fn with_pins(mut self, pins: Option<Pinfile>) -> Self {
+        self.pins = OnceLock::from(pins);
+        self
+    }
+
+    /// Pins that locate a symbol which no longer resolves. Unreadable pins locate nothing: the
+    /// commands that depend on them report the error.
+    fn pinned_entity(&self, key: &EntityKey) -> Option<&PinnedEntity> {
+        self.pins
+            .get_or_init(|| self.spec_dir()?.read_pins().ok().flatten())
+            .as_ref()?
+            .entities
+            .get(key)
+    }
+
+    /// File where the `code` anchor `sym` of `key` was last pinned.
+    pub(crate) fn pinned_code_file(&self, key: &EntityKey, sym: &SymbolRef) -> Option<&str> {
+        self.pinned_entity(key)?.code_file(sym)
+    }
+
+    /// File where the verifier `sym` of `key` was last pinned.
+    pub(crate) fn pinned_verifier_file(&self, key: &EntityKey, sym: &SymbolRef) -> Option<&str> {
+        self.pinned_entity(key)?.verifier_file(sym)
     }
 
     #[must_use]
@@ -646,6 +674,7 @@ impl<'a> BoundWorkspace<'a> {
             owned_files,
             symbol_anchors_resolve,
             resolved_bindings: OnceLock::new(),
+            pins: OnceLock::new(),
         }
     }
 
@@ -968,8 +997,8 @@ impl<'a> BoundWorkspace<'a> {
                                 false
                             }
                             AnchorResolution::Missing => {
-                                if let Some(path) = sym.file.as_deref() {
-                                    let file = normalize_repo_path(path).into_owned();
+                                if let Some(file) = self.pinned_verifier_file(entity_key, sym) {
+                                    let file = file.to_owned();
                                     out.verifier_entities_by_path
                                         .entry(file.clone())
                                         .or_default()
@@ -1963,10 +1992,9 @@ impl<'a> BoundWorkspace<'a> {
                             AnchorResolution::Ambiguous => {
                                 matches.iter().any(|span| span.file.as_str() == norm_str)
                             }
-                            AnchorResolution::Missing => sym
-                                .file
-                                .as_deref()
-                                .is_some_and(|f| normalize_repo_path(f).as_ref() == norm_str),
+                            AnchorResolution::Missing => {
+                                self.pinned_verifier_file(entity_key, sym) == Some(norm_str)
+                            }
                         };
                         if hit {
                             matched = true;

@@ -20,7 +20,7 @@ impl.Bind(ref.component("fixture")) {
 impl.Bind(ref.component("fixture").operation("tick")) {
     code = [
         impl.file("src/lib.rs")
-        impl.symbol("tick", file = "src/lib.rs")
+        impl.symbol("tick")
     ]
 }
 "#;
