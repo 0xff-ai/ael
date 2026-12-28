@@ -65,12 +65,12 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
-- **Breaking:** the `Config` kind, `ConfigGate` and every `when` field are
-  gone, along with `spec/config-gate` and `vet/unconditioned-config-ref`. State
-  the condition with `holds_in` on the guarantee, drop gates on operations and
-  flows, and delete `config.*` entries from `.ael/ael.pins` before running `ael
-  pin`. `ael diff` cannot compare against a revision that still declares a
-  `Config`.
+- **Breaking:** the `Config` kind, `ConfigGate` and the `when` gates on
+  constraints, invariants, operations and flows are gone, along with
+  `spec/config-gate` and `vet/unconditioned-config-ref`. State the condition
+  with `holds_in` on the guarantee, drop gates on operations and flows, and
+  delete `config.*` entries from `.ael/ael.pins` before running `ael pin`.
+  `ael diff` cannot compare against a revision that still declares a `Config`.
 
 ### Fixed
 
