@@ -147,7 +147,7 @@ ael.Interface("k8s_api") {
     title = "Kubernetes API"
     statement = "Versioned HTTP/Protobuf REST CRUD + chunked List-Watch streaming API keyed by Group/Version/Resource."
     compatibility = "Strict API deprecation policy across minor releases; hub/spoke version conversion."
-    delivery = "monotonic resourceVersion watch stream; clients relist on 410 Gone"
+    description = "Monotonic resourceVersion watch stream; clients relist on 410 Gone."
     preserves = [ref.Invariant("optimistic_concurrency_rv"), ref.Invariant("watch_monotonic_rv")]
 }
 

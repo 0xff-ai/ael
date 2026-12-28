@@ -179,6 +179,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Breaking:** `delivery` on `ael.Interface` is gone. Delete it and write an
+  `ael.Invariant` that the interface lists in `preserves`.
 - **Breaking:** `runtime` on `ael.Component` and `ael.Extern` is gone. Delete
   it; a rule about where code runs is an `ael.Invariant`.
 - **Breaking:** `effects` on operations and flows, `ael.EffectSpec` and the rule
