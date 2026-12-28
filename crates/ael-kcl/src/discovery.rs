@@ -2,9 +2,11 @@
 //! and static `id` collision detection.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use ael_model::{Diagnostic, EntityId, EntityKey, EntityKind, Rule, SourceLoc};
 use kcl_ast::ast::{CallExpr, ConfigExpr, Expr, SchemaExpr, Stmt};
+use kcl_ast::walker::MutSelfWalker;
 
 use crate::layout::ParsedModule;
 
@@ -156,6 +158,38 @@ impl SchemaHierarchy {
         out
     }
 
+    /// Locate the entity expressions whose id is only known after evaluation, such as those in a
+    /// comprehension or lambda.
+    #[must_use]
+    pub(crate) fn discover_generators(
+        &self,
+        modules: &[ParsedModule],
+        live_files: &[PathBuf],
+    ) -> GeneratorLocs {
+        let mut locs = GeneratorLocs::default();
+        for parsed in modules {
+            let mut walker = GeneratorWalker {
+                hierarchy: self,
+                found: Vec::new(),
+            };
+            walker.walk_module(&parsed.module);
+            let dir = live_files
+                .contains(&parsed.path)
+                .then(|| parsed.path.parent().map(Path::to_path_buf))
+                .flatten();
+            for (kind, line) in walker.found {
+                locs.0
+                    .entry((dir.clone(), kind))
+                    .or_default()
+                    .push(SourceLoc {
+                        file: parsed.path.clone(),
+                        line,
+                    });
+            }
+        }
+        locs
+    }
+
     /// Scan parsed KCL modules for `impl.Bind(...)` and `security.Label(...)` blocks and capture
     /// their exact `(file, line)` declaration locations per target [`EntityKey`].
     #[must_use]
@@ -212,6 +246,44 @@ impl SchemaHierarchy {
             }
         }
         overlays
+    }
+}
+
+/// Entity expressions without a literal id, by kind and live directory. Those in shared modules
+/// (`.ael/ext/`) have no directory, since any live directory can call them.
+#[derive(Debug, Default)]
+pub(crate) struct GeneratorLocs(BTreeMap<(Option<PathBuf>, EntityKind), Vec<SourceLoc>>);
+
+impl GeneratorLocs {
+    /// Return the expression that generated an entity of `kind` evaluated in `dir`, or `None` when
+    /// several could have.
+    pub(crate) fn locate(&self, dir: &Path, kind: EntityKind) -> Option<&SourceLoc> {
+        let mut candidates = [Some(dir.to_path_buf()), None]
+            .into_iter()
+            .filter_map(|dir| self.0.get(&(dir, kind)))
+            .flatten();
+        let first = candidates.next()?;
+        candidates.next().is_none().then_some(first)
+    }
+}
+
+/// Collects entity expressions without a literal id at any depth of a module.
+struct GeneratorWalker<'a> {
+    hierarchy: &'a SchemaHierarchy,
+    found: Vec<(EntityKind, u64)>,
+}
+
+impl MutSelfWalker for GeneratorWalker<'_> {
+    fn walk_schema_expr(&mut self, schema_expr: &SchemaExpr) {
+        if let Some(kind) = self.hierarchy.resolve(&schema_expr.name.node.get_name())
+            && extract_entity_id(kind, schema_expr).is_none()
+        {
+            self.found.push((kind, schema_expr.name.line));
+        }
+        for arg in &schema_expr.args {
+            self.walk_expr(&arg.node);
+        }
+        self.walk_expr(&schema_expr.config.node);
     }
 }
 

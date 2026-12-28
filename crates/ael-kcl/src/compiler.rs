@@ -17,8 +17,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ael_model::{
-    Change, Diagnostic, Entity, EntityKey, Graph, ImplBinding, PackId, Rule, SecurityBinding,
-    Severity, SourceLoc, SystemContext, Term, Workspace, WorkspaceContext, normalize_context_key,
+    Change, Diagnostic, Entity, EntityBody, EntityKey, Graph, ImplBinding, PackId, Rule,
+    SecurityBinding, Severity, SourceLoc, SystemContext, Term, Workspace, WorkspaceContext,
+    normalize_context_key,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
@@ -32,7 +33,8 @@ use crate::KclError;
 use crate::cache::Snapshot;
 use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
 use crate::discovery::{
-    ContextKind, DiscoveredContext, DiscoveredEntity, DiscoveredOverlays, SchemaHierarchy,
+    ContextKind, DiscoveredContext, DiscoveredEntity, DiscoveredOverlays, GeneratorLocs,
+    SchemaHierarchy,
 };
 use crate::isolation::{KCL_STDLIB_PACKAGES, KclImportPath};
 use crate::layout::{
@@ -251,7 +253,7 @@ pub fn has_authored_files(ael_dir: &Path) -> Result<bool> {
 struct LiveEvalBundle {
     systems: Vec<(Value, PathBuf, SourceLoc)>,
     terms: Vec<(Value, PathBuf, SourceLoc)>,
-    entities: Vec<Value>,
+    entities: Vec<(Value, PathBuf)>,
     impl_binds: Vec<(Value, SourceLoc)>,
     security_binds: Vec<(Value, SourceLoc)>,
 }
@@ -335,6 +337,7 @@ impl WorkspaceLayout {
                 .filter(|m| self.live_files.contains(&m.path)),
         );
         let discovered = hierarchy.discover_entities(&live_and_ext.modules, &mut diagnostics);
+        let generators = hierarchy.discover_generators(&live_and_ext.modules, &self.live_files);
         let discovered_overlays = hierarchy.discover_overlays(&live_and_ext.modules);
         if diagnostics
             .iter()
@@ -386,10 +389,17 @@ impl WorkspaceLayout {
 
         let declarations = bundle.decode(
             discovered,
+            &generators,
             discovered_context,
             discovered_overlays,
             &prepared.layout.ael_dir,
         )?;
+        diagnostics.extend(
+            declarations
+                .entities
+                .iter()
+                .filter_map(|entity| misowned_entity(entity, &entity_by_loc)),
+        );
         let context =
             WorkspaceContext::build(declarations.systems, declarations.terms, &mut diagnostics);
 
@@ -735,7 +745,9 @@ impl PreparedWorkspace {
                     .extend(arr.into_iter().map(|v| (v, dir.clone(), dir_loc.clone())));
             }
             if let Some(Value::Array(arr)) = obj.remove(ENTITIES.output) {
-                combined.entities.extend(arr);
+                combined
+                    .entities
+                    .extend(arr.into_iter().map(|v| (v, dir.clone())));
             }
             if let Some(Value::Array(arr)) = obj.remove(IMPL_BINDS.output) {
                 combined
@@ -819,11 +831,12 @@ impl LiveEvalBundle {
     fn decode(
         self,
         discovered: Vec<DiscoveredEntity>,
+        generators: &GeneratorLocs,
         discovered_context: Vec<DiscoveredContext>,
         discovered_overlays: DiscoveredOverlays,
         ael_dir: &Path,
     ) -> Result<CompiledDeclarations> {
-        let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
+        let loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
             .into_iter()
             .map(|item| (item.key, item.loc))
             .collect();
@@ -876,13 +889,16 @@ impl LiveEvalBundle {
         }
 
         let mut entities = Vec::with_capacity(self.entities.len());
-        for val in self.entities {
+        for (val, dir) in self.entities {
             let Value::Object(raw) = val else {
                 continue;
             };
             let mut entity = Entity::from_raw_map(raw)
                 .map_err(|err| anyhow!("decoding entity from KCL output: {err}"))?;
-            entity.loc = loc_map.remove(&entity.key);
+            entity.loc = loc_map
+                .get(&entity.key)
+                .or_else(|| generators.locate(&dir, entity.key.kind))
+                .cloned();
             entities.push(entity);
         }
 
@@ -922,6 +938,46 @@ impl LiveEvalBundle {
             security_binds,
         })
     }
+}
+
+/// Reject a component-owned entity whose `component` is not the one its id names.
+///
+/// This cannot be a schema `check`. When an `ext` schema inherits a check that reads `component`,
+/// KCL drops the attribute from the instance.
+fn misowned_entity(
+    entity: &Entity,
+    entity_by_loc: &BTreeMap<SourceLoc, EntityKey>,
+) -> Option<Diagnostic> {
+    let owner = match &entity.body {
+        EntityBody::State(state) => state.component.key().id,
+        EntityBody::Operation(operation) => operation.component.key().id,
+        EntityBody::Config(config) => config.component.key().id,
+        _ => return None,
+    };
+    let id = entity.key.id.as_str();
+    let (named, slug) = id.split_once("::").unwrap_or(("", id));
+    if named == owner.as_str() {
+        return None;
+    }
+    // An overridden id differs from the one discovered from the constructor arguments.
+    let constructed = format!("{owner}::{slug}");
+    let loc = entity.loc.clone().or_else(|| {
+        entity_by_loc
+            .iter()
+            .find(|(_, key)| key.kind == entity.key.kind && key.id.as_str() == constructed)
+            .map(|(loc, _)| loc.clone())
+    });
+    Some(
+        Diagnostic::new(
+            Rule::SpecSchema,
+            format!(
+                "{} belongs to component `{owner}`, but its id must start with `{owner}::`",
+                entity.key
+            ),
+        )
+        .with_entity(entity.key.clone())
+        .with_loc(loc),
+    )
 }
 
 type OverlayLocPool = BTreeMap<EntityKey, BTreeMap<PathBuf, VecDeque<SourceLoc>>>;

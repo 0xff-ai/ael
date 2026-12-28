@@ -256,7 +256,7 @@ Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.ledger:
 
 Use `.ael/ext/*.k` for rules specific to your repository. Subclass a core kind, add typed fields and constrain them with a `check:` block. For example, an idempotent endpoint must name its retry header.
 
-A top-level kind takes `[slug: str]` and sets `id = slug`. A kind owned by a component (`State`, `Operation`, `Config`) takes `[comp: ael.ComponentRef, slug: str]` and sets both `id` and `component`. Save this schema in `.ael/ext/endpoint.k`.
+A top-level kind takes `[slug: str]` and sets `id = slug`. A kind owned by a component (`State`, `Operation`, `Config`) takes `[comp: ael.ComponentRef, slug: str]` and sets both `id` and `component`. AEL rejects an `id` or `component` that differs from these arguments. Save this schema in `.ael/ext/endpoint.k`.
 
 ```kcl
 import ael

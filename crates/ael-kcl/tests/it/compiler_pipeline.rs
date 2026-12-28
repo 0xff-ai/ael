@@ -1748,3 +1748,233 @@ ael.Component("dup") { title = "Two", statement = "Second." }
         );
     }
 }
+
+/// Assert that `declaration`, on line 6 of `.ael/system.k`, is rejected there by `spec/schema`.
+fn assert_rejected_on_line_6(name: &str, declaration: &str, expected: &str) {
+    let system = format!(
+        "import ael\nimport ael.ref\n\n\
+         ael.Component(\"api\") {{ title = \"Api\", statement = \"Serves.\" }}\n\
+         ael.Component(\"db\") {{ title = \"Db\", statement = \"Stores.\" }}\n\
+         {declaration}\n"
+    );
+    let repo = workspace(&[(".ael/system.k", &system)]);
+    let ws = load_workspace(repo.root()).unwrap_or_else(|err| panic!("`{name}`: {err:#}"));
+    assert!(
+        ws.graph.diagnostics.iter().any(|d| {
+            d.rule == Rule::SpecSchema
+                && d.message.contains(expected)
+                && d.loc
+                    .as_ref()
+                    .is_some_and(|loc| loc.file.ends_with("system.k") && loc.line == 6)
+        }),
+        "`{name}` must be rejected on line 6 with `{expected}`: {:?}",
+        ws.graph.diagnostics
+    );
+}
+
+#[test]
+fn entity_kind_cannot_be_overridden() {
+    for kind in EntityKind::ALL {
+        let args = match kind {
+            EntityKind::State | EntityKind::Operation | EntityKind::Config => {
+                "ref.component(\"api\"), \"x\""
+            }
+            _ => "\"x\"",
+        };
+        let (head, tail) = kind.as_str().split_at(1);
+        let schema = format!("{}{tail}", head.to_uppercase());
+        let other = if kind == EntityKind::Component {
+            EntityKind::Flow
+        } else {
+            EntityKind::Component
+        };
+        assert_rejected_on_line_6(
+            kind.as_str(),
+            &format!(
+                "ael.{schema}({args}) {{ kind = \"{other}\", title = \"X\", statement = \"X.\" }}"
+            ),
+            &format!("expected str({kind}), got str({other})"),
+        );
+    }
+}
+
+#[test]
+fn entity_identity_must_match_constructor_arguments() {
+    for (name, declaration, expected) in [
+        (
+            "id",
+            "ael.Component(\"x\") { id = \"y\", title = \"X\", statement = \"X.\" }",
+            "id must equal the slug `x`, got `y`",
+        ),
+        (
+            "component_owned_id",
+            "ael.Operation(ref.component(\"api\"), \"x\") { id = \"db::x\", title = \"X\", statement = \"X.\" }",
+            "operation.db::x belongs to component `api`",
+        ),
+        (
+            "owning_component",
+            "ael.Operation(ref.component(\"api\"), \"x\") { component = ref.component(\"db\"), title = \"X\", statement = \"X.\" }",
+            "operation.api::x belongs to component `db`",
+        ),
+        (
+            "ref_kind",
+            "ael.Component(\"x\") { uses = [ael.ComponentRef { id = \"db\", kind = \"flow\" }], title = \"X\", statement = \"X.\" }",
+            "expected str(component), got str(flow)",
+        ),
+    ] {
+        assert_rejected_on_line_6(name, declaration, expected);
+    }
+}
+
+#[test]
+fn extension_identity_must_match_constructor_arguments() {
+    const EXT_K: &str = "import ael\n\n\
+        schema Service[slug: str](ael.Component):\n    id = slug\n\n\
+        schema Command[comp: ael.ComponentRef, slug: str](ael.Operation):\n    \
+            id = \"${comp.id}::${slug}\" if (comp and len(slug) > 0) else \"\"\n\n\
+        schema Query[comp: ael.ComponentRef, slug: str](Command):\n    subtype = \"query\"\n";
+    let prose = "title = \"X\", statement = \"X.\"";
+    for (declaration, expected) in [
+        (
+            format!("ext.Service(\"x\") {{ id = \"y\", {prose} }}"),
+            "id must equal the slug `x`, got `y`",
+        ),
+        (
+            format!("ext.Command(ref.component(\"api\"), \"x\") {{ id = \"api::y\", {prose} }}"),
+            "id must end with the slug `::x`, got `api::y`",
+        ),
+        (
+            format!("ext.Query(ref.component(\"api\"), \"x\") {{ id = \"api::y\", {prose} }}"),
+            "id must end with the slug `::x`, got `api::y`",
+        ),
+        (
+            format!("ext.Service(\"x\") {{ kind = \"flow\", {prose} }}"),
+            "expected str(component), got str(flow)",
+        ),
+    ] {
+        let system = format!(
+            "import ael\nimport ael.ref\nimport ext\n\n\
+             ael.Component(\"api\") {{ title = \"Api\", statement = \"Serves.\" }}\n\
+             {declaration}\n"
+        );
+        let repo = workspace(&[(".ael/ext/kinds.k", EXT_K), (".ael/system.k", &system)]);
+        let ws = load_workspace(repo.root()).expect("load workspace");
+        assert!(
+            ws.graph.diagnostics.iter().any(|d| {
+                d.rule == Rule::SpecSchema
+                    && d.message.contains(expected)
+                    && d.loc.as_ref().is_some_and(|loc| loc.line == 6)
+            }),
+            "`{declaration}`: {:?}",
+            ws.graph.diagnostics
+        );
+    }
+}
+
+#[test]
+fn extension_without_a_slug_argument_can_set_its_id() {
+    let repo = workspace(&[
+        (
+            ".ael/ext/service.k",
+            "import ael\n\nschema Service(ael.Component):\n    runtime = \"service\"\n",
+        ),
+        (
+            ".ael/system.k",
+            "import ext\n\next.Service { id = \"api\", title = \"Api\", statement = \"Serves.\" }\n",
+        ),
+    ]);
+    let ws = load_workspace(repo.root()).expect("compile extension without arguments");
+    assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
+    assert!(
+        ws.graph
+            .entities
+            .contains_key(&EntityKey::new(EntityKind::Component, "api"))
+    );
+}
+
+#[test]
+fn generated_entities_keep_the_location_of_their_declaration() {
+    let repo = workspace(&[
+        (
+            ".ael/system.k",
+            "import ael\nimport ael.ref\n\n\
+             ael.Component(\"api\") { title = \"Api\", statement = \"Serves.\" }\n\
+             _shards = [\n    \
+                 ael.Component(name) { title = \"Shard\", statement = \"Stores.\", uses = [ref.component(\"missing\")] }\n    \
+                 for name in [\"a\", \"b\"]\n\
+             ]\n\
+             _flag = lambda slug: str -> ael.Config {\n    \
+                 ael.Config(ref.component(\"api\"), slug) { title = \"Flag\", statement = \"Toggles.\" }\n\
+             }\n\
+             _flags = [_flag(\"x\"), _flag(\"y\")]\n",
+        ),
+        (
+            ".ael/ext/make.k",
+            "import ael\n\n\
+             requirement = lambda slug: str -> ael.Requirement {\n    \
+                 ael.Requirement(slug) { title = \"R\", statement = \"R.\" }\n\
+             }\n",
+        ),
+        (
+            ".ael/shared/shared.k",
+            "import ext\n\n_r = ext.requirement(\"r\")\n",
+        ),
+        // The local comprehension and the shared lambda both generate requirements.
+        (
+            ".ael/mixed/mixed.k",
+            "import ael\nimport ext\n\n\
+             _p = ext.requirement(\"p\")\n\
+             _q = [ael.Requirement(n) { title = \"Q\", statement = \"Q.\" } for n in [\"q\"]]\n",
+        ),
+        // Two generators of one kind in a directory: neither can be attributed.
+        (
+            ".ael/sub/ambiguous.k",
+            "import ael\n\n\
+             _a = [ael.Component(n) { title = \"A\", statement = \"A.\" } for n in [\"c\"]]\n\
+             _b = [ael.Component(n) { title = \"B\", statement = \"B.\" } for n in [\"d\"]]\n",
+        ),
+    ]);
+    let ws = load_workspace(repo.root()).expect("compile generated entities");
+    let line = |kind, id: &str| {
+        ws.graph.entities[&EntityKey::new(kind, id)]
+            .loc
+            .as_ref()
+            .map(|loc| loc.line)
+    };
+    assert_eq!(line(EntityKind::Component, "api"), Some(4));
+    assert_eq!(line(EntityKind::Component, "a"), Some(6));
+    assert_eq!(line(EntityKind::Component, "b"), Some(6));
+    assert_eq!(line(EntityKind::Config, "api::x"), Some(10));
+    assert_eq!(line(EntityKind::Requirement, "r"), Some(4));
+    assert_eq!(line(EntityKind::Requirement, "p"), None);
+    assert_eq!(line(EntityKind::Requirement, "q"), None);
+    assert_eq!(line(EntityKind::Component, "c"), None);
+    assert_eq!(line(EntityKind::Component, "d"), None);
+
+    let unresolved: Vec<_> = ws
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::SpecUnresolvedRef)
+        .map(|d| d.loc.as_ref().map(|loc| loc.line))
+        .collect();
+    assert_eq!(unresolved, vec![Some(6), Some(6)]);
+}
+
+#[test]
+fn duplicate_from_a_template_instance_points_at_its_declaration() {
+    let repo = workspace(&[(
+        ".ael/system.k",
+        "import ael\n\n\
+         _base = ael.Component(\"api\") { title = \"Api\", statement = \"Serves.\" }\n\
+         api = _base | { statement = \"Serves requests.\" }\n",
+    )]);
+    let ws = load_workspace(repo.root()).expect("compile template instance");
+    let duplicate = ws
+        .graph
+        .diagnostics
+        .iter()
+        .find(|d| d.rule == Rule::SpecDuplicateId)
+        .expect("template and derived instance share an id");
+    assert_eq!(duplicate.loc.as_ref().map(|loc| loc.line), Some(3));
+}

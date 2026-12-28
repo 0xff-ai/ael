@@ -41,4 +41,5 @@ schema Change[slug: str](ael.Documented):
 
     check:
         len(slug) > 0, "Change slug must be non-empty"
+        id == "change.${slug}", "id must equal `change.${slug}`, got `${id}`"
         rationale and len(rationale) > 0, "Change rationale must be non-empty"

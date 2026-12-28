@@ -78,7 +78,8 @@ schema Component[slug: str](Entity):
     Bind repo files to internal components via `impl.Bind.code` globs; set `external = True` for third-party deps outside this repo and bind their packages via `impl.Bind.code`.
     """
     id = slug
-    kind = "component"
+    kind: "component" = "component"
+    _slug?: str = slug
     parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids` and `internal` visibility shields this subtree from outside `parent`.
     external: bool = False # True for third-party deps/services outside this repo (external components accept `impl.package` entries in `impl.Bind.code`, not repo globs).
     visibility: Visibility = "public" # `"public"` or `"internal"` (private to `parent`'s subtree, enforced by `arch/visibility`).
@@ -90,14 +91,21 @@ schema Component[slug: str](Entity):
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this component.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this component.
 
+    check:
+        id == _slug if _slug, "id must equal the slug `${_slug}`, got `${id}`"
+
 schema Interface[slug: str](Entity):
     """Named boundary contract: API surface, wire protocol, durable format, plugin ABI, or stream."""
     id = slug
-    kind = "interface"
+    kind: "interface" = "interface"
+    _slug?: str = slug
     mechanism: Mechanism # Boundary form (`api`, `wire`, `format`, `plugin`, or `stream`); changes are breaking in `ael diff`.
     compatibility?: str # Versioning, evolution, or deprecation contract (e.g. `"semver 1.x"`).
     delivery?: str # Transport or messaging guarantee (e.g. `"at-least-once"`, `"ordered per partition"`).
     preserves?: [InvariantRef] # `Invariant`s guaranteed across every call or message on this interface.
+
+    check:
+        id == _slug if _slug, "id must equal the slug `${_slug}`, got `${id}`"
 
 schema Transition:
     """Typed state-machine edge between two declared `State.phases`, triggered by authorized `Operation`s."""
@@ -112,8 +120,9 @@ schema Transition:
 schema State[comp: ComponentRef, slug: str](Entity):
     """Component-owned durable store, WAL, cache, stream, in-memory model, IR, pool, or state machine."""
     id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
-    kind = "state"
+    kind: "state" = "state"
     component: ComponentRef = comp
+    _slug?: str = slug
     form: StateForm # Archetype (`store`, `log`, `stream`, `cache`, `model`, `ir`, `pool`); `"cache"` requires `invalidation`.
     persistence: Persistence = "memory" # Durability tier (`memory`, `disk`, `replicated`, or `kernel`).
     access: StateAccess = "owner_only" # Cross-component access policy enforced by `arch/state-access`.
@@ -126,6 +135,7 @@ schema State[comp: ComponentRef, slug: str](Entity):
     preserves?: [InvariantRef] # `Invariant`s upheld by this state's durability or transition rules.
 
     check:
+        id.endswith("::${_slug}") if _slug, "id must end with the slug `::${_slug}`, got `${id}`"
         (invalidation and len(invalidation) > 0) if form == "cache", "Cache state must declare an invalidation policy"
         (phases and len(phases) > 0) if transitions, "States declaring transitions must declare phases"
         all t in transitions {

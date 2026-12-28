@@ -1266,10 +1266,17 @@ fn extract_schema_doc(
         }
     }
 
+    // `_name` attributes, and the checks on them, are not part of the authoring surface.
+    let private: Vec<String> = fields
+        .extract_if(.., |field| field.name.starts_with('_'))
+        .map(|field| field.name)
+        .collect();
+
     let check_blocks = schema
         .checks
         .iter()
         .filter_map(|check| extract_node_source(check, lines))
+        .filter(|check| !private.iter().any(|name| check.contains(name)))
         .collect();
 
     SchemaDoc {

@@ -20,55 +20,55 @@ schema Ref:
 
 schema RequirementRef(Ref):
     """Ref to `Requirement` (`ref.requirement`)."""
-    kind = "requirement"
+    kind: "requirement" = "requirement"
 
 schema ConstraintRef(Ref):
     """Ref to `Constraint` (`ref.constraint`)."""
-    kind = "constraint"
+    kind: "constraint" = "constraint"
 
 schema InvariantRef(Ref):
     """Ref to `Invariant` (`ref.invariant`)."""
-    kind = "invariant"
+    kind: "invariant" = "invariant"
 
 schema MeasureRef(Ref):
     """Ref to `Measure` (`ref.measure`)."""
-    kind = "measure"
+    kind: "measure" = "measure"
 
 schema InterfaceRef(Ref):
     """Ref to `Interface` (`ref.interface`)."""
-    kind = "interface"
+    kind: "interface" = "interface"
 
 schema StateRef(Ref):
     """Ref to `State` (`ref.component(...).state(...)`)."""
-    kind = "state"
+    kind: "state" = "state"
 
 schema OperationRef(Ref):
     """Ref to `Operation` (`ref.component(...).operation(...)`)."""
-    kind = "operation"
+    kind: "operation" = "operation"
 
 schema FlowRef(Ref):
     """Ref to `Flow` (`ref.flow`)."""
-    kind = "flow"
+    kind: "flow" = "flow"
 
 schema ConfigRef(Ref):
     """Ref to `Config` (`ref.component(...).config(...)`)."""
-    kind = "config"
+    kind: "config" = "config"
 
 schema DecisionRef(Ref):
     """Ref to `Decision` (`ref.decision`)."""
-    kind = "decision"
+    kind: "decision" = "decision"
 
 schema TradeoffRef(Ref):
     """Ref to `Tradeoff` (`ref.tradeoff`)."""
-    kind = "tradeoff"
+    kind: "tradeoff" = "tradeoff"
 
 schema AssumptionRef(Ref):
     """Ref to `Assumption` (`ref.assumption`)."""
-    kind = "assumption"
+    kind: "assumption" = "assumption"
 
 schema ComponentRef(Ref):
     """Ref to `Component` (`ref.component`) with `.operation()`, `.state()`, and `.config()` builders."""
-    kind = "component"
+    kind: "component" = "component"
 
     # Build an `OperationRef` with `id = "<component>::<slug>"`.
     operation: (str) -> OperationRef = lambda slug: str -> OperationRef {
@@ -122,6 +122,8 @@ schema Documented:
 
 schema Entity(Documented):
     """Base schema inherited by all 13 core AEL entity kinds (do not instantiate directly)."""
+    # Each kind copies its `slug` argument to `_slug` and checks `id` against the copy. KCL leaves the
+    # argument itself unset in a `check` inherited from another package, such as by an `ext` schema.
     id: str # Stable canonical `snake_case` identifier, unique within its `kind`.
     kind: EntityKind # Fixed discriminator set automatically by each concrete entity schema.
     subtype?: str # Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.
