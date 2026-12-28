@@ -158,8 +158,6 @@ function stubBody(kind: EntityKind): EntityBody {
       return { Constraint: { category: 'policy' } };
     case 'invariant':
       return { Invariant: { category: 'safety' } };
-    case 'measure':
-      return { Measure: { unit: 'ms' } };
     case 'component':
       return { Component: { external: false, visibility: 'public' } };
     case 'interface':

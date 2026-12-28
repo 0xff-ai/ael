@@ -249,18 +249,18 @@ Layers import strictly downward, keeping the core small while letting any reposi
 └───────────────────────┘ └───────────────────────┘ └────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Core   ael                                                                │
-│  Context (`System`, `Term`) + 12 core kinds across the four facets         │
+│  Context (`System`, `Term`) + 11 core kinds across the four facets         │
 └────────────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Base   ael.base                                                           │
-│  Shared fields (Documented, Entity), typed Refs, and Bound                 │
+│  Shared fields (Documented, Entity) and typed Refs                         │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Layer | Primitives | Role |
 | --- | --- | --- |
 | **Context** | `System`, `Term` | Optional, anonymous system identity, scope, and canonical domain terms preceding the four facets. |
-| **Intent** | `Requirement`, `Constraint`, `Invariant`, `Measure` | What the system delivers, external limits, invariants, the regimes they hold in, measured bounds. |
+| **Intent** | `Requirement`, `Constraint`, `Invariant` | What the system delivers, external limits, invariants, the regimes they hold in. |
 | **Architecture** | `Component`, `Interface`, `State` | Subsystems, dependency boundaries (`uses`, `forbids`), APIs, owned state. |
 | **Behavior** | `Operation`, `Flow` | Entry points, `pre`/`post`/`errors`, runtime effects, flows. |
 | **Reasoning** | `Decision`, `Tradeoff`, `Assumption` | Why the design exists, rejected alternatives, tensions, premises. |

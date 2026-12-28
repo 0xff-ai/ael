@@ -24,10 +24,7 @@ ael.Requirement("pci_isolation") {
 
 ael.Requirement("bounded_confirm_latency") {
     title = "Bounded confirm latency"
-    statement = "Payment confirmation completes within interactive checkout latency SLOs under peak load."
-    bounds = [
-        ael.Bound { measure = ref.measure("confirm_p99_ms"), op = "<=", limit = 400, workload = "peak" }
-    ]
+    statement = "Payment confirmation completes within 400 ms at p99 under peak load."
 }
 
 ael.Constraint("card_networks_not_rollbackable") {
@@ -74,13 +71,6 @@ ael.Invariant("authenticated_payment_request") {
         ref.component("payment_intents").operation("confirm_payment_intent")
         ref.component("payment_intents").operation("refund_payment")
     ]
-}
-
-ael.Measure("confirm_p99_ms") {
-    unit = "ms"
-    scope = [ref.component("payment_intents")]
-    title = "Confirm p99 ms"
-    statement = "End-to-end p99 latency of confirm_payment_intent including idempotency locking, card_vault authorization, and ledger posting."
 }
 
 # --- Components, Interfaces & State ---
@@ -322,7 +312,6 @@ ael.Tradeoff("recovery_point_durability_vs_confirm_latency") {
             item = ref.requirement("bounded_confirm_latency")
             direction = "degrades"
             explanation = "Adds synchronous local DB recovery-point writes on the critical path of every confirm_payment_intent call."
-            measures = [ref.measure("confirm_p99_ms")]
         }
     ]
 }
@@ -363,7 +352,7 @@ impl.Bind(ref.invariant("authenticated_payment_request")) {
     verifiers = [impl.symbol("auth_tests::rejects_unauthenticated_payment")]
 }
 
-impl.Bind(ref.measure("confirm_p99_ms")) {
+impl.Bind(ref.requirement("bounded_confirm_latency")) {
     verifiers = [impl.symbol("latency_benches::bench_confirm_p99_peak")]
 }
 

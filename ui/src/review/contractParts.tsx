@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import type { Effect, MapEffectForbid, MapRule, ScopedRuleDto } from '../ael/schema';
-import { BoundExpr, HoldsIn, Prose, Ref, Stamp } from '../atoms';
+import { HoldsIn, Prose, Ref, Stamp } from '../atoms';
 import { Section } from './parts';
 
 export function Effects({ values }: { values: readonly Effect[] }) {
@@ -76,9 +76,6 @@ export function Rules({ label, rules }: { label: string; rules?: readonly Rule[]
             <Prose text={rule.statement} />
             <HoldsIn regimes={rule.holds_in} />
             {rule.description && <Prose text={rule.description} />}
-            {rule.bounds?.map((bound) => (
-              <BoundExpr key={JSON.stringify(bound)} bound={bound} />
-            ))}
             <dl className="flex flex-col gap-1.5">
               <RuleScope rule={rule} />
               <ReferenceField label="Assumes" keys={rule.assumes} />

@@ -13,9 +13,6 @@ constraint = lambda slug: str -> ael.ConstraintRef { ael.ConstraintRef { id = sl
 # Build a typed `InvariantRef` for `ael.Invariant("<slug>")`.
 invariant = lambda slug: str -> ael.InvariantRef { ael.InvariantRef { id = slug } }
 
-# Build a typed `MeasureRef` for `ael.Measure("<slug>")`.
-measure = lambda slug: str -> ael.MeasureRef { ael.MeasureRef { id = slug } }
-
 # Build a typed `ComponentRef` for `ael.Component("<slug>")` (exposes `.operation()`, `.state()`).
 component = lambda slug: str -> ael.ComponentRef { ael.ComponentRef { id = slug } }
 

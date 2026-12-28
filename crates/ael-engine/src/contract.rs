@@ -998,7 +998,6 @@ fn collect_requirements<'a>(
             },
             holds_in: entity.holds_in().clone(),
             assumes: Vec::new(),
-            bounds: graph.bounds_for_entity(key),
         });
         local.entities.insert(key);
     }

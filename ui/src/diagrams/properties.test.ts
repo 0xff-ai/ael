@@ -91,7 +91,6 @@ const stateRefGen = shortWordGen.map((id) => ({ kind: 'state' as const, id }));
 const compRefGen = shortWordGen.map((id) => ({ kind: 'component' as const, id }));
 const invRefGen = shortWordGen.map((id) => ({ kind: 'invariant' as const, id }));
 const reqRefGen = shortWordGen.map((id) => ({ kind: 'requirement' as const, id }));
-const measureRefGen = shortWordGen.map((id) => ({ kind: 'measure' as const, id }));
 const flowRefGen = shortWordGen.map((id) => ({ kind: 'flow' as const, id }));
 const decisionRefGen = shortWordGen.map((id) => ({ kind: 'decision' as const, id }));
 
@@ -239,15 +238,7 @@ describe('Hegel properties: diagram layouts', () => {
           gs.oneOf<{ kind: 'requirement' | 'invariant'; id: string }>(reqRefGen, invRefGen),
         );
         const explanation = tc.draw(shortTextGen);
-        const hasMeasures = tc.draw(gs.booleans());
-        sides.push({
-          direction,
-          item,
-          explanation,
-          ...(hasMeasures
-            ? { measures: tc.draw(gs.arrays(measureRefGen, { minSize: 1, maxSize: 2 })) }
-            : {}),
-        });
+        sides.push({ direction, item, explanation });
       }
       const hasRationale = tc.draw(gs.booleans());
       const hasVia = tc.draw(gs.booleans());

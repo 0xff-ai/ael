@@ -19,7 +19,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
    | Question | Facet | Kinds |
    | --- | --- | --- |
-   | What must the system achieve? | Intent | `requirement`, `constraint`, `invariant`, `measure` |
+   | What must the system achieve? | Intent | `requirement`, `constraint`, `invariant` |
    | Who owns what? | Architecture | `component`, `interface`, `state` |
    | What happens on failure? | Behavior | `operation`, `flow` |
    | Why this design? | Reasoning | `decision`, `tradeoff`, `assumption` |

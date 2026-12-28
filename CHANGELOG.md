@@ -71,6 +71,14 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `holds_in` on the guarantee, drop gates on operations and flows, and
   delete `config.*` entries from `.ael/ael.pins` before running `ael pin`.
   `ael diff` cannot compare against a revision that still declares a `Config`.
+- **Breaking:** `ael.Measure`, `ael.Bound`, `ref.measure`, the `bounds` field of
+  requirements, constraints and invariants, and `measures` on tradeoff sides,
+  with the `lint/unverified-measure` rule. Write the limit in the `statement`,
+  such as "completes within 400 ms at p99 under peak load", and bind the
+  benchmark to that entity. Delete `measure.*` entries from `.ael/ael.pins`
+  before running `ael pin`. `ael diff` cannot compare against a revision that
+  still declares a `Measure` or a `Bound`, lists a changed limit as reworded text
+  for review, and no longer reports a loosened one as breaking.
 
 ### Fixed
 

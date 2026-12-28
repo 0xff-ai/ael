@@ -681,6 +681,7 @@ impl OntologyReference {
                     out.push_str(concat!(
                         "    # title: 2-6 words in sentence case | statement: one active present-tense sentence (10-25 words)\n",
                         "    # State the outcome, property, choice, responsibility, or effect; put mechanism in description.\n",
+                        "    # State a numeric limit in statement, with its unit or percentile and the load it applies to.\n",
                         "    # description: ordering, mechanism, failures or edge cases | rationale: why this design\n",
                     ));
                 }

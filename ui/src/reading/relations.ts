@@ -6,7 +6,6 @@ import { relationPhrase } from '../document/references';
 
 /** A relation read from its source's side: "BGSAVE reads Keyspace". Kinds may override. */
 const ACTIVE: Record<CoreEdgeRel, string> = {
-  bounds: 'bounds',
   scope: 'scopes',
   assumes: 'assumes',
   parent: 'part of',
@@ -71,7 +70,6 @@ const REL_ORDER: readonly string[] = [
   'transitions',
   'derived_from',
   'scope',
-  'bounds',
   'forbids',
   'forbids_per',
   'sanitizes',

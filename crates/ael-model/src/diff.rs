@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::entity::{
-    Bound, ComponentForbid, ComponentUse, Confidentiality, DataIntegrity, Entity, EntityBody,
-    EntityKey, EntityKind, Privilege, Regime, Visibility,
+    ComponentForbid, ComponentUse, Confidentiality, DataIntegrity, Entity, EntityBody, EntityKey,
+    EntityKind, Privilege, Regime, Visibility,
 };
 use crate::graph::Graph;
 use crate::rule::Rule;
@@ -196,8 +196,6 @@ pub enum FieldCondition {
     ItemsRemoved,
     /// An obligation loses all declared verifiers, regardless of its gap declarations.
     LastVerifierRemoved,
-    /// A `Bound` present before has no equally tight or tighter bound after.
-    BoundsLoosened,
     /// A regime covered before is not inside any single regime listed after (absent: always holds).
     RegimesNarrowed,
     /// Visibility after is narrower than before (unset counts as public).
@@ -216,7 +214,6 @@ impl FieldCondition {
             Self::AnyChange => "any change",
             Self::LastVerifierRemoved => "the last verifier is removed",
             Self::ItemsRemoved => "an item is removed",
-            Self::BoundsLoosened => "a bound is loosened or dropped",
             Self::RegimesNarrowed => "a regime is narrowed or dropped",
             Self::VisibilityNarrowed => "visibility narrows",
             Self::CodeGlobsNarrowed => "a code territory glob is dropped or narrowed",
@@ -236,7 +233,6 @@ impl FieldCondition {
                     && after.and_then(Value::as_array).is_none_or(Vec::is_empty)
             }
             Self::ItemsRemoved => GraphDiffer::array_items_removed(before, after),
-            Self::BoundsLoosened => GraphDiffer::bounds_loosened(before, after),
             Self::RegimesNarrowed => GraphDiffer::regimes_narrowed(before, after),
             Self::VisibilityNarrowed => GraphDiffer::visibility_narrowed(
                 before.and_then(Value::as_str),
@@ -365,12 +361,6 @@ const CONTRACTS: &[EntityKind] = &[
     EntityKind::Constraint,
     EntityKind::Requirement,
 ];
-const CONTRACTS_AND_MEASURES: &[EntityKind] = &[
-    EntityKind::Invariant,
-    EntityKind::Constraint,
-    EntityKind::Requirement,
-    EntityKind::Measure,
-];
 const INTERFACES_AND_STATES: &[EntityKind] = &[EntityKind::Interface, EntityKind::State];
 const PRESERVING_KINDS: &[EntityKind] = &[
     EntityKind::Interface,
@@ -463,20 +453,11 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
-            kinds: CONTRACTS_AND_MEASURES,
+            kinds: CONTRACTS,
             fields: &["scope"],
             when: FieldCondition::ItemsRemoved,
         },
-        statement: "Dropping an entity from the `scope` of an invariant, constraint, requirement or measure narrows what it covers.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: CONTRACTS,
-            fields: &["bounds"],
-            when: FieldCondition::BoundsLoosened,
-        },
-        statement: "Loosening or dropping a bound of an invariant, constraint or requirement weakens it; adding bounds where none existed is not breaking.",
+        statement: "Dropping an entity from the `scope` of an invariant, constraint or requirement narrows what it covers.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -486,15 +467,6 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             when: FieldCondition::RegimesNarrowed,
         },
         statement: "Narrowing `holds_in`, or adding it to an invariant or constraint that always held, weakens the guarantee; widening or removing it does not.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Measure],
-            fields: &["unit"],
-            when: FieldCondition::AnyChange,
-        },
-        statement: "Changing a measure's unit changes the meaning of every value and bound expressed in it.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -639,11 +611,11 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     ChangeRule {
         tier: DiffTier::ReviewRequired,
         matches: ChangeMatch::Field {
-            kinds: CONTRACTS_AND_MEASURES,
+            kinds: CONTRACTS,
             fields: &["statement"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Rewording the `statement` of an invariant, constraint, requirement or measure is listed for review and does not fail the gate.",
+        statement: "Rewording the `statement` of an invariant, constraint or requirement is listed for review and does not fail the gate.",
     },
 ];
 
@@ -1433,31 +1405,6 @@ impl<'a> GraphDiffer<'a> {
         before_globs
             .iter()
             .any(|prev| !after_globs.iter().any(|next| glob_covers_glob(next, prev)))
-    }
-
-    fn bounds_loosened(before: Option<&Value>, after: Option<&Value>) -> bool {
-        let Some(before_val) = before else {
-            // Adding bounds where none existed is non-breaking.
-            return false;
-        };
-        let Ok(before_bounds) = serde_json::from_value::<Vec<Bound>>(before_val.clone()) else {
-            return true;
-        };
-        if before_bounds.is_empty() {
-            return false;
-        }
-        let after_bounds: Vec<Bound> = match after {
-            Some(after_val) => match serde_json::from_value::<Vec<Bound>>(after_val.clone()) {
-                Ok(bounds) => bounds,
-                Err(_) => return true,
-            },
-            None => Vec::new(),
-        };
-        before_bounds.iter().any(|prev| {
-            !after_bounds
-                .iter()
-                .any(|next| next.is_at_least_as_tight_as(prev))
-        })
     }
 
     /// Conservative: splitting one regime into several that cover it together counts as narrowing.

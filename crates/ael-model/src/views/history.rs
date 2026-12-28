@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{GoverningDecision, SourceLoc};
 use crate::entity::{AssumptionStatus, Entity, EntityKey, EntityKind, Regime};
-use crate::graph::{EdgeRel, ParsedBound, ParsedTradeoff};
+use crate::graph::{EdgeRel, ParsedTradeoff};
 use crate::views::contract::ItemError;
 use crate::workspace::Workspace;
 
@@ -179,8 +179,6 @@ pub struct HistoryReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub governing_decisions: Vec<GoverningDecision>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bounds: Vec<ParsedBound>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tradeoffs: Vec<ParsedTradeoff>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<HistoryAssumption>,
@@ -192,7 +190,7 @@ pub struct HistoryReport {
 }
 
 impl HistoryReport {
-    /// Project live governing decisions, bounds, tradeoffs, assumptions, and active changes for
+    /// Project live governing decisions, tradeoffs, assumptions, and active changes for
     /// `entity` from `ws`, pairing them with caller-supplied Git provenance and compile errors.
     #[must_use]
     pub fn from_entity(
@@ -213,7 +211,6 @@ impl HistoryReport {
             owner: owning_component.as_ref(),
         };
         let governing_decisions = scope.governing_decisions();
-        let bounds = ws.graph.bounds_for(&entity.key);
         let tradeoffs = ws.graph.tradeoffs_for(&entity.key);
         let assumptions = scope.assumptions(&governing_decisions);
         let active_changes = scope.active_changes();
@@ -235,7 +232,6 @@ impl HistoryReport {
             loc,
             owning_component,
             governing_decisions,
-            bounds,
             tradeoffs,
             assumptions,
             active_changes,

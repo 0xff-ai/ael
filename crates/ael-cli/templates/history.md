@@ -51,13 +51,6 @@ _No live governing `Decision` entities._
 {%- endfor %}
 {%- endif %}
 {%- endif %}
-{%- if !bounds.is_empty() %}
-
-## Quantitative bounds
-{% for b in bounds %}
-- {{ b }}
-{%- endfor %}
-{%- endif %}
 {%- if !tradeoff_blocks.is_empty() %}
 
 ## Structural tradeoffs

@@ -51,7 +51,6 @@ fn make_entity_for_kind(kind: EntityKind, id: &str, title: &str, statement: &str
         EntityKind::Invariant => make_invariant(id, title, statement),
         EntityKind::Requirement
         | EntityKind::Constraint
-        | EntityKind::Measure
         | EntityKind::Interface
         | EntityKind::Decision
         | EntityKind::Tradeoff

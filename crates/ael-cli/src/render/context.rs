@@ -9,9 +9,9 @@ use itertools::Itertools as _;
 use serde_json::Value;
 
 use crate::render::{
-    DetailItem, code_fence_lang, code_list, format_bound_inline, format_component_forbid_inline,
-    format_component_use_inline, format_direct_and_transitive, format_measure_bound_inline,
-    holds_in_detail, kind_label, tradeoff_details,
+    DetailItem, code_fence_lang, code_list, format_component_forbid_inline,
+    format_component_use_inline, format_direct_and_transitive, holds_in_detail, kind_label,
+    tradeoff_details,
 };
 use ael_engine::{AnchorPinKind, ContextEnvelope, UnresolvedAnchor};
 use ael_model::views::{CodeSnippet, OperationFootprint, ResolvedAnchor};
@@ -197,17 +197,6 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         ));
     }
 
-    let bounds_for = |entity: &Entity| {
-        let bounds = env
-            .entity_bounds
-            .get(&entity.key)
-            .filter(|b| !b.is_empty())?;
-        let limits = bounds
-            .iter()
-            .map(|b| format_bound_inline(b, false))
-            .join(", ");
-        Some(DetailItem::line(format!("bounds: {limits}")))
-    };
     let row = |entity: &Entity, tag: &str, mut details: Vec<DetailItem>| {
         let is_root = root_set.contains(&entity.key);
         let normalized_title = ael_model::views::one_line(&entity.title);
@@ -316,7 +305,6 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                     code_list(&inv.assumes)
                 )));
             }
-            details.extend(bounds_for(e));
             append_extra_fields(&e.extra, &[], &mut details);
             row(e, &category, details)
         })
@@ -701,35 +689,8 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
             {
                 details.push(DetailItem::line(format!("rationale: {rationale}")));
             }
-            details.extend(bounds_for(req));
             append_extra_fields(&req.extra, &["priority"], &mut details);
             row(req, "", details)
-        })
-        .collect();
-
-    // Measures.
-    let measures: Vec<EntitySectionItem> = env
-        .entities
-        .iter()
-        .filter(|e| e.key.kind == EntityKind::Measure)
-        .filter_map(|msr| {
-            let spec = msr.as_measure()?;
-            let unit_tag = if spec.unit.is_empty() {
-                String::new()
-            } else {
-                format!(" [unit: {}]", spec.unit)
-            };
-            let mut details = Vec::new();
-            if let Some(bounds) = env.measure_bounds.get(&msr.key)
-                && !bounds.is_empty()
-            {
-                details.push(DetailItem::line(format!(
-                    "bounds: {}",
-                    bounds.iter().map(format_measure_bound_inline).join(", ")
-                )));
-            }
-            append_extra_fields(&msr.extra, &[], &mut details);
-            Some(row(msr, &unit_tag, details))
         })
         .collect();
 
@@ -799,7 +760,6 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         ("Operations", operations),
         ("Flows", flows),
         ("Requirements", requirements),
-        ("Measures", measures),
     ];
     let shared = shared_claims(env);
     let mut targets: Vec<EntitySectionItem> = entity_sections
@@ -1016,7 +976,7 @@ struct InspectTemplate<'a> {
     unresolved_anchors: &'a [UnresolvedAnchor],
     anchor_legend: Option<String>,
     snippets: &'a [CodeSnippet],
-    entity_sections: [(&'static str, Vec<EntitySectionItem>); 7],
+    entity_sections: [(&'static str, Vec<EntitySectionItem>); 6],
     rationale_items: Vec<EntitySectionItem>,
 }
 

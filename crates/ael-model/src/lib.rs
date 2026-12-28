@@ -26,18 +26,17 @@ pub use context::{SystemContext, Term, WorkspaceContext, normalize_context_key};
 pub use diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
 pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff};
 pub use entity::{
-    AssumptionStatus, Bound, BoundOp, CodeRef, ComponentForbid, ComponentRef, ComponentSpec,
-    ComponentUse, ConcurrencyModel, Confidentiality, ConstraintCategory, DataIntegrity, Effect,
-    EffectSpec, Entity, EntityBody, EntityId, EntityKey, EntityKind, FileRef, FlowMode, FlowRef,
-    ForbidRule, GlobRef, ImplBinding, InvariantCategory, InvariantRef, LabelRef, Mechanism,
-    MergedImplBinding, MergedSecurityBinding, OperationRef, PackId, PackageRef, Persistence,
-    Privilege, Regime, SecurityBinding, SourceAnchor, StateAccess, StateForm, Step, StepTarget,
-    SymbolRef, TradeoffDirection, TradeoffSide, Transition, VerifierAnchor, VerifierKind,
-    VerifierRef, Visibility, entity_key_map,
+    AssumptionStatus, CodeRef, ComponentForbid, ComponentRef, ComponentSpec, ComponentUse,
+    ConcurrencyModel, Confidentiality, ConstraintCategory, DataIntegrity, Effect, EffectSpec,
+    Entity, EntityBody, EntityId, EntityKey, EntityKind, FileRef, FlowMode, FlowRef, ForbidRule,
+    GlobRef, ImplBinding, InvariantCategory, InvariantRef, LabelRef, Mechanism, MergedImplBinding,
+    MergedSecurityBinding, OperationRef, PackId, PackageRef, Persistence, Privilege, Regime,
+    SecurityBinding, SourceAnchor, StateAccess, StateForm, Step, StepTarget, SymbolRef,
+    TradeoffDirection, TradeoffSide, Transition, VerifierAnchor, VerifierKind, VerifierRef,
+    Visibility, entity_key_map,
 };
 pub use graph::{
-    Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedBound, ParsedTradeoff,
-    ResolveEntityError,
+    Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedTradeoff, ResolveEntityError,
 };
 pub use pin::{
     CURRENT_PIN_SCHEME, LEGACY_PIN_SCHEME, PinScheme, Pinfile, PinnedEntity, PinnedFile,

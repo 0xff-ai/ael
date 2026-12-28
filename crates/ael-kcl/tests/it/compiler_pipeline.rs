@@ -562,17 +562,6 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "Tradeoff sides must reference distinct items",
         ),
         (
-            "bound_non_finite_limit",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.Measure(\"lat\") { title = \"Fixture\", statement = \"Latency.\", scope = [ref.component(\"c\")], unit = \"ms\" }\n\
-             ael.Requirement(\"r_inf\") {\n\
-                 title = \"Fixture\", statement = \"Bounded.\"\n\
-                 bounds = [ael.Bound { measure = ref.measure(\"lat\"), op = \"<=\", limit = 1e308 * 10 }]\n\
-             }\n",
-            "Bound limit must be finite",
-        ),
-        (
             "use_empty_context",
             "import ael\nimport ael.ref\n\
              ael.Component(\"rdb\") { title = \"Fixture\", statement = \"Snapshot writer.\" }\n\
@@ -1646,11 +1635,7 @@ fn concurrent_compiles_of_same_ael_dir_do_not_collide_in_gen() {
 
 #[test]
 fn gap_rejects_blank_reasons_and_non_obligation_targets() {
-    for (target, reason) in [
-        ("requirement", "   "),
-        ("component", "Untested"),
-        ("measure", "Missing benchmark"),
-    ] {
+    for (target, reason) in [("requirement", "   "), ("component", "Untested")] {
         let spec = format!(
             r#"import ael
 import ael.impl
@@ -1718,6 +1703,54 @@ schema Regime(ael.Regime):
     journal_mode?: ["WAL" | "DELETE"]
     synchronous?: ["NORMAL" | "FULL"]
 "#;
+
+#[test]
+fn removed_measure_and_bound_names_fail_at_the_authored_line() {
+    for (case, body, line, message) in [
+        (
+            "measure",
+            "ael.Measure(\"lag\") { title = \"Lag\", statement = \"Write delay.\" }\n",
+            4,
+            "attribute 'Measure' not found",
+        ),
+        (
+            "bound",
+            "limit = ael.Bound { op = \"<=\", limit = 400 }\n",
+            4,
+            "attribute 'Bound' not found",
+        ),
+        (
+            "ref_measure",
+            "target = ref.measure(\"lag\")\n",
+            4,
+            "attribute 'measure' not found",
+        ),
+        (
+            "bounds",
+            "ael.Requirement(\"fast\") {\n    title = \"Fast\", statement = \"Fast.\"\n    bounds = []\n}\n",
+            6,
+            "Cannot add member 'bounds' to schema 'Requirement'",
+        ),
+        (
+            "side_measures",
+            "side = ael.TradeoffSide {\n    item = ref.requirement(\"a\"), direction = \"improves\", explanation = \"x\"\n    measures = []\n}\n",
+            6,
+            "Cannot add member 'measures' to schema 'TradeoffSide'",
+        ),
+    ] {
+        let spec = format!("import ael\nimport ael.ref\n\n{body}");
+        let repo = workspace(&[(".ael/system.k", &spec)]);
+        let ws = load_workspace(repo.root()).unwrap();
+        let found: Vec<_> = ws
+            .graph
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule == Rule::SpecSchema && d.message.contains(message))
+            .filter_map(|d| d.loc.as_ref().map(|loc| loc.line))
+            .collect();
+        assert_eq!(found, [line], "{case}: {:?}", ws.graph.diagnostics);
+    }
+}
 
 /// Compile one invariant whose `holds_in` is the KCL expression `holds_in`.
 fn compile_regimes(ext: &str, holds_in: &str) -> ael_model::Graph {

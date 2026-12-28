@@ -11,7 +11,6 @@ import type {
   FlowStep,
   InterfaceSpec,
   InvariantSpec,
-  MeasureSpec,
   OperationSpec,
   Regime,
   RequirementSpec,
@@ -25,7 +24,6 @@ export type KindBody =
   | { kind: 'requirement'; spec: RequirementSpec }
   | { kind: 'constraint'; spec: ConstraintSpec }
   | { kind: 'invariant'; spec: InvariantSpec }
-  | { kind: 'measure'; spec: MeasureSpec }
   | { kind: 'component'; spec: ComponentSpec }
   | { kind: 'interface'; spec: InterfaceSpec }
   | { kind: 'state'; spec: StateSpec }
@@ -40,7 +38,6 @@ export function bodyOf(body: EntityBody): KindBody {
   if ('Requirement' in body) return { kind: 'requirement', spec: body.Requirement };
   if ('Constraint' in body) return { kind: 'constraint', spec: body.Constraint };
   if ('Invariant' in body) return { kind: 'invariant', spec: body.Invariant };
-  if ('Measure' in body) return { kind: 'measure', spec: body.Measure };
   if ('Component' in body) return { kind: 'component', spec: body.Component };
   if ('Interface' in body) return { kind: 'interface', spec: body.Interface };
   if ('State' in body) return { kind: 'state', spec: body.State };
