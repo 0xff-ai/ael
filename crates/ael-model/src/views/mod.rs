@@ -15,7 +15,7 @@ use crate::graph::{Edge, Graph, ParsedBound, ParsedTradeoff};
 
 pub use context::{
     AnchorPinKind, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, EffectiveForbid,
-    EntityConfigGate, OperationFootprint, RenderedContext, ResolvedAnchor, UnresolvedAnchor,
+    OperationFootprint, RenderedContext, ResolvedAnchor, UnresolvedAnchor,
 };
 pub use contract::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,

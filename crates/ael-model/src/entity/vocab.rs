@@ -412,35 +412,6 @@ pub enum FlowMode {
     Recovery,
 }
 
-/// Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum ConfigTiming {
-    Compile,
-    #[default]
-    Boot,
-    Dynamic,
-}
-
 /// Classification of a `Constraint` entity matching `schema/ael/intent.k`.
 #[derive(
     Debug,

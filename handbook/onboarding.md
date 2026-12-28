@@ -31,12 +31,11 @@ For a flat package, run `ael scan --group-by file` and partition ownership by re
 
 ## Build references
 
-Use `ref.<kind>("id")` for top-level entities. Chain operations, state and configuration from the owning component.
+Use `ref.<kind>("id")` for top-level entities. Chain operations and state from the owning component.
 
     import ael.ref
     ref.component("c").operation("op")
     ref.component("c").state("journal")
-    ref.component("c").config("sync_mode")
     ref.requirement("offline_posting")
     ref.decision("transport_independence")
 

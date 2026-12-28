@@ -782,7 +782,7 @@ impl ModuleDoc {
     fn render_component_builders(&self, out: &mut String) {
         if self.module == "ael.ref" && self.functions.iter().any(|f| f.name == "component") {
             out.push_str("\n**Component-scoped references:**\n");
-            for kind in ["Operation", "State", "Config"] {
+            for kind in ["Operation", "State"] {
                 let method = kind.to_ascii_lowercase();
                 let _ = writeln!(
                     out,

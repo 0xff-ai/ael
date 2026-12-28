@@ -1,3 +1,4 @@
+{% import "rules.md" as facts -%}
 {% macro rejected(items) -%}
 {%- if !items.is_empty() %}
 - **Rejected alternatives:**
@@ -22,6 +23,7 @@
 {%- if let Some(stmt) = report.headline %}
 - **Statement:** {{ stmt }}
 {%- endif %}
+{{- facts::holds_in(report.holds_in) }}
 {%- if let Some(desc) = report.description %}
 - **Description:** {{ desc }}
 {%- endif %}

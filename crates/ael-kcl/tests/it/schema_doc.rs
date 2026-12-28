@@ -39,7 +39,8 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         for item in &module.schemas {
             assert_eq!(item.module, module.module);
             assert!(has_doc(item.doc.as_deref()));
-            assert!(!item.fields.is_empty());
+            // `Regime` is empty by design: each repository declares its fields.
+            assert_eq!(item.fields.is_empty(), item.name == "Regime");
             for field in &item.fields {
                 assert!(!field.ty.trim().is_empty() && field.ty != "any");
                 assert!(has_doc(field.doc.as_deref()));

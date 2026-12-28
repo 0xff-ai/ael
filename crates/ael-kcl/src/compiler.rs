@@ -32,7 +32,8 @@ use crate::KclError;
 use crate::cache::Snapshot;
 use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
 use crate::discovery::{
-    ContextKind, DiscoveredContext, DiscoveredEntity, DiscoveredOverlays, SchemaHierarchy,
+    ContextKind, DiscoveredContext, DiscoveredEntity, DiscoveredOverlays, RegimeField,
+    SchemaHierarchy,
 };
 use crate::isolation::{KCL_STDLIB_PACKAGES, KclImportPath};
 use crate::layout::{
@@ -336,6 +337,7 @@ impl WorkspaceLayout {
         );
         let discovered = hierarchy.discover_entities(&live_and_ext.modules, &mut diagnostics);
         let discovered_overlays = hierarchy.discover_overlays(&live_and_ext.modules);
+        let regime_fields = hierarchy.discover_regime_fields(&live_and_ext.modules);
         if diagnostics
             .iter()
             .any(|d| d.severity == Severity::Error && d.rule != Rule::SpecSchema)
@@ -390,6 +392,10 @@ impl WorkspaceLayout {
             discovered_overlays,
             &prepared.layout.ael_dir,
         )?;
+        // A directory that failed to evaluate may hold the only guarantee that uses a field.
+        if failed_live_dirs.is_empty() {
+            diagnostics.extend(unused_regime_fields(regime_fields, &declarations.entities));
+        }
         let context =
             WorkspaceContext::build(declarations.systems, declarations.terms, &mut diagnostics);
 
@@ -470,6 +476,29 @@ impl WorkspaceLayout {
             failed_files,
         })
     }
+}
+
+/// `lint/unused-regime-field`: fields of `ael.Regime` extensions that no `holds_in` sets.
+///
+/// Compares by field name, so a name declared by two extensions counts as used if either is.
+fn unused_regime_fields(declared: Vec<RegimeField>, entities: &[Entity]) -> Vec<Diagnostic> {
+    let used: BTreeSet<&str> = entities
+        .iter()
+        .flat_map(Entity::holds_in)
+        .flat_map(|regime| regime.fields().keys())
+        .map(String::as_str)
+        .collect();
+    declared
+        .into_iter()
+        .filter(|field| !used.contains(field.name.as_str()))
+        .map(|field| {
+            Diagnostic::new(
+                Rule::LintUnusedRegimeField,
+                format!("regime field `{}` is not set by any `holds_in`", field.name),
+            )
+            .with_loc(Some(field.loc))
+        })
+        .collect()
 }
 
 fn uses_ambient_kcl(

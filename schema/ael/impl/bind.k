@@ -130,11 +130,11 @@ schema Bind[ref: ael.Ref]:
     ```
     """
     target: ael.Ref = ref
-    code?: [Symbol | Label | File | Glob | Package] # What in the codebase realizes this entity. Internal `Component`s accept `impl.glob`, `impl.file`, and `impl.symbol`; external `Component`s accept `impl.package`; `Interface`, `State`, `Operation`, `Flow`, and `Config` accept `impl.symbol`, `impl.file`, and `impl.label`. Component code globs claim repo files; unclaimed files fail `bind/unbound-file`.
+    code?: [Symbol | Label | File | Glob | Package] # What in the codebase realizes this entity. Internal `Component`s accept `impl.glob`, `impl.file`, and `impl.symbol`; external `Component`s accept `impl.package`; `Interface`, `State`, `Operation`, and `Flow` accept `impl.symbol`, `impl.file`, and `impl.label`. Component code globs claim repo files; unclaimed files fail `bind/unbound-file`.
     verifiers?: [Symbol | Label | File] # Tests, property tests, benchmarks, or proofs that verify this entity. A symbol resolves in any indexed file, ignored test files included, and a file anchor may name any file in the repository. A label is looked up only in files that are not ignored, and only in those claimed by the components tied to this entity when there are any.
     gaps?: [Gap] # May coexist with `verifiers` to describe partial coverage.
 
     check:
         target.kind in ["requirement", "invariant", "constraint", "operation"] if gaps != Undefined, "impl.Bind.gaps requires a requirement, invariant, constraint or operation"
         (gaps and len(gaps) > 0) or (code and len(code) > 0) or (verifiers and len(verifiers) > 0), "impl.Bind must declare at least one non-empty binding field"
-        target.kind in ["component", "interface", "state", "operation", "flow", "config"] if (code and len(code) > 0), "impl.Bind.code is only valid on architecture or behavior targets"
+        target.kind in ["component", "interface", "state", "operation", "flow"] if (code and len(code) > 0), "impl.Bind.code is only valid on architecture or behavior targets"

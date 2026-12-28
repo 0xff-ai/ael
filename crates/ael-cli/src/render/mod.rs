@@ -37,9 +37,7 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::path::Path;
 
-use ael_model::{
-    ComponentForbid, ComponentUse, ConfigGateSpec, EntityKind, ParsedBound, ParsedTradeoff,
-};
+use ael_model::{ComponentForbid, ComponentUse, EntityKind, ParsedBound, ParsedTradeoff, Regime};
 use askama::Template;
 use itertools::Itertools as _;
 
@@ -58,7 +56,6 @@ pub(crate) const fn kind_label(kind: EntityKind) -> &'static str {
         EntityKind::State => "State",
         EntityKind::Operation => "Operation",
         EntityKind::Flow => "Flow",
-        EntityKind::Config => "Config",
         EntityKind::Decision => "Decision",
         EntityKind::Tradeoff => "Tradeoff",
         EntityKind::Assumption => "Assumption",
@@ -89,28 +86,36 @@ struct CompileWarningTemplate<'a> {
     compile_errors: &'a [String],
 }
 
-/// Format a [`ConfigGateSpec`] with optional default and timing metadata.
-#[must_use]
-fn format_config_gate(gate: &ConfigGateSpec) -> String {
-    let mut meta = Vec::new();
-    if let Some(default_val) = &gate.default_value {
-        meta.push(format!("default: {default_val}"));
-    }
-    if let Some(set_at) = &gate.set_at {
-        meta.push(format!("set_at: {set_at}"));
-    }
-    let values = gate.gate.any_of.join(", ");
-    if meta.is_empty() {
-        format!("`{}` in [{values}]", gate.gate.config)
-    } else {
-        format!("`{}` in [{values}] ({})", gate.gate.config, meta.join(", "))
-    }
+/// Format a [`Regime`] as a condition: `` `mode` is `a`, `b` or `c` and `level` is `d` ``.
+fn format_regime(regime: &Regime) -> String {
+    regime
+        .fields()
+        .iter()
+        .map(|(field, values)| {
+            let quoted: Vec<_> = values.iter().map(|value| format!("`{value}`")).collect();
+            let alternatives = match quoted.split_last() {
+                Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+                _ => quoted.concat(),
+            };
+            format!("`{field}` is {alternatives}")
+        })
+        .join(" and ")
 }
 
-/// Format a slice of [`ConfigGateSpec`] entries joined by ` && `.
-#[must_use]
-fn format_config_gates(gates: &[ConfigGateSpec]) -> String {
-    gates.iter().map(format_config_gate).join(" && ")
+/// Regimes in which a guarantee holds, or `None` if it always holds.
+fn holds_in_detail(regimes: &BTreeSet<Regime>) -> Option<DetailItem> {
+    let mut conditions: Vec<String> = regimes.iter().map(format_regime).collect();
+    match conditions.len() {
+        0 => None,
+        1 => Some(DetailItem::line(format!(
+            "holds only when {}",
+            conditions.remove(0)
+        ))),
+        _ => Some(DetailItem::unordered(
+            "holds only when any of these is true:",
+            conditions,
+        )),
+    }
 }
 
 fn threshold(bound: &ParsedBound) -> String {
@@ -417,8 +422,4 @@ fn git_status(git: &ael_engine::GitHistoryStatus) -> String {
 
 fn cycle_marker(in_cycle: bool) -> &'static str {
     if in_cycle { "yes" } else { "—" }
-}
-
-fn alternatives(values: &[String]) -> String {
-    values.iter().map(|value| format!("`{value}`")).join(" or ")
 }

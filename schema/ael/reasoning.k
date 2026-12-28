@@ -51,7 +51,7 @@ schema Tradeoff[slug: str](Entity):
     """
     id = slug
     kind = "tradeoff"
-    via?: [Ref] # Components, operations, states, or configs mediating this tension.
+    via?: [Ref] # Components, operations, or states mediating this tension.
     sides: [TradeoffSide] # At least two distinct commitments with at least one `improves` and one `degrades`.
     assumes?: [AssumptionRef] # Unverified `Assumption`s under which this tradeoff holds.
 

@@ -38,7 +38,7 @@ schema Use[comp: ComponentRef]:
     target: ComponentRef = comp
     purpose?: str # Concise present-tense explanation of why the caller depends on `target`.
     via?: [InterfaceRef] # Interfaces implemented by `target` (or its subtree) crossed by this dependency.
-    parts?: [OperationRef | StateRef | ConfigRef] # Target-owned `Operation`, `State`, or `Config` parts relied on.
+    parts?: [OperationRef | StateRef] # Target-owned `Operation` or `State` parts relied on.
 
     check:
         len(purpose.strip()) > 0 if purpose is not Undefined and purpose is not None, "Use purpose must be non-empty when set"

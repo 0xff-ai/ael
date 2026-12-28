@@ -9,10 +9,10 @@ use serde_with::{DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as}
 
 use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity};
 use crate::entity::{
-    Bound, CodeRef, ComponentForbid, Confidentiality, ConfigGate, ConfigTiming, DataIntegrity,
-    Effect, Entity, EntityBody, EntityKey, EntityKind, FileRef, GlobRef, ImplBinding,
-    InvariantCategory, InvariantRef, LabelRef, MergedImplBinding, MergedSecurityBinding, PackId,
-    PackageRef, Privilege, SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
+    Bound, CodeRef, ComponentForbid, Confidentiality, DataIntegrity, Effect, Entity, EntityBody,
+    EntityKey, EntityKind, FileRef, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
+    LabelRef, MergedImplBinding, MergedSecurityBinding, PackId, PackageRef, Privilege,
+    SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
 };
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
@@ -39,7 +39,6 @@ use crate::rules::RuleRunner;
 pub enum EdgeRel {
     Bounds,
     Scope,
-    When,
     Assumes,
     Parent,
     Uses,
@@ -87,7 +86,6 @@ impl EdgeRel {
         match self {
             Self::Bounds => Some("bounded by"),
             Self::Scope => Some("in scope of"),
-            Self::When => Some("gates"),
             Self::Assumes => Some("assumed by"),
             Self::Parent => Some("parent of"),
             Self::Uses => Some("used by"),
@@ -127,14 +125,12 @@ fn code_entry_allowed(kind: EntityKind, external_component: bool, item: &CodeRef
             item,
             CodeRef::Glob(_) | CodeRef::File(_) | CodeRef::Symbol(_)
         ),
-        EntityKind::Operation
-        | EntityKind::Interface
-        | EntityKind::State
-        | EntityKind::Flow
-        | EntityKind::Config => matches!(
-            item,
-            CodeRef::Symbol(_) | CodeRef::File(_) | CodeRef::Label(_)
-        ),
+        EntityKind::Operation | EntityKind::Interface | EntityKind::State | EntityKind::Flow => {
+            matches!(
+                item,
+                CodeRef::Symbol(_) | CodeRef::File(_) | CodeRef::Label(_)
+            )
+        }
         _ => false,
     }
 }
@@ -157,7 +153,6 @@ fn describe_bind_target(kind: EntityKind, external_component: bool) -> &'static 
         EntityKind::Interface => "an interface",
         EntityKind::State => "a state",
         EntityKind::Flow => "a flow",
-        EntityKind::Config => "a config",
         _ => "this target",
     }
 }
@@ -289,21 +284,7 @@ pub struct Edge {
     pub dst: EntityKey,
 }
 
-/// Resolved `when` configuration gate attached to an entity or transitive operation footprint.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConfigGateSpec {
-    #[serde(flatten)]
-    pub gate: ConfigGate,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub default_value: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub set_at: Option<ConfigTiming>,
-}
-
-/// Transitive call, state read/write, effect, and config-gate closure for an `Operation`.
+/// Transitive call, state read/write, and effect closure for an `Operation`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpTransitiveClosure {
     pub called_ops: BTreeSet<EntityKey>,
@@ -313,7 +294,6 @@ pub struct OpTransitiveClosure {
     pub writes: BTreeSet<EntityKey>,
     pub direct_effects: BTreeSet<Effect>,
     pub effects: BTreeSet<Effect>,
-    pub config_gates: BTreeSet<ConfigGateSpec>,
     pub has_cycle: bool,
 }
 
@@ -914,7 +894,7 @@ impl Graph {
         self.reverse.get(key).map_or(&[], Vec::as_slice)
     }
 
-    /// Return the owning `Component` key for a `Component`, `Operation`, `State`, or `Config` entity
+    /// Return the owning `Component` key for a `Component`, `Operation`, or `State` entity
     /// in O(1) directly from its typed specification, returning `None` if the owning component does
     /// not exist in `self.entities`.
     #[must_use]
@@ -924,7 +904,6 @@ impl Graph {
             EntityBody::Component(_) => return Some(key.clone()),
             EntityBody::Operation(op) => op.component.key(),
             EntityBody::State(st) => st.component.key(),
-            EntityBody::Config(cfg) => cfg.component.key(),
             _ => return None,
         };
         self.entities.contains_key(&owner).then_some(owner)
@@ -1126,46 +1105,6 @@ impl Graph {
             .collect()
     }
 
-    /// Return sorted, deduplicated entity keys gated on `key` via `when` config gates.
-    #[must_use]
-    pub fn config_dependents_of(&self, key: &EntityKey) -> Vec<EntityKey> {
-        let mut out: Vec<EntityKey> = self
-            .incoming(key)
-            .iter()
-            .filter(|e| e.rel == EdgeRel::When)
-            .map(|e| e.src.clone())
-            .collect();
-        out.sort();
-        out.dedup();
-        out
-    }
-
-    /// Return resolved `when` configuration gates declared directly on `key`.
-    #[must_use]
-    pub fn entity_config_gates(&self, key: &EntityKey) -> Vec<ConfigGateSpec> {
-        let Some(entity) = self.entities.get(key) else {
-            return Vec::new();
-        };
-        let mut gates: Vec<ConfigGateSpec> = entity
-            .config_gates()
-            .iter()
-            .map(|gate| {
-                let cfg = self
-                    .entities
-                    .get(&gate.config.key())
-                    .and_then(Entity::as_config);
-                ConfigGateSpec {
-                    gate: gate.clone(),
-                    default_value: cfg.and_then(|c| c.default.clone()),
-                    set_at: cfg.map(|c| c.set_at),
-                }
-            })
-            .collect();
-        gates.sort();
-        gates.dedup();
-        gates
-    }
-
     /// Return quantitative [`ParsedBound`] thresholds declared directly on `key`.
     #[must_use]
     pub fn bounds_for_entity(&self, key: &EntityKey) -> Vec<ParsedBound> {
@@ -1280,7 +1219,7 @@ impl Graph {
         tradeoffs
     }
 
-    /// Compute the cycle-safe transitive call, state read/write, effect, and config-gate closure
+    /// Compute the cycle-safe transitive call, state read/write, and effect closure
     /// for an `Operation`.
     #[must_use]
     pub fn transitive_closure_for_op(&self, op_key: &EntityKey) -> OpTransitiveClosure {
@@ -1335,15 +1274,12 @@ impl Graph {
         let mut reads = direct_reads.clone();
         let mut writes = direct_writes.clone();
         let mut effects = direct_effects.clone();
-        let mut config_gates: BTreeSet<ConfigGateSpec> =
-            self.entity_config_gates(op_key).into_iter().collect();
 
         for callee in &dfs.called_ops {
             if let Some(callee_op) = self.entities.get(callee).and_then(Entity::as_operation) {
                 reads.extend(callee_op.reads.iter().map(super::entity::TypedRef::key));
                 writes.extend(callee_op.writes.iter().map(super::entity::TypedRef::key));
                 effects.extend(callee_op.effects.has.iter().copied());
-                config_gates.extend(self.entity_config_gates(callee));
             }
         }
 
@@ -1355,7 +1291,6 @@ impl Graph {
             writes,
             direct_effects,
             effects,
-            config_gates,
             has_cycle: dfs.has_cycle,
         }
     }

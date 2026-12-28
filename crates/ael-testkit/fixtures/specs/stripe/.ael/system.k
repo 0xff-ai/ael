@@ -56,7 +56,6 @@ ael.Invariant("idempotent_retry_safety") {
     title = "Idempotent retry safety"
     statement = "Replaying a request with the same (merchant, Idempotency-Key) within TTL returns the exact prior outcome without re-executing side effects."
     scope = [ref.component("api_gateway"), ref.component("api_gateway").state("idempotency_store"), ref.component("payment_intents").operation("confirm_payment_intent"), ref.component("payment_intents").operation("refund_payment")]
-    when = [ael.ConfigGate { config = ref.component("api_gateway").config("idempotency_ttl_hours"), any_of = ["24"] }]
 }
 
 ael.Invariant("pan_never_leaves_pci_zone") {
@@ -205,7 +204,7 @@ ael.State(ref.component("card_vault"), "tokenized_cards") {
     preserves = [ref.invariant("pan_never_leaves_pci_zone")]
 }
 
-# --- Operations, Flows, Config & Active Reasoning ---
+# --- Operations, Flows & Active Reasoning ---
 
 ext.PaymentEndpoint(ref.component("payment_intents"), "confirm_payment_intent") {
     interface = ref.interface("public_payments_api")
@@ -223,10 +222,6 @@ ext.PaymentEndpoint(ref.component("payment_intents"), "confirm_payment_intent") 
         CardDeclined = "402: acquirer declined; intent transitions back to requires_payment_method"
         AcquirerTimeout = "504: outcome ambiguous; recovery checkpoint queues async reversal/status inquiry"
     }
-    when = [
-        ael.ConfigGate { config = ref.component("payment_intents").config("capture_method"), any_of = ["automatic", "manual"] }
-        ael.ConfigGate { config = ref.component("api_gateway").config("idempotency_ttl_hours"), any_of = ["24"] }
-    ]
     satisfies = [ref.requirement("exactly_once_charge"), ref.requirement("balanced_ledger"), ref.requirement("bounded_confirm_latency")]
     preserves = [ref.invariant("idempotent_retry_safety"), ref.invariant("zero_sum_double_entry"), ref.invariant("pan_never_leaves_pci_zone")]
 }
@@ -292,20 +287,6 @@ ael.Flow("t_plus_1_settlement_reconcile") {
         "3. flag discrepancies (orphan auths, silent timeouts, fee mismatches) and post adjustment entries"
     ]
     preserves = [ref.invariant("zero_sum_double_entry")]
-}
-
-ael.Config(ref.component("api_gateway"), "idempotency_ttl_hours") {
-    values = ["24"]
-    default = "24"
-    title = "Idempotency TTL hours"
-    statement = "Retention window during which duplicate Idempotency-Key requests return cached responses."
-}
-
-ael.Config(ref.component("payment_intents"), "capture_method") {
-    values = ["automatic", "manual"]
-    default = "automatic"
-    title = "Capture method"
-    statement = "Controls whether confirmation captures funds immediately or places a temporary authorization hold."
 }
 
 ael.Decision("atomic_phases_with_recovery_points") {

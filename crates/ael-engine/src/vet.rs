@@ -990,8 +990,7 @@ impl VetReport {
                 .then_with(|| a.component.cmp(&b.component))
         });
 
-        let review =
-            evidence::Review::collect(bound, &focus_set, pages.selected == Some("questions"));
+        let review = evidence::Review::collect(bound, &focus_set);
         Ok(Self {
             empty_spec: false,
             gaps: pages.page("gaps", review.gaps),

@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::entity::{
     Bound, ComponentForbid, ComponentUse, Confidentiality, DataIntegrity, Entity, EntityBody,
-    EntityKey, EntityKind, Privilege, Visibility,
+    EntityKey, EntityKind, Privilege, Regime, Visibility,
 };
 use crate::graph::Graph;
 use crate::rule::Rule;
@@ -198,6 +198,8 @@ pub enum FieldCondition {
     LastVerifierRemoved,
     /// A `Bound` present before has no equally tight or tighter bound after.
     BoundsLoosened,
+    /// A regime covered before is not inside any single regime listed after (absent: always holds).
+    RegimesNarrowed,
     /// Visibility after is narrower than before (unset counts as public).
     VisibilityNarrowed,
     /// An `impl.code` territory glob present before is dropped or narrowed.
@@ -215,6 +217,7 @@ impl FieldCondition {
             Self::LastVerifierRemoved => "the last verifier is removed",
             Self::ItemsRemoved => "an item is removed",
             Self::BoundsLoosened => "a bound is loosened or dropped",
+            Self::RegimesNarrowed => "a regime is narrowed or dropped",
             Self::VisibilityNarrowed => "visibility narrows",
             Self::CodeGlobsNarrowed => "a code territory glob is dropped or narrowed",
             Self::LevelChanged(SecurityAxis::Integrity) => "integrity level changes",
@@ -234,6 +237,7 @@ impl FieldCondition {
             }
             Self::ItemsRemoved => GraphDiffer::array_items_removed(before, after),
             Self::BoundsLoosened => GraphDiffer::bounds_loosened(before, after),
+            Self::RegimesNarrowed => GraphDiffer::regimes_narrowed(before, after),
             Self::VisibilityNarrowed => GraphDiffer::visibility_narrowed(
                 before.and_then(Value::as_str),
                 after.and_then(Value::as_str),
@@ -477,6 +481,15 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
+            kinds: &[EntityKind::Invariant, EntityKind::Constraint],
+            fields: &["holds_in"],
+            when: FieldCondition::RegimesNarrowed,
+        },
+        statement: "Narrowing `holds_in`, or adding it to an invariant or constraint that always held, weakens the guarantee; widening or removing it does not.",
+    },
+    ChangeRule {
+        tier: DiffTier::Breaking,
+        matches: ChangeMatch::Field {
             kinds: &[EntityKind::Measure],
             fields: &["unit"],
             when: FieldCondition::AnyChange,
@@ -593,24 +606,6 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             when: FieldCondition::ItemsRemoved,
         },
         statement: "Dropping a phase from a state's `phases` breaks code and transitions that reach it.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Config],
-            fields: &["set_at"],
-            when: FieldCondition::AnyChange,
-        },
-        statement: "Changing when a config is bound (compile, boot or dynamic) breaks code and deployments that supply it at the old time.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Config],
-            fields: &["values"],
-            when: FieldCondition::ItemsRemoved,
-        },
-        statement: "Dropping a valid value from a config's `values` breaks deployments that use it.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -1463,6 +1458,25 @@ impl<'a> GraphDiffer<'a> {
                 .iter()
                 .any(|next| next.is_at_least_as_tight_as(prev))
         })
+    }
+
+    /// Conservative: splitting one regime into several that cover it together counts as narrowing.
+    fn regimes_narrowed(before: Option<&Value>, after: Option<&Value>) -> bool {
+        let Some(after) = after else {
+            return false;
+        };
+        let Some(before) = before else {
+            return true;
+        };
+        let (Ok(before), Ok(after)) = (
+            serde_json::from_value::<Vec<Regime>>(before.clone()),
+            serde_json::from_value::<Vec<Regime>>(after.clone()),
+        ) else {
+            return true;
+        };
+        before
+            .iter()
+            .any(|prev| !after.iter().any(|next| next.covers(prev)))
     }
 
     fn array_items_removed(before: Option<&Value>, after: Option<&Value>) -> bool {

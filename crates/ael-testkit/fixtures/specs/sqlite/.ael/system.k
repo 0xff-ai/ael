@@ -40,7 +40,19 @@ ael.Invariant("atomic_commit_on_power_loss") {
     title = "Atomic commit on power loss"
     statement = "After power loss or process crash, the database recovers either all pages of a committed transaction or none."
     scope = [ref.component("pager"), ref.component("wal"), ref.component("pager").state("db_file"), ref.component("wal").state("wal_file")]
-    when = [ael.ConfigGate { config = ref.component("pager").config("synchronous"), any_of = ["NORMAL", "FULL"] }]
+    holds_in = [
+        ext.Regime {journal_mode = ["WAL"], synchronous = ["NORMAL", "FULL", "EXTRA"]}
+        ext.Regime {journal_mode = ["DELETE", "TRUNCATE", "PERSIST"], synchronous = ["FULL", "EXTRA"]}
+    ]
+    assumes = [ref.assumption("fsync_is_durable")]
+}
+
+ael.Invariant("wal_commit_durable") {
+    category = "safety"
+    title = "WAL commit durable"
+    statement = "A transaction whose commit returned to the caller survives power loss."
+    scope = [ref.component("wal"), ref.component("wal").state("wal_file")]
+    holds_in = [ext.Regime {journal_mode = ["WAL"], synchronous = ["FULL", "EXTRA"]}]
     assumes = [ref.assumption("fsync_is_durable")]
 }
 
@@ -57,7 +69,7 @@ ael.Invariant("wal_snapshot_isolation") {
     title = "WAL snapshot isolation"
     statement = "A WAL reader sees a consistent point-in-time snapshot pinned at its read-mark frame; checkpoints never overwrite frames needed by active readers."
     scope = [ref.component("wal"), ref.component("wal").state("wal_file")]
-    when = [ael.ConfigGate { config = ref.component("pager").config("journal_mode"), any_of = ["WAL"] }]
+    holds_in = [ext.Regime {journal_mode = ["WAL"]}]
 }
 
 # --- Components, Interfaces & State ---
@@ -115,7 +127,7 @@ ael.Component("wal") {
     implements = [ref.interface("wal_file_v1")]
     consumes = [ref.interface("vfs_abi")]
     satisfies = [ref.requirement("concurrent_readers_in_wal")]
-    preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("wal_snapshot_isolation")]
+    preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("wal_commit_durable"), ref.invariant("wal_snapshot_isolation")]
 }
 
 ael.Interface("c_api") {
@@ -199,7 +211,7 @@ ael.State(ref.component("pager"), "file_lock") {
     preserves = [ref.invariant("single_writer_serialization")]
 }
 
-# --- Operations, Flows, Config & Active Reasoning ---
+# --- Operations, Flows & Active Reasoning ---
 
 ael.Operation(ref.component("vdbe"), "sql_prepare_step") {
     interface = ref.interface("c_api")
@@ -222,15 +234,11 @@ ael.Operation(ref.component("pager"), "pager_commit") {
     writes = [ref.component("pager").state("db_file"), ref.component("wal").state("wal_file"), ref.component("pager").state("file_lock")]
     effects = ["blocking", "io"]
     pre = ["connection holds RESERVED/EXCLUSIVE (rollback) or WAL write lock"]
-    post = ["dirty pages durable on disk before locks are released"]
+    post = ["dirty pages written, and synced as synchronous requires, before locks are released"]
     errors = {
         SQLITE_IOERR = "I/O failure mid-commit; rollback journal or uncommitted WAL frames leave prior state intact"
     }
-    when = [
-        ael.ConfigGate { config = ref.component("pager").config("journal_mode"), any_of = ["DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"] }
-        ael.ConfigGate { config = ref.component("pager").config("synchronous"), any_of = ["OFF", "NORMAL", "FULL", "EXTRA"] }
-    ]
-    preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("single_writer_serialization")]
+    preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("wal_commit_durable"), ref.invariant("single_writer_serialization")]
 }
 
 ael.Operation(ref.component("wal"), "wal_checkpoint") {
@@ -244,8 +252,7 @@ ael.Operation(ref.component("wal"), "wal_checkpoint") {
     errors = {
         SQLITE_BUSY = "active reader holds read mark preventing full/truncate checkpoint"
     }
-    when = [ael.ConfigGate { config = ref.component("pager").config("journal_mode"), any_of = ["WAL"] }]
-    preserves = [ref.invariant("wal_snapshot_isolation"), ref.invariant("atomic_commit_on_power_loss")]
+    preserves = [ref.invariant("wal_snapshot_isolation"), ref.invariant("wal_commit_durable"), ref.invariant("atomic_commit_on_power_loss")]
 }
 
 ael.Flow("sql_execution_pipeline") {
@@ -275,22 +282,6 @@ ael.Flow("hot_journal_recovery") {
         "4. normal reads resume from clean pre-crash state"
     ]
     preserves = [ref.invariant("atomic_commit_on_power_loss")]
-}
-
-ext.Pragma(ref.component("pager"), "journal_mode") {
-    pragma_scope = "database"
-    values = ["DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"]
-    default = "DELETE"
-    title = "journal_mode"
-    statement = "Selects rollback journal vs. Write-Ahead Log commit and concurrency mechanism."
-}
-
-ext.Pragma(ref.component("pager"), "synchronous") {
-    pragma_scope = "connection"
-    values = ["OFF", "NORMAL", "FULL", "EXTRA"]
-    default = "FULL"
-    title = "synchronous"
-    statement = "Controls how aggressively SQLite invokes OS fsync barriers during commits and checkpoints."
 }
 
 ael.Decision("wal_uses_shared_memory_index") {
@@ -325,6 +316,10 @@ impl.Bind(ref.invariant("atomic_commit_on_power_loss")) {
         impl.symbol("crash8::test_crash_8k_pages")
         impl.symbol("crash::test_power_loss_atomic_commit")
     ]
+}
+
+impl.Bind(ref.invariant("wal_commit_durable")) {
+    verifiers = [impl.symbol("walcrash::test_wal_commit_survives_power_loss")]
 }
 
 impl.Bind(ref.invariant("single_writer_serialization")) {

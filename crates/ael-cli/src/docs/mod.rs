@@ -187,9 +187,6 @@ fn advisory(slug: &str) -> Option<&'static str> {
         "vet/unresolved-verifier" => {
             "A bound verifier does not resolve. Run `ael check` to locate the broken binding."
         }
-        "vet/unconditioned-config-ref" => {
-            "No `when` gate refers to this config. Check which guarantees depend on its value."
-        }
         "vet/non-public-code" => {
             "A code binding names a non-public declaration. Renaming it breaks the binding. Keep it only if it represents the component boundary."
         }

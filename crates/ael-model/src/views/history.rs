@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{GoverningDecision, SourceLoc};
-use crate::entity::{AssumptionStatus, Entity, EntityKey, EntityKind};
+use crate::entity::{AssumptionStatus, Entity, EntityKey, EntityKind, Regime};
 use crate::graph::{EdgeRel, ParsedBound, ParsedTradeoff};
 use crate::views::contract::ItemError;
 use crate::workspace::Workspace;
@@ -159,6 +159,9 @@ pub struct HistoryReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub headline: Option<String>,
+    /// Regimes in which the guarantee holds; any one is enough. Empty means it always holds.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub description: Option<String>,
@@ -225,6 +228,7 @@ impl HistoryReport {
             subtype: entity.subtype.clone(),
             title: entity.title.clone(),
             headline: entity.headline().map(ToOwned::to_owned),
+            holds_in: entity.holds_in().clone(),
             description: entity.description.clone(),
             rationale: entity.rationale.clone(),
             rejected_alternatives,

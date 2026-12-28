@@ -136,9 +136,6 @@ fn question(row: &Question) -> String {
         Question::UnresolvedVerifier { entity } => format!(
             "- [vet/unresolved-verifier] A verifier for `{entity}` does not resolve. See `ael check`."
         ),
-        Question::UnconditionedConfigRef { entity } => format!(
-            "- [vet/unconditioned-config-ref] Should any guarantee or behavior depend on `{entity}` through `when`?"
-        ),
         Question::MissingFilePurpose { entity, file } => {
             format!("- [vet/missing-file-purpose] Which assertion in `{file}` verifies `{entity}`?")
         }

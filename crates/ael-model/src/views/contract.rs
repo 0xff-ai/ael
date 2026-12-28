@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::reference_ids;
-use crate::entity::{ConfigGate, Effect, EntityKey, EntityKind};
+use crate::entity::{Effect, EntityKey, EntityKind, Regime};
 use crate::graph::{EdgeRel, Graph, ParsedBound};
 use crate::views::dependency::DependencyDto;
 use crate::views::history::HistoryAssumption;
@@ -595,8 +595,6 @@ pub struct OperationContractDto {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rationale: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub when: Vec<ConfigGate>,
     /// Effects declared here. Restrictions inherited from callers apply to the file separately.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub direct_effects: BTreeSet<Effect>,
@@ -630,7 +628,6 @@ impl OperationContractDto {
                         statement: entity.statement.clone(),
                         description: entity.description.clone(),
                         rationale: entity.rationale.clone(),
-                        when: operation.when.clone(),
                         direct_effects: operation.effects.has.clone(),
                         satisfies: reference_ids(&operation.satisfies),
                         preserves: reference_ids(&operation.preserves),
@@ -659,8 +656,9 @@ pub struct ScopedRuleDto {
     pub rationale: Option<String>,
     pub scope: ScopeLevel,
     pub via: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub when: Vec<ConfigGate>,
+    /// Regimes in which the rule holds; any one is enough. Empty means it always holds.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
