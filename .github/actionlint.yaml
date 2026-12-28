@@ -4,4 +4,4 @@ self-hosted-runner:
     - nscloud-ubuntu-*
     - nscloud-windows-*
     - nscloud-macos-*
-    - namespace-profile-ael-ci
+    - namespace-profile-ael-ci*

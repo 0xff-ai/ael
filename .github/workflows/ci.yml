@@ -61,6 +61,14 @@ jobs:
           echo "AEL_BASE=$TRUSTED_BASE" >> "$GITHUB_ENV"
           echo "Resolved base: $TRUSTED_BASE"
 
+      # Namespace attaches a local disk that keeps these directories between runs. Only main's changes are saved,
+      # which the runner profile enforces. A machine without a copy of the disk starts empty.
+      - name: Mount cached tools
+        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+        with:
+          cache: mise
+          path: ~/.rustup
+
       - name: Install the pinned Rust toolchain
         # rustup reads rust-toolchain.toml (Rust 1.100.1 with rustfmt, clippy, and wasm32-wasip1).
         run: rustup show
@@ -69,13 +77,20 @@ jobs:
         with:
           # Pins mise itself. mise.toml supplies Node, Bun, cargo-nextest, cargo-mutants, shellcheck and actionlint.
           version: 2026.12.6
+          cache: false
 
+      - name: Mount cached Rust builds
+        # On its own step, because the action runs cargo, which would install the toolchain before it is mounted.
+        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+        with:
+          cache: rust
+
+      # GitHub's cache covers machines without a copy. main always runs this, which keeps that cache current. Pull
+      # requests don't save their own, so they can't evict main's.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref == 'refs/heads/main' || hashFiles('target/.rustc_info.json') == ''
         with:
           prefix-key: v1-rust
-          # GitHub's cache rather than a Namespace volume: volumes live on single machines, and this repository runs
-          # too few jobs for one to be found there.
-          # Pull requests restore main's cache but don't save their own, so they can't evict it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check Rust, scripts and the AEL spec
@@ -142,12 +157,19 @@ jobs:
     env:
       AEL_NO_DAEMON: "1"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-    runs-on: namespace-profile-ael-ci
+    # Its own disk: the last job to finish overwrites a disk, so sharing one with `checks` would drop builds.
+    runs-on: namespace-profile-ael-ci;overrides.cache-tag=ael-ci-workbench
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Mount cached tools
+        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+        with:
+          cache: mise
+          path: ~/.rustup
 
       - name: Install the pinned Rust toolchain
         # rustup reads rust-toolchain.toml (Rust 1.100.1 with rustfmt, clippy, and wasm32-wasip1).
@@ -157,8 +179,15 @@ jobs:
         with:
           # Pins mise itself. mise.toml supplies Node, Bun, cargo-nextest, cargo-mutants, shellcheck and actionlint.
           version: 2026.12.6
+          cache: false
+
+      - name: Mount cached Rust builds
+        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+        with:
+          cache: rust
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref == 'refs/heads/main' || hashFiles('target/.rustc_info.json') == ''
         with:
           prefix-key: v1-rust
           save-if: ${{ github.ref == 'refs/heads/main' }}
