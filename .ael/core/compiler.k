@@ -20,7 +20,7 @@ ael.Interface("workspace_format") {
                 impl.File("schema/ael/change/change.k")
                 impl.File("schema/packs/security/bind.k")
             ]
-            verifiers = [impl.Symbol("multi_bind_security_pack_effects_and_init_workspace_e2e") {purpose = "Exercises merging of bindings, verifier references, operation effects and security pack labels."}]
+            verifiers = [impl.Symbol("multi_bind_security_pack_effects_and_init_workspace_e2e") {purpose = "Exercises bindings from two packs, verifier references, operation effects and security pack labels."}]
         }
     ]
 }
