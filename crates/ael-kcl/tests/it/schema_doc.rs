@@ -122,8 +122,8 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         (external, "kind", Auto),
         (external, "runtime", Optional),
         (state, "component", Auto),
-        (state, "form", Required),
-        (state, "persistence", Defaulted),
+        (state, "guarantees", Required),
+        (state, "access", Defaulted),
         (glob, "kind", Auto),
         (glob, "pattern", Required),
         (change, "id", Auto),
@@ -133,6 +133,31 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         let field = item.fields.iter().find(|f| f.name == name).unwrap();
         assert_eq!(field.requirement, expected, "{}.{name}", item.name);
     }
+    // The block type of `guarantees` is private: its fields are documented, its name is not.
+    let guarantees = state
+        .fields
+        .iter()
+        .find(|f| f.name == "guarantees")
+        .unwrap();
+    let answers = guarantees
+        .fields
+        .iter()
+        .map(|f| (f.name.as_str(), f.requirement));
+    assert!(answers.eq([
+        ("durability", Required),
+        ("isolation", Required),
+        ("freshness", Optional),
+    ]));
+    assert!(guarantees.fields.iter().all(|f| has_doc(f.doc.as_deref())));
+    let markdown = reference.render_markdown();
+    assert!(markdown.contains("| `guarantees.isolation` | `str` | yes |"));
+    assert!(!markdown.contains("_StateGuarantees"));
+    assert!(
+        !reference
+            .render_compact_index()
+            .contains("_StateGuarantees")
+    );
+
     let inherited = component
         .inherited_fields
         .iter()

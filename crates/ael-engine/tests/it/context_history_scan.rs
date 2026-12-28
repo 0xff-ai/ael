@@ -72,7 +72,7 @@ fn context_builds_transitive_footprints_snippets() {
                 "kind": "state",
                 "id": "core::ledger",
                 "component": {"kind": "component", "id": "core"},
-                "form": "log",
+                "guarantees": {"durability": "Entries survive a restart.", "isolation": "Readers see whole entries."},
                 "statement": "Append-only ledger."
             })),
             entity(json!({
@@ -262,7 +262,7 @@ fn context_projection_preserves_roots_and_invariants() {
             "kind": "state",
             "id": format!("root::state_{i:02}"),
             "component": { "kind": "component", "id": "root" },
-            "form": "store",
+            "guarantees": {"durability": "None. Lost on exit.", "isolation": "Readers see whole entries."},
             "statement": format!("Detailed architectural state store #{i}.")
         })));
     }
@@ -316,7 +316,10 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
             "kind": "state",
             "id": "dispatch::dispatch_state",
             "component": { "kind": "component", "id": "dispatch" },
-            "form": "store",
+            "guarantees": {
+                "durability": "None. Rebuilt when the process starts.",
+                "isolation": "Readers see only complete entries."
+            },
             "statement": "Dispatch command table owned by root."
         })),
         entity(json!({

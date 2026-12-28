@@ -29,7 +29,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
 ## Review a change
 
-For each affected path, including planned files, read its contract. Follow links in both directions to callers, state owners and verifiers. Trace failure paths. A guarantee with `holds_in` is promised only in the regimes it lists, so check which ones the change can run in.
+For each affected path, including planned files, read its contract. Follow links in both directions to callers, state owners and verifiers. Trace failure paths. A guarantee with `holds_in` is promised only in the regimes it lists, so check which ones the change can run in. A state's `guarantees` say what its readers can count on after a failure, during concurrent access and, for a copy, after its source changes. Check that code relying on the state needs no more than that.
 
 For a PR, run `ael check </dev/null` and `ael diff --base <merge-base> HEAD`. Check which invariants and decisions the changed entities affect. Look for evidence of changed intent behind each weakened or removed claim.
 

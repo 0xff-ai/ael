@@ -140,19 +140,23 @@ ael.Interface("module_api") {
 
 ael.State(ref.component("keyspace"), "keyspace") {
     access = "shared_write"
-    form = "store"
-    persistence = "memory"
     title = "Keyspace"
     statement = "Per-DB key dict + expires dict storing robj values with adaptive internal encodings."
+    guarantees = {
+        durability = "Lost when the process exits. A restart restores what the last RDB snapshot and the flushed AOF hold, and nothing if both are off."
+        isolation = "A command sees the complete result of every earlier command and no part of another. A forked child sees the keyspace as it was at the fork."
+    }
     preserves = [ref.invariant("no_expired_key_visible")]
 }
 
 ael.State(ref.component("networking"), "client_conn") {
     access = "shared_write"
-    form = "model"
-    persistence = "memory"
     title = "Client conn"
     statement = "Per-client query buffer, reply buffer, ACL user, MULTI queue, and WATCHed keys."
+    guarantees = {
+        durability = "None. Lost when the client disconnects or the process exits, along with queued commands and WATCHed keys."
+        isolation = "The main thread and the I/O threads never see each other's partly written buffers."
+    }
     phases = ["Connected", "InMulti", "Blocked", "PubSub", "Closing"]
     transitions = [
         ael.Transition { from = "Connected", to = "InMulti", via = [ref.component("command_table").operation("key_write_cmd")], condition = "MULTI" }
@@ -162,29 +166,35 @@ ael.State(ref.component("networking"), "client_conn") {
 
 ael.State(ref.component("aof"), "aof_buf") {
     access = "shared_write"
-    form = "log"
-    persistence = "disk"
     title = "AOF buf"
     statement = "In-memory command buffer flushed to disk in beforeSleep and fsynced per appendfsync policy."
+    guarantees = {
+        durability = "Commands not yet flushed are lost when the process exits. Flushed commands survive a process crash, and survive power loss once fsynced."
+        isolation = "A flush contains only the complete effects of commands that have run."
+    }
     preserves = [ref.invariant("aof_always_durable")]
 }
 
 ael.State(ref.component("replication"), "repl_backlog") {
     access = "shared_write"
-    form = "log"
-    persistence = "memory"
     derived_from = ref.component("keyspace").state("keyspace")
-    consistency = "eventual"
     title = "Repl backlog"
     statement = "Fixed-size circular buffer of recent replication stream bytes for partial resync."
+    guarantees = {
+        durability = "None. Lost when the process exits."
+        isolation = "A resuming replica reads an unbroken range of stream bytes, or falls back to a full sync if part of the range was overwritten."
+        freshness = "Includes the latest write the primary has propagated."
+    }
 }
 
 ael.State(ref.component("rdb"), "rdb_child") {
     access = "shared_write"
-    form = "model"
-    persistence = "memory"
     title = "RDB child"
     statement = "Lifecycle state of background COW snapshot child process."
+    guarantees = {
+        durability = "None. Lost when the process exits. The previous RDB file stays in place if the snapshot had not finished."
+        isolation = "Every command sees the current phase, so none starts a snapshot while another is running."
+    }
     phases = ["Idle", "Forked", "Writing", "Renaming"]
     transitions = [
         ael.Transition { from = "Idle", to = "Forked", via = [ref.component("rdb").operation("bgsave_cmd"), ref.component("replication").operation("psync_cmd")], condition = "no active child" }

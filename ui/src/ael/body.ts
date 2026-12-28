@@ -13,6 +13,7 @@ import type {
   OperationSpec,
   Regime,
   RequirementSpec,
+  StateGuarantees,
   StateSpec,
   StepTarget,
   TradeoffSpec,
@@ -50,6 +51,13 @@ export function regimesOf(body: EntityBody): readonly Regime[] {
   const { kind, spec } = bodyOf(body);
   return kind === 'invariant' ? (spec.holds_in ?? []) : [];
 }
+
+/** Each answered guarantee with its field name, in the order of the KCL schema. */
+export const guaranteeAnswers = (g: StateGuarantees): (readonly [string, string])[] => [
+  ['durability', g.durability],
+  ['isolation', g.isolation],
+  ...(g.freshness === undefined ? [] : [['freshness', g.freshness] as const]),
+];
 
 export const stepMeta = (
   step: FlowStep,

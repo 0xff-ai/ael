@@ -104,6 +104,9 @@ pub struct FieldDoc {
     pub requirement: FieldRequirement,
     pub default: Option<String>,
     pub doc: Option<String>,
+    /// Fields of a block typed by a private schema, whose name `ty` leaves out. Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<FieldDoc>,
 }
 
 /// Documentation for a field inherited from an ancestor KCL schema (and not overridden here).
@@ -493,15 +496,11 @@ impl OntologyReference {
                         out.push_str("\n| Field | Type | Required | Default | Description |\n");
                         out.push_str("| --- | --- | --- | --- | --- |\n");
                         for field in &schema.fields {
-                            let name = md_code_cell(&field.name);
-                            let ty = md_code_cell(&field.ty);
-                            let req = field.requirement.as_markdown();
-                            let default = field
-                                .default
-                                .as_deref()
-                                .map_or_else(|| "—".to_owned(), md_code_cell);
-                            let desc = md_text_cell(field.doc.as_deref());
-                            let _ = writeln!(out, "| {name} | {ty} | {req} | {default} | {desc} |");
+                            let _ = writeln!(out, "{}", field.markdown_row(&field.name));
+                            for nested in &field.fields {
+                                let path = format!("{}.{}", field.name, nested.name);
+                                let _ = writeln!(out, "{}", nested.markdown_row(&path));
+                            }
                         }
                     }
 
@@ -691,7 +690,16 @@ impl OntologyReference {
                     .iter()
                     .filter(|f| f.requirement != FieldRequirement::Auto)
                 {
-                    let _ = writeln!(out, "    {}", field.compact_with_doc());
+                    if field.fields.is_empty() {
+                        let _ = writeln!(out, "    {}", field.compact_with_doc());
+                    } else {
+                        let doc = field.doc.as_deref().map(one_line).unwrap_or_default();
+                        let _ = writeln!(out, "    {}: {{ # {doc}", field.name);
+                        for nested in &field.fields {
+                            let _ = writeln!(out, "        {}", nested.compact_with_doc());
+                        }
+                        out.push_str("    }\n");
+                    }
                 }
 
                 if let Some(summary) = schema.edge_check() {
@@ -864,6 +872,21 @@ impl FieldDoc {
             }
             _ => self.name.clone(),
         }
+    }
+
+    /// `ael doc --full` table row for this field, with `path` in the first column.
+    fn markdown_row(&self, path: &str) -> String {
+        let default = self
+            .default
+            .as_deref()
+            .map_or_else(|| "—".to_owned(), md_code_cell);
+        format!(
+            "| {} | {} | {} | {default} | {} |",
+            md_code_cell(path),
+            md_code_cell(&self.ty),
+            self.requirement.as_markdown(),
+            md_text_cell(self.doc.as_deref()),
+        )
     }
 
     fn compact_inherited_name(&self) -> String {
@@ -1073,6 +1096,8 @@ fn extract_module_doc(file: &ParsedSourceFile) -> ModuleDoc {
         }
     }
 
+    inline_private_blocks(&mut schemas, &file.ast, &lines);
+
     ModuleDoc {
         module: file.module_name.clone(),
         source_path: file.source_path.clone(),
@@ -1080,6 +1105,46 @@ fn extract_module_doc(file: &ParsedSourceFile) -> ModuleDoc {
         type_aliases,
         functions,
         schemas,
+    }
+}
+
+/// Moves each private schema (`_Name`) into the fields it types and drops it from `schemas`, because
+/// authors write a plain block and KCL does not let them name the schema.
+///
+/// A nested field is required if an unconditional check of the enclosing schema tests it. The private
+/// schema declares it optional so that the check, which reports the author's entity, runs at all.
+fn inline_private_blocks(schemas: &mut Vec<SchemaDoc>, ast: &Module, lines: &[&str]) {
+    let (private, public): (Vec<_>, Vec<_>) = std::mem::take(schemas)
+        .into_iter()
+        .partition(|schema| schema.name.starts_with('_'));
+    *schemas = public;
+
+    for schema in schemas {
+        let unconditional: Vec<String> = ast
+            .body
+            .iter()
+            .filter_map(|stmt| match &stmt.node {
+                Stmt::Schema(node) if node.name.node == schema.name => Some(&node.checks),
+                _ => None,
+            })
+            .flatten()
+            .filter(|check| check.node.if_cond.is_none())
+            .filter_map(|check| extract_node_source(&check.node.test, lines))
+            .collect();
+        for field in &mut schema.fields {
+            let Some(block) = private.iter().find(|block| block.name == field.ty) else {
+                continue;
+            };
+            field.fields.clone_from(&block.fields);
+            for nested in &mut field.fields {
+                let path = format!("{}?.{}", field.name, nested.name);
+                if unconditional.iter().any(|test| test.contains(&path)) {
+                    nested.requirement = FieldRequirement::Required;
+                }
+            }
+            let types = field.fields.iter().map(FieldDoc::compact_line).join(", ");
+            field.ty = format!("{{{types}}}");
+        }
     }
 }
 
@@ -1241,6 +1306,7 @@ fn extract_schema_doc(
                     requirement,
                     default,
                     doc: attr_doc,
+                    fields: Vec::new(),
                 });
             }
             Stmt::Assign(assign) => {
@@ -1259,6 +1325,7 @@ fn extract_schema_doc(
                         requirement: FieldRequirement::Auto,
                         default: default.clone(),
                         doc: field_doc.clone(),
+                        fields: Vec::new(),
                     });
                 }
             }
@@ -1822,6 +1889,7 @@ mod tests {
                         requirement: FieldRequirement::Required,
                         default: None,
                         doc: Some("Base tag.".to_owned()),
+                        fields: Vec::new(),
                     }],
                     inherited_fields: Vec::new(),
                     checks: Vec::new(),
@@ -1839,6 +1907,7 @@ mod tests {
                         requirement: FieldRequirement::Auto,
                         default: Some("\"mid\"".to_owned()),
                         doc: None,
+                        fields: Vec::new(),
                     }],
                     inherited_fields: Vec::new(),
                     checks: Vec::new(),

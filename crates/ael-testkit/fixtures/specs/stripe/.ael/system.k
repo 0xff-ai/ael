@@ -148,18 +148,22 @@ ael.Interface("merchant_webhooks") {
 
 ael.State(ref.component("api_gateway"), "idempotency_store") {
     access = "shared_write"
-    form = "store"
-    persistence = "replicated"
     title = "Idempotency store"
     statement = "Atomic lock + recovery-point record keyed by (merchant_id, idempotency_key) storing request hash and cached response."
+    guarantees = {
+        durability = "A recorded key and its recovery point survive a service crash and the loss of a replica, so a retry resumes instead of charging again."
+        isolation = "Of two concurrent requests with the same key, one gets the lock and the other sees that the key is in use."
+    }
     preserves = [ref.invariant("idempotent_retry_safety")]
 }
 
 ael.State(ref.component("payment_intents"), "payment_intent") {
-    form = "store"
-    persistence = "replicated"
     title = "Payment intent"
     statement = "Authoritative lifecycle record for a single customer payment attempt."
+    guarantees = {
+        durability = "A committed status survives a service crash and the loss of a replica."
+        isolation = "A reader sees the last committed status, which is `processing` while the acquirer has not answered."
+    }
     phases = ["requires_payment_method", "requires_confirmation", "processing", "succeeded", "canceled"]
     transitions = [
         ael.Transition { from = "requires_confirmation", to = "processing", via = [ref.component("payment_intents").operation("confirm_payment_intent")] }
@@ -170,19 +174,23 @@ ael.State(ref.component("payment_intents"), "payment_intent") {
 
 ael.State(ref.component("ledger"), "ledger_entries") {
     access = "shared_write"
-    form = "log"
-    persistence = "replicated"
     title = "Ledger entries"
     statement = "Append-only double-entry journal postings (adjustments are reversing entries, never in-place edits)."
+    guarantees = {
+        durability = "A committed journal survives a service crash and the loss of a replica."
+        isolation = "A reader sees all postings of a journal or none of them."
+    }
     preserves = [ref.invariant("zero_sum_double_entry")]
 }
 
 ael.State(ref.component("card_vault"), "tokenized_cards") {
     access = "shared_read"
-    form = "store"
-    persistence = "replicated"
     title = "Tokenized cards"
     statement = "HSM-encrypted PAN records mapped to opaque pm_* tokens inside the PCI zone."
+    guarantees = {
+        durability = "A stored card survives a service crash and the loss of a replica."
+        isolation = "A reader finds a complete encrypted record for a token, or no record."
+    }
     preserves = [ref.invariant("pan_never_leaves_pci_zone")]
 }
 

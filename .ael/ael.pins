@@ -6,7 +6,7 @@
         "crates::ael-engine::tests::it::context_history_scan::context_projection_preserves_roots_and_invariants": {
           "file": "crates/ael-engine/tests/it/context_history_scan.rs",
           "signature_hash": "8e6d41bee7d50e074e8a5f189e16ace4806d82745559e5fbe2f0eadc3605b43b",
-          "body_hash": "96820c925e9c4dc691b0b45a9cb5f182b3275264181955e70288e35bf8cbc75f"
+          "body_hash": "42b9cca7488d56ade19f676a8215e21f4d1e6ebe231046260ef546e5983ce241"
         }
       }
     },
@@ -47,7 +47,7 @@
         "crates::ael-kcl::tests::it::compiler_pipeline::multilevel_extension_inheritance_and_root_import_isolation": {
           "file": "crates/ael-kcl/tests/it/compiler_pipeline.rs",
           "signature_hash": "99b42a46fd3470a28d2969f6d48d46e331ee7fdfe1a6022a06adc9e8c67a3007",
-          "body_hash": "e23e8eae0dba83c4116d1075ec6648e66787e87158b4363118b11f9e32371860"
+          "body_hash": "dbb4653ef49b0b29784805191b9150162bf084342e2ba6cdd6089c36886b45f0"
         }
       }
     },
@@ -385,7 +385,7 @@
         "crates::ael-engine::tests::it::context_history_scan::context_builds_transitive_footprints_snippets": {
           "file": "crates/ael-engine/tests/it/context_history_scan.rs",
           "signature_hash": "f6634fd2f5e22101d7fc1d3340b2ac54b47a7426891d500ea2c4983b4cd99b3a",
-          "body_hash": "079885ef7c01f2c7fd72428c60f2bb5becb344fc7d2fe93be01c6dbf1f3f5e4d"
+          "body_hash": "26ac2fd9911fc724a16d380b41fee8fb492471e35ec7141e1c1668588d609098"
         }
       }
     },
@@ -583,7 +583,7 @@
         "crates::ael-wasm::src::snapshot::tests::context_matches_native_inclusive_footprints_and_gates": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "f018c6b5a1e7a6a988e90ea306b7d49af6ecb50690847f0e998ef0deb927626c",
-          "body_hash": "fb27fb0638109259c0532729dbaa5c136cb5b765da0b7157addf60d74e544cbb"
+          "body_hash": "0e3483863a3b157d6f41a6591c15fb91e38ae3f22aa0e81295e599272155606b"
         },
         "crates::ael-wasm::src::snapshot::tests::wasm_bundle_compiles_repo_self_model_cleanly": {
           "file": "crates/ael-wasm/src/snapshot.rs",

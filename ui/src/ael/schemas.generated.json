@@ -2557,11 +2557,6 @@
         "required": ["key", "title", "statement"],
         "type": "object"
       },
-      "Persistence": {
-        "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
-        "enum": ["memory", "disk", "replicated", "kernel"],
-        "type": "string"
-      },
       "Regime": {
         "additionalProperties": {
           "items": {
@@ -2724,10 +2719,25 @@
         "enum": ["owner_only", "shared_read", "shared_write"],
         "type": "string"
       },
-      "StateForm": {
-        "description": "Structural form of a `State` entity matching `schema/ael/arch.k`.",
-        "enum": ["store", "log", "stream", "cache", "model", "ir", "pool"],
-        "type": "string"
+      "StateGuarantees": {
+        "additionalProperties": false,
+        "description": "What a reader of a `State` can count on after each kind of event (`State.guarantees` in\n`schema/ael/arch.k`).",
+        "properties": {
+          "durability": {
+            "description": "What survives when something fails.",
+            "type": "string"
+          },
+          "freshness": {
+            "description": "How far the copy can be behind its source. Set exactly when `derived_from` is.",
+            "type": "string"
+          },
+          "isolation": {
+            "description": "What a reader can see while someone else accesses the data.",
+            "type": "string"
+          }
+        },
+        "required": ["durability", "isolation"],
+        "type": "object"
       },
       "StateRef": {
         "additionalProperties": false,
@@ -2755,22 +2765,6 @@
           "component": {
             "$ref": "#/$defs/ComponentRef"
           },
-          "concurrency": {
-            "description": "Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.",
-            "enum": [
-              "immutable",
-              "single_owner",
-              "append_only",
-              "mutex",
-              "rwlock",
-              "atomic",
-              "mvcc"
-            ],
-            "type": "string"
-          },
-          "consistency": {
-            "type": "string"
-          },
           "derived_from": {
             "additionalProperties": false,
             "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -2786,15 +2780,8 @@
             "required": ["kind", "id"],
             "type": "object"
           },
-          "form": {
-            "$ref": "#/$defs/StateForm"
-          },
-          "invalidation": {
-            "type": "string"
-          },
-          "persistence": {
-            "$ref": "#/$defs/Persistence",
-            "default": "memory"
+          "guarantees": {
+            "$ref": "#/$defs/StateGuarantees"
           },
           "phases": {
             "items": {
@@ -2815,7 +2802,7 @@
             "type": "array"
           }
         },
-        "required": ["component", "form", "persistence", "access"],
+        "required": ["component", "access", "guarantees"],
         "type": "object"
       },
       "Step": {
@@ -4258,12 +4245,18 @@
       },
       "ContractTextChange": {
         "additionalProperties": false,
-        "description": "Statement wording edit on an intent/contract entity (`review required`, non-blocking).",
+        "description": "Wording edit in a prose field that states a contract (`review required`, non-blocking).",
         "properties": {
           "after": {
+            "description": "Empty when the field was removed.",
             "type": "string"
           },
           "before": {
+            "description": "Empty when the field was absent.",
+            "type": "string"
+          },
+          "field": {
+            "description": "Dotted field path, such as `statement` or `guarantees.durability`.",
             "type": "string"
           },
           "key": {
@@ -4273,7 +4266,7 @@
             "type": "string"
           }
         },
-        "required": ["key", "title", "before", "after"],
+        "required": ["key", "title", "field", "before", "after"],
         "type": "object"
       },
       "Diagnostic": {
@@ -9159,11 +9152,6 @@
         "required": ["key", "title", "statement"],
         "type": "object"
       },
-      "Persistence": {
-        "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
-        "enum": ["memory", "disk", "replicated", "kernel"],
-        "type": "string"
-      },
       "Regime": {
         "additionalProperties": {
           "items": {
@@ -9326,10 +9314,25 @@
         "enum": ["owner_only", "shared_read", "shared_write"],
         "type": "string"
       },
-      "StateForm": {
-        "description": "Structural form of a `State` entity matching `schema/ael/arch.k`.",
-        "enum": ["store", "log", "stream", "cache", "model", "ir", "pool"],
-        "type": "string"
+      "StateGuarantees": {
+        "additionalProperties": false,
+        "description": "What a reader of a `State` can count on after each kind of event (`State.guarantees` in\n`schema/ael/arch.k`).",
+        "properties": {
+          "durability": {
+            "description": "What survives when something fails.",
+            "type": "string"
+          },
+          "freshness": {
+            "description": "How far the copy can be behind its source. Set exactly when `derived_from` is.",
+            "type": "string"
+          },
+          "isolation": {
+            "description": "What a reader can see while someone else accesses the data.",
+            "type": "string"
+          }
+        },
+        "required": ["durability", "isolation"],
+        "type": "object"
       },
       "StateRef": {
         "additionalProperties": false,
@@ -9357,22 +9360,6 @@
           "component": {
             "$ref": "#/$defs/ComponentRef"
           },
-          "concurrency": {
-            "description": "Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.",
-            "enum": [
-              "immutable",
-              "single_owner",
-              "append_only",
-              "mutex",
-              "rwlock",
-              "atomic",
-              "mvcc"
-            ],
-            "type": "string"
-          },
-          "consistency": {
-            "type": "string"
-          },
           "derived_from": {
             "additionalProperties": false,
             "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -9388,15 +9375,8 @@
             "required": ["kind", "id"],
             "type": "object"
           },
-          "form": {
-            "$ref": "#/$defs/StateForm"
-          },
-          "invalidation": {
-            "type": "string"
-          },
-          "persistence": {
-            "$ref": "#/$defs/Persistence",
-            "default": "memory"
+          "guarantees": {
+            "$ref": "#/$defs/StateGuarantees"
           },
           "phases": {
             "items": {
@@ -9417,7 +9397,7 @@
             "type": "array"
           }
         },
-        "required": ["component", "form", "persistence", "access"],
+        "required": ["component", "access", "guarantees"],
         "type": "object"
       },
       "Step": {
@@ -9786,12 +9766,18 @@
       },
       "ContractTextChange": {
         "additionalProperties": false,
-        "description": "Statement wording edit on an intent/contract entity (`review required`, non-blocking).",
+        "description": "Wording edit in a prose field that states a contract (`review required`, non-blocking).",
         "properties": {
           "after": {
+            "description": "Empty when the field was removed.",
             "type": "string"
           },
           "before": {
+            "description": "Empty when the field was absent.",
+            "type": "string"
+          },
+          "field": {
+            "description": "Dotted field path, such as `statement` or `guarantees.durability`.",
             "type": "string"
           },
           "key": {
@@ -9801,7 +9787,7 @@
             "type": "string"
           }
         },
-        "required": ["key", "title", "before", "after"],
+        "required": ["key", "title", "field", "before", "after"],
         "type": "object"
       },
       "Diagnostic": {
@@ -12441,11 +12427,6 @@
         "required": ["key", "title", "statement"],
         "type": "object"
       },
-      "Persistence": {
-        "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
-        "enum": ["memory", "disk", "replicated", "kernel"],
-        "type": "string"
-      },
       "Regime": {
         "additionalProperties": {
           "items": {
@@ -12647,10 +12628,25 @@
         "enum": ["owner_only", "shared_read", "shared_write"],
         "type": "string"
       },
-      "StateForm": {
-        "description": "Structural form of a `State` entity matching `schema/ael/arch.k`.",
-        "enum": ["store", "log", "stream", "cache", "model", "ir", "pool"],
-        "type": "string"
+      "StateGuarantees": {
+        "additionalProperties": false,
+        "description": "What a reader of a `State` can count on after each kind of event (`State.guarantees` in\n`schema/ael/arch.k`).",
+        "properties": {
+          "durability": {
+            "description": "What survives when something fails.",
+            "type": "string"
+          },
+          "freshness": {
+            "description": "How far the copy can be behind its source. Set exactly when `derived_from` is.",
+            "type": "string"
+          },
+          "isolation": {
+            "description": "What a reader can see while someone else accesses the data.",
+            "type": "string"
+          }
+        },
+        "required": ["durability", "isolation"],
+        "type": "object"
       },
       "StateRef": {
         "additionalProperties": false,
@@ -12678,22 +12674,6 @@
           "component": {
             "$ref": "#/$defs/ComponentRef"
           },
-          "concurrency": {
-            "description": "Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.",
-            "enum": [
-              "immutable",
-              "single_owner",
-              "append_only",
-              "mutex",
-              "rwlock",
-              "atomic",
-              "mvcc"
-            ],
-            "type": "string"
-          },
-          "consistency": {
-            "type": "string"
-          },
           "derived_from": {
             "additionalProperties": false,
             "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -12709,15 +12689,8 @@
             "required": ["kind", "id"],
             "type": "object"
           },
-          "form": {
-            "$ref": "#/$defs/StateForm"
-          },
-          "invalidation": {
-            "type": "string"
-          },
-          "persistence": {
-            "$ref": "#/$defs/Persistence",
-            "default": "memory"
+          "guarantees": {
+            "$ref": "#/$defs/StateGuarantees"
           },
           "phases": {
             "items": {
@@ -12738,7 +12711,7 @@
             "type": "array"
           }
         },
-        "required": ["component", "form", "persistence", "access"],
+        "required": ["component", "access", "guarantees"],
         "type": "object"
       },
       "Step": {

@@ -59,6 +59,18 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** every `ael.State` needs a `guarantees` block that says what a
+  reader can count on: `durability` (what survives a failure), `isolation` (what
+  a reader sees while someone else accesses the data) and, only with
+  `derived_from`, `freshness` (how far behind its source a copy can be). It
+  replaces `form`, `persistence`, `concurrency`, `consistency` and `invalidation`,
+  which no longer compile. Move a mechanism worth keeping to `description`, and
+  write ordering or retention as an `Invariant` that the state `preserves`. See
+  "What a state guarantees" in `ael doc authoring`. `ael inspect` and
+  the Workbench show the answers. `ael diff` lists a reworded answer for review
+  and cannot compare against a revision that still uses the removed fields.
+- `ael diff --json` names the edited `field` of each contract text change, and the
+  text output shows it.
 - `ael map` lists the ID of every requirement, decision and flow, instead of the
   first 12 of each in alphabetical order. `ael map --json` no longer has an
   `omitted` count beside `ids`.

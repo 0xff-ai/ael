@@ -1237,11 +1237,23 @@ fn extract_kcl_diag_message(kcl_diag: &KclDiagnostic, fallback_msg: &str) -> Str
     if parts.len() > 1 {
         parts.retain(|p| *p != "Instance check failed");
     }
-    if parts.is_empty() {
+    let message = if parts.is_empty() {
         clean_fallback_kcl_message(fallback_msg)
     } else {
         parts.join(": ")
-    }
+    };
+    name_private_blocks(&message)
+}
+
+/// Replaces the name of a private block schema with the field that authors write.
+fn name_private_blocks(message: &str) -> String {
+    const PRIVATE_BLOCKS: [(&str, &str); 1] = [("_StateGuarantees", "guarantees")];
+    PRIVATE_BLOCKS
+        .iter()
+        .fold(message.to_owned(), |text, (schema, field)| {
+            text.replace(&format!("schema '{schema}'"), &format!("`{field}`"))
+                .replace(schema, &format!("a `{field}` block"))
+        })
 }
 
 fn clean_fallback_kcl_message(raw: &str) -> String {

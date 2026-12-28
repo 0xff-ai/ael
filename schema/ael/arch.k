@@ -10,17 +10,8 @@ type Visibility = "public" | "internal"
 # Interface boundary form (`api`, `wire`, `format`, `plugin`, or `stream`).
 type Mechanism = "api" | "wire" | "format" | "plugin" | "stream"
 
-# Structural archetype of a `State` (`cache` requires `invalidation`).
-type StateForm = "store" | "log" | "stream" | "cache" | "model" | "ir" | "pool"
-
-# Durability tier of a `State` (`memory`, `disk`, `replicated`, or `kernel`).
-type Persistence = "memory" | "disk" | "replicated" | "kernel"
-
 # Cross-component `State` access policy (`arch/state-access`).
 type StateAccess = "owner_only" | "shared_read" | "shared_write"
-
-# Synchronization discipline protecting a `State`.
-type ConcurrencyModel = "immutable" | "single_owner" | "append_only" | "mutex" | "rwlock" | "atomic" | "mvcc"
 
 schema Use[comp: ComponentRef]:
     """Contextual `Component.uses` edge naming `purpose`, crossed `via` interfaces, or target-owned `parts`.
@@ -122,24 +113,58 @@ schema Transition:
     check:
         len(via) > 0, "Every transition must reference at least one triggering Operation"
 
+schema _StateGuarantees:
+    """Block type of `State.guarantees`. Authors write a plain block and never name this schema.
+
+    Every field is optional here because KCL reports a missing required field at this schema, not at the
+    author's block. The checks on `State` require the fields and report the author's entity instead.
+    """
+    durability?: str # What survives when something fails? Name the failures that differ, such as a process crash and power loss. "None. Lost when the process exits." is a valid answer.
+    isolation?: str # What can a reader see while someone else accesses the data? Describe what is visible, not the lock or thread that causes it.
+    freshness?: str # How far behind its source can this copy be? Required with `derived_from`, and an error without it.
+
 schema State[comp: ComponentRef, slug: str](Entity):
-    """Component-owned durable store, WAL, cache, stream, in-memory model, IR, pool, or state machine."""
+    """Data a component owns, such as a store, log, cache, stream, in-memory model or state machine, described by what a reader can count on.
+
+    `guarantees` describes neither the shape of the data nor how it is built. Each field answers what a
+    reader can count on after one kind of event: something fails (`durability`), someone else accesses the
+    data at the same time (`isolation`), or the source of a copy changes (`freshness`). A new field needs a
+    new kind of event.
+
+    Durability and isolation are the D and I of ACID. Atomicity is a promise of an `Operation`, and
+    consistency in the ACID sense is an `Invariant`. Ordering and retention are also an `Invariant`: list it
+    in `preserves`. A mechanism worth recording goes in `description`.
+
+    Examples
+    --------
+    ```kcl
+    ael.State(ref.component("store"), "balances") {
+        title = "Balances"
+        statement = "Current balance per account."
+        derived_from = ref.component("store").state("log")
+        guarantees = {
+            durability = "Lost on a crash and rebuilt from the log."
+            isolation = "Readers see only complete updates."
+            freshness = "Includes every acknowledged entry."
+        }
+    }
+    ```
+    """
     id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
     kind = "state"
     component: ComponentRef = comp
-    form: StateForm # Archetype (`store`, `log`, `stream`, `cache`, `model`, `ir`, `pool`); `"cache"` requires `invalidation`.
-    persistence: Persistence = "memory" # Durability tier (`memory`, `disk`, `replicated`, or `kernel`).
     access: StateAccess = "owner_only" # Cross-component access policy enforced by `arch/state-access`.
-    concurrency?: ConcurrencyModel # Synchronization discipline protecting concurrent access.
-    derived_from?: StateRef # Authoritative upstream `State` this cache, index, or projection derives from.
-    invalidation?: str # Stale-entry invalidation/eviction policy (required when `form == "cache"`).
-    consistency?: str # Consistency model exposed to readers (e.g. `"linearizable"`, `"snapshot"`).
+    derived_from?: StateRef # Authoritative upstream `State` this copy, cache, index or projection derives from. Requires `guarantees.freshness`.
+    guarantees: _StateGuarantees # What a reader can count on, one sentence or two per field.
     phases?: [str] # Ordered state-machine phase names (required when `transitions` is declared).
     transitions?: [Transition] # Legal phase transitions whose endpoints belong to `phases`.
-    preserves?: [InvariantRef] # `Invariant`s upheld by this state's durability or transition rules.
+    preserves?: [InvariantRef] # `Invariant`s this state upholds, such as its ordering, its retention, or a guarantee that has its own test.
 
     check:
-        (invalidation and len(invalidation) > 0) if form == "cache", "Cache state must declare an invalidation policy"
+        len((guarantees?.durability or "").strip()) > 0, "State must answer `guarantees.durability`: what survives when something fails?"
+        len((guarantees?.isolation or "").strip()) > 0, "State must answer `guarantees.isolation`: what can a reader see while someone else accesses the data?"
+        len((guarantees?.freshness or "").strip()) > 0 if derived_from, "State with `derived_from` must answer `guarantees.freshness`: how far behind its source can it be?"
+        isnullish(guarantees?.freshness) if not derived_from, "`guarantees.freshness` is only for a copy: set `derived_from` to the source `State`, or remove `freshness`"
         (phases and len(phases) > 0) if transitions, "States declaring transitions must declare phases"
         all t in transitions {
             t.from in phases and t.to in phases

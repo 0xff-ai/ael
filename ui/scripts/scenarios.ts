@@ -153,9 +153,12 @@ const SCENARIOS: Scenario[] = [
         file: '.ael/arch.k',
         text: `
 ael.State(ref.component("command_table"), "lazyfree_queue") {
-    form = "log"
     title = "Lazyfree queue"
     statement = "Objects queued for background freeing."
+    guarantees = {
+        durability = "None. Lost when the process exits."
+        isolation = "A queued object is no longer visible to any command."
+    }
 }
 
 ael.Operation(ref.component("networking"), "client_kill") {
