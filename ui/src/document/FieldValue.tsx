@@ -9,7 +9,9 @@ import {
   EffectSpec,
   EntityKindSchema,
   forbidTarget,
+  guaranteeAnswers,
   isExplained,
+  StateGuarantees,
   useTarget,
 } from '../ael/schema';
 import { Prose, Ref } from '../atoms';
@@ -78,6 +80,11 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
         })}
       </span>
     );
+  },
+  guarantees: (value) => {
+    const guarantees = StateGuarantees.safeParse(value);
+    if (!guarantees.success) return undefined;
+    return <NamedRows entries={Object.fromEntries(guaranteeAnswers(guarantees.data))} />;
   },
   effects: (value) => {
     const effects = EffectSpec.safeParse(value);

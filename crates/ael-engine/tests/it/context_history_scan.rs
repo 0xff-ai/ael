@@ -316,7 +316,10 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
             "kind": "state",
             "id": "dispatch::dispatch_state",
             "component": { "kind": "component", "id": "dispatch" },
-            "form": "store",
+            "guarantees": {
+                "durability": "None. Rebuilt when the process starts.",
+                "isolation": "Readers see only complete entries."
+            },
             "statement": "Dispatch command table owned by root."
         })),
         entity(json!({

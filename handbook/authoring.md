@@ -71,7 +71,7 @@ Give a `Component` a distinct responsibility or dependency boundary. A logical p
 
 Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.component("etcd")`, and bind its packages with `impl.package`.
 
-Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, lifecycle, derivation or consistency affects a correct edit.
+Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, its lifecycle or what its readers can count on affects a correct edit.
 
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
@@ -80,6 +80,37 @@ Use optional fields where they change a check or explain a consequence. Omit par
 - Read `forbids` as a rule about the running program. An import that is certain to be erased never counts, for files in the repository and for external packages alike: `import type`, `export type` and `import("x").T` in TypeScript, and an import under `if TYPE_CHECKING:` in Python. An inline `import { type T }` counts, because the compiler can keep it as `import {}` and still load the module. Write `import type { T }` if only the type is needed. A spec cannot forbid a type-only import. When a type dependency across a boundary matters, move the shared types to a component of their own that both sides use.
 - Declare `effects = { forbids = ["blocking", "io"] }` alongside positive `effects` when an event-loop, async or real-time hot-path operation must stay free of synchronous I/O or blocking calls.
 - Trace a `Flow` when ordering across operations matters. Point `Step.on_error` to the operation or flow that handles failure.
+
+## What a state guarantees
+
+A `State` says what a reader can count on after something happens to the data. Its `guarantees` block has one field for each kind of event.
+
+| When | Field | Question |
+| --- | --- | --- |
+| Something fails | `durability` | What survives? |
+| Someone else accesses the data at the same time | `isolation` | What can a reader see? |
+| The data is a copy and its source changes | `freshness` | How far behind can it be? |
+
+Answer each question in a sentence or two. `durability` and `isolation` are always required. `freshness` is required with `derived_from` and is an error without it. "None. Lost when the process exits." is a complete answer, because it tells the reader not to rely on more.
+
+| Field | Good | Bad | What the bad answer leaves out |
+| --- | --- | --- | --- |
+| `durability` | "Acknowledged writes survive a process crash. Power loss can lose the last second of them." | "Synced to disk." | Which writes survive, and which failures. |
+| `isolation` | "A reader sees the balances from before or after a posting, never a mix." | "Protected by a mutex." | What the reader can see. |
+| `freshness` | "Up to five seconds behind the orders table." | "Invalidated by change events." | How old a value can be. |
+
+- Answer for the reader, not for the author of the code. If someone replaced the lock, the file format or the refresh job and kept the behavior, every answer should still be true. Put a mechanism worth recording in `description`.
+- Name the failures that differ. A process crash, power loss and a lost disk often have different answers.
+- Leave out what another field says. Who may read or write is `access`. Whether a write applies completely or not at all belongs to the `Operation`, in `post` and `errors`.
+- Write ordering ("delivered in the order they arrive") and retention ("deleted after two weeks") as an `Invariant` and list it in the state's `preserves`. They hold all the time rather than after one kind of event, so none of the three questions asks for them.
+
+Give a guarantee its own `Invariant` as well when any of these is true:
+
+- It has a test. Only the invariant can bind it as a verifier.
+- Code outside the component relies on it.
+- It holds only under some settings, which go in `holds_in`.
+
+The state then lists the invariant in `preserves`, and the answer stays short. It names the invariant instead of repeating its conditions. In the [worked slice](#a-worked-slice), the journal survives a crash under every setting and power loss only under some, so its answer is "Acknowledged postings survive a process crash. `durable_before_ack` covers power loss."
 
 ## Conditions and failure
 
@@ -220,10 +251,11 @@ ael.Component("ledger") {
 }
 
 ael.State(ref.component("ledger"), "journal") {
-    form = "log"
-    persistence = "disk"
     access = "owner_only"
-    concurrency = "append_only"
+    guarantees = {
+        durability = "Acknowledged postings survive a process crash. `durable_before_ack` covers power loss."
+        isolation = "A reader sees whole postings, never part of one."
+    }
     phases = ["open", "flushing"]
     transitions = [
         ael.Transition {
@@ -241,16 +273,17 @@ ael.State(ref.component("ledger"), "journal") {
     ]
     title = "Journal"
     statement = "The journal retains every committed posting in the order the ledger accepts it."
-    preserves = [ref.invariant("balanced_double_entry")]
+    preserves = [ref.invariant("balanced_double_entry"), ref.invariant("durable_before_ack")]
 }
 
 ael.State(ref.component("accounts"), "balance_cache") {
-    form = "cache"
-    persistence = "memory"
     access = "owner_only"
     derived_from = ref.component("ledger").state("journal")
-    consistency = "read-after-commit"
-    invalidation = "The cache updates synchronously after append and rebuilds from the journal on boot."
+    guarantees = {
+        durability = "None. Rebuilt from the journal on boot."
+        isolation = "A reader sees every leg of a posting or none of them."
+        freshness = "Includes a posting before the ledger confirms it."
+    }
     title = "Balance cache"
     statement = "The cache holds account balances derived from committed journal entries."
 }

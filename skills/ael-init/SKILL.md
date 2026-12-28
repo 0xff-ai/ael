@@ -52,7 +52,20 @@ In `.ael/<subsystem>.k` (or a second file), model the mechanisms identified in S
   3. Is it an outcome or condition that users, a platform or a policy demand? It is a `Requirement`. Say who imposes it, and link an entity that `satisfies` it.
 
   If a guarantee holds only under some settings, list them in `holds_in` and declare the dimension in `.ael/ext/regime.k` (see `ael doc authoring`). Leave out tuning settings such as cache sizes, which change no guarantee. Write a numeric limit in the `statement` with its unit or percentile and the load it applies to ("completes within 400 ms at p99 under peak load"), and list the benchmark in that entity's `verifiers`.
-- **Architecture:** `Interface` (API, wire, or format contracts), `State` (shared or durable state; declare `phases`/`transitions` for lifecycles and `invalidation` for caches).
+- **Architecture:** `Interface` (API, wire, or format contracts), `State` (shared or durable data; declare `phases`/`transitions` for lifecycles and `derived_from` for a copy, cache or index).
+
+  Every `State` has a `guarantees` block that answers what a reader can count on after one kind of event. Write one or two sentences per field.
+
+  | Field | Question | Good | Bad |
+  | --- | --- | --- | --- |
+  | `durability` (always) | Something fails: what survives? | "Acknowledged writes survive a process crash. Power loss can lose the last second of them." | "Synced to disk." Which writes, and which failures? |
+  | `isolation` (always) | Someone else accesses the data at the same time: what can a reader see? | "A reader sees the balances from before or after a posting, never a mix." | "Protected by a mutex." What does the reader see? |
+  | `freshness` (only with `derived_from`, and then required) | The source changes: how far behind can the copy be? | "Up to five seconds behind the orders table." | "Invalidated by change events." How old can a value be? |
+
+  - "None. Lost when the process exits." is a good answer. Do not promise more than the code does.
+  - Describe what the reader gets, not how the code does it. An answer should stay true if someone replaced the lock, the file format or the refresh job and kept the behavior. Put a mechanism worth recording in `description`.
+  - Ordering ("delivered in the order they arrive") and retention ("deleted after two weeks") answer none of the three questions. Write each as an `Invariant` and list it in the state's `preserves`.
+  - Give a guarantee its own `Invariant` when it has a test, when code outside the component relies on it, or when it holds only under some settings (`holds_in`). List it in `preserves` and keep the answer short: "Acknowledged writes survive a process crash. `durable_before_ack` covers power loss."
 - **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`, `effects`), `Flow` (multi-step sequences or crash recovery).
 - **Reasoning:** `Decision` (`rationale`, `affects`, `rejected_alternatives`), `Tradeoff` (competing commitments), `Assumption` (`if_broken` stating what fails if the premise breaks).
 
@@ -145,9 +158,11 @@ ael.Component("ledger") {
 ael.State(ref.component("ledger"), "entry_log") {
     title = "Append-only entry log"
     statement = "Persists accepted postings in commit order until sealed."
-    form = "log"
-    persistence = "disk"
     access = "owner_only"
+    guarantees = {
+        durability = "Accepted postings survive a crash and power loss."
+        isolation = "A reader sees whole postings, never part of one."
+    }
     phases = ["open", "sealed"]
     transitions = [ael.Transition {from = "open", to = "sealed", via = [ref.component("ledger").operation("seal_log")]}]
     preserves = [ref.invariant("log_is_balanced")]

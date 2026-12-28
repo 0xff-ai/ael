@@ -259,8 +259,11 @@ ael.Interface("vault_api") {
 }
 
 ael.State(ref.component("vault"), "keys") {
-    form = "store"
     phases = ["active", "rotating", "revoked"]
+    guarantees = {
+        durability = "Survives a restart."
+        isolation = "Readers see complete keys."
+    }
     title = "Fixture", statement = "Keyring records."
 }
 
@@ -320,7 +323,7 @@ security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.in
     assert_md(
         &md,
         &[
-            "form: store | persistence: memory | access: owner_only",
+            "- access: owner_only\n  - durability: Survives a restart.\n  - isolation: Readers see complete keys.",
             "phases: [active, rotating, revoked]",
         ],
         &[],
@@ -1107,8 +1110,20 @@ ael.Interface("wire") {
 ael.State(ref.component("store"), "cache") {
     title = "Entry cache"
     statement = "Caches hot records in memory."
-    form = "cache"
-    invalidation = "Evicts entries on write."
+    derived_from = ref.component("store").state("records")
+    guarantees = {
+        durability = "Lost on restart and read from disk again."
+        isolation = "Readers see complete records."
+        freshness = "Never returns an overwritten record."
+    }
+}
+ael.State(ref.component("store"), "records") {
+    title = "Records"
+    statement = "Holds every record on disk."
+    guarantees = {
+        durability = "Acknowledged records survive a restart."
+        isolation = "Readers see complete records."
+    }
 }
 ael.Operation(ref.component("api"), "fetch") {
     title = "Fetch record"
@@ -1172,14 +1187,14 @@ ael.Tradeoff("cache_vs_freshness") {
     let state_compact = render::compact_context(&state_env);
     assert!(
         state_compact.starts_with(
-            "# State `state.store::cache` — Entry cache\n\nCaches hot records in memory.\n\n- form: cache | persistence: memory | access: owner_only\n- invalidation: Evicts entries on write.\n"
+            "# State `state.store::cache` — Entry cache\n\nCaches hot records in memory.\n\n- access: owner_only\n- durability: Lost on restart and read from disk again.\n- isolation: Readers see complete records.\n- freshness: Never returns an overwritten record.\n"
         ),
         "{state_compact}"
     );
     assert_md(
         &state_compact,
         &[],
-        &["`title`:", "`invalidation`:", "\n\n\n"],
+        &["`title`:", "`durability`:", "\n\n\n"],
     );
 
     // Full view promotes entity sections to `##` and backticks unannotated `uses:`.
@@ -1286,7 +1301,7 @@ ael.Tradeoff("cache_vs_freshness") {
         &multi_md,
         &[
             "# Context: component.api, state.store::cache\n- Component `component.api` — Handles incoming requests.\n  - title: API Gateway",
-            "- State `state.store::cache` — Caches hot records in memory.\n  - title: Entry cache\n  - form: cache | persistence: memory | access: owner_only",
+            "- State `state.store::cache` — Caches hot records in memory.\n  - title: Entry cache\n  - access: owner_only\n  - durability: Lost on restart and read from disk again.",
         ],
         &[],
     );
@@ -1298,7 +1313,7 @@ ael.Tradeoff("cache_vs_freshness") {
             .unwrap(),
     );
     assert!(
-        by_kind.starts_with("# State (1)\n\n- `state.store::cache`"),
+        by_kind.starts_with("# State (2)\n\n- `state.store::cache`"),
         "{by_kind}"
     );
 
@@ -1355,8 +1370,10 @@ ael.Component("d") { title = "D", statement = "Child D.", parent = ref.component
 ael.State(ref.component("a"), "session") {
     title = "Session"
     statement = "Tracks active session state."
-    form = "cache"
-    invalidation = "Expires on logout."
+    guarantees = {
+        durability = "None. Lost when the process exits."
+        isolation = "A request sees a session completely loaded or not at all."
+    }
     phases = ["cold", "warm"]
     transitions = [
         ael.Transition {

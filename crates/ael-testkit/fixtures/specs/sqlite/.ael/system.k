@@ -160,46 +160,56 @@ ext.FileFormat("wal_file_v1") {
 
 ael.State(ref.component("compiler"), "vdbe_bytecode") {
     access = "shared_write"
-    form = "ir"
-    persistence = "memory"
     title = "VDBE bytecode"
     statement = "Compiled per-statement VDBE opcode program executed by sqlite3_step."
+    guarantees = {
+        durability = "None. Lost when the statement is finalized or the process exits."
+        isolation = "Visible only to the statement that was compiled. No other statement or connection can see it."
+    }
 }
 
 ael.State(ref.component("pager"), "page_cache") {
     access = "shared_write"
-    form = "cache"
-    persistence = "memory"
     derived_from = ref.component("pager").state("db_file")
-    invalidation = "Invalidated on transaction end or change-counter mismatch across connections."
-    consistency = "snapshot"
     title = "Page cache"
     statement = "Per-connection in-memory cache of clean and dirty database pages."
+    description = "A connection drops its cached pages when the change counter in the file shows that another connection has committed."
+    guarantees = {
+        durability = "Lost on a crash. Uncommitted changes are gone, and committed pages are read from the database file again."
+        isolation = "Visible only to its own connection, so no other connection sees its uncommitted pages."
+        freshness = "Within a transaction it shows the database as of the transaction's start plus its own changes. The next transaction sees every commit made since."
+    }
 }
 
 ael.State(ref.component("pager"), "db_file") {
     access = "shared_write"
-    form = "store"
-    persistence = "disk"
     title = "Db file"
     statement = "Main database file consisting of fixed-size B-tree pages."
+    guarantees = {
+        durability = "Committed transactions survive a process crash. Whether they survive power loss depends on `synchronous`."
+        isolation = "A reader never sees another connection's uncommitted changes."
+    }
     preserves = [ref.invariant("atomic_commit_on_power_loss")]
 }
 
 ael.State(ref.component("wal"), "wal_file") {
     access = "shared_write"
-    form = "log"
-    persistence = "disk"
     title = "WAL file"
     statement = "Append-only WAL frame file (-wal) + shared-memory hash index (-shm) mapping page -> latest frame."
-    preserves = [ref.invariant("wal_snapshot_isolation"), ref.invariant("atomic_commit_on_power_loss")]
+    guarantees = {
+        durability = "Committed transactions survive a process crash. With `synchronous` at FULL or EXTRA they also survive power loss."
+        isolation = "A reader sees the commits that existed when its read began, and nothing later."
+    }
+    preserves = [ref.invariant("wal_snapshot_isolation"), ref.invariant("atomic_commit_on_power_loss"), ref.invariant("wal_commit_durable")]
 }
 
 ael.State(ref.component("pager"), "file_lock") {
-    form = "model"
-    persistence = "kernel"
     title = "File lock"
     statement = "OS advisory lock ladder serializing concurrent multi-process writers in rollback mode."
+    guarantees = {
+        durability = "None. The locks of a process disappear when it exits or crashes, and another process can take them."
+        isolation = "Every process sees a lock as soon as it is granted, so no two processes both see themselves as the writer."
+    }
     phases = ["UNLOCKED", "SHARED", "RESERVED", "PENDING", "EXCLUSIVE"]
     transitions = [
         ael.Transition { from = "UNLOCKED", to = "SHARED", via = [ref.component("vdbe").operation("sql_prepare_step")], condition = "begin read" }

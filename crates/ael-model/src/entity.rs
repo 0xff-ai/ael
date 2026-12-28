@@ -363,8 +363,7 @@ define_entities! {
         accessor: as_state,
         layer: Architecture,
         fields: [
-            "component", "form", "persistence", "access", "concurrency",
-            "derived_from", "invalidation", "consistency", "phases",
+            "component", "access", "derived_from", "guarantees", "phases",
             "transitions", "preserves",
         ],
     },
@@ -1294,31 +1293,47 @@ pub struct InterfaceSpec {
     pub preserves: Vec<InvariantRef>,
 }
 
+/// What a reader of a `State` can count on after each kind of event (`State.guarantees` in
+/// `schema/ael/arch.k`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct StateGuarantees {
+    /// What survives when something fails.
+    pub durability: String,
+    /// What a reader can see while someone else accesses the data.
+    pub isolation: String,
+    /// How far the copy can be behind its source. Set exactly when `derived_from` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required))]
+    pub freshness: Option<String>,
+}
+
+impl StateGuarantees {
+    /// Each answered field with its name, in schema order.
+    pub fn answers(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("durability", Some(self.durability.as_str())),
+            ("isolation", Some(self.isolation.as_str())),
+            ("freshness", self.freshness.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(field, answer)| Some((field, answer?)))
+    }
+}
+
 /// Typed body of a `State` entity (`schema/ael/arch.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StateSpec {
     pub component: ComponentRef,
-    pub form: StateForm,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub persistence: Persistence,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub access: StateAccess,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
-    pub concurrency: Option<ConcurrencyModel>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
     pub derived_from: Option<StateRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub invalidation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub consistency: Option<String>,
+    pub guarantees: StateGuarantees,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub phases: Vec<String>,

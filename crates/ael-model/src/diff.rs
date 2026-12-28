@@ -127,13 +127,17 @@ impl fmt::Display for BreakingChange {
     }
 }
 
-/// Statement wording edit on an intent/contract entity (`review required`, non-blocking).
+/// Wording edit in a prose field that states a contract (`review required`, non-blocking).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ContractTextChange {
     pub key: EntityKey,
     pub title: String,
+    /// Dotted field path, such as `statement` or `guarantees.durability`.
+    pub field: String,
+    /// Empty when the field was absent.
     pub before: String,
+    /// Empty when the field was removed.
     pub after: String,
 }
 
@@ -542,10 +546,10 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::State],
-            fields: &["component", "form", "persistence", "concurrency", "access"],
+            fields: &["component", "access"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Changing a state's owning component, form, persistence, concurrency or access breaks code that reads or writes it.",
+        statement: "Changing a state's owning component or access breaks code that reads or writes it.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -593,6 +597,19 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             when: FieldCondition::AnyChange,
         },
         statement: "Rewording the `statement` of an invariant or requirement is listed for review and does not fail the gate.",
+    },
+    ChangeRule {
+        tier: DiffTier::ReviewRequired,
+        matches: ChangeMatch::Field {
+            kinds: &[EntityKind::State],
+            fields: &[
+                "guarantees.durability",
+                "guarantees.isolation",
+                "guarantees.freshness",
+            ],
+            when: FieldCondition::AnyChange,
+        },
+        statement: "Rewording a state's `guarantees` is listed for review and does not fail the gate. Read whether the new text promises less.",
     },
 ];
 
@@ -886,6 +903,8 @@ impl<'a> GraphDiffer<'a> {
         let mut raw_b = b.to_raw_map();
         Self::insert_overlay_fields(self.before, before_key, &mut raw_a);
         Self::insert_overlay_fields(self.after, after_key, &mut raw_b);
+        Self::flatten_guarantees(a, &mut raw_a);
+        Self::flatten_guarantees(b, &mut raw_b);
 
         let mut dep_changes = Vec::new();
         if let (EntityBody::Component(cmp_a), EntityBody::Component(cmp_b)) = (&a.body, &b.body) {
@@ -954,6 +973,17 @@ impl<'a> GraphDiffer<'a> {
             out.sort_by(|lhs, rhs| lhs.field.cmp(&rhs.field));
         }
         out
+    }
+
+    /// Replaces a state's `guarantees` object with one `guarantees.<field>` entry per answer, so each
+    /// answer is compared and classified on its own.
+    fn flatten_guarantees(entity: &Entity, out: &mut Map<String, Value>) {
+        if let EntityBody::State(state) = &entity.body {
+            out.remove("guarantees");
+            for (field, answer) in state.guarantees.answers() {
+                out.insert(format!("guarantees.{field}"), answer.into());
+            }
+        }
     }
 
     fn opt_vec_json<T: Serialize>(items: &[T]) -> Option<Value> {
@@ -1203,6 +1233,7 @@ impl<'a> GraphDiffer<'a> {
                 contract_text.push(ContractTextChange {
                     key: key.clone(),
                     title: entity.title.clone(),
+                    field: fc.field.clone(),
                     before: text(fc.before.as_ref()),
                     after: text(fc.after.as_ref()),
                 });
@@ -1457,6 +1488,7 @@ mod change_rule_tests {
                 vec![ContractTextChange {
                     key,
                     title: "Fixture".to_owned(),
+                    field: field.to_owned(),
                     before: before_value.as_str().unwrap().to_owned(),
                     after: after_value.as_str().unwrap().to_owned(),
                 }]

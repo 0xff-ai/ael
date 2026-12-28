@@ -158,67 +158,6 @@ pub enum Mechanism {
     Stream,
 }
 
-/// Structural form of a `State` entity matching `schema/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum StateForm {
-    Store,
-    Log,
-    Stream,
-    Cache,
-    Model,
-    Ir,
-    Pool,
-}
-
-/// Durability tier of a `State` entity matching `schema/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Persistence {
-    #[default]
-    Memory,
-    Disk,
-    Replicated,
-    Kernel,
-}
-
 /// Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.
 #[derive(
     Debug,
@@ -246,37 +185,6 @@ pub enum StateAccess {
     OwnerOnly,
     SharedRead,
     SharedWrite,
-}
-
-/// Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum ConcurrencyModel {
-    Immutable,
-    SingleOwner,
-    AppendOnly,
-    Mutex,
-    Rwlock,
-    Atomic,
-    Mvcc,
 }
 
 /// Built-in opt-in AEL pack identifiers enabled via `[ael] packs = [...]`.

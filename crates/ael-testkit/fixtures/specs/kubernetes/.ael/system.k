@@ -169,22 +169,26 @@ ael.Interface("admission_webhook") {
 }
 
 ext.K8sResource(ref.component("apiserver"), "deployments") {
-    form = "store"
-    persistence = "replicated"
     group_version = "apps/v1"
     subresources = ["status", "scale"]
     title = "Deployments"
     statement = "Declarative desired replica count, pod template, and rollout strategy."
+    guarantees = {
+        durability = "An acknowledged write survives the loss of any minority of etcd members."
+        isolation = "A reader sees complete objects, and a list shows all of them at one resourceVersion."
+    }
 }
 
 ext.K8sResource(ref.component("apiserver"), "pods") {
     access = "shared_write"
-    form = "store"
-    persistence = "replicated"
     group_version = "v1"
     subresources = ["status", "binding", "eviction"]
     title = "Pods"
     statement = "Smallest schedulable unit of one or more co-located containers."
+    guarantees = {
+        durability = "An acknowledged write survives the loss of any minority of etcd members."
+        isolation = "A reader sees complete objects, and a list shows all of them at one resourceVersion."
+    }
     phases = ["Pending", "Running", "Succeeded", "Failed", "Unknown"]
     transitions = [
         ael.Transition { from = "Pending", to = "Running", via = [ref.component("scheduler").operation("bind_pod"), ref.component("apiserver").operation("resource_crud")], condition = "scheduled and containers started" }
@@ -197,23 +201,27 @@ ext.K8sResource(ref.component("apiserver"), "pods") {
 
 ael.State(ref.component("controller_manager"), "informer_cache") {
     access = "shared_read"
-    form = "cache"
-    persistence = "memory"
     derived_from = ref.component("apiserver").state("pods")
-    invalidation = "Updated continuously by List-Watch; relists on 410 Gone or periodic resync."
-    consistency = "eventual"
     title = "Informer cache"
     statement = "Local in-memory Reflector/DeltaFIFO cache populated by List-Watch so controllers avoid hammering apiserver."
+    description = "A watch keeps it up to date. It relists after 410 Gone and on a periodic resync."
+    guarantees = {
+        durability = "None. Lost when the process exits, and a restarted controller lists every object again."
+        isolation = "A controller sees complete objects, but two reads can return objects from different resourceVersions."
+        freshness = "Can be behind the API server by any amount of time. It catches up once the watch delivers the missing changes or the cache relists."
+    }
     preserves = [ref.invariant("watch_monotonic_rv")]
 }
 
 ael.State(ref.component("kubelet"), "node_containers") {
-    form = "model"
-    persistence = "kernel"
     derived_from = ref.component("apiserver").state("pods")
-    consistency = "eventual"
     title = "Node containers"
     statement = "Actual OS containers and sandboxes observed on a node via CRI."
+    guarantees = {
+        durability = "Containers keep running when the kubelet restarts. They stop when the node goes down."
+        isolation = "The kubelet sees each container's current status, but a listing can mix containers observed at slightly different moments."
+        freshness = "Differs from the assigned Pod specs until the kubelet's next successful sync, with no fixed limit."
+    }
 }
 
 # --- Operations, Flows & Reasoning ---

@@ -714,7 +714,7 @@ ael.Component("storage") {
     implements = [ref.interface("jobs")]
 }
 impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage.rs")] }
-ael.State(ref.component("storage"), "journal") { title = "Journal", form = "log", access = "shared_read", statement = "Durable log." }
+ael.State(ref.component("storage"), "journal") { title = "Journal", access = "shared_read", statement = "Durable log.", guarantees = { durability = "Acknowledged jobs survive power loss.", isolation = "Readers see only complete jobs." } }
 ael.Operation(ref.component("storage"), "put") { title = "Put", statement = "Append one job." }
 ael.Operation(ref.component("storage"), "list") { title = "List", statement = "List jobs." }
 impl.Bind(ref.component("storage").operation("put")) { code = [impl.symbol("put")] }

@@ -886,11 +886,12 @@ export type InterfaceSpec = z.infer<typeof InterfaceSpec>;
 export const StateAccess = z.enum(['owner_only', 'shared_read', 'shared_write']);
 export type StateAccess = z.infer<typeof StateAccess>;
 
-export const StateForm = z.enum(['store', 'log', 'stream', 'cache', 'model', 'ir', 'pool']);
-export type StateForm = z.infer<typeof StateForm>;
-
-export const Persistence = z.enum(['memory', 'disk', 'replicated', 'kernel']);
-export type Persistence = z.infer<typeof Persistence>;
+export const StateGuarantees = z.strictObject({
+  durability: z.string(),
+  freshness: z.string().optional(),
+  isolation: z.string(),
+});
+export type StateGuarantees = z.infer<typeof StateGuarantees>;
 
 export const Transition = z.strictObject({
   condition: z.string().optional(),
@@ -903,14 +904,8 @@ export type Transition = z.infer<typeof Transition>;
 export const StateSpec = z.strictObject({
   access: StateAccess,
   component: ComponentRef,
-  concurrency: z
-    .enum(['immutable', 'single_owner', 'append_only', 'mutex', 'rwlock', 'atomic', 'mvcc'])
-    .optional(),
-  consistency: z.string().optional(),
   derived_from: z.strictObject({ id: EntityId, kind: z.literal('state') }).optional(),
-  form: StateForm,
-  invalidation: z.string().optional(),
-  persistence: Persistence,
+  guarantees: StateGuarantees,
   phases: z.array(z.string()).optional(),
   preserves: z.array(InvariantRef).optional(),
   transitions: z.array(Transition).optional(),
@@ -1161,6 +1156,7 @@ export type ContractNoteDto = z.infer<typeof ContractNoteDto>;
 export const ContractTextChange = z.strictObject({
   after: z.string(),
   before: z.string(),
+  field: z.string(),
   key: EntityKey,
   title: z.string(),
 });
