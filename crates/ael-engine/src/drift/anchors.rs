@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 
 use ael_ast::{LabelSpan, normalize_repo_path};
 use ael_model::{
-    CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Graph,
-    MergedImplBinding, Rule, SymbolRef, VerifierRef,
+    CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Graph, Rule, SymbolRef,
+    VerifierRef,
 };
 
 use crate::anchor_recipe::{AnchorScope, file_recipe, near_labels, recipe_guidance};
-use crate::bound::{AnchorResolution, BoundWorkspace};
+use crate::bound::{
+    AnchorLoc, AnchorResolution, BoundWorkspace, ResolvedCodeAnchor, ResolvedVerifier,
+};
 use crate::spec_fs::SpecDir;
 
 /// Result of comparing live `@ael-label` scope hashes against a baseline multiset.
@@ -97,8 +99,8 @@ impl BoundWorkspace<'_> {
     /// broken-anchor and missing-verifier diagnostics).
     pub(crate) fn verify_anchors_expecting_source(&self, expect_source: bool) -> Vec<Diagnostic> {
         let repo_root = self.repo_root();
-        // A source-free architecture example without repo_root skips source symbol/anchor checks.
-        if !expect_source && repo_root.is_none() {
+        // A source-free architecture example without a repository inventory skips anchor checks.
+        if !expect_source && !self.has_inventory() {
             return Vec::new();
         }
 
@@ -108,21 +110,85 @@ impl BoundWorkspace<'_> {
         });
         let graph = self.graph();
         let index = self.index();
+        let resolved_bindings = self.resolved_bindings();
         // Ownership globs are checked against every repository file, not only the parsed files, so
         // an asset-only match (`.lean`, `.cu`, `.yml`) is accepted. The gate stays on `expect_source`:
         // a staged snapshot with no source is partial, and its globs may name unstaged files.
 
         let mut findings = Vec::new();
         for entity in graph.entities.values() {
+            let (Some(bind), Some(entity_bindings)) = (
+                graph.impl_bindings.get(&entity.key),
+                resolved_bindings.per_entity.get(&entity.key),
+            ) else {
+                continue;
+            };
             if entity.key.kind == EntityKind::Component {
-                if expect_source {
-                    for pat in graph.owned_globs(&entity.key) {
-                        if !self.repo_files().any_match(pat) {
+                let owned_files = self.owned_files_for_entity(&entity.key);
+                for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
+                    match (raw, item) {
+                        (
+                            CodeRef::Glob(glob),
+                            ResolvedCodeAnchor::Glob {
+                                matches_repo: false,
+                            },
+                        ) if expect_source => {
                             findings.push(
                                 Diagnostic::new(
                                     Rule::BindBrokenAnchor,
                                     format!(
-                                        "{} ownership glob `{pat}` matches no repository file",
+                                        "{} ownership glob `{}` matches no repository file",
+                                        entity.key, glob.pattern
+                                    ),
+                                )
+                                .with_entity(entity.key.clone())
+                                .with_loc(entity.loc.clone()),
+                            );
+                        }
+                        (
+                            CodeRef::File(file),
+                            ResolvedCodeAnchor::File {
+                                exists_in_repo: false,
+                            },
+                        ) => {
+                            findings.push(
+                                Diagnostic::new(
+                                    Rule::BindBrokenAnchor,
+                                    format!(
+                                        "{} file anchor `{}` matches no repository file",
+                                        entity.key, file.path
+                                    ),
+                                )
+                                .with_entity(entity.key.clone())
+                                .with_loc(entity.loc.clone()),
+                            );
+                        }
+                        (
+                            CodeRef::Symbol(sym),
+                            ResolvedCodeAnchor::Symbol {
+                                resolution,
+                                matches,
+                            },
+                        ) if expect_source => {
+                            let detail = match resolution {
+                                AnchorLoc::Unique(_) => continue,
+                                AnchorLoc::Missing => {
+                                    "matches no production declaration".to_string()
+                                }
+                                AnchorLoc::Ambiguous => {
+                                    AnchorResolution::format_ambiguity(&self.spans_at(matches))
+                                }
+                            };
+                            let guidance = self.symbol_guidance(
+                                AnchorScope::Code(owned_files),
+                                sym,
+                                canon_root.as_ref(),
+                            );
+                            findings.push(
+                                Diagnostic::new(
+                                    Rule::BindBrokenAnchor,
+                                    format!(
+                                        "{} symbol anchor `{sym}` {detail}{guidance}",
                                         entity.key
                                     ),
                                 )
@@ -130,150 +196,103 @@ impl BoundWorkspace<'_> {
                                 .with_loc(entity.loc.clone()),
                             );
                         }
+                        _ => {}
                     }
                 }
-                for file_ref in graph.file_refs(&entity.key) {
-                    if is_missing_repo_file(self, &file_ref.path) {
-                        findings.push(
-                            Diagnostic::new(
-                                Rule::BindBrokenAnchor,
-                                format!(
-                                    "{} file anchor `{}` matches no repository file",
-                                    entity.key, file_ref.path
-                                ),
-                            )
-                            .with_entity(entity.key.clone())
-                            .with_loc(entity.loc.clone()),
-                        );
-                    }
-                }
-                if expect_source {
-                    let owned_files = self.owned_files_for_entity(&entity.key);
-                    for sym in graph.symbol_refs(&entity.key) {
-                        let (resolution, matches) = self.resolve_component_symbol(sym);
-                        let detail = match resolution {
-                            AnchorResolution::Unique(_) => continue,
-                            AnchorResolution::Missing => {
-                                "matches no production declaration".to_string()
+            } else if entity.key.kind.is_anchorable() && !entity_bindings.code.is_empty() {
+                let owned_files = self.owned_files_for_entity(&entity.key);
+                for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
+                    match (raw, item) {
+                        (
+                            CodeRef::Symbol(sym),
+                            ResolvedCodeAnchor::Symbol {
+                                resolution,
+                                matches,
+                            },
+                        ) => {
+                            if !expect_source {
+                                continue;
                             }
-                            AnchorResolution::Ambiguous => {
-                                AnchorResolution::format_ambiguity(&matches)
-                            }
-                        };
-                        let guidance = self.symbol_guidance(
-                            AnchorScope::Code(owned_files),
-                            sym,
-                            canon_root.as_ref(),
-                        );
-                        findings.push(
-                            Diagnostic::new(
-                                Rule::BindBrokenAnchor,
-                                format!("{} symbol anchor `{sym}` {detail}{guidance}", entity.key),
-                            )
-                            .with_entity(entity.key.clone())
-                            .with_loc(entity.loc.clone()),
-                        );
-                    }
-                }
-            } else if entity.key.kind.is_anchorable() {
-                let code_refs = graph.code_refs(&entity.key);
-                if !code_refs.is_empty() {
-                    let owned_files = self.owned_files_for_entity(&entity.key);
-                    for item in code_refs {
-                        match item {
-                            CodeRef::Symbol(sym) => {
-                                if !expect_source {
-                                    continue;
+                            let detail = match resolution {
+                                AnchorLoc::Unique(_) => continue,
+                                AnchorLoc::Missing => "matches no declaration".to_string(),
+                                AnchorLoc::Ambiguous => {
+                                    AnchorResolution::format_ambiguity(&self.spans_at(matches))
                                 }
-                                let (resolution, matches) =
-                                    self.resolve_scoped_symbol_ref(owned_files, sym);
-                                let detail = match resolution {
-                                    AnchorResolution::Unique(_) => continue,
-                                    AnchorResolution::Missing => {
-                                        "matches no declaration".to_string()
-                                    }
-                                    AnchorResolution::Ambiguous => {
-                                        AnchorResolution::format_ambiguity(&matches)
-                                    }
-                                };
-                                let guidance = self.symbol_guidance(
-                                    AnchorScope::Code(owned_files),
-                                    sym,
-                                    canon_root.as_ref(),
+                            };
+                            let guidance = self.symbol_guidance(
+                                AnchorScope::Code(owned_files),
+                                sym,
+                                canon_root.as_ref(),
+                            );
+                            findings.push(
+                                Diagnostic::new(
+                                    Rule::BindBrokenAnchor,
+                                    format!(
+                                        "{} symbol anchor `{sym}` {detail}{guidance}",
+                                        entity.key
+                                    ),
+                                )
+                                .with_entity(entity.key.clone())
+                                .with_loc(entity.loc.clone()),
+                            );
+                        }
+                        (CodeRef::File(file), ResolvedCodeAnchor::File { .. }) => {
+                            if let Err(detail) =
+                                self.check_local_file(canon_root.as_ref(), &file.path)
+                            {
+                                let guidance = recipe_guidance(
+                                    &AnchorScope::Code(owned_files).near_files(index, &file.path),
                                 );
                                 findings.push(
                                     Diagnostic::new(
                                         Rule::BindBrokenAnchor,
                                         format!(
-                                            "{} symbol anchor `{sym}` {detail}{guidance}",
-                                            entity.key
+                                            "{} file anchor `{}`: {detail}{guidance}",
+                                            entity.key, file.path
                                         ),
                                     )
                                     .with_entity(entity.key.clone())
                                     .with_loc(entity.loc.clone()),
                                 );
                             }
-                            CodeRef::File(file_ref) => {
-                                if let Err(detail) =
-                                    self.check_local_file(canon_root.as_ref(), &file_ref.path)
-                                {
-                                    let guidance = recipe_guidance(
-                                        &AnchorScope::Code(owned_files)
-                                            .near_files(index, &file_ref.path),
-                                    );
-                                    findings.push(
-                                        Diagnostic::new(
-                                            Rule::BindBrokenAnchor,
-                                            format!(
-                                                "{} file anchor `{}`: {detail}{guidance}",
-                                                entity.key, file_ref.path
-                                            ),
-                                        )
-                                        .with_entity(entity.key.clone())
-                                        .with_loc(entity.loc.clone()),
-                                    );
-                                }
-                            }
-                            CodeRef::Label(label_ref) => {
-                                if !expect_source {
-                                    continue;
-                                }
-                                if index
-                                    .resolve_label(owned_files, label_ref.as_str())
-                                    .is_empty()
-                                {
-                                    let guidance = recipe_guidance(&near_labels(
-                                        index,
-                                        owned_files,
-                                        label_ref.as_str(),
-                                    ));
-                                    findings.push(
-                                        Diagnostic::new(
-                                            Rule::BindBrokenAnchor,
-                                            format!(
-                                                "{} label anchor `{label_ref}` matches no `@ael-label` comment{guidance}",
-                                                entity.key
-                                            ),
-                                        )
-                                        .with_entity(entity.key.clone())
-                                        .with_loc(entity.loc.clone()),
-                                    );
-                                }
-                            }
-                            CodeRef::Glob(_) | CodeRef::Package(_) => {}
                         }
+                        (CodeRef::Label(label), ResolvedCodeAnchor::Label { matches })
+                            if expect_source && matches.is_empty() =>
+                        {
+                            let fallback_scope;
+                            let scope = if owned_files.is_empty() {
+                                fallback_scope = self.verifier_scoped_files(&entity.key);
+                                &fallback_scope
+                            } else {
+                                owned_files
+                            };
+                            let guidance =
+                                recipe_guidance(&near_labels(index, scope, label.as_str()));
+                            findings.push(
+                                Diagnostic::new(
+                                    Rule::BindBrokenAnchor,
+                                    format!(
+                                        "{} label anchor `{label}` matches no `@ael-label` comment{guidance}",
+                                        entity.key
+                                    ),
+                                )
+                                .with_entity(entity.key.clone())
+                                .with_loc(entity.loc.clone()),
+                            );
+                        }
+                        _ => {}
                     }
                 }
             }
 
-            if let Some(bind) = graph.impl_bindings.get(&entity.key)
-                && bind.has_verifiers()
-            {
+            if !entity_bindings.verifiers.is_empty() {
                 let scoped_files = self.verifier_scoped_files(&entity.key);
                 for detail in self.evaluate_binding_checks(
                     canon_root.as_ref(),
                     &scoped_files,
-                    bind,
+                    &bind.verifiers,
+                    &entity_bindings.verifiers,
                     expect_source,
                 ) {
                     findings.push(
@@ -293,40 +312,8 @@ impl BoundWorkspace<'_> {
     /// Count `(resolved_verifiers, total_verifiers)` across all `impl.Bind.verifiers` targets in the graph.
     #[must_use]
     pub fn verifier_counts(&self) -> (usize, usize) {
-        let graph = self.graph();
-        let index = self.index();
-        let mut resolved = 0usize;
-        let mut total = 0usize;
-
-        for entity in graph.entities.values() {
-            let Some(bind) = graph.impl_bindings.get(&entity.key) else {
-                continue;
-            };
-            if !bind.has_verifiers() {
-                continue;
-            }
-            let scoped_files = self.verifier_scoped_files(&entity.key);
-            for item in &bind.verifiers {
-                total += 1;
-                let ok = match item {
-                    VerifierRef::Symbol(sym) => {
-                        matches!(
-                            self.resolve_verification_symbol(sym).0,
-                            AnchorResolution::Unique(_)
-                        )
-                    }
-                    VerifierRef::Label(label) => !index
-                        .resolve_label(&scoped_files, label.as_str())
-                        .is_empty(),
-                    VerifierRef::File(file) => self.check_verifier_file(&file.path).is_ok(),
-                };
-                if ok {
-                    resolved += 1;
-                }
-            }
-        }
-
-        (resolved, total)
+        let rb = self.resolved_bindings();
+        (rb.resolved_verifiers, rb.total_verifiers)
     }
 
     /// Resolve all indexed production files within the verification/label check scope of `key`,
@@ -347,12 +334,12 @@ impl BoundWorkspace<'_> {
         files
     }
 
-    fn check_verifier_file(&self, path: &str) -> Result<(), String> {
-        if self.repo_root().is_none() {
-            return self.check_local_file(None, path);
-        }
+    pub(crate) fn check_verifier_file(&self, path: &str) -> Result<(), String> {
         if self.snapshot.missing_verifiers.contains(path) {
             return Err("local file missing".to_owned());
+        }
+        if self.repo_root().is_none() {
+            return self.check_local_file(None, path);
         }
         Ok(())
     }
@@ -371,10 +358,23 @@ impl BoundWorkspace<'_> {
             spec_dir
                 .resolve_local_file_with_canon(canon, target)
                 .map(|_| ())
-        } else if SpecDir::is_safe_relative_path(target) && self.repo_files().contains(target) {
-            Ok(())
         } else {
-            Err("local file missing".to_string())
+            if !SpecDir::is_safe_relative_path(target) {
+                return Err(format!(
+                    "invalid non-repo-relative path `{target}` (must stay inside repository root)"
+                ));
+            }
+            let norm = normalize_repo_path(target);
+            if let Some(err) = self.snapshot.local_file_errors.get(norm.as_ref()) {
+                return Err(err.clone());
+            }
+            if self.snapshot.bytes.contains_key(norm.as_ref())
+                || self.repo_files().contains(norm.as_ref())
+            {
+                Ok(())
+            } else {
+                Err("local file missing".to_string())
+            }
         }
     }
 
@@ -382,47 +382,45 @@ impl BoundWorkspace<'_> {
         &self,
         canon_root: Option<&Result<PathBuf, String>>,
         scoped_files: &BTreeSet<String>,
-        bind: &MergedImplBinding,
+        raw_verifiers: &[VerifierRef],
+        verifiers: &[ResolvedVerifier],
         expect_source: bool,
     ) -> Vec<String> {
         let mut missing = Vec::new();
 
-        for item in &bind.verifiers {
-            match item {
-                VerifierRef::Symbol(sym) => {
+        for (raw, item) in raw_verifiers.iter().zip(verifiers) {
+            match (raw, item) {
+                (
+                    VerifierRef::Symbol(sym),
+                    ResolvedVerifier::Symbol {
+                        resolution,
+                        matches,
+                    },
+                ) => {
                     if !expect_source {
                         continue;
                     }
-                    let (resolution, matches) = self.resolve_verification_symbol(sym);
                     let detail = match resolution {
-                        AnchorResolution::Unique(_) => continue,
-                        AnchorResolution::Missing => {
+                        AnchorLoc::Unique(_) => continue,
+                        AnchorLoc::Missing => {
                             format!("missing `verifiers` symbol `{sym}`")
                         }
-                        AnchorResolution::Ambiguous => format!(
+                        AnchorLoc::Ambiguous => format!(
                             "ambiguous `verifiers` symbol `{sym}` ({})",
-                            AnchorResolution::format_ambiguity(&matches)
+                            AnchorResolution::format_ambiguity(&self.spans_at(matches))
                         ),
                     };
                     let guidance = self.symbol_guidance(AnchorScope::Verification, sym, canon_root);
                     missing.push(format!("{detail}{guidance}"));
                 }
-                VerifierRef::Label(label) => {
-                    if expect_source
-                        && self
-                            .index()
-                            .resolve_label(scoped_files, label.as_str())
-                            .is_empty()
-                    {
-                        let guidance = recipe_guidance(&near_labels(
-                            self.index(),
-                            scoped_files,
-                            label.as_str(),
-                        ));
-                        missing.push(format!("missing `verifiers` label `{label}`{guidance}"));
-                    }
+                (VerifierRef::Label(label), ResolvedVerifier::Label { matches })
+                    if expect_source && matches.is_empty() =>
+                {
+                    let guidance =
+                        recipe_guidance(&near_labels(self.index(), scoped_files, label.as_str()));
+                    missing.push(format!("missing `verifiers` label `{label}`{guidance}"));
                 }
-                VerifierRef::File(file) => {
+                (VerifierRef::File(file), ResolvedVerifier::File { .. }) => {
                     if let Err(detail) = self.check_verifier_file(&file.path) {
                         let guidance = recipe_guidance(
                             &AnchorScope::Verification.near_files(self.index(), &file.path),
@@ -433,6 +431,7 @@ impl BoundWorkspace<'_> {
                         ));
                     }
                 }
+                _ => {}
             }
         }
 

@@ -14,15 +14,36 @@ use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-use ael_engine::{CheckReport, FindingId};
+use ael_engine::{CheckOptions, CheckReport, FindingId, GitRepo, GitRev};
 use ael_model::{AgentDiagnostic, Severity};
 use anyhow::{Context, Result, ensure};
+use clap::ValueEnum;
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
+
+use crate::daemon::protocol::ApiErrorCode;
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum HookEvent {
+    SessionStart,
+    PostToolUse,
+    Stop,
+}
+
+impl HookEvent {
+    const fn claude_name(self) -> &'static str {
+        match self {
+            Self::SessionStart => "SessionStart",
+            Self::PostToolUse => "PostToolUse",
+            Self::Stop => "Stop",
+        }
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub struct ClaudeHookInput {
@@ -257,10 +278,6 @@ pub fn seed_session_start(check: &HookCheck, state: &mut HookSessionState) -> Op
     )))
 }
 
-pub fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Value> {
-    post_tool_use(check, state).map(|response| response.into_claude("PostToolUse"))
-}
-
 /// Report the errors an edit added or resolved since the session's last check.
 pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Response> {
     let report = &check.delta;
@@ -316,15 +333,6 @@ pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<
     }
 
     None
-}
-
-#[cfg(test)]
-pub fn handle_stop(
-    input: &ClaudeHookInput,
-    check: &HookCheck,
-    state: &mut HookSessionState,
-) -> Option<Value> {
-    stop(input.stop_hook_active, check, state).map(|response| response.into_claude("Stop"))
 }
 
 /// Block a first stop while errors remain open, and only report them after a blocked stop.
@@ -390,6 +398,229 @@ fn additional_context(event: &str, context: &str) -> Value {
     json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
 }
 
+fn nearest_committed_spec_root(anchor: &Path, base: Option<&GitRev>) -> Result<Option<PathBuf>> {
+    let git_top = GitRepo::discover_worktree_root(anchor);
+    for dir in anchor.ancestors() {
+        if GitRepo::new(dir).base_has_spec_k_files(base)? {
+            return Ok(Some(dir.to_path_buf()));
+        }
+        if git_top.as_deref() == Some(dir) {
+            break;
+        }
+    }
+    Ok(None)
+}
+
+fn resolve_claude_hook_root(
+    cli_root: &Path,
+    input: &ClaudeHookInput,
+    base: Option<&GitRev>,
+) -> Result<Option<PathBuf>> {
+    let cwd = input
+        .cwd
+        .as_deref()
+        .and_then(|cwd| Path::new(cwd).canonicalize().ok());
+    // Anchor on `CLAUDE_PROJECT_DIR` first so moving `cwd` into a nested `git init` subdir
+    // cannot escape or silence the session's repository hooks.
+    if let Some(project_dir) = env::var_os("CLAUDE_PROJECT_DIR")
+        .filter(|v| !v.is_empty())
+        .and_then(|v| PathBuf::from(v).canonicalize().ok())
+    {
+        if let Some(found) = nearest_committed_spec_root(&project_dir, base)? {
+            return Ok(Some(found));
+        }
+        if let Some(cwd) = cwd.as_deref().filter(|c| c.starts_with(&project_dir)) {
+            return nearest_committed_spec_root(cwd, base);
+        }
+        return Ok(None);
+    }
+    if let Some(cwd) = cwd.as_deref() {
+        return nearest_committed_spec_root(cwd, base);
+    }
+    let fallback = cli_root
+        .canonicalize()
+        .unwrap_or_else(|_| cli_root.to_path_buf());
+    nearest_committed_spec_root(&fallback, base)
+}
+
+/// The agent that runs a hook, with the input that agent gives it.
+pub(crate) enum HookRequest {
+    /// Claude Code writes its hook JSON to stdin and reads Claude Code hook JSON.
+    Claude(ClaudeHookInput),
+    /// The pi extension passes the session id in flags and reads `Response::into_pi`.
+    Pi {
+        session_id: String,
+        stop_hook_active: bool,
+        include_map: bool,
+    },
+}
+
+impl HookRequest {
+    /// The session whose open error counts the hook keeps.
+    fn session_id(&self) -> &str {
+        match self {
+            Self::Claude(input) => &input.session_id,
+            Self::Pi { session_id, .. } => session_id,
+        }
+    }
+
+    /// The repository root the hook checks, or `None` when the committed base has no spec.
+    fn root(&self, cli_root: &Path, base: Option<&GitRev>) -> Result<Option<PathBuf>> {
+        match self {
+            Self::Claude(input) => resolve_claude_hook_root(cli_root, input, base),
+            // pi runs the hook in the session folder, which `cd` in a tool call does not move.
+            Self::Pi { .. } => {
+                let anchor = cli_root
+                    .canonicalize()
+                    .context("resolving the pi session folder")?;
+                nearest_committed_spec_root(&anchor, base)
+            }
+        }
+    }
+
+    fn stop_hook_active(&self) -> bool {
+        match self {
+            Self::Claude(input) => input.stop_hook_active,
+            Self::Pi {
+                stop_hook_active, ..
+            } => *stop_hook_active,
+        }
+    }
+
+    /// Render a hook response in the agent's own wire format.
+    fn encode(&self, event: HookEvent, response: Response) -> Value {
+        match self {
+            Self::Claude(_) => response.into_claude(event.claude_name()),
+            Self::Pi { .. } => response.into_pi(),
+        }
+    }
+}
+
+fn readonly_spec_notice(rev: &GitRev, count: usize) -> String {
+    format!(
+        "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({count} file(s)). Ask the user to review intentional changes."
+    )
+}
+
+/// Run an agent lifecycle hook, silently succeeding when the repository has no compiled spec.
+pub(crate) fn run_agent_hook(
+    root: &Path,
+    request: HookRequest,
+    event: HookEvent,
+    base: Option<GitRev>,
+    use_daemon: bool,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    match run_agent_hook_inner(root, request, event, base, use_daemon, out) {
+        Ok(code) => Ok(code),
+        Err(err) if crate::command_error_code(&err) == Some(ApiErrorCode::MissingSpec) => {
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn run_agent_hook_inner(
+    root: &Path,
+    request: HookRequest,
+    event: HookEvent,
+    base: Option<GitRev>,
+    use_daemon: bool,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    // Gate all agent hooks on whether the committed Git base has `.ael/**/*.k`.
+    let Some(resolved_root) = request.root(root, base.as_ref())? else {
+        return Ok(ExitCode::SUCCESS);
+    };
+    let root = resolved_root.as_path();
+    let allow_spec_edit = crate::env_flag("AEL_ALLOW_SPEC_EDIT");
+    if matches!(event, HookEvent::SessionStart) {
+        let check_request = CheckOptions {
+            strict: false,
+            base: base.clone(),
+            allow_spec_edit,
+            incremental: true,
+            review: false,
+        };
+        let state_path = session_state_path(root, request.session_id())?;
+        let response = with_session_state(&state_path, |state| {
+            match crate::call_or_local(root, use_daemon, &check_request) {
+                Ok(report) => {
+                    if report.is_readonly_spec_violation() && !allow_spec_edit {
+                        let rev = base.unwrap_or_else(GitRev::head);
+                        let notice = readonly_spec_notice(&rev, report.diagnostics().len());
+                        return Ok(Some(request.encode(event, Response::Context(notice))));
+                    }
+                    let check = HookCheck::new(report);
+                    let seeded = seed_session_start(&check, state);
+                    let wants_map = matches!(
+                        &request,
+                        HookRequest::Pi {
+                            include_map: true,
+                            ..
+                        }
+                    ) || crate::env_flag("AEL_HOOK_MAP");
+                    if wants_map {
+                        let map = crate::system_map(root, None, use_daemon)?;
+                        return Ok(Some(
+                            request.encode(event, Response::Context(crate::render::map(&map))),
+                        ));
+                    }
+                    if let Some(response) = seeded {
+                        return Ok(Some(request.encode(event, response)));
+                    }
+                    if matches!(&request, HookRequest::Claude(_)) {
+                        return Ok(Some(request.encode(
+                            event,
+                            Response::Context(
+                                "AEL protects this repository. Use `ael map` or `ael contract <file>` when exploring; edits are checked automatically."
+                                    .into(),
+                            ),
+                        )));
+                    }
+                    Ok(None)
+                }
+                Err(err) => {
+                    if !allow_spec_edit {
+                        let rev = base.unwrap_or_else(GitRev::head);
+                        if let Ok(diags) = GitRepo::new(root).check_readonly_spec(&rev)
+                            && !diags.is_empty()
+                        {
+                            let notice = readonly_spec_notice(&rev, diags.len());
+                            return Ok(Some(request.encode(event, Response::Context(notice))));
+                        }
+                    }
+                    Err(err)
+                }
+            }
+        })?;
+        write_output(out, response)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let check_request = CheckOptions {
+        strict: false,
+        base,
+        allow_spec_edit,
+        incremental: true,
+        review: false,
+    };
+    let state_path = session_state_path(root, request.session_id())?;
+    let (response, blocked) = with_session_state(&state_path, |state| {
+        let report = crate::call_or_local(root, use_daemon, &check_request)?;
+        let blocked = report.verification_blocked();
+        let check = HookCheck::new(report);
+        let response = match event {
+            HookEvent::SessionStart => unreachable!("session start handled above"),
+            HookEvent::PostToolUse => post_tool_use(&check, state),
+            HookEvent::Stop => stop(request.stop_hook_active(), &check, state),
+        }
+        .map(|r| request.encode(event, r));
+        Ok((response, blocked))
+    })?;
+    write_output(out, response)?;
+    Ok(crate::exit_from_bool(!blocked))
+}
+
 #[cfg(test)]
 mod tests {
     use ael_engine::{CheckOutcome, EvaluatedCheck};
@@ -432,6 +663,18 @@ mod tests {
 
     fn evaluated(diagnostics: Vec<AgentDiagnostic>) -> HookCheck {
         HookCheck::new(evaluated_report(diagnostics))
+    }
+
+    fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Value> {
+        post_tool_use(check, state).map(|response| response.into_claude("PostToolUse"))
+    }
+
+    fn handle_stop(
+        input: &ClaudeHookInput,
+        check: &HookCheck,
+        state: &mut HookSessionState,
+    ) -> Option<Value> {
+        stop(input.stop_hook_active, check, state).map(|response| response.into_claude("Stop"))
     }
 
     fn evaluated_report(diagnostics: Vec<AgentDiagnostic>) -> CheckReport {

@@ -1,12 +1,9 @@
 //! `ael hook pi`, the agent hook entry point the AEL pi extension (`npm/pi-ael/ael.ts`) runs.
 
-use std::process::{Command, Output};
-
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, ael};
 use serde::Deserialize;
 use tempfile::TempDir;
 
-const AEL: &str = env!("CARGO_BIN_EXE_ael");
 const SESSION: &str = "pi-session";
 const CALLER: &str = "src/caller/index.ts";
 const CLEAN: &str = "export const caller = true;\n";
@@ -81,37 +78,18 @@ impl Hook {
         Self::new(repo)
     }
 
-    fn output(&self, session: &str, event: &str, flags: &[&str]) -> Output {
-        Command::new(AEL)
-            .current_dir(self.repo.root())
-            .env("AEL_NO_DAEMON", "1")
-            .env("HOME", self.home.path())
-            .env("XDG_STATE_HOME", self.home.path().join("state"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env_remove("AEL_BASE")
-            .env_remove("AEL_ALLOW_SPEC_EDIT")
-            .args(["hook", "pi", event, "--session-id", session])
-            .args(flags)
-            .output()
-            .expect("spawn ael")
-    }
-
     /// Run one hook event: its response, or `None` when it printed nothing.
     fn hook(&self, event: &str, flags: &[&str]) -> Option<Response> {
         self.session_hook(SESSION, event, flags)
     }
 
     fn session_hook(&self, session: &str, event: &str, flags: &[&str]) -> Option<Response> {
-        let output = self.output(session, event, flags);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success(),
-            "{event} failed: {}\n{stdout}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        match stdout.trim() {
+        let output = ael!(&self.repo, "hook", "pi", event, "--session-id", session)
+            .args(flags)
+            .env("HOME", self.home.path())
+            .env("XDG_STATE_HOME", self.home.path().join("state"))
+            .ok();
+        match output.stdout().trim() {
             "" => None,
             line => Some(serde_json::from_str(line).expect("one JSON hook response")),
         }

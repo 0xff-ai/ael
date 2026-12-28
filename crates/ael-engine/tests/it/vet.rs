@@ -1,16 +1,6 @@
-use ael_engine::{Engine, EngineConfig, VetOptions, init_workspace_with_auto_ignores};
+use crate::open_engine;
+use ael_engine::{VetOptions, init_workspace_with_auto_ignores};
 use ael_testkit::{TestRepo, kcl};
-
-fn open(repo: &TestRepo) -> Engine {
-    Engine::new(EngineConfig::new(repo.root())).unwrap()
-}
-
-fn no_git() -> VetOptions {
-    VetOptions {
-        git_window: 0,
-        ..Default::default()
-    }
-}
 
 #[test]
 fn vet_handles_empty_workspace_without_k_files() {
@@ -19,7 +9,7 @@ fn vet_handles_empty_workspace_without_k_files() {
         .write("src/db/store.ts", "export function save() {}\n");
     init_workspace_with_auto_ignores(repo.root(), Some("empty_demo"), &[], &[]).unwrap();
 
-    let report = open(&repo).vet(&VetOptions::default()).unwrap();
+    let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();
     assert!(report.empty_spec);
     assert_eq!(
         (
@@ -29,9 +19,6 @@ fn vet_handles_empty_workspace_without_k_files() {
         ),
         (0, 2, 2)
     );
-    let md = crate::render::vet(&report, true);
-    assert!(md.starts_with("# AEL vet") && md.contains("src/api") && md.contains("## Coverage"));
-    assert!(!md.contains("| Directory prefix") && !md.contains("## Agreements"));
 }
 
 #[test]
@@ -59,8 +46,8 @@ impl.Bind(ref.component("axios")) { code = [impl.package("axios")] }
 "#),
     );
 
-    let mut engine = open(&repo);
-    let report = engine.vet(&no_git()).unwrap();
+    let mut engine = open_engine(&repo);
+    let report = engine.vet(&VetOptions::default()).unwrap();
     assert_eq!(report.multi_owned_files, 0);
     assert!(report.divergences.items.is_empty());
     assert!(
@@ -80,34 +67,6 @@ impl.Bind(ref.component("axios")) { code = [impl.package("axios")] }
     };
     assert_eq!((row("core").owned_files, row("core").cohesion), (1, None));
     assert_eq!(row("core_sub").owned_files, 2);
-
-    let summary = crate::render::vet(&report, true);
-    let clean = summary
-        .lines()
-        .find(|line| line.starts_with("Clean: "))
-        .unwrap();
-    assert!(
-        summary.contains("**Git:** disabled") && summary.contains("ael vet --section cohesion")
-    );
-    assert!(
-        clean.contains("0 divergences")
-            && clean.contains("0 failing forbids")
-            && !clean.contains("co-change")
-    );
-    assert!(
-        !summary.contains(" (0)") && !summary.contains("\n\n\n") && !summary.contains("Fan-in")
-    );
-
-    let detail = crate::render::vet(
-        &engine
-            .vet(&VetOptions {
-                section: Some("cohesion".into()),
-                ..no_git()
-            })
-            .unwrap(),
-        false,
-    );
-    assert!(detail.contains("Fan-in") && detail.contains("`core_sub`"));
 }
 
 #[test]
@@ -135,7 +94,7 @@ impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/server.h")] }
 "#),
         );
 
-    let report = open(&repo).vet(&no_git()).unwrap();
+    let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();
     let absence = report
         .absences
         .items
@@ -143,56 +102,4 @@ impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/server.h")] }
         .find(|row| row.from == "comp_a" && row.to == "comp_b")
         .unwrap();
     assert_eq!(absence.transitive, 1);
-    assert!(
-        crate::render::vet(&report, true)
-            .contains("0 direct, 1 transitive *(likely umbrella-header mediated)*")
-    );
-}
-
-#[test]
-fn vet_cohesion_section_separates_heading_table_and_pagination() {
-    let repo = TestRepo::non_git();
-    repo.with_kcl_mod("demo", &[])
-        .write("src/a/mod.rs", "pub fn a() {}\n")
-        .write("src/b/mod.rs", "pub fn b() {}\n")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("a") { title = "A", statement = "Component A." }
-ael.Component("b") { title = "B", statement = "Component B." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
-"#),
-        );
-
-    let mut engine = open(&repo);
-    let md = crate::render::vet(
-        &engine
-            .vet(&VetOptions {
-                section: Some("cohesion".into()),
-                limit: 1,
-                ..no_git()
-            })
-            .unwrap(),
-        false,
-    );
-    assert!(
-        md.contains("\n\n## Component cohesion (2)\n\n| Component |")
-            && md.contains("\n\n_Showing 1–1 of 2.")
-    );
-
-    let focused_md = crate::render::vet(
-        &engine
-            .vet(&VetOptions {
-                components: vec!["a".into()],
-                limit: 1,
-                ..no_git()
-            })
-            .unwrap(),
-        true,
-    );
-    assert!(
-        focused_md.contains("List metrics with `ael vet --section cohesion --component a`.")
-            && !focused_md.contains("\n\n\n")
-    );
 }

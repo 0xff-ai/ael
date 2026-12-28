@@ -2,25 +2,25 @@
 //! the working tree.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub use ael_ast::signature_compat::{CompatClass, SignatureCompat as PinnedChangeCompat};
 use ael_ast::{
-    IgnoreFilter, IndexConfig, LoweringCache, SourceSet, SymbolIndex, SymbolKind, SymbolSpan,
-    symbols_touching_lines,
+    IgnoreFilter, IndexConfig, SymbolIndex, SymbolKind, SymbolSpan, symbols_touching_lines,
 };
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedFile, Rule, Severity,
     SourceLoc, SymbolRef, VerifierRef,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
-use crate::drift::anchors::diff_label_scope_hashes;
 use crate::drift::pin::{
-    LabelKey, ast_pin_scheme, find_pinned_symbol, pin_file, pin_signature, pin_symbol, pin_targets,
+    LabelKey, LabelPinDiff, SignaturePinDiff, VerifierFilePinDiff, VerifierSymbolPinDiff,
+    ast_pin_scheme, diff_pinned_file, diff_pinned_label, diff_pinned_signature,
+    diff_pinned_verifier_symbol, find_pinned_symbol, matched_live_symbol, pin_file, pin_targets,
 };
 use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
@@ -295,21 +295,6 @@ fn symbol_ref_matches_canonical(sym: &SymbolRef, canonical: &str, pinned_file: &
             .is_some_and(|prefix| prefix.ends_with("::"))
 }
 
-fn matched_symbol<'a>(spans: &[&'a SymbolSpan], name: &str, file: &str) -> Option<&'a SymbolSpan> {
-    spans
-        .iter()
-        .copied()
-        .find(|span| span.canonical_name() == name)
-        .or_else(|| {
-            spans
-                .iter()
-                .copied()
-                .filter(|span| span.is_relocated_from(name, file))
-                .exactly_one()
-                .ok()
-        })
-}
-
 struct BaseEntityReview<'a> {
     comparer: &'a CodeDriftComparer<'a>,
     head: &'a DiffTarget,
@@ -392,7 +377,7 @@ impl<'a> BaseEntityReview<'a> {
             )
             .collect();
         for (name, saved) in &self.base_entry.signatures {
-            let Some(span) = matched_symbol(&anchors, name, &saved.file) else {
+            let Some(span) = matched_live_symbol(&anchors, name, &saved.file) else {
                 if after_graph
                     .symbol_refs(&self.display_key)
                     .into_iter()
@@ -425,7 +410,10 @@ impl<'a> BaseEntityReview<'a> {
                 }
                 continue;
             };
-            if pin_signature(span, self.base_scheme).1 != *saved {
+            if !matches!(
+                diff_pinned_signature(self.base_scheme, saved, span),
+                SignaturePinDiff::Match
+            ) {
                 let before = saved.signature_text.as_deref().or_else(|| {
                     self.base_span(name, &saved.file, span)
                         .and_then(SymbolSpan::signature)
@@ -461,14 +449,17 @@ impl<'a> BaseEntityReview<'a> {
             })
             .collect();
         for (base_canonical, base_sym) in &self.base_entry.verifier_symbols {
-            if let Some(span) = matched_symbol(&resolved, base_canonical, &base_sym.file) {
-                let (live_canonical, live_pinned) = pin_symbol(span, self.base_scheme);
-                if live_pinned == *base_sym {
+            if let Some(span) = matched_live_symbol(&resolved, base_canonical, &base_sym.file) {
+                if matches!(
+                    diff_pinned_verifier_symbol(self.base_scheme, base_sym, span),
+                    VerifierSymbolPinDiff::Match | VerifierSymbolPinDiff::UnverifiableBody
+                ) {
                     // Unchanged or clean restoration to the base pin fingerprint.
                     continue;
                 }
+                let live_canonical = span.canonical_name();
                 let head_pinned_sym = self.head_pinned_entry.and_then(|e| {
-                    find_pinned_symbol(&e.verifier_symbols, &live_canonical, span)
+                    find_pinned_symbol(&e.verifier_symbols, live_canonical.as_ref(), span)
                         .map(|(_, sym)| sym)
                         .or_else(|| e.verifier_symbols.get(base_canonical))
                 });
@@ -476,19 +467,20 @@ impl<'a> BaseEntityReview<'a> {
                     self.head_pin
                         .zip(head_pinned_sym)
                         .is_some_and(|(pin, saved)| {
-                            if pin.scheme == CURRENT_PIN_SCHEME {
-                                *saved == pin_symbol(span, CURRENT_PIN_SCHEME).1
-                            } else {
-                                pin.scheme == self.base_scheme && *saved == live_pinned
-                            }
+                            (pin.scheme == CURRENT_PIN_SCHEME || pin.scheme == self.base_scheme)
+                                && matches!(
+                                    diff_pinned_verifier_symbol(pin.scheme, saved, span),
+                                    VerifierSymbolPinDiff::Match
+                                        | VerifierSymbolPinDiff::UnverifiableBody
+                                )
                         });
                 if verified_repin {
                     self.push_change(
                         out,
                         PinnedChangeKind::VerifierSymbol,
                         PinnedChangeStatus::Repinned,
-                        &live_canonical,
-                        Some(live_pinned.file.clone()),
+                        live_canonical.as_ref(),
+                        Some(span.file.as_str().to_owned()),
                         format!(
                             "bound verifier `{live_canonical}` modified and repinned in `{PINS_REL_PATH}`"
                         ),
@@ -563,15 +555,16 @@ impl<'a> BaseEntityReview<'a> {
 
             let live_hash = target_pin(self.comparer.after, self.git, self.head, rel_path)?
                 .map(|file| file.content_hash);
-            if live_hash.as_deref() == Some(base_file.content_hash.as_str()) {
+            if diff_pinned_file(base_file, live_hash.as_deref()) == VerifierFilePinDiff::Match {
                 continue;
             }
-            let head_pinned_file = self
+            let verified_repin = self
                 .head_pinned_entry
-                .and_then(|e| e.verifier_files.get(rel_path));
-            let verified_repin = live_hash.as_deref().is_some_and(|lh| {
-                head_pinned_file.is_some_and(|hf| hf != base_file && hf.content_hash.as_str() == lh)
-            });
+                .and_then(|e| e.verifier_files.get(rel_path))
+                .is_some_and(|hf| {
+                    hf != base_file
+                        && diff_pinned_file(hf, live_hash.as_deref()) == VerifierFilePinDiff::Match
+                });
             if verified_repin {
                 self.push_change(
                     out,
@@ -624,18 +617,10 @@ impl<'a> BaseEntityReview<'a> {
 
             let scoped = after_bound.verifier_scoped_files(hk);
             let all_live = after_bound.index().resolve_label(&scoped, tag);
-            let matches_live = |label: &ael_model::PinnedLabel| {
-                if label.scope_hashes.is_empty() && all_live.iter().any(|l| l.scope_hash.is_some())
-                {
-                    return false;
-                }
-                let diff = diff_label_scope_hashes(
-                    label.scope_hashes.iter().map(String::as_str),
-                    &all_live,
-                );
-                diff.modified.is_empty() && !diff.has_missing_occurrences
-            };
-            if matches_live(base_label) {
+            if matches!(
+                diff_pinned_label(base_label, &all_live),
+                LabelPinDiff::Match
+            ) {
                 continue;
             }
 
@@ -643,7 +628,9 @@ impl<'a> BaseEntityReview<'a> {
                 && self
                     .head_pinned_entry
                     .and_then(|e| e.labels.get(tag))
-                    .is_some_and(matches_live);
+                    .is_some_and(|hl| {
+                        matches!(diff_pinned_label(hl, &all_live), LabelPinDiff::Match)
+                    });
 
             if verified_repin {
                 self.push_change(
@@ -813,77 +800,6 @@ fn review_migration(base: &Pinfile, head: &Pinfile, changes: &mut Vec<PinnedChan
 }
 
 impl CodeDriftComparer<'_> {
-    /// Inspect changed source and symbol ownership between Git revisions or against the working
-    /// tree, building `before` and `after` [`SymbolIndex`] snapshots automatically.
-    ///
-    /// # Errors
-    /// Returns an error if Git cannot read the requested comparison.
-    pub fn check_drift(
-        repo_root: &Path,
-        graph: &Graph,
-        custom_ignore: &[String],
-        requested_base: &GitRev,
-        requested_head: &DiffTarget,
-    ) -> Result<Vec<Diagnostic>> {
-        let config = ael_langs::builtins()
-            .config_from_exclude_filter(IgnoreFilter::new(custom_ignore.iter().cloned()));
-        Self::check_drift_with_config(repo_root, graph, &config, requested_base, requested_head)
-    }
-
-    /// Check drift under one graph and index configuration for both snapshots.
-    /// Use [`crate::Engine::diff`] for distinct revision manifests and repin review.
-    ///
-    /// # Errors
-    /// Returns an error if Git or pin evidence cannot be read.
-    pub fn check_drift_with_config(
-        repo_root: &Path,
-        graph: &Graph,
-        config: &IndexConfig,
-        requested_base: &GitRev,
-        requested_head: &DiffTarget,
-    ) -> Result<Vec<Diagnostic>> {
-        let checkout = repo_root
-            .canonicalize()
-            .context("resolving checkout root")?;
-        let repo_root = checkout.as_path();
-        let git = GitRepo::new(repo_root);
-        let base = GitRev::from_resolved_oid(git.resolve_rev(requested_base)?);
-        let head = match requested_head {
-            DiffTarget::Revision(rev) => {
-                DiffTarget::Revision(GitRev::from_resolved_oid(git.resolve_rev(rev)?))
-            }
-            DiffTarget::Worktree => DiffTarget::Worktree,
-        };
-        let cache = LoweringCache::default();
-        let before = git.index_revision_with_cache(config, base.as_str(), &cache)?;
-        let before_bound = git.bind_revision(graph, &before, &base)?;
-        let after;
-        let after_bound = match &head {
-            DiffTarget::Revision(rev) => {
-                after = git.index_revision_with_cache(config, rev.as_str(), &cache)?;
-                git.bind_revision(graph, &after, rev)?
-            }
-            DiffTarget::Worktree => {
-                let snapshot;
-                (after, snapshot) =
-                    crate::git::retry_worktree(|| git.index_snapshot(config, &cache, Some(graph)))?;
-                BoundWorkspace::for_worktree(repo_root, graph, &after, snapshot)
-            }
-        };
-        let mut result = CodeDriftComparer::for_revisions(
-            repo_root,
-            &base,
-            &before_bound,
-            &after_bound,
-            git.read_diff_pins(&base, &head)?,
-            &before,
-        )
-        .diff_revisions_detailed(graph, &config.exclude, &head)?
-        .finish(&before_bound, &after_bound, config)?;
-        result.groups.dedup(graph, &mut result.findings);
-        Ok(result.findings)
-    }
-
     /// Reconstruct the trusted tree with its original production role.
     fn migration_projection(
         &self,
@@ -958,18 +874,6 @@ impl CodeDriftComparer<'_> {
         });
         result.changed_files = evidence.changed_files.raw;
         Ok(result)
-    }
-}
-
-impl GitRepo<'_> {
-    pub(crate) fn bind_revision<'a>(
-        &self,
-        graph: &'a Graph,
-        index: &'a SymbolIndex,
-        rev: &GitRev,
-    ) -> Result<BoundWorkspace<'a>> {
-        let files = self.revision_source(rev)?.repo_files()?;
-        Ok(BoundWorkspace::for_revision_snapshot(graph, index, files))
     }
 }
 

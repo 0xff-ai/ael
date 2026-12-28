@@ -78,47 +78,17 @@ impl<'a> ChangeEvidence<'a> {
                 && after.classify_path(file) == Role::Production
                 && !ignore.is_ignored(file)
         };
-        let mut routing_affected = after.routing_affected(before, &raw);
-
         let scoped: Vec<_> = raw.iter().filter(|file| in_scope(file)).cloned().collect();
         let changed_lines = git
             .changed_lines_in(base, head, &scoped, &after_bound.snapshot)
             .context("reading changed line ranges")?;
         let files = ChangedFiles { scoped, raw };
         let changed_set: BTreeSet<_> = files.scoped.iter().map(String::as_str).collect();
-        routing_affected.retain(|file| in_scope(file) && !changed_set.contains(file));
-        let spec_changed = files.raw.iter().any(|file| file.starts_with(".ael/"));
-        let candidates = if spec_changed {
-            itertools::Either::Left(after.parsed_files())
-        } else {
-            itertools::Either::Right(changed_set.iter().copied())
-        };
-        let changed_owners: BTreeSet<_> = candidates
-            .filter(|file| {
-                before_bound.file_components(file) != after_bound.file_components(file)
-                    || before_bound.primary_file_components(file)
-                        != after_bound.primary_file_components(file)
-            })
+        let routing_affected = after_bound
+            .routing_and_owner_affected_files(Some(before_bound), before, &files.raw, &changed_set)
+            .into_iter()
+            .filter(|file| in_scope(file))
             .collect();
-        // An ownership edit can change either end of an unchanged import.
-        if !changed_owners.is_empty() {
-            for file in after.parsed_files() {
-                if in_scope(file)
-                    && !changed_set.contains(file)
-                    && !routing_affected.contains(file)
-                    && (changed_owners.contains(file)
-                        || after.file_imports(file).any(|span| {
-                            after
-                                .resolve_import(span)
-                                .files
-                                .iter()
-                                .any(|target| changed_owners.contains(target.file.as_str()))
-                        }))
-                {
-                    routing_affected.insert(file);
-                }
-            }
-        }
 
         Ok(Self {
             base,

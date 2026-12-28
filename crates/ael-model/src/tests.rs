@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use rstest::rstest;
@@ -352,7 +352,6 @@ fn breaking_field_set(diff: &GraphDiff) -> BTreeSet<(String, String)> {
 
 #[test]
 fn rule_registry_parsing_waivability_severity_and_guidance() {
-    assert_eq!(Rule::ALL.len(), 34);
     for slug in [
         "index/manifest-rejected",
         "index/source-decoded",
@@ -389,8 +388,8 @@ fn rule_registry_parsing_waivability_severity_and_guidance() {
     assert!(Rule::from_str("unknown/rule").is_err());
 }
 
-fn sample_entities() -> Vec<Entity> {
-    [
+fn sample_entities() -> BTreeMap<K, Entity> {
+    let examples: BTreeMap<_, _> = [
         (K::Requirement, "req_durability", json!({
             "statement": "Committed writes survive crash", "description": "Durable writes", "rationale": "Customer SLA",
             "bounds": [{ "measure": rmsr("p99_write"), "op": "<=", "limit": 10.5, "workload": "steady" }],
@@ -450,20 +449,24 @@ fn sample_entities() -> Vec<Entity> {
         (K::Assumption, "asm_fsync", json!({ "statement": "Kernel honors fsync barriers", "if_broken": "Committed writes may disappear on power loss", "status": "active" })),
     ]
     .into_iter()
-    .map(|(k, id, raw)| make_entity(k, id, raw))
-    .collect()
+    .map(|(k, id, raw)| (k, make_entity(k, id, raw)))
+    .collect();
+    assert_eq!(
+        examples.keys().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from(K::ALL)
+    );
+    examples
 }
 
 #[test]
-fn entity_from_raw_map_and_to_raw_map_round_trip_all_13_kinds_and_extras() {
+fn raw_maps_round_trip_every_kind_and_extension() {
     let samples = sample_entities();
-    assert_eq!(samples.len(), 13);
-    for entity in &samples {
+    for entity in samples.values() {
         let rt = Entity::from_raw_map(entity.to_raw_map()).expect("round-trip decode");
         assert_eq!(&rt, entity, "round-trip mismatch for {}", entity.key);
     }
 
-    let op = &samples[7];
+    let op = &samples[&K::Operation];
     assert_eq!(op.subtype.as_deref(), Some("redis_command"));
     assert_eq!(op.extra.get("arity"), Some(&json!(-3)));
     assert_eq!(op.extra.get("flags"), Some(&json!(["write", "fast"])));
@@ -476,13 +479,13 @@ fn entity_from_raw_map_and_to_raw_map_round_trip_all_13_kinds_and_extras() {
         key(K::Component, "fs")
     )));
     assert_eq!(
-        samples[0].headline(),
+        samples[&K::Requirement].headline(),
         Some("Committed writes survive crash")
     );
-    assert_eq!(samples[0].bounds().len(), 1);
-    assert_eq!(samples[8].config_gates().len(), 1);
+    assert_eq!(samples[&K::Requirement].bounds().len(), 1);
+    assert_eq!(samples[&K::Flow].config_gates().len(), 1);
     assert_eq!(
-        samples[8].as_flow().unwrap().effects.forbids,
+        samples[&K::Flow].as_flow().unwrap().effects.forbids,
         BTreeSet::from([Effect::Unsafe])
     );
 }
@@ -496,13 +499,12 @@ fn wire(value: impl serde::Serialize) -> Value {
 }
 
 #[test]
-fn entity_wire_shape_is_stable_for_all_13_kinds() {
+fn entity_wire_shape_preserves_keys_and_tagged_bodies() {
     let entities = sample_entities();
-    assert_eq!(entities.len(), K::ALL.len());
 
     // `key` is an inline `{kind,id}` object, `body` is externally tagged by the capitalized
     // variant name, unknown fields gather under `extra`, and empty optionals are omitted.
-    for entity in &entities {
+    for entity in entities.values() {
         let json = wire(entity);
         let obj = json.as_object().expect("entity object");
         assert_eq!(
@@ -515,11 +517,7 @@ fn entity_wire_shape_is_stable_for_all_13_kinds() {
         let body = obj["body"].as_object().expect("body object");
         assert_eq!(body.len(), 1, "{}", entity.key);
         let variant = body.keys().next().unwrap();
-        assert!(
-            K::ALL.iter().any(|kind| format!("{kind:?}") == *variant),
-            "unexpected body tag `{variant}` for {}",
-            entity.key
-        );
+        assert_eq!(variant, &format!("{:?}", entity.key.kind));
         if entity.extra.is_empty() {
             assert!(!obj.contains_key("extra"), "empty `extra` must be omitted");
         } else {
@@ -536,12 +534,12 @@ fn entity_wire_shape_is_stable_for_all_13_kinds() {
 
     // Effects split into `has`/`forbids`, and flow steps stay untagged (refs, prose, or
     // annotated targets).
-    let operation = wire(&entities[7]);
+    let operation = wire(&entities[&K::Operation]);
     assert_eq!(
         operation["body"]["Operation"]["effects"],
         json!({ "has": ["blocking", "allocates", "io"] })
     );
-    let flow = wire(&entities[8]);
+    let flow = wire(&entities[&K::Flow]);
     assert_eq!(
         flow["body"]["Flow"]["steps"],
         json!([
@@ -1046,8 +1044,10 @@ fn call_state_access_and_lint_checks() {
         .build();
 
     assert!(g.has_errors());
+    assert!(!g.has_rule(Rule::LintChallengedAssumption));
+    let ws = Workspace::new(WorkspaceContext::default(), g, Vec::new());
     assert_eq!(
-        g.rules(),
+        ws.graph.rules(),
         BTreeSet::from([
             Rule::ArchUndeclaredCall,
             Rule::ArchStateAccess,
@@ -1057,7 +1057,8 @@ fn call_state_access_and_lint_checks() {
         ])
     );
     assert!(
-        g.diagnostics
+        ws.graph
+            .diagnostics
             .iter()
             .filter(|d| d.rule.category() == RuleCategory::Lint)
             .all(|d| d.severity == Severity::Warning)
@@ -2265,6 +2266,39 @@ fn challenged_assumptions_and_apply_waivers() {
             .iter()
             .any(|u| u.rule == WR::Rule(Rule::LintUnverifiedMeasure))
     );
+
+    // Canonical `Workspace::new` static validation emits unaddressed challenged assumptions and
+    // invalid waivers exactly once, and omits addressed challenged assumptions.
+    let g2 = Scn::new()
+        .cmp("core")
+        .assumption("addressed", "challenged")
+        .assumption("unaddressed", "challenged")
+        .build();
+    let mut migrate = make_change("change.migrate");
+    migrate.motivated_by = vec![key(K::Assumption, "addressed")];
+    migrate.waivers = vec![waiver(
+        WR::Unknown("spec/*".to_string()),
+        vec![key(K::Component, "core")],
+    )];
+    let validated = Workspace::new(WorkspaceContext::default(), g2, vec![migrate]);
+    let challenged: Vec<_> = validated
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::LintChallengedAssumption)
+        .collect();
+    assert_eq!(challenged.len(), 1, "{challenged:#?}");
+    assert_eq!(
+        challenged[0].entity,
+        Some(key(K::Assumption, "unaddressed"))
+    );
+    let invalid_waivers: Vec<_> = validated
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::SpecInvalidWaiver)
+        .collect();
+    assert_eq!(invalid_waivers.len(), 1, "{invalid_waivers:#?}");
 }
 
 #[test]
@@ -2863,18 +2897,23 @@ fn deprecated_caller_ignores_forbids_and_affects_edges_but_flags_new_callers() {
 }
 
 #[test]
-fn pin_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
-    for rule in [
-        Rule::DriftVerifierModified,
-        Rule::DriftLabelModified,
-        Rule::PinInvalid,
-        Rule::PinNeedsUpdate,
+fn pin_rules_have_fixed_severity_and_waivability() {
+    for (rule, severity, waivable) in [
+        (Rule::DriftSignatureChanged, Severity::Error, true),
+        (Rule::DriftLabelModified, Severity::Error, false),
+        (Rule::DriftVerifierModified, Severity::Error, false),
+        (Rule::PinInvalid, Severity::Error, false),
+        (Rule::PinNeedsUpdate, Severity::Warning, false),
+        (Rule::VerifyRerunRequired, Severity::Warning, true),
     ] {
-        assert!(!rule.is_waivable(), "{rule} must be non-waivable");
-        let (_, escalate) = rule.guidance();
+        assert_eq!(rule.default_severity(), severity, "{rule}");
+        assert_eq!(rule.is_waivable(), waivable, "{rule}");
+        if waivable {
+            continue;
+        }
+        let escalate = rule.guidance().1.to_ascii_lowercase();
         assert!(
-            !escalate.to_ascii_lowercase().contains("add a scoped")
-                && !escalate.to_ascii_lowercase().contains("add a waiver"),
+            !escalate.contains("add a scoped") && !escalate.contains("add a waiver"),
             "{rule} escalate hint must not suggest adding a waiver: {escalate}"
         );
         let parsed: WaiverRule = rule.as_str().parse().unwrap();
@@ -2883,25 +2922,6 @@ fn pin_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
             .expect("waiving a non-waivable pin rule must fail spec/invalid-waiver");
         assert_eq!(diag.rule, Rule::SpecInvalidWaiver);
     }
-    assert!(Rule::DriftSignatureChanged.is_waivable());
-    assert!(Rule::VerifyRerunRequired.is_waivable());
-}
-
-#[test]
-fn pin_mismatch_rules_default_to_error_and_needs_pin_to_warning() {
-    for rule in [
-        Rule::DriftSignatureChanged,
-        Rule::DriftLabelModified,
-        Rule::DriftVerifierModified,
-        Rule::PinInvalid,
-    ] {
-        assert_eq!(rule.default_severity(), Severity::Error, "{rule}");
-    }
-    assert_eq!(Rule::PinNeedsUpdate.default_severity(), Severity::Warning);
-    assert_eq!(
-        Rule::VerifyRerunRequired.default_severity(),
-        Severity::Warning
-    );
     assert!("drift/stale-anchor".parse::<Rule>().is_err());
 }
 

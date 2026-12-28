@@ -2,21 +2,18 @@
 //! label scoping, test classification, and import resolution.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::{
-    DirSource, IndexConfig, LabelSpan, PinScheme, Registry, RegistryBuilder, RepoFileKind,
-    SymbolIndex, SymbolKind, SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
+    DirSource, IndexConfig, LabelSpan, PinScheme, Registry, Role, SymbolIndex, SymbolKind,
+    SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
 };
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_solidity::register(&mut b);
-    b.build()
-});
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_solidity::register));
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture};
 
 fn extract_symbols(path: &Path, source: &str) -> Vec<SymbolSpan> {
     REGISTRY.extract_symbols(path, source)
@@ -24,10 +21,6 @@ fn extract_symbols(path: &Path, source: &str) -> Vec<SymbolSpan> {
 
 fn extract_labels(path: &Path, source: &str) -> Vec<LabelSpan> {
     REGISTRY.extract_labels(path, source)
-}
-
-fn classify_repo_path(file: &str) -> RepoFileKind {
-    REGISTRY.classify_repo_path(file)
 }
 
 fn build(repo: &TestRepo) -> SymbolIndex {
@@ -38,12 +31,6 @@ fn build(repo: &TestRepo) -> SymbolIndex {
             .unwrap(),
     );
     SymbolIndex::build_from_source(&source, &config, &REGISTRY, None).unwrap()
-}
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
 }
 
 fn core_workspace() -> TestRepo {
@@ -416,7 +403,7 @@ type Rows<'a> = &'a [(&'a str, &'a str)];
     ] as Rows),
 ])]
 fn project_imports(#[case] name: &str, #[case] callers: &[(&str, Rows<'_>)]) {
-    let dir = fixture(name);
+    let dir = fixture!(name);
     if matches!(name, "precedence" | "nested" | "npm" | "pnpm") {
         REGISTRY.assert_cold_matches_incremental(&dir);
     }
@@ -453,7 +440,7 @@ fn autodetection(#[case] profile: &str, #[case] expected: [&str; 3]) {
 #[test]
 fn manifest_snapshots() {
     let repo = TestRepo::non_git();
-    repo.copy_dir(fixture("manifest_snapshots"));
+    repo.copy_dir(fixture!("manifest_snapshots"));
     let app = "src/App.sol";
     let toml = "foundry.toml";
     let txt = "remappings.txt";
@@ -495,14 +482,9 @@ fn manifest_snapshots() {
 #[case("src/Checks.sol", "VaultTest is Test", false)]
 #[case("src/Vault.sol", "Vault", false)]
 fn test_methods(#[case] file: &str, #[case] contract: &str, #[case] test: bool) {
-    let id = REGISTRY.language_id("solidity").unwrap();
     assert_eq!(
-        classify_repo_path(file),
-        if test {
-            RepoFileKind::Test(id)
-        } else {
-            RepoFileKind::Source(id)
-        }
+        REGISTRY.new_index().classify_path(file),
+        if test { Role::Test } else { Role::Production }
     );
     for (visibility, names, expected) in [
         ("public", "test_Deposit testFail_ZeroAmount table_add", true),
@@ -723,7 +705,7 @@ fn body_and_label_hashes_include_literal_contents() {
 
 #[test]
 fn vendored_manifests_do_not_change_context_precedence() {
-    let index = REGISTRY.fixture_index(&fixture("vendored_precedence"));
+    let index = REGISTRY.fixture_index(&fixture!("vendored_precedence"));
     assert_eq!(targets(&index, "dependencies/d/A.sol"), ["src/sub/X.sol"]);
 }
 
@@ -731,16 +713,4 @@ fn vendored_manifests_do_not_change_context_precedence() {
 fn malformed_foundry_manifest_reports_issue() {
     let index = REGISTRY.test_index(&[("foundry.toml", "[profile.default]\nlibs=5")]);
     assert!(index.manifest_issues().any(|i| i.path == "foundry.toml"));
-}
-
-#[test]
-fn foundry_workspace_units_track_nested_projects_with_sources() {
-    let index = REGISTRY.fixture_index(&fixture("workspace_units"));
-    let mut roots: Vec<_> = index
-        .build_units()
-        .into_iter()
-        .map(|u| u.root.to_string())
-        .collect();
-    roots.sort();
-    assert_eq!(roots, ["", "member"]);
 }

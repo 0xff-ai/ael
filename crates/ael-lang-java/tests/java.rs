@@ -1,24 +1,14 @@
 use std::{path::Path, sync::LazyLock};
 
-use ael_ast::{DeclKind, IndexConfig, Registry, RegistryBuilder, SymbolIndex};
-use ael_testkit::TestRepo;
+use ael_ast::{DeclKind, IndexConfig, Registry, SymbolIndex};
+use ael_testkit::{TestRepo, fixture};
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_java::register(&mut b);
-    b.build()
-});
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_java::register));
 
 fn java_config(exclude: &[String]) -> IndexConfig {
     IndexConfig::from_exclude_patterns_in(REGISTRY.schema(), exclude)
         .with_languages(REGISTRY.bind_languages(&["java".into()].into()).unwrap())
-}
-
-fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
-    index
-        .file_imports(file)
-        .map(|s| index.resolve_import_targets(s))
-        .collect()
 }
 
 fn provider_changes(
@@ -63,7 +53,7 @@ fn provider_changes(
 
 #[test]
 fn java_declared_package_visibility_and_overloads() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/billing");
+    let fixture = fixture!("billing");
     let index = REGISTRY.fixture_index(&fixture);
     use DeclKind::*;
     let mut declarations = index
@@ -152,10 +142,10 @@ fn java_signatures_and_constructor_scope() {
 fn java_imports_follow_declared_types_across_modules() {
     const APP: &str = "web/src/main/java/Controller.java";
     const STORE: &str = "core/src/main/java/Storage.java";
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modules");
+    let fixture = fixture!("modules");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
-    let files = targets(&index, APP);
+    let files = index.imports(APP);
     assert_eq!(files.len(), 6);
     assert!(files[..4].iter().all(|v| v == &[STORE]));
     assert_eq!(files[4], [STORE, "extra.java"]);
@@ -180,7 +170,7 @@ fn java_provider_changes_match_a_cold_index_and_affect_unchanged_callers() {
     const IGNORED: &str = "ignored/Store.java";
     const SOURCE: &str = "package data; public class Store { public static class Item {} }";
     const MOVED: &str = "package moved; class Store {}";
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/provider_changes");
+    let fixture = fixture!("provider_changes");
     let repo = TestRepo::non_git();
     repo.copy_dir(&fixture);
     let config = java_config(&["ignored/**".into()]);
@@ -207,7 +197,7 @@ fn java_provider_changes_match_a_cold_index_and_affect_unchanged_callers() {
 
 #[test]
 fn explicit_imports_can_target_package_local_types() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/package_local");
+    let fixture = fixture!("package_local");
     assert!(
         !SymbolIndex::build_with_registry(
             &fixture,
@@ -223,7 +213,7 @@ fn explicit_imports_can_target_package_local_types() {
 
 #[test]
 fn java_providers() {
-    let mut i = SymbolIndex::new(&REGISTRY);
+    let mut i = REGISTRY.test_index(&[]);
     i.insert(
         "A.java",
         "package p; public class A { public A(){} public class Inner {} static void run(){} } class B {static void run(){}}",
@@ -241,10 +231,10 @@ fn java_providers() {
         assert_eq!(r.names["A.java"], [name.to_owned()].into());
     }
     assert!(i.resolve_import(imports.next().unwrap()).names.is_empty());
-    assert_eq!(targets(&i, app)[3], ["A.java", "B.java"]);
+    assert_eq!(i.imports(app)[3], ["A.java", "B.java"]);
     drop(imports);
     i.replace_file("A.java", "package p; class Other {}");
-    assert_eq!(targets(&i, app)[3], ["B.java"]);
+    assert_eq!(i.imports(app)[3], ["B.java"]);
 }
 
 #[test]

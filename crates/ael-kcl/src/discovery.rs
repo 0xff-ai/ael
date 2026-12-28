@@ -75,7 +75,7 @@ impl SchemaHierarchy {
         let mut out = Vec::new();
         for parsed in modules {
             for stmt in &parsed.module.body {
-                for (schema_expr, line) in stmt_schema_exprs(&stmt.node, true) {
+                for (schema_expr, line) in stmt_schema_exprs(&stmt.node) {
                     let name = schema_expr.name.node.get_name();
                     let Some(kind) = self.resolve_context(&name) else {
                         continue;
@@ -118,40 +118,36 @@ impl SchemaHierarchy {
 
         for parsed in modules {
             for stmt in &parsed.module.body {
-                let Some((schema_expr, line)) =
-                    stmt_schema_exprs(&stmt.node, false).into_iter().next()
-                else {
-                    continue;
-                };
+                for (schema_expr, line) in stmt_schema_exprs(&stmt.node) {
+                    let name = schema_expr.name.node.get_name();
+                    let Some(kind) = self.resolve(&name) else {
+                        continue;
+                    };
+                    let Some(raw_id) = extract_entity_id(kind, schema_expr) else {
+                        continue;
+                    };
+                    let Ok(id) = EntityId::try_from(raw_id) else {
+                        continue;
+                    };
+                    let loc = SourceLoc {
+                        file: parsed.path.clone(),
+                        line,
+                    };
 
-                let name = schema_expr.name.node.get_name();
-                let Some(kind) = self.resolve(&name) else {
-                    continue;
-                };
-                let Some(raw_id) = extract_entity_id(kind, schema_expr) else {
-                    continue;
-                };
-                let Ok(id) = EntityId::try_from(raw_id) else {
-                    continue;
-                };
-                let loc = SourceLoc {
-                    file: parsed.path.clone(),
-                    line,
-                };
+                    let key = EntityKey::from_id(kind, id);
+                    if !seen_ids.insert(key.clone()) {
+                        diagnostics.push(
+                            Diagnostic::new(
+                                Rule::SpecDuplicateId,
+                                format!("duplicate entity id `{}` for kind `{kind}`", key.id),
+                            )
+                            .with_entity(key.clone())
+                            .with_loc(Some(loc.clone())),
+                        );
+                    }
 
-                let key = EntityKey::from_id(kind, id);
-                if !seen_ids.insert(key.clone()) {
-                    diagnostics.push(
-                        Diagnostic::new(
-                            Rule::SpecDuplicateId,
-                            format!("duplicate entity id `{}` for kind `{kind}`", key.id),
-                        )
-                        .with_entity(key.clone())
-                        .with_loc(Some(loc.clone())),
-                    );
+                    out.push(DiscoveredEntity { key, loc });
                 }
-
-                out.push(DiscoveredEntity { key, loc });
             }
         }
 
@@ -160,14 +156,11 @@ impl SchemaHierarchy {
         out
     }
 
-    /// Scan parsed KCL modules for `impl.Bind(...)` blocks and capture their exact `(file, line)`
-    /// declaration locations per target [`EntityKey`].
+    /// Scan parsed KCL modules for `impl.Bind(...)` and `security.Label(...)` blocks and capture
+    /// their exact `(file, line)` declaration locations per target [`EntityKey`].
     #[must_use]
-    pub fn discover_impl_binds(
-        &self,
-        modules: &[ParsedModule],
-    ) -> BTreeMap<EntityKey, Vec<SourceLoc>> {
-        let mut out: BTreeMap<EntityKey, Vec<SourceLoc>> = BTreeMap::new();
+    pub(crate) fn discover_overlays(&self, modules: &[ParsedModule]) -> DiscoveredOverlays {
+        let mut overlays = DiscoveredOverlays::default();
 
         for parsed in modules {
             let mut ref_vars: BTreeMap<String, EntityKey> = BTreeMap::new();
@@ -180,11 +173,16 @@ impl SchemaHierarchy {
                     ref_vars.insert(target_var, key);
                 }
 
-                for (schema_expr, line) in stmt_schema_exprs(&stmt.node, true) {
+                for (schema_expr, line) in stmt_schema_exprs(&stmt.node) {
                     let name = schema_expr.name.node.get_name();
-                    if !matches!(name.as_str(), "impl.Bind" | "Bind") && !name.ends_with(".Bind") {
+                    let dest = if name == "Bind" || name.ends_with(".Bind") {
+                        &mut overlays.impl_binds
+                    } else if (name == "Label" || name.ends_with(".Label")) && name != "impl.Label"
+                    {
+                        &mut overlays.security_binds
+                    } else {
                         continue;
-                    }
+                    };
                     let target_expr = schema_expr.args.first().map(|a| &a.node).or_else(|| {
                         schema_expr.kwargs.iter().find_map(|kw| {
                             matches!(kw.node.arg.node.get_name().as_str(), "ref" | "target")
@@ -199,7 +197,7 @@ impl SchemaHierarchy {
                     let Some(key) = extract_ref_entity_key(target_expr, &ref_vars) else {
                         continue;
                     };
-                    out.entry(key).or_default().push(SourceLoc {
+                    dest.entry(key).or_default().push(SourceLoc {
                         file: parsed.path.clone(),
                         line,
                     });
@@ -207,12 +205,21 @@ impl SchemaHierarchy {
             }
         }
 
-        for locs in out.values_mut() {
-            locs.sort();
-            locs.dedup();
+        for map in [&mut overlays.impl_binds, &mut overlays.security_binds] {
+            for locs in map.values_mut() {
+                locs.sort();
+                locs.dedup();
+            }
         }
-        out
+        overlays
     }
+}
+
+/// Statically discovered `(file, line)` declaration locations for overlay blocks.
+#[derive(Debug, Default)]
+pub(crate) struct DiscoveredOverlays {
+    pub(crate) impl_binds: BTreeMap<EntityKey, Vec<SourceLoc>>,
+    pub(crate) security_binds: BTreeMap<EntityKey, Vec<SourceLoc>>,
 }
 
 /// Statically discovered entity metadata prior to KCL evaluation.
@@ -249,20 +256,16 @@ pub(crate) struct DiscoveredContext {
     pub(crate) loc: SourceLoc,
 }
 
-fn stmt_schema_exprs(stmt: &Stmt, into_lists: bool) -> Vec<(&SchemaExpr, u64)> {
+fn stmt_schema_exprs(stmt: &Stmt) -> Vec<(&SchemaExpr, u64)> {
     let mut out = Vec::new();
     match stmt {
         Stmt::Expr(expr_stmt) => {
-            if into_lists {
-                for expr in &expr_stmt.exprs {
-                    collect_schema_exprs(&expr.node, expr.line, true, &mut out);
-                }
-            } else if let Some(first) = expr_stmt.exprs.first() {
-                collect_schema_exprs(&first.node, first.line, false, &mut out);
+            for expr in &expr_stmt.exprs {
+                collect_schema_exprs(&expr.node, expr.line, &mut out);
             }
         }
         Stmt::Assign(assign) => {
-            collect_schema_exprs(&assign.value.node, assign.value.line, into_lists, &mut out);
+            collect_schema_exprs(&assign.value.node, assign.value.line, &mut out);
         }
         Stmt::Unification(unif) => out.push((&unif.value.node, unif.value.line)),
         _ => {}
@@ -270,17 +273,12 @@ fn stmt_schema_exprs(stmt: &Stmt, into_lists: bool) -> Vec<(&SchemaExpr, u64)> {
     out
 }
 
-fn collect_schema_exprs<'a>(
-    expr: &'a Expr,
-    line: u64,
-    into_lists: bool,
-    out: &mut Vec<(&'a SchemaExpr, u64)>,
-) {
+fn collect_schema_exprs<'a>(expr: &'a Expr, line: u64, out: &mut Vec<(&'a SchemaExpr, u64)>) {
     match expr {
         Expr::Schema(schema) => out.push((schema, line)),
-        Expr::List(list) if into_lists => {
+        Expr::List(list) => {
             for item in &list.elts {
-                collect_schema_exprs(&item.node, item.line, true, out);
+                collect_schema_exprs(&item.node, item.line, out);
             }
         }
         _ => {}
@@ -494,5 +492,43 @@ extra = [impl.Bind(core) { code = [impl.file("src/extra.rs")] }]
         assert_eq!(comp_lines, vec![9, 12]);
         assert_eq!(ws.graph.impl_bindings[&run].locs[0].line, 10);
         assert_eq!(ws.graph.impl_bindings[&stop].locs[0].line, 11);
+    }
+
+    #[test]
+    fn discover_list_entities_and_security_label_locs() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::init_workspace_with_ignores(
+            dir.path(),
+            Some("demo"),
+            &[ael_model::PackId::Security],
+            &[],
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join(".ael/system.k"),
+            r#"import ael
+import ael.ref
+import packs.security as security
+
+components = [
+    ael.Component("alpha") { title = "Alpha", statement = "Alpha." }
+    ael.Component("beta") { title = "Beta", statement = "Beta." }
+]
+security.Label(ref.component("missing")) { privilege = "privileged" }
+"#,
+        )
+        .unwrap();
+        let ws = crate::load_workspace(dir.path()).unwrap();
+        let alpha: EntityKey = "component.alpha".parse().unwrap();
+        let beta: EntityKey = "component.beta".parse().unwrap();
+        assert_eq!(ws.graph.entities[&alpha].loc.as_ref().unwrap().line, 6);
+        assert_eq!(ws.graph.entities[&beta].loc.as_ref().unwrap().line, 7);
+        let unresolved = ws
+            .graph
+            .diagnostics
+            .iter()
+            .find(|d| d.rule == Rule::SpecUnresolvedRef)
+            .expect("security.Label unresolved ref");
+        assert_eq!(unresolved.loc.as_ref().unwrap().line, 9);
     }
 }

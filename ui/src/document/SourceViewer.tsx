@@ -28,9 +28,15 @@ import {
 } from '../ael/api';
 import { anchoredKeys } from '../ael/graph';
 import { layerOf, parseKey } from '../ael/keys';
-import { atDocument, atMap, atSpec, carried, shellSearch } from '../ael/search';
+import { carried, navigateToEntity, placeForView, shellSearch } from '../ael/search';
 import { Note, Ref, RuleMark, Stamp, useScope } from '../atoms';
-import { type AelLineMeta, type AelLink, analyzeAelLines, structuralBreaks } from './aelHighlight';
+import {
+  type AelLineMeta,
+  type AelLink,
+  analyzeAelLines,
+  leadingSpaces,
+  structuralBreaks,
+} from './aelHighlight';
 import { grammarOf, tokenize } from './highlight';
 import { tokenStyle } from './SourceSnippet';
 import {
@@ -202,34 +208,12 @@ function Loaded({
         return;
       }
       if (graph.get(link.key) === undefined) return;
-      if (view === 'graph') {
-        void navigate({
-          to: '/w/$ws',
-          params: { ws },
-          search: (prev: unknown) => atMap(shellSearch.parse(prev), link.key),
-          resetScroll: false,
-        });
-      } else if (view === 'read') {
-        void navigate({
-          to: '/w/$ws',
-          params: { ws },
-          search: (prev: unknown) => atDocument(shellSearch.parse(prev), link.key),
-          resetScroll: false,
-        });
-      } else if (view === 'spec') {
-        void navigate({
-          to: '/w/$ws',
-          params: { ws },
-          search: (prev: unknown) => atSpec(shellSearch.parse(prev), link.key),
-          resetScroll: false,
-        });
-      } else {
-        void navigate({
-          to: '/w/$ws/e/$key',
-          params: { ws, key: link.key },
-          search: (prev: unknown) => carried(shellSearch.parse(prev)),
-        });
-      }
+      navigateToEntity(navigate, {
+        ws,
+        key: link.key,
+        place: placeForView(view),
+        parse: (prev) => shellSearch.parse(prev),
+      });
     },
     [navigate, ws, graph, view],
   );
@@ -470,13 +454,6 @@ function Rail({ on, forbid }: { on: boolean; forbid: boolean }) {
       style={{ left: GUTTER + 6 }}
     />
   );
-}
-
-/** Leading space count of `text` (for clean hanging-indent soft wraps). */
-function leadingSpaces(text: string): number {
-  let n = 0;
-  while (n < text.length && text[n] === '') n++;
-  return n;
 }
 
 function Row({

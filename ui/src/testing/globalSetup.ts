@@ -134,7 +134,7 @@ export default async function setup() {
       }
     }
     endpoints.push(
-      // The context and the diff as the CLI prints them (`review/markdown.test.ts`).
+      // The context and the diff as the CLI prints them (`review/markdown.live.test.ts`).
       {
         endpoint:
           '/api/w/self/context/operation.ael_engine%3A%3Arun_check?scope=essential&format=markdown',

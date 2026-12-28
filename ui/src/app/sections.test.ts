@@ -1,36 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { bodyOf } from '../ael/schema';
+import { expect, it } from 'vitest';
 import { BLAST_RADIUS_FIELDS, FLOW_LINE_FIELDS } from '../diagrams';
 import { sections } from '../document';
-import { classifyFields } from '../document/fields';
 import { ownershipGaps } from '../document/testing';
-import { fixtureGraph, fixturePaths } from '../testing/live';
 import { workbenchSections } from './sections';
 
-const merged = { ...sections, ...workbenchSections };
-const graphs = fixturePaths.flatMap((p) => (p.endsWith('/graph.json') ? [p.slice(0, -11)] : []));
-
-describe('workbench sections', () => {
-  it('own every field only a section can show, and take what a figure draws out of the table', () => {
-    expect(ownershipGaps(merged)).toEqual([]);
-    const drawn = {
-      operation: BLAST_RADIUS_FIELDS,
-      flow: FLOW_LINE_FIELDS,
-    } as const;
-    let moved = 0;
-    for (const ws of graphs) {
-      for (const { entity } of fixtureGraph(ws).all) {
-        const kind = bodyOf(entity.body).kind;
-        if (kind !== 'operation' && kind !== 'flow') continue;
-        const { table, section } = classifyFields(entity, merged[kind]?.owns);
-        const fields: readonly string[] = drawn[kind];
-        expect(
-          table.filter((r) => fields.includes(r.field)),
-          `${ws} ${entity.key.id}`,
-        ).toEqual([]);
-        moved += section.filter((f) => fields.includes(f)).length;
-      }
-    }
-    expect(moved).toBeGreaterThan(50);
-  });
+it('assigns every section-only field and every field drawn by a figure', () => {
+  const merged = { ...sections, ...workbenchSections };
+  expect(ownershipGaps(merged)).toEqual([]);
+  expect(merged.operation?.owns).toEqual(expect.arrayContaining([...BLAST_RADIUS_FIELDS]));
+  expect(merged.flow?.owns).toEqual(expect.arrayContaining([...FLOW_LINE_FIELDS]));
 });

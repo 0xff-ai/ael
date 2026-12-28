@@ -592,27 +592,34 @@ mod tests {
         assert_eq!(live_rels, vec!["main.k", "system.k", "target/mod.k"]);
     }
 
-    /// A symlinked subdirectory inside `.ael/` and a symlinked `.ael/` itself are both rejected;
-    /// a symlinked `.k` file is covered end-to-end by the pinned compiler-pipeline test.
+    /// Loading a workspace fails for a symlinked `.ael/`, subdirectory or `.k` file.
     #[test]
-    fn workspace_layout_rejects_symlinked_ael_dirs() {
+    fn symlinks_in_or_at_the_ael_dir_are_rejected() {
         use std::os::unix::fs::symlink;
 
         let outside = TempDir::new().unwrap();
-        for link_dir in [false, true] {
+        let source = outside.path().join("outside.k");
+        fs::write(
+            &source,
+            "import ael\nael.Component(\"escaped\") { title = \"Fixture\", statement = \"Outside.\" }\n",
+        )
+        .unwrap();
+        for (link, target) in [
+            (".ael", outside.path()),
+            (".ael/linked_dir", outside.path()),
+            (".ael/linked.k", source.as_path()),
+        ] {
             let tmp = TempDir::new().unwrap();
             let ael_dir = tmp.path().join(".ael");
-            if link_dir {
-                symlink(outside.path(), &ael_dir).unwrap();
-            } else {
-                fs::create_dir_all(&ael_dir).unwrap();
-                symlink(outside.path(), ael_dir.join("linked_dir")).unwrap();
+            if link != ".ael" {
+                fs::create_dir(&ael_dir).unwrap();
             }
-            let err = WorkspaceLayout::discover(&ael_dir).unwrap_err();
-            assert!(
-                format!("{err:#}").contains("symlink"),
-                "link_dir={link_dir}: {err:#}"
-            );
+            symlink(target, tmp.path().join(link)).unwrap();
+            let discover = WorkspaceLayout::discover(&ael_dir).unwrap_err();
+            let load = crate::load_workspace(tmp.path()).unwrap_err();
+            for err in [discover, load] {
+                assert!(format!("{err:#}").contains("symlink"), "{link}: {err:#}");
+            }
         }
     }
 }

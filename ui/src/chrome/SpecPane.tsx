@@ -13,15 +13,16 @@ import { fullSourceQuery, snapshotFilesQuery, staticDemo, useMapReport } from '.
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { MapReport, ShowEntityDetail } from '../ael/schema';
-import { atDocument, atMap, carried, shellSearch } from '../ael/search';
+import { atDocument, carried, type ShellSearch, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
-import { Glide, KindIcon, kindLabel, layerText, Note, Ref, RefHandlerProvider } from '../atoms';
+import { levelOf, openParam, project, systemView } from '../atlas/projection';
+import { Glide, KindIcon, Note, RefHandlerProvider } from '../atoms';
 import { GroundingCard } from '../document/Grounding';
 import { SourceViewer } from '../document/SourceViewer';
 import { type LineRange, lineHash } from '../document/sourceModel';
 import { TONE } from '../reading/tone';
-import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 import { SEGMENT, SEGMENTS } from './controls';
+import { EntitySummaryCard } from './EntitySummaryCard';
 
 const SPEC_KEY = [
   { label: 'Intent', swatch: TONE.intent.bg },
@@ -394,96 +395,43 @@ function EntitySummary({
   onShowSpec: () => void;
 }) {
   const navigate = useNavigate();
-  const activeView = useSearch({ strict: false, select: (s) => (s as { view?: string }).view });
-  const extraPerspectives = useWorkbenchPerspectives();
-  const d = graph.get(entity);
-  if (d === undefined) return null;
-  const title = titleOf(d.entity);
-  const related = (rel: string, incoming = false) =>
-    (incoming ? graph.incoming(entity, rel) : graph.outgoing(entity, rel)).map((e) =>
-      keyOf(incoming ? e.src : e.dst),
-    );
-  const groups: { label: string; keys: string[]; tone?: 'forbid' }[] = [
-    { label: 'Uses', keys: related('uses') },
-    { label: 'Forbids', keys: related('forbids'), tone: 'forbid' as const },
-    { label: 'Used by', keys: related('uses', true) },
-  ].filter((g) => g.keys.length > 0);
-  const action =
-    't-label inline-flex items-center border border-resting px-2 py-0.5 text-ink hover:bg-selection transition-transform duration-100 ease-out active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-9 pointer-coarse:px-2.5';
+  const scope = useSearch({ strict: false, select: (s) => (s as Partial<ShellSearch>).scope });
+  const open = useSearch({ strict: false, select: (s) => (s as Partial<ShellSearch>).open });
+  const ports = useSearch({ strict: false, select: (s) => (s as Partial<ShellSearch>).ports });
+  const view = useMemo(() => systemView(graph, open, ports), [graph, open, ports]);
+  const projection = useMemo(
+    () => project(graph, levelOf(graph, scope), view),
+    [graph, scope, view],
+  );
   return (
-    <RefHandlerProvider
-      value={{
-        open: (key) => {
-          void navigate({
-            to: '/w/$ws',
-            params: { ws },
-            search: (prev: unknown) => atMap(shellSearch.parse(prev), key),
-            resetScroll: false,
-          });
-          return true;
-        },
-        peek: false,
+    <EntitySummaryCard
+      ws={ws}
+      graph={graph}
+      entity={entity}
+      projection={projection}
+      onShowSpec={onShowSpec}
+      onToggle={(container, nextOpen) => {
+        const next = new Set(view.open);
+        if (nextOpen) next.add(container);
+        else next.delete(container);
+        void navigate({
+          to: '.',
+          search: (prev: unknown) => ({
+            ...shellSearch.parse(prev),
+            open: openParam(graph, next),
+          }),
+          replace: false,
+          resetScroll: false,
+        });
       }}
-    >
-      <section aria-label={`${title.text} summary`} className="flex flex-col gap-3">
-        <header className="flex items-start gap-2">
-          <KindIcon kind={d.entity.key.kind} size={18} className="mt-[14px] shrink-0" />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className={`t-note leading-none ${layerText(d.entity.key.kind)}`}>
-              {kindLabel(d.entity.key.kind)}
-            </span>
-            <h2 className={`${title.mono ? 't-mono' : 't-strong'} break-words`}>{title.text}</h2>
-            <span className="t-mono-s break-all text-tertiary">{entity}</span>
-          </div>
-        </header>
-        {d.entity.statement !== '' && <p className="t-body text-pretty">{d.entity.statement}</p>}
-        {groups.map((g) => (
-          <div key={g.label} className="flex flex-col gap-1">
-            <span className={`t-label ${g.tone === 'forbid' ? 'text-forbid' : ''}`}>{g.label}</span>
-            <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
-              {g.keys.map((k) => (
-                <li key={k} className="min-w-0">
-                  <Ref entityKey={k} tone={g.tone} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-        <div className="flex flex-wrap gap-1.5 pt-1">
-          <button type="button" onClick={onShowSpec} className={action}>
-            View in .ael
-          </button>
-          <Link
-            to="/w/$ws"
-            params={{ ws }}
-            search={(prev: unknown) => atDocument(shellSearch.parse(prev), entity)}
-            className={action}
-          >
-            Read in document
-          </Link>
-          <Link
-            to="/w/$ws/e/$key"
-            params={{ ws, key: entity }}
-            search={(prev: unknown) => carried(shellSearch.parse(prev))}
-            className={action}
-          >
-            Open page
-          </Link>
-          {extraPerspectives
-            .filter((p) => p.entityActionLabel !== undefined && activeView !== p.id)
-            .map((p) => (
-              <Link
-                key={p.id}
-                to="/w/$ws"
-                params={{ ws }}
-                search={(prev: unknown) => atPerspective(shellSearch.parse(prev), p, entity)}
-                className={action}
-              >
-                {p.entityActionLabel}
-              </Link>
-            ))}
-        </div>
-      </section>
-    </RefHandlerProvider>
+      onDrill={(component) =>
+        void navigate({
+          to: '.',
+          search: (prev: unknown) => ({ ...shellSearch.parse(prev), scope: component }),
+          replace: false,
+          resetScroll: false,
+        })
+      }
+    />
   );
 }

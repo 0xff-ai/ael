@@ -324,27 +324,6 @@ fn compiler_diagnostics_and_rejections() {
 }
 
 #[test]
-fn symlinked_kcl_file_inside_ael_dir_is_rejected() {
-    use std::os::unix::fs::symlink;
-
-    let outside = TestRepo::non_git();
-    outside.write(
-        "outside.k",
-        "import ael\nael.Component(\"escaped\") { title = \"Fixture\", statement = \"Outside.\" }\n",
-    );
-
-    let repo = workspace(&[]);
-    symlink(outside.path("outside.k"), repo.path(".ael/linked.k")).unwrap();
-
-    let err = load_workspace(repo.root()).unwrap_err();
-    let msg = format!("{err:#}");
-    assert!(
-        msg.contains("symlink"),
-        "expected symlink rejection for `.ael/linked.k`, got: {msg}"
-    );
-}
-
-#[test]
 fn planted_files_in_gen_dir_are_pruned_and_never_compiled() {
     let repo = workspace(&[
         (

@@ -152,7 +152,7 @@ impl<'a> RustScope<'a> {
 
     fn resolve_bases(self, raw: &str, module: &str) -> RustBases {
         let mut bases = RustBases::default();
-        self.resolve_raw_start(raw, module, 0, &mut BTreeSet::new(), &mut bases);
+        self.resolve_raw_start(raw, module, 0, true, &mut BTreeSet::new(), &mut bases);
         bases
     }
 
@@ -188,6 +188,7 @@ impl<'a> RustScope<'a> {
         raw: &str,
         source_module: &str,
         depth: usize,
+        allow_local_globs: bool,
         visited: &mut BTreeSet<(String, String)>,
         out: &mut RustBases,
     ) {
@@ -234,7 +235,7 @@ impl<'a> RustScope<'a> {
         }
 
         // 2. Local binding in `source_module` (including private `use crate::backend as b;` referenced
-        //    by a sibling `pub use b::Secret;`).
+        //    by a sibling `pub use b::Secret;`, or an in-scope local glob `use crate::*;`).
         if first != "*" {
             let mut matched = false;
             for entry in self.bindings(logical_key, first) {
@@ -254,9 +255,26 @@ impl<'a> RustScope<'a> {
                     &rewritten,
                     &entry.source_module,
                     depth + 1,
+                    allow_local_globs,
                     visited,
                     out,
                 );
+            }
+            if !matched && allow_local_globs {
+                let (globs, glob_incomplete) =
+                    self.resolve_module_globs(logical_key, depth, visited);
+                out.incomplete |= glob_incomplete;
+                for (base, target_scope) in globs {
+                    let next = self.follow(&base.root, target_scope, base.cross_crate);
+                    if next.exports_or_declares(&base.canonical, first, 0, &mut BTreeSet::new()) {
+                        matched = true;
+                        out.local.push(LocalBase {
+                            canonical: append_path(&format!("{}::{first}", base.canonical), rest),
+                            root: base.root,
+                            cross_crate: base.cross_crate,
+                        });
+                    }
+                }
             }
             if matched {
                 return;
@@ -265,6 +283,118 @@ impl<'a> RustScope<'a> {
 
         // 3. The extern prelude of the file that declared this binding.
         self.workspace_paths(first, rest, depth, out);
+    }
+
+    /// Resolve all in-scope wildcard imports (`use <base>::*;`) in `logical_key` without recursive
+    /// sibling-glob permutations: pass 1 resolves direct/named/workspace bases in O(k), and a
+    /// bounded fixed-point loop resolves any chained local globs in any declaration order.
+    fn resolve_module_globs(
+        self,
+        logical_key: &str,
+        depth: usize,
+        visited: &BTreeSet<(String, String)>,
+    ) -> (Vec<(LocalBase, RustTargetScope)>, bool) {
+        let entries: Vec<&RustBindingEntry> = self
+            .bindings(logical_key, "*")
+            .iter()
+            .filter(|e| self.allows(e.target_scope))
+            .collect();
+        if entries.is_empty() || depth >= MAX_REEXPORT_HOPS {
+            return (Vec::new(), false);
+        }
+
+        let mut resolved: Vec<(LocalBase, RustTargetScope)> = Vec::new();
+        let mut seen: BTreeSet<(String, String, bool, RustTargetScope)> = BTreeSet::new();
+        let mut unresolved_indices: Vec<usize> = Vec::new();
+        let mut incomplete = false;
+
+        for (idx, entry) in entries.iter().enumerate() {
+            let mut glob_bases = RustBases::default();
+            let mut branch_visited = visited.clone();
+            entry.scope(self.index).resolve_raw_start(
+                entry.base_target(),
+                &entry.source_module,
+                depth + 1,
+                false,
+                &mut branch_visited,
+                &mut glob_bases,
+            );
+            incomplete |= glob_bases.incomplete;
+            if glob_bases.local.is_empty() {
+                unresolved_indices.push(idx);
+            } else {
+                for base in glob_bases.local {
+                    if base.canonical == logical_key {
+                        continue;
+                    }
+                    let key = (
+                        base.canonical.clone(),
+                        base.root.clone(),
+                        base.cross_crate,
+                        entry.target_scope,
+                    );
+                    if seen.insert(key) {
+                        resolved.push((base, entry.target_scope));
+                    }
+                }
+            }
+        }
+
+        let max_passes = MAX_REEXPORT_HOPS.saturating_sub(depth);
+        for _ in 0..max_passes {
+            if unresolved_indices.is_empty() || resolved.is_empty() {
+                break;
+            }
+            let prev_len = resolved.len();
+            let mut next_unresolved = Vec::new();
+            for idx in unresolved_indices {
+                let entry = entries[idx];
+                let base_target = entry.base_target();
+                let (glob_first, glob_rest) =
+                    base_target.split_once("::").unwrap_or((base_target, ""));
+                let mut matched_any = false;
+                for i in 0..prev_len {
+                    let (ref base, scope) = resolved[i];
+                    let next = self.follow(&base.root, scope, base.cross_crate);
+                    if next.exports_or_declares(
+                        &base.canonical,
+                        glob_first,
+                        0,
+                        &mut BTreeSet::new(),
+                    ) {
+                        matched_any = true;
+                        let chained = LocalBase {
+                            canonical: append_path(
+                                &format!("{}::{glob_first}", base.canonical),
+                                glob_rest,
+                            ),
+                            root: base.root.clone(),
+                            cross_crate: base.cross_crate,
+                        };
+                        if chained.canonical != logical_key {
+                            let key = (
+                                chained.canonical.clone(),
+                                chained.root.clone(),
+                                chained.cross_crate,
+                                entry.target_scope,
+                            );
+                            if seen.insert(key) {
+                                resolved.push((chained, entry.target_scope));
+                            }
+                        }
+                    }
+                }
+                if !matched_any {
+                    next_unresolved.push(idx);
+                }
+            }
+            unresolved_indices = next_unresolved;
+            if resolved.len() == prev_len {
+                break;
+            }
+        }
+
+        (resolved, incomplete)
     }
 
     fn allows(self, target: RustTargetScope) -> bool {
@@ -676,61 +806,4 @@ pub(super) fn resolve_request(
         resolution,
         incomplete: bases.incomplete,
     }
-}
-
-pub(super) fn is_local_name(index: &Context<'_>, span: &SymbolSpan, path: &str) -> bool {
-    let (root, member) = path.split_once("::").unwrap_or((path, ""));
-    if root.is_empty() {
-        return false; // Leading :: selects the extern prelude.
-    }
-
-    for other in index
-        .files
-        .file_spans(span.file.as_str())
-        .iter()
-        .filter(|s| s.is_import())
-        .filter(|s| s.module_path == span.module_path.as_str())
-    {
-        match other.import_binding().and_then(|b| b.local_name.as_deref()) {
-            Some("*") if member.is_empty() => {
-                // Check a bare alias such as `use Mode as M` against each in-scope glob.
-                let base = other.name.trim_end_matches('*');
-                let qualified = format!("{base}{root}");
-                if !resolve_request(index, span, &qualified)
-                    .resolution
-                    .files
-                    .is_empty()
-                {
-                    return true;
-                }
-            }
-            Some(name) if name == root && other.name != path => return true,
-            _ => {}
-        }
-    }
-    !member.is_empty() && has_verification_module_member(index, span, root, member)
-}
-
-/// A module excluded from production indexing can still supply an indexed callable.
-fn has_verification_module_member(
-    index: &Context<'_>,
-    span: &SymbolSpan,
-    root: &str,
-    member: &str,
-) -> bool {
-    let file = Path::new(span.file.as_str());
-    let dir = match file.file_stem().and_then(|s| s.to_str()) {
-        Some("main" | "lib" | "mod") => file.parent().unwrap().to_path_buf(),
-        _ => file.with_extension(""),
-    };
-    let module = dir.join(root);
-    [module.with_extension("rs"), module.join("mod.rs")]
-        .iter()
-        .any(|path| {
-            index
-                .files
-                .file_verification_spans(&path.to_string_lossy())
-                .iter()
-                .any(|s| s.name == member)
-        })
 }

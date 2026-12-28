@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use tree_sitter::{Node, Query, Tree};
 
-use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelViews, ResolveCx};
+use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelStore, ResolveCx};
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportRef, ImportResolution, ImportSupport,
     LanguageCapabilities, LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolSpan,
@@ -39,6 +39,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "c",
     extensions: &["c", "h"],
     dir_entry_suffixes: &[],
+    models: &[],
+    suggests_ignores: false,
+    watches_all_files: false,
     accepts_dot_anchor_separator: false,
     accepts_source_roots: true,
     label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
@@ -77,7 +80,7 @@ impl core::Language for CLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
         let p = path.as_str();
         if is_c_test_path(p) {
             Role::Test

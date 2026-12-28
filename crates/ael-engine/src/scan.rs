@@ -5,9 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ael_ast::paths::dir_of;
-use ael_ast::{
-    IgnoreFilter, ImportMention, RepoFiles, SymbolIndex, SymbolSpan, normalize_repo_path,
-};
+use ael_ast::{IgnoreFilter, RepoFiles, SymbolIndex, SymbolSpan, normalize_repo_path};
 use serde::{Deserialize, Serialize};
 
 use crate::Findings;
@@ -15,10 +13,10 @@ use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
 use crate::fidelity::{ImportFidelityAccumulator, IndexFidelity};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
+use crate::graph_metrics::{DependencyGraph, EdgePrecision, file_pair, instability};
 use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
 use crate::render::code_list;
-use crate::vet::{DependencyGraph, EdgePrecision, file_pair, instability};
 
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
 
@@ -928,36 +926,7 @@ impl RepoScan {
             for span in scope.symbols(opts.internal) {
                 decls.entry(span.file.as_str()).or_default().push(span);
             }
-            let mut importers: BTreeMap<(&str, &str), (BTreeSet<&str>, bool)> = BTreeMap::new();
-            for file in index.parsed_files() {
-                for imp in index.file_imports(file) {
-                    let resolution = index.resolve_import(imp);
-                    for target in resolution.direct_files(imp) {
-                        if target.file == file {
-                            continue;
-                        }
-                        let names = resolution.names.get(&target.file);
-                        for &decl in decls.get(target.file.as_str()).into_iter().flatten() {
-                            // Go and Python imports read package-level names: `store.Get` is
-                            // not `Client::Get`.
-                            let mention = names.map_or_else(
-                                || imp.import_mentions(&decl.name),
-                                |names| ImportMention {
-                                    matches: names.contains(&decl.qualified),
-                                    precise: true,
-                                },
-                            );
-                            if mention.matches {
-                                let entry = importers
-                                    .entry((decl.file.as_str(), decl.qualified.as_str()))
-                                    .or_insert_with(|| (BTreeSet::new(), true));
-                                entry.0.insert(file);
-                                entry.1 &= mention.precise;
-                            }
-                        }
-                    }
-                }
-            }
+            let importers = crate::refs::count_production_symbol_importers(index, &decls);
             let mut rows = Vec::new();
             for (file, spans) in decls {
                 let supports_symbol_level = ael_langs::builtins()
@@ -966,7 +935,8 @@ impl RepoScan {
                 for span in spans {
                     let (count, all_precise) = importers
                         .get(&(file, span.qualified.as_str()))
-                        .map_or((0, supports_symbol_level), |(s, p)| (s.len(), *p));
+                        .copied()
+                        .unwrap_or((0, supports_symbol_level));
                     let precision = if supports_symbol_level && all_precise {
                         "symbol-level".to_owned()
                     } else if supports_symbol_level {

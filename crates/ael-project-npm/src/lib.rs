@@ -10,7 +10,7 @@ use ael_ast::core::{
     UnitInclusion,
 };
 use ael_ast::project_model::{
-    LoadInput,
+    ManifestFiles,
     ManifestPattern::{self, Exact, PrefixSuffix, RootExact},
     manifest_parts,
 };
@@ -227,8 +227,8 @@ impl ProjectModel for NpmModel {
             .collect()
     }
 
-    fn load(&self, input: &LoadInput) -> ModelLoad<NpmData> {
-        let mut loaded = ModelLoad::load(input, |data: &mut NpmData, _issues, path, source| {
+    fn load(&self, files: &ManifestFiles) -> ModelLoad<NpmData> {
+        let mut loaded = ModelLoad::load(files, |data: &mut NpmData, _issues, path, source| {
             let (dir, name) = manifest_parts(path);
             match name {
                 "package.json" => {

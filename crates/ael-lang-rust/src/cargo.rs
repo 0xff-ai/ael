@@ -4,12 +4,11 @@ use ael_ast::{
         CoreBuildUnit, ManifestFiles, ModelLoad, NameCandidate, ProjectModel, ProjectModelId,
         UnitInclusion,
     },
-    project_model::{LoadInput, ManifestIssue, ManifestPattern, ManifestStatus, manifest_parts},
+    project_model::{ManifestIssue, ManifestPattern, ManifestStatus, manifest_parts},
 };
-use cargo_toml::{Dependency, Value};
 use globset::GlobSet;
+use serde::Deserialize;
 use std::{
-    cell::LazyCell,
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
@@ -27,15 +26,7 @@ impl ProjectModel for CargoModel {
     fn manifests(&self) -> &'static [ManifestPattern] {
         &[ManifestPattern::Exact("Cargo.toml")]
     }
-    fn load(&self, input: &LoadInput<'_>) -> ModelLoad<CargoData> {
-        let mut out = ModelLoad::default();
-        for (path, bytes) in input.manifests {
-            out.add(path, &Parsed::new(path, bytes));
-        }
-        out.finish();
-        out
-    }
-    fn load_files(&self, files: &ManifestFiles<Parsed>) -> ModelLoad<CargoData> {
+    fn load(&self, files: &ManifestFiles<Parsed>) -> ModelLoad<CargoData> {
         let mut out = ModelLoad::default();
         for (path, parsed) in files.get_or_parse_all(Parsed::new) {
             out.add(path, parsed);
@@ -81,19 +72,21 @@ pub struct Parsed {
 impl Parsed {
     fn new(path: &RepoPath, bytes: &[u8]) -> Self {
         let bytes = ael_ast::strip_utf8_bom(bytes);
+        let table = std::str::from_utf8(bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|text| toml::from_str::<toml::Table>(text).map_err(|e| e.to_string()));
         let name = (path.as_str() == "Cargo.toml")
             .then(|| {
-                let table = std::str::from_utf8(bytes)
-                    .ok()?
-                    .parse::<toml::Table>()
-                    .ok()?;
-                let name = table.get("package")?.get("name")?.as_str()?.trim();
+                let table = table.as_ref().ok()?;
+                let pkg = table.get("package").or_else(|| table.get("project"))?;
+                let name = pkg.get("name")?.as_str()?.trim();
                 (!name.is_empty()).then(|| name.to_owned())
             })
             .flatten();
         let manifest = RepoPath::parse(path)
             .map_err(|e| e.to_string())
-            .and_then(|_| parse_cargo_manifest(manifest_parts(path).0, bytes));
+            .and(table)
+            .and_then(|table| parse_cargo_table(manifest_parts(path).0, table));
         Self { manifest, name }
     }
 }
@@ -383,125 +376,153 @@ fn cargo_path(dir: &str, path: &str) -> Option<String> {
     ael_ast::normalize_rel_path(dir, &path)
 }
 
-fn cargo_target(dir: &str, key: &str, dep: &Dependency) -> CargoDepTarget {
-    let detail = dep.detail();
-    let package = detail.and_then(|d| d.package.clone());
-    if let Some(path) = detail.and_then(|d| d.path.as_deref())
-        && let Some(dir) = cargo_path(dir, path)
-    {
-        return CargoDepTarget::LocalPath { dir, package };
-    }
-    CargoDepTarget::External {
-        package_name: package.unwrap_or_else(|| key.to_owned()),
-    }
+type DepsTable = BTreeMap<String, RawDep>;
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawManifest {
+    #[serde(alias = "project")]
+    package: Option<RawPackage>,
+    lib: Option<RawTarget>,
+    #[serde(rename = "test")]
+    tests: Vec<RawTarget>,
+    #[serde(rename = "bench")]
+    benches: Vec<RawTarget>,
+    #[serde(rename = "example")]
+    examples: Vec<RawTarget>,
+    #[serde(flatten)]
+    deps: RawDeps,
+    target: BTreeMap<String, RawDeps>,
+    workspace: Option<RawWorkspace>,
 }
 
-fn inherited_target(table: &Value, key: &str) -> Result<CargoDepTarget, String> {
-    let entry = table
-        .get(key)
-        .ok_or_else(|| format!("missing inherited dependency {key}"))?;
-    let package = entry
-        .get("package")
-        .map(|v| {
-            v.as_str()
-                .ok_or_else(|| format!("invalid package for dependency {key}"))
-        })
-        .transpose()?;
-    Ok(CargoDepTarget::Workspace {
-        workspace_dep_key: package.unwrap_or(key).to_owned(),
-        renamed: package.is_some(),
-    })
+#[derive(Deserialize)]
+struct RawPackage {
+    name: String,
+    #[serde(flatten)]
+    fields: BTreeMap<String, toml::Value>,
 }
 
-fn cargo_dependencies<'a>(
-    dir: &str,
-    manifest: &cargo_toml::Manifest,
-    text: &str,
-    document: impl Fn() -> Result<&'a Value, String>,
-) -> Result<Vec<CargoDep>, String> {
-    use CargoDepKind::{Build, Dev, Normal};
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawTarget {
+    name: Option<String>,
+    path: Option<String>,
+}
 
-    macro_rules! sections {
-        ($owner:ident) => {
-            [
-                (("dependencies", None), Normal, &$owner.dependencies),
-                (
-                    ("dev-dependencies", Some("dev_dependencies")),
-                    Dev,
-                    &$owner.dev_dependencies,
-                ),
-                (
-                    ("build-dependencies", Some("build_dependencies")),
-                    Build,
-                    &$owner.build_dependencies,
-                ),
-            ]
-        };
-    }
-    let package = (None, sections!(manifest));
-    let targets = manifest
-        .target
-        .iter()
-        .map(|(platform, target)| (Some(platform), sections!(target)));
-    let mut dependencies = Vec::new();
-    for (platform, tables) in std::iter::once(package).chain(targets) {
-        let raw_table = || {
-            let doc = document()?;
-            match platform {
-                Some(name) => doc
-                    .get("target")
-                    .and_then(|t| t.get(name))
-                    .ok_or_else(|| format!("missing Cargo target table {name}")),
-                None => Ok(doc),
-            }
-        };
-        for ((section, alias), kind, table) in tables {
-            let raw_section = || {
-                let raw = raw_table()?;
-                Ok::<_, String>(raw.get(section).or_else(|| raw.get(alias?)))
-            };
-            let supplemental;
-            let deps = if table.is_empty()
-                && alias.is_some_and(|name| text.contains(name))
-                && let Some(value) = raw_section()?
-            {
-                supplemental = value
-                    .clone()
-                    .try_into::<cargo_toml::DepsSet>()
-                    .map_err(|e| e.to_string())?;
-                &supplemental
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawDeps {
+    dependencies: DepsTable,
+    #[serde(rename = "dev-dependencies")]
+    dev_dependencies: DepsTable,
+    #[serde(rename = "dev_dependencies")]
+    dev_dependencies_underscore: DepsTable,
+    #[serde(rename = "build-dependencies")]
+    build_dependencies: DepsTable,
+    #[serde(rename = "build_dependencies")]
+    build_dependencies_underscore: DepsTable,
+}
+
+impl RawDeps {
+    fn collect(&self, dir: &str, out: &mut Vec<CargoDep>) {
+        use CargoDepKind::{Build, Dev, Normal};
+        for (kind, primary, alias) in [
+            (Normal, &self.dependencies, None),
+            (
+                Dev,
+                &self.dev_dependencies,
+                Some(&self.dev_dependencies_underscore),
+            ),
+            (
+                Build,
+                &self.build_dependencies,
+                Some(&self.build_dependencies_underscore),
+            ),
+        ] {
+            let table = if primary.is_empty() {
+                alias.unwrap_or(primary)
             } else {
-                table
+                primary
             };
-            for (key, dep) in deps {
-                let target = if matches!(dep, Dependency::Inherited(d) if d.workspace) {
-                    let raw =
-                        raw_section()?.ok_or_else(|| format!("missing Cargo section {section}"))?;
-                    inherited_target(raw, key)?
-                } else {
-                    cargo_target(dir, key, dep)
-                };
-                dependencies.push(CargoDep {
+            for (key, dep) in table {
+                out.push(CargoDep {
                     kind,
                     import_ident: key.replace('-', "_"),
-                    target,
+                    target: dep.to_target(dir, key, true),
                 });
             }
         }
     }
-    Ok(dependencies)
 }
 
-/// Parse only snapshot bytes, without Cargo workspace or target discovery.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawWorkspace {
+    members: Option<Vec<String>>,
+    exclude: Vec<String>,
+    package: BTreeMap<String, toml::Value>,
+    dependencies: DepsTable,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawDep {
+    Simple(String),
+    Detailed(RawDepDetail),
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawDepDetail {
+    path: Option<String>,
+    package: Option<String>,
+    workspace: Option<bool>,
+}
+
+impl RawDep {
+    fn to_target(&self, dir: &str, key: &str, allow_workspace: bool) -> CargoDepTarget {
+        match self {
+            Self::Simple(version) => {
+                let _ = version.as_str();
+                CargoDepTarget::External {
+                    package_name: key.to_owned(),
+                }
+            }
+            Self::Detailed(detail) => {
+                let package = detail.package.clone();
+                if allow_workspace && detail.workspace == Some(true) {
+                    return CargoDepTarget::Workspace {
+                        workspace_dep_key: package.unwrap_or_else(|| key.to_owned()),
+                        renamed: detail.package.is_some(),
+                    };
+                }
+                if let Some(path) = detail.path.as_deref()
+                    && let Some(dir) = cargo_path(dir, path)
+                {
+                    return CargoDepTarget::LocalPath { dir, package };
+                }
+                CargoDepTarget::External {
+                    package_name: package.unwrap_or_else(|| key.to_owned()),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn parse_cargo_manifest(dir: &str, bytes: &[u8]) -> Result<CargoManifest, String> {
-    let manifest = cargo_toml::Manifest::from_slice(bytes).map_err(|error| error.to_string())?;
-    // Keep the original table for explicit key presence, inherited dependency
-    // aliases and underscore sections that cargo_toml normalizes or drops.
-    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-    let raw = LazyCell::new(|| text.parse().map(Value::Table).map_err(|e| format!("{e}")));
-    let document = || raw.as_ref().map_err(Clone::clone);
-    let package = if let Some(pkg) = &manifest.package {
-        let lib = manifest.lib.as_ref();
+    let text = std::str::from_utf8(ael_ast::strip_utf8_bom(bytes)).map_err(|e| e.to_string())?;
+    let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    parse_cargo_table(dir, table)
+}
+
+fn parse_cargo_table(dir: &str, table: toml::Table) -> Result<CargoManifest, String> {
+    let raw: RawManifest = toml::Value::Table(table)
+        .try_into()
+        .map_err(|error| error.to_string())?;
+    let package = if let Some(pkg) = raw.package {
+        let lib = raw.lib.as_ref();
         let lib_ident = lib
             .and_then(|lib| lib.name.as_deref())
             .unwrap_or(&pkg.name)
@@ -514,69 +535,59 @@ pub(crate) fn parse_cargo_manifest(dir: &str, bytes: &[u8]) -> Result<CargoManif
             })
             .transpose()?;
         let mut test_targets = BTreeSet::new();
-        let mut example_targets = BTreeSet::new();
-        for product in manifest.test.iter().chain(&manifest.bench) {
+        for product in raw.tests.iter().chain(&raw.benches) {
             if let Some(path) = product.path.as_deref()
                 && let Some(norm) = cargo_path(dir, path)
             {
                 test_targets.insert(norm);
             }
         }
-        for product in &manifest.example {
+        let mut example_targets = BTreeSet::new();
+        for product in &raw.examples {
             if let Some(path) = product.path.as_deref()
                 && let Some(norm) = cargo_path(dir, path)
             {
                 example_targets.insert(norm);
             }
         }
+        let inherited_fields = pkg
+            .fields
+            .into_iter()
+            .filter(|(key, value)| {
+                key.as_str() != "metadata"
+                    && value.get("workspace").and_then(toml::Value::as_bool) == Some(true)
+            })
+            .map(|(key, _)| key)
+            .collect();
+        let mut dependencies = Vec::new();
+        raw.deps.collect(dir, &mut dependencies);
+        for target in raw.target.values() {
+            target.collect(dir, &mut dependencies);
+        }
         Some(CargoPackageDecl {
-            inherited_fields: if text.contains("workspace") {
-                document()?
-                    .get("package")
-                    .and_then(Value::as_table)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(key, value)| {
-                        key.as_str() != "metadata"
-                            && value.get("workspace").and_then(Value::as_bool) == Some(true)
-                    })
-                    .map(|(key, _)| key.clone())
-                    .collect()
-            } else {
-                Vec::new()
-            },
-            package_name: pkg.name.clone(),
+            inherited_fields,
+            package_name: pkg.name,
             lib_ident,
             lib_path,
-            dependencies: cargo_dependencies(dir, &manifest, text, document)?,
+            dependencies,
             test_targets,
             example_targets,
         })
     } else {
         None
     };
-    let workspace = if let Some(ws) = manifest.workspace {
-        let table = &document()?["workspace"];
-        Some(CargoWorkspaceDecl {
-            members: table.get("members").map(|_| ws.members),
-            exclude: ws.exclude,
-            package_fields: table
-                .get("package")
-                .and_then(Value::as_table)
-                .into_iter()
-                .flat_map(|t| t.keys().cloned())
-                .collect(),
-            dependencies: ws
-                .dependencies
-                .into_iter()
-                .map(|(key, dep)| {
-                    let target = cargo_target(dir, &key, &dep);
-                    (key, target)
-                })
-                .collect(),
-        })
-    } else {
-        None
-    };
+    let workspace = raw.workspace.map(|ws| CargoWorkspaceDecl {
+        members: ws.members,
+        exclude: ws.exclude,
+        package_fields: ws.package.into_keys().collect(),
+        dependencies: ws
+            .dependencies
+            .into_iter()
+            .map(|(key, dep)| {
+                let target = dep.to_target(dir, &key, false);
+                (key, target)
+            })
+            .collect(),
+    });
     Ok(CargoManifest { package, workspace })
 }

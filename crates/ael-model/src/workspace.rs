@@ -150,17 +150,44 @@ pub struct IndexSettings {
 }
 
 /// Compiled workspace context, semantic graph, active changes, enabled packs and indexing settings.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default)]
     pub context: WorkspaceContext,
+    #[serde(default)]
     pub graph: Graph,
+    #[serde(default)]
     pub active_changes: Vec<Change>,
     /// Enabled built-in opt-in packs from `[ael] packs = [...]` in `.ael/kcl.mod`.
+    #[serde(default)]
     pub packs: BTreeSet<PackId>,
+    #[serde(default)]
     pub settings: IndexSettings,
 }
 
 impl Workspace {
+    /// Assemble a compiled [`Workspace`] and run canonical workspace-level static validation
+    /// (`Change` reference/waiver validation and change-aware `lint/challenged-assumption`).
+    #[must_use]
+    pub fn new(context: WorkspaceContext, graph: Graph, active_changes: Vec<Change>) -> Self {
+        let mut ws = Self {
+            context,
+            graph,
+            active_changes,
+            ..Self::default()
+        };
+        ws.validate_static();
+        ws
+    }
+
+    /// Append workspace-level static diagnostics (`Change` reference/waiver validation and
+    /// change-aware `lint/challenged-assumption` tracking) to `self.graph.diagnostics`.
+    pub fn validate_static(&mut self) {
+        let mut extra = self.validate_changes();
+        extra.extend(self.evaluate_challenged_assumptions());
+        self.graph.diagnostics.extend(extra);
+    }
+
     /// True when the workspace declares at least one entity or Context declaration (`ael.System`
     /// or `ael.Term`).
     #[must_use]

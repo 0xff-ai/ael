@@ -61,8 +61,13 @@ jobs:
           path: ui/dist/
           if-no-files-found: error
 
+  cli-tests:
+    name: CLI tests
+    uses: ./.github/workflows/cli-tests.yml
+
+  # Every publishing job needs `binaries`, so nothing is published unless the CLI tests pass.
   binaries:
-    needs: ui
+    needs: [ui, cli-tests]
     strategy:
       matrix:
         include:

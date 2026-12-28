@@ -1,7 +1,7 @@
 //! GDScript script classes, nested declarations and literal resource dependencies.
 
 use ael_ast::RepoPath;
-use ael_ast::core::{self, LanguageMeta, ModelViews};
+use ael_ast::core::{self, LanguageMeta, ModelStore};
 use ael_ast::resolve::{ResolutionOutcome, Role};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -37,6 +37,9 @@ pub static META: LanguageMeta = LanguageMeta {
     code_fence_tag: "gdscript",
     extensions: &["gd"],
     dir_entry_suffixes: &[],
+    models: &[],
+    suggests_ignores: false,
+    watches_all_files: true,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
     label_comment_forms: &["# @ael-label <tag>"],
@@ -192,7 +195,7 @@ impl core::Language for GdScriptLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
         let p = path.as_str();
         if is_gdscript_test_path(p) {
             Role::Test
@@ -226,7 +229,7 @@ impl core::Language for GdScriptLang {
         let files = if import.flags.contains(core::ImportFlags::RELATIVE) {
             cx.resource_files(&span.file, &import.specifier)
         } else {
-            cx.state.resolve(&import.specifier.to_string()).to_vec()
+            cx.state.resolve(cx, &import.specifier.to_string()).to_vec()
         };
         if files.len() > 1 && import.specifier.starts_with("res://") {
             return ResolutionOutcome::ambiguous(files);
@@ -236,17 +239,5 @@ impl core::Language for GdScriptLang {
             core::ExternalImport::slash(ID, import.specifier.clone()),
         )
         .into()
-    }
-
-    fn watches_provider(&self, _: Option<core::LanguageId>) -> bool {
-        true
-    }
-
-    fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Role, data: &Self::FileData) {
-        state.insert(file, data.clone());
-    }
-
-    fn remove(&self, state: &mut Self::State, file: &RepoPath, _: Role, _: &Self::FileData) {
-        state.remove(file);
     }
 }

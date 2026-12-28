@@ -66,27 +66,7 @@ pub enum LanguageMaturity {
     Deprecated,
 }
 
-pub use crate::core::{CatalogBindError, LanguageId, LanguageMeta};
-
-/// Adapters selected for a workspace.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EnabledLanguages {
-    pub(crate) catalog: crate::core::EnabledCatalog,
-}
-
-impl EnabledLanguages {
-    pub fn catalog(&self) -> &crate::core::EnabledCatalog {
-        &self.catalog
-    }
-
-    pub fn contains(&self, lang: LanguageId) -> bool {
-        self.catalog.contains(lang)
-    }
-
-    pub fn languages(&self) -> &BTreeSet<LanguageId> {
-        self.catalog.languages()
-    }
-}
+pub use crate::core::{CatalogBindError, EnabledLanguages, LanguageId, LanguageMeta};
 
 /// Slash-normalized path. Source boundaries must validate repository confinement.
 #[derive(
@@ -528,10 +508,9 @@ impl Signature {
     pub(crate) fn new(
         text: Option<NormalizedSignature>,
         mode: SignatureMode,
-        contract: impl FnOnce() -> String,
+        contract: impl FnOnce() -> blake3::Hash,
     ) -> Self {
-        let contract_override =
-            (mode != SignatureMode::Header).then(|| blake3::Hash::from_hex(contract()).unwrap());
+        let contract_override = (mode != SignatureMode::Header).then(contract);
         Self::from_hash(text, mode, contract_override)
     }
 
@@ -621,9 +600,10 @@ pub struct ResolvedImportTarget {
 }
 
 /// Origin-level type-only evidence for an import (never conflated with forwarding hops).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TypeOnlyOrigin {
     /// No evidence that this import is restricted to types.
+    #[default]
     Ordinary,
     /// The entire declaration explicitly imports or exports types.
     ExplicitTypeDeclaration,
@@ -678,6 +658,7 @@ pub struct ImportResolution {
     /// here can supply any name: a star import, a dot import, a module object used whole, or a
     /// language that does not track names.
     pub names: BTreeMap<String, BTreeSet<String>>,
+    pub type_only_origin: TypeOnlyOrigin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

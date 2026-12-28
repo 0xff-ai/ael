@@ -2,21 +2,44 @@
 //!
 //! Avoids developer `~/.gitconfig` interference (`commit.gpgsign`, `status.showUntrackedFiles`,
 //! `core.autocrlf`) and eliminates duplicated `run_git` / `init_git_repo` preambles across crates.
+//! [`AelCommand`] runs the `ael` binary with the same isolation.
 
+mod cli;
 mod git;
+pub use cli::{AelCommand, CliOutput, DaemonGuard};
 pub use git::git_cmd;
 use serde_json::Value;
 pub mod middleware;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 pub const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
+pub const KCL_CHANGE_IMPORTS: &str = "import ael.change\nimport ael.ref";
 
 /// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
 #[must_use]
 pub fn kcl(body: &str) -> String {
     format!("{KCL_IMPORTS}\n\n{body}")
+}
+
+/// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
+#[must_use]
+pub fn kcl_change(body: &str) -> String {
+    format!("{KCL_CHANGE_IMPORTS}\n\n{body}")
+}
+
+/// The path of `$name` under the calling crate's `tests/fixtures/`.
+///
+/// This is a macro because `CARGO_MANIFEST_DIR` must expand in the calling crate.
+#[macro_export]
+macro_rules! fixture {
+    ($name:expr) => {
+        ::std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join($name)
+    };
 }
 
 /// The `.ael/` directory of the spec-only fixture `name` under `fixtures/specs/`.
@@ -38,6 +61,12 @@ pub struct TestRepo {
     /// to `/private/var`, and `ael` reports resolved paths.
     root: PathBuf,
     commit_seq: i64,
+}
+
+impl AsRef<Path> for TestRepo {
+    fn as_ref(&self) -> &Path {
+        &self.root
+    }
 }
 
 impl TestRepo {
@@ -138,69 +167,228 @@ impl TestRepo {
     }
 }
 
-/// Validate the structural Draft 2020-12 keywords emitted for Workbench reports.
+/// Validate the structural Draft 2020-12 keywords emitted for Workbench reports,
+/// including `allOf`, `anyOf`, `oneOf` alongside outer object keywords, and
+/// `unevaluatedProperties: false`.
 pub fn matches_schema(document: &Value, schema: &Value, wire: &Value) -> bool {
+    validate_schema(document, schema, wire).is_some()
+}
+
+fn validate_schema<'w>(
+    document: &Value,
+    schema: &Value,
+    wire: &'w Value,
+) -> Option<BTreeSet<&'w str>> {
     if let Some(accept) = schema.as_bool() {
-        return accept;
+        return accept.then(BTreeSet::new);
     }
-    if let Some(reference) = schema["$ref"].as_str() {
+
+    let mut evaluated = BTreeSet::new();
+
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
         let target = document
             .pointer(reference.strip_prefix('#').expect("local ref"))
             .expect("resolved ref");
-        return matches_schema(document, target, wire);
+        evaluated.extend(validate_schema(document, target, wire)?);
     }
-    if let Some(options) = schema["anyOf"].as_array() {
-        return options
-            .iter()
-            .any(|opt| matches_schema(document, opt, wire));
+    if let Some(all) = schema.get("allOf").and_then(Value::as_array) {
+        for sub in all {
+            evaluated.extend(validate_schema(document, sub, wire)?);
+        }
     }
-    if let Some(options) = schema["oneOf"].as_array() {
-        return options
-            .iter()
-            .filter(|opt| matches_schema(document, opt, wire))
-            .count()
-            == 1;
-    }
-    if let Some(constant) = schema.get("const") {
-        return constant == wire;
-    }
-    if let Some(values) = schema["enum"].as_array() {
-        return values.contains(wire);
-    }
-    let type_matches = |kind: &Value| match kind.as_str().expect("type string") {
-        "object" => wire.as_object().is_some_and(|object| {
-            let required_ok = schema["required"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .all(|field| object.contains_key(field.as_str().expect("field name")));
-            if !required_ok {
-                return false;
+    if let Some(options) = schema.get("anyOf").and_then(Value::as_array) {
+        let mut any_matched = false;
+        for opt in options {
+            if let Some(ev) = validate_schema(document, opt, wire) {
+                any_matched = true;
+                evaluated.extend(ev);
             }
-            object.iter().all(|(field, value)| {
-                if let Some(prop) = schema["properties"].get(field) {
-                    return matches_schema(document, prop, value);
-                }
-                if let Some(additional) = schema.get("additionalProperties") {
-                    return matches_schema(document, additional, value);
-                }
-                true
-            })
-        }),
-        "array" => wire.as_array().is_some_and(|items| {
-            items
+        }
+        if !any_matched {
+            return None;
+        }
+    }
+    if let Some(options) = schema.get("oneOf").and_then(Value::as_array) {
+        let mut matches = options
+            .iter()
+            .filter_map(|opt| validate_schema(document, opt, wire));
+        let single = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        evaluated.extend(single);
+    }
+    if let Some(constant) = schema.get("const")
+        && constant != wire
+    {
+        return None;
+    }
+    if let Some(values) = schema.get("enum").and_then(Value::as_array)
+        && !values.contains(wire)
+    {
+        return None;
+    }
+    if let Some(kind_val) = schema.get("type") {
+        let ok = match kind_val {
+            Value::Array(types) => types
                 .iter()
-                .all(|item| matches_schema(document, &schema["items"], item))
-        }),
+                .any(|k| primitive_type_matches(k.as_str().expect("type string"), wire)),
+            Value::String(k) => primitive_type_matches(k, wire),
+            other => panic!("unexpected schema type {other}"),
+        };
+        if !ok {
+            return None;
+        }
+    }
+
+    if let Some(items) = wire.as_array() {
+        if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
+            && (items.len() as u64) < min
+        {
+            return None;
+        }
+        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64)
+            && (items.len() as u64) > max
+        {
+            return None;
+        }
+        let prefix_len = if let Some(prefix) = schema.get("prefixItems").and_then(Value::as_array) {
+            for (sub, item) in prefix.iter().zip(items.iter()) {
+                validate_schema(document, sub, item)?;
+            }
+            prefix.len()
+        } else {
+            0
+        };
+        if let Some(item_schema) = schema.get("items") {
+            for item in items.iter().skip(prefix_len) {
+                validate_schema(document, item_schema, item)?;
+            }
+        }
+    }
+
+    if let Some(object) = wire.as_object() {
+        if let Some(required) = schema.get("required").and_then(Value::as_array)
+            && !required
+                .iter()
+                .all(|field| object.contains_key(field.as_str().expect("field name")))
+        {
+            return None;
+        }
+        let props = schema.get("properties").and_then(Value::as_object);
+        let additional = schema.get("additionalProperties");
+        for (field, value) in object {
+            if let Some(prop) = props.and_then(|p| p.get(field)) {
+                validate_schema(document, prop, value)?;
+                evaluated.insert(field.as_str());
+            } else if let Some(additional) = additional {
+                validate_schema(document, additional, value)?;
+                evaluated.insert(field.as_str());
+            }
+        }
+        if let Some(uneval) = schema.get("unevaluatedProperties") {
+            for (field, value) in object {
+                if !evaluated.contains(field.as_str()) {
+                    validate_schema(document, uneval, value)?;
+                    evaluated.insert(field.as_str());
+                }
+            }
+        }
+    }
+
+    Some(evaluated)
+}
+
+fn primitive_type_matches(kind: &str, wire: &Value) -> bool {
+    match kind {
+        "object" => wire.is_object(),
+        "array" => wire.is_array(),
         "string" => wire.is_string(),
         "boolean" => wire.is_boolean(),
         "null" => wire.is_null(),
         "integer" => wire.is_i64() || wire.is_u64(),
         "number" => wire.is_number(),
         other => panic!("unexpected schema type {other}"),
-    };
-    match &schema["type"] {
-        Value::Array(types) => types.iter().any(type_matches),
-        kind => type_matches(kind),
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::matches_schema;
+    use serde_json::json;
+
+    #[test]
+    fn enforces_outer_required_and_unevaluated_properties_on_composite_objects() {
+        let one_of_schema = json!({
+            "type": "object",
+            "required": ["strict"],
+            "properties": {
+                "strict": { "type": "boolean" }
+            },
+            "oneOf": [
+                {
+                    "type": "object",
+                    "required": ["status", "result"],
+                    "properties": {
+                        "status": { "const": "ok" },
+                        "result": { "type": "string" }
+                    }
+                },
+                {
+                    "type": "object",
+                    "required": ["status"],
+                    "properties": {
+                        "status": { "const": "skipped" }
+                    }
+                }
+            ],
+            "unevaluatedProperties": false
+        });
+        assert!(matches_schema(
+            &one_of_schema,
+            &one_of_schema,
+            &json!({"strict": true, "status": "ok", "result": "done"})
+        ));
+        assert!(
+            !matches_schema(
+                &one_of_schema,
+                &one_of_schema,
+                &json!({"status": "skipped"})
+            ),
+            "missing outer required field must fail"
+        );
+        assert!(
+            !matches_schema(
+                &one_of_schema,
+                &one_of_schema,
+                &json!({"strict": true, "status": "skipped", "extra": 1})
+            ),
+            "unevaluated extra field on oneOf composite must fail"
+        );
+
+        let all_of_schema = json!({
+            "$defs": {
+                "Inner": {
+                    "type": "object",
+                    "required": ["a"],
+                    "properties": { "a": { "type": "integer" } }
+                }
+            },
+            "type": "object",
+            "allOf": [{ "$ref": "#/$defs/Inner" }],
+            "required": ["b"],
+            "properties": { "b": { "type": "string" } },
+            "unevaluatedProperties": false
+        });
+        assert!(matches_schema(
+            &all_of_schema,
+            &all_of_schema,
+            &json!({"a": 1, "b": "x"})
+        ));
+        assert!(!matches_schema(
+            &all_of_schema,
+            &all_of_schema,
+            &json!({"a": 1, "b": "x", "rogue": true})
+        ));
     }
 }

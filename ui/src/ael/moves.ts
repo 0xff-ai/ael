@@ -1,5 +1,6 @@
 // Moving between subjects: which search state a move keeps. No zod here, so the atlas (and the
 // front page's map) can link without loading the search schemas; `search.ts` re-exports these.
+import type { UseNavigateResult } from '@tanstack/react-router';
 import type { ShellSearch } from './search';
 
 /**
@@ -46,3 +47,55 @@ export const atSpec = (search: ShellSearch, key: string): ShellSearch => ({
   view: 'spec',
   at: key,
 });
+
+/** Where an entity link in chrome or `.ael` source lands: the System Map, the `.ael` source, or the document. */
+export type Place = 'map' | 'document' | 'spec';
+
+/** The place corresponding to a built-in `?view=` parameter, or `undefined` for non-place views. */
+export const placeForView = (view: string | undefined): Place | undefined =>
+  view === 'graph' ? 'map' : view === 'spec' ? 'spec' : view === 'read' ? 'document' : undefined;
+
+/** The search state for focusing `key` at `place`. */
+export const atPlace = (search: ShellSearch, place: Place, key: string): ShellSearch =>
+  place === 'map'
+    ? atMap(search, key)
+    : place === 'spec'
+      ? atSpec(search, key)
+      : atDocument(search, key);
+
+/** Navigate to `key` in-place when `place` (or `atCustomPlace`) is active, else open its entity page. */
+export function navigateToEntity(
+  navigate: UseNavigateResult<string>,
+  options: {
+    ws: string;
+    key: string;
+    place: Place | undefined;
+    parse: (prev: unknown) => ShellSearch;
+    atCustomPlace?: (search: ShellSearch, key: string) => ShellSearch;
+  },
+): void {
+  const { ws, key, place, parse, atCustomPlace } = options;
+  if (atCustomPlace !== undefined) {
+    void navigate({
+      to: '/w/$ws',
+      params: { ws },
+      search: (prev: unknown) => atCustomPlace(parse(prev), key),
+      resetScroll: false,
+    });
+    return;
+  }
+  if (place === undefined) {
+    void navigate({
+      to: '/w/$ws/e/$key',
+      params: { ws, key },
+      search: (prev: unknown) => carried(parse(prev)),
+    });
+    return;
+  }
+  void navigate({
+    to: '/w/$ws',
+    params: { ws },
+    search: (prev: unknown) => atPlace(parse(prev), place, key),
+    resetScroll: false,
+  });
+}

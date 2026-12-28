@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::RepoPath;
-use crate::project_model::{LoadInput, ManifestPattern, ManifestSet};
+use crate::project_model::{ManifestFiles, ManifestPattern, ManifestSet};
 
 #[derive(Debug)]
 struct Payload(bool);
@@ -44,9 +44,9 @@ impl ProjectModel for BuildZigModel {
             .map(|line| RepoPath::new(&crate::normalize_rel_path(dir, line).unwrap()))
             .collect()
     }
-    fn load(&self, input: &LoadInput<'_>) -> ModelLoad<usize> {
+    fn load(&self, files: &ManifestFiles) -> ModelLoad<usize> {
         ModelLoad {
-            data: input.manifests.len(),
+            data: files.len(),
             ..Default::default()
         }
     }

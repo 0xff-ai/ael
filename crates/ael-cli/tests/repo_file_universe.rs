@@ -2,10 +2,7 @@
 //! agree about repository files in a mixed Go/Lean repository and in a Lean-only one, and
 //! non-source assets stay out of the coverage rules.
 
-use std::path::Path;
-use std::process::Command;
-
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, ael};
 use rstest::rstest;
 use serde_json::Value;
 
@@ -56,24 +53,6 @@ fn repository(layout: Layout, spec_glob: &str) -> TestRepo {
     repo
 }
 
-/// Run `ael` in `root` without a daemon and parse its JSON stdout.
-fn run_json(root: &Path, args: &[&str]) -> (bool, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_ael"))
-        .current_dir(root)
-        .env("AEL_NO_DAEMON", "1")
-        .env_remove("AEL_BASE")
-        .args(args)
-        .output()
-        .expect("run ael");
-    let json = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
-        panic!(
-            "ael {args:?} stdout is not JSON ({err}): {}",
-            String::from_utf8_lossy(&output.stdout)
-        )
-    });
-    (output.status.success(), json)
-}
-
 fn rules(check: &Value) -> Vec<&str> {
     check["diagnostics"]
         .as_array()
@@ -94,19 +73,15 @@ fn check_rejects_only_globs_that_match_no_repository_file(
 ) {
     let repo = repository(layout, spec_glob);
 
-    let (success, check) = run_json(
-        repo.root(),
-        &["check", "--allow-spec-edit", "--strict", "--json"],
-    );
+    // The exit status follows the broken-anchor verdict.
+    let check: Value = ael!(&repo, "check", "--allow-spec-edit", "--strict", "--json")
+        .exits(i32::from(broken))
+        .json();
 
     assert_eq!(
         rules(&check).contains(&BROKEN_ANCHOR),
         broken,
         "`{spec_glob}` in {layout:?}"
-    );
-    assert_eq!(
-        success, !broken,
-        "exit status follows the broken-anchor verdict"
     );
 }
 
@@ -114,7 +89,9 @@ fn check_rejects_only_globs_that_match_no_repository_file(
 fn contract_reports_the_lean_owner_that_check_now_accepts() {
     let repo = repository(Layout::MixedGoLean, "spec/**");
 
-    let (_, contract) = run_json(repo.root(), &["contract", "spec/Foo.lean", "--json"]);
+    let contract: Value = ael!(&repo, "contract", "spec/Foo.lean", "--json")
+        .ok()
+        .json();
 
     let owners: Vec<(&str, &str)> = contract["items"][0]["contract"]["owners"]
         .as_array()
@@ -138,10 +115,9 @@ fn non_source_assets_are_not_reported_as_unowned_files() {
         .write("db/schema.sql", "create table t(x int);\n");
     repo.commit("assets");
 
-    let (_, check) = run_json(
-        repo.root(),
-        &["check", "--allow-spec-edit", "--strict", "--json"],
-    );
+    let check: Value = ael!(&repo, "check", "--allow-spec-edit", "--strict", "--json")
+        .ok()
+        .json();
 
     assert!(
         !rules(&check).contains(&UNBOUND_FILE),

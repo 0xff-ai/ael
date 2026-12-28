@@ -3,7 +3,7 @@ use ael_ast::RepoPath;
 use ael_ast::core::{
     CoreBuildUnit, ModelLoad, NameCandidate, ProjectModel, ProjectModelId, UnitInclusion,
 };
-use ael_ast::project_model::{LoadInput, ManifestPattern};
+use ael_ast::project_model::{ManifestFiles, ManifestPattern};
 
 pub const GOMOD_MODEL_ID: ProjectModelId = ProjectModelId::new("gomod");
 
@@ -80,8 +80,8 @@ impl ProjectModel for GoModModel {
         ]
     }
 
-    fn load(&self, input: &LoadInput<'_>) -> ModelLoad<Self::Loaded> {
-        ModelLoad::load(input, |data: &mut GoData, _issues, path, source| {
+    fn load(&self, files: &ManifestFiles) -> ModelLoad<Self::Loaded> {
+        ModelLoad::load(files, |data: &mut GoData, _issues, path, source| {
             data.read(path, source)
         })
     }

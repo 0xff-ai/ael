@@ -9,7 +9,7 @@ use std::path::Path;
 
 use ael_ast::Role;
 use ael_model::views::one_line;
-use ael_model::{AgentDiagnostic, EdgeRel, EntityKey, EntityKind, Rule, Severity, VerifierRef};
+use ael_model::{AgentDiagnostic, EdgeRel, EntityKey, EntityKind, Rule, Severity};
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -76,7 +76,7 @@ pub struct VerifierFanout {
 
 /// Minimal review for a read-only `.ael/` violation without running impact analysis.
 #[must_use]
-pub fn readonly_check_review() -> CheckReview {
+pub(crate) fn readonly_check_review() -> CheckReview {
     CheckReview::empty(
         Some(
             "spec/readonly: protected .ael/ specification changed; impact computation skipped"
@@ -92,15 +92,17 @@ pub fn readonly_check_review() -> CheckReview {
 /// A clean worktree against the base returns immediately without inspecting the workspace.
 /// If the worktree diff is unavailable, the reason is disclosed in [`CheckReview::impact_note`]
 /// and the structural check verdict is preserved.
-pub fn build_check_review(
+pub(crate) fn build_check_review(
     report: &CheckReport,
     repo_root: &Path,
     pinned_base: Option<&GitRev>,
     bound: Option<&BoundWorkspace<'_>>,
+    precomputed_changed: Option<Vec<String>>,
 ) -> CheckReview {
     let git = GitRepo::new(repo_root);
-    let (mut changed_paths, impact_note) = match pinned_base {
-        Some(base) => match git.changed_files(base, &DiffTarget::Worktree) {
+    let (mut changed_paths, impact_note) = match (pinned_base, precomputed_changed) {
+        (Some(_), Some(paths)) => (paths, None),
+        (Some(base), None) => match git.changed_files(base, &DiffTarget::Worktree) {
             Ok(paths) => (paths, None),
             Err(err) => (
                 Vec::new(),
@@ -110,7 +112,7 @@ pub fn build_check_review(
                 )),
             ),
         },
-        None => (
+        (None, _) => (
             Vec::new(),
             Some("no Git base revision; impact computation skipped".to_owned()),
         ),
@@ -267,20 +269,10 @@ fn compute_verifier_fanout(
         .filter_map(|(file, mut claims)| {
             let mut whole_file = false;
             if let Some(bound) = bound {
-                let graph = bound.graph();
-                for entity in bound.entities_for_verifier_path(&file, bound.index()) {
-                    claims.insert(entity.key.to_string());
-                    if graph.impl_bindings.get(&entity.key).is_some_and(|bind| {
-                        bind.verifiers.iter().any(|v| {
-                            matches!(
-                                v,
-                                VerifierRef::File(f)
-                                    if ael_ast::normalize_repo_path(&f.path).as_ref() == file
-                            )
-                        })
-                    }) {
-                        whole_file = true;
-                    }
+                let (entities, has_whole_file) = bound.verifier_fanout_for_path(&file);
+                whole_file = has_whole_file;
+                for key in entities {
+                    claims.insert(key.to_string());
                 }
             }
             if claims.is_empty() {
