@@ -1016,14 +1016,13 @@ _evil = Bind(ref.component("core")) { code = [glob("src/**")] }
 fn cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_detail() {
     let mut repo = kcl_repo(
         r#"
-ael.Constraint("crate_isolation") {
-    category = "security", title = "Fixture", scope = [ref.component("caller_crate")]
-    statement = "caller_crate must never depend on forbidden_crate."
+ael.Requirement("crate_isolation") {
+    title = "Fixture", statement = "Security policy bars caller_crate from depending on forbidden_crate."
 }
 ael.Component("forbidden_crate") { title = "Fixture", statement = "Restricted internal crate." }
 ael.Component("caller_crate") {
-    title = "Fixture", statement = "Caller crate."
-    forbids = [ael.Forbid(ref.component("forbidden_crate")) { per = [ref.constraint("crate_isolation")], reason = "Enforce strict workspace crate boundary." }]
+    title = "Fixture", statement = "Caller crate.", satisfies = [ref.requirement("crate_isolation")]
+    forbids = [ael.Forbid(ref.component("forbidden_crate")) { per = [ref.requirement("crate_isolation")], reason = "Enforce strict workspace crate boundary." }]
 }
 impl.Bind(ref.component("forbidden_crate")) { code = [impl.glob("crates/forbidden-crate/**")] }
 impl.Bind(ref.component("caller_crate")) { code = [impl.glob("crates/caller-crate/**")] }
@@ -1060,9 +1059,9 @@ pub fn entry() {
             .iter()
             .find(|d| d.message.contains(needle));
         let diag = diag.unwrap_or_else(|| panic!("no arch/forbidden-dep for `{needle}`"));
-        // The Forbid `per` constraint and its `reason` both explain the boundary.
+        // The Forbid `per` requirement and its `reason` both explain the boundary.
         for detail in [
-            "constraint.crate_isolation",
+            "requirement.crate_isolation",
             "Enforce strict workspace crate boundary.",
         ] {
             assert!(
