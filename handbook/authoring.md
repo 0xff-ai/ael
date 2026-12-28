@@ -59,7 +59,7 @@ Ask these questions of each claim, in order. The first yes decides.
 | Could a single state or step of the running system break it? | `Invariant` | "Debits equal credits in every posting." One unbalanced write breaks it. |
 | Is it an outcome or condition that users, a platform or a policy demand? | `Requirement` | "The importer builds for Windows, which branch offices run." |
 
-Who imposes a claim does not decide its kind. An auditor may demand balanced postings, but one write can still break them, so they are an `Invariant`. A claim that gets no yes may be a `Decision`.
+Neither who imposes a claim nor how long it must hold decides its kind. An auditor may demand balanced postings for ten years, but one write can still break them, so they are an `Invariant`. A claim that gets no yes may be a `Decision`.
 
 The kind decides what AEL checks. An `Invariant` needs a `scope` and an entity in that scope that `preserves` it, and in the `safety` or `security` category it also needs a verifier or an `impl.Gap`. A `Requirement` needs a component, operation or flow that `satisfies` it, which is also how it reaches `ael contract <file>`. It has no `scope`. Say in the `statement` who imposes it, because nothing else marks it as non-negotiable.
 
