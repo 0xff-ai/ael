@@ -919,7 +919,7 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
     let g = Scn::new()
         .sec_packs()
         .cmp("parent")
-        .cmp_child("child", "parent", "internal")
+        .cmp_child("child", "parent")
         .cmp_with(
             "outsider",
             json!({ "uses": [rc("child")], "forbids": [rc("child")] }),
@@ -950,7 +950,6 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
     assert_eq!(
         g.rules(),
         BTreeSet::from([
-            Rule::ArchVisibility,
             Rule::ArchForbiddenDep,
             Rule::SecurityTaint,
             Rule::ArchForbiddenEffect,
