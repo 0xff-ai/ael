@@ -69,7 +69,8 @@ jobs:
       - run: rustup target add "$TARGET"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.target }}
+          # Fixed, so renaming the job keeps its cache. `platform` is the job's old name, still in the saved keys.
+          shared-key: ${{ matrix.target }}-platform
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build native CLI and test the embedded Workbench
         run: |
