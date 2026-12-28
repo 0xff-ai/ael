@@ -159,7 +159,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `omitted` count beside `ids`.
 - **Breaking:** `ael.Extern("etcd")` declares a dependency outside the repository
   and replaces `external = True` on `ael.Component`, which no longer compiles. It
-  accepts `runtime` and `implements` besides the shared entity fields. Refer to
+  accepts `implements` besides the shared entity fields. Refer to
   it with `ref.Extern("etcd")`. `ael diff` refuses a base revision that still uses
   `external = True`.
 - A `forbids` entry can name a requirement as the reason for a boundary, besides
@@ -179,6 +179,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Breaking:** `runtime` on `ael.Component` and `ael.Extern` is gone. Delete
+  it; a rule about where code runs is an `ael.Invariant`.
 - **Breaking:** `effects` on operations and flows, `ael.EffectSpec` and the rule
   `arch/forbidden-effect` are gone. Delete the field, and write an `ael.Invariant`
   with a test where an operation or flow must not block. `ael check` rejects a

@@ -79,7 +79,6 @@ ael.Invariant("authenticated_payment_request") {
 # --- Components, Interfaces & State ---
 
 ael.Extern("card_network") {
-    runtime = "external_acquirer_network"
     title = "Card network"
     statement = "External Visa, Mastercard and acquirer networks execute card authorizations that no local two-phase commit can roll back, and deliver T+1 clearing files."
     implements = [ref.Interface("iso8583_acquirer")]
@@ -89,7 +88,6 @@ ael.Extern("card_network") {
 ael.Component("api_gateway") {
     title = "API gateway"
     statement = "Public HTTPS edge handling API auth, version pinning, rate limits, and atomic Idempotency-Key locking."
-    runtime = "edge_service"
     uses = [ref.Component("payment_intents")]
     forbids = [ref.Component("card_vault"), ref.Component("ledger")]
     implements = [ref.Interface("public_payments_api")]
@@ -99,7 +97,6 @@ ael.Component("api_gateway") {
 ael.Component("card_vault") {
     title = "Card vault"
     statement = "Isolated PCI-DSS tokenization vault encrypting raw PANs and signing outbound acquirer messages."
-    runtime = "pci_isolated_enclave"
     uses = [ref.Extern("card_network"), ref.Interface("iso8583_acquirer")]
     forbids = [ref.Component("api_gateway"), ref.Component("ledger")]
     satisfies = [ref.Requirement("pci_isolation")]
@@ -110,7 +107,6 @@ ael.Component("card_vault") {
 ael.Component("payment_intents") {
     title = "Payment intents"
     statement = "Orchestrates the PaymentIntent state machine, recovery checkpoints, and merchant webhook dispatch."
-    runtime = "core_payments_service"
     uses = [ref.Component("card_vault"), ref.Component("ledger")]
     implements = [ref.Interface("merchant_webhooks")]
     satisfies = [ref.Requirement("exactly_once_charge"), ref.Requirement("bounded_confirm_latency")]
@@ -120,7 +116,6 @@ ael.Component("payment_intents") {
 ael.Component("ledger") {
     title = "Ledger"
     statement = "Immutable double-entry accounting ledger recording merchant balances, fees, reserves, and payouts."
-    runtime = "ledger_service"
     forbids = [ref.Extern("card_network"), ref.Component("card_vault")]
     satisfies = [ref.Requirement("balanced_ledger")]
     preserves = [ref.Invariant("zero_sum_double_entry")]
@@ -129,7 +124,6 @@ ael.Component("ledger") {
 ael.Component("settlement") {
     title = "Settlement"
     statement = "Daily T+1/T+2 clearing-file ingestor reconciling internal ledger entries against bank settlement reports."
-    runtime = "batch_reconciler"
     uses = [ref.Component("ledger"), ref.Extern("card_network")]
     satisfies = [ref.Requirement("balanced_ledger")]
     preserves = [ref.Invariant("zero_sum_double_entry")]

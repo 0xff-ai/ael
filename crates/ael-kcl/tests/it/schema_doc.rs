@@ -104,7 +104,6 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         (component, "kind", Auto),
         (component, "parent", Optional),
         (external, "kind", Auto),
-        (external, "runtime", Optional),
         (state, "owner", Required),
         (state, "guarantees", Required),
         (state, "access", Defaulted),

@@ -1745,9 +1745,6 @@
             },
             "type": "array"
           },
-          "runtime": {
-            "type": "string"
-          },
           "satisfies": {
             "items": {
               "$ref": "#/$defs/RequirementRef"
@@ -8157,9 +8154,6 @@
             },
             "type": "array"
           },
-          "runtime": {
-            "type": "string"
-          },
           "satisfies": {
             "items": {
               "$ref": "#/$defs/RequirementRef"
@@ -11607,9 +11601,6 @@
               "$ref": "#/$defs/InvariantRef"
             },
             "type": "array"
-          },
-          "runtime": {
-            "type": "string"
           },
           "satisfies": {
             "items": {

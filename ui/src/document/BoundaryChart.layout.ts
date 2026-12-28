@@ -11,7 +11,6 @@ import type { FieldOf } from './fields';
 export const BOUNDARY_CHART_FIELDS = [
   'parent',
   'external',
-  'runtime',
   'uses',
   'forbids',
   'implements',
