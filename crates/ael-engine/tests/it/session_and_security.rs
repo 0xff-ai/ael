@@ -1022,7 +1022,7 @@ ael.Requirement("crate_isolation") {
 ael.Component("forbidden_crate") { title = "Fixture", statement = "Restricted internal crate." }
 ael.Component("caller_crate") {
     title = "Fixture", statement = "Caller crate.", satisfies = [ref.requirement("crate_isolation")]
-    forbids = [ael.Forbid(ref.component("forbidden_crate")) { per = [ref.requirement("crate_isolation")], reason = "Enforce strict workspace crate boundary." }]
+    forbids = [ref.component("forbidden_crate", per = ref.requirement("crate_isolation"), reason = "Enforce strict workspace crate boundary.")]
 }
 impl.Bind(ref.component("forbidden_crate")) { code = [impl.glob("crates/forbidden-crate/**")] }
 impl.Bind(ref.component("caller_crate")) { code = [impl.glob("crates/caller-crate/**")] }
@@ -1059,7 +1059,7 @@ pub fn entry() {
             .iter()
             .find(|d| d.message.contains(needle));
         let diag = diag.unwrap_or_else(|| panic!("no arch/forbidden-dep for `{needle}`"));
-        // The Forbid `per` requirement and its `reason` both explain the boundary.
+        // `per` and `reason` both explain the boundary.
         for detail in [
             "requirement.crate_isolation",
             "Enforce strict workspace crate boundary.",
