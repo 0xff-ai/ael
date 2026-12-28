@@ -2355,7 +2355,10 @@ fn vet_reports_coverage_without_creating_a_spec() {
 #[test]
 fn vet_reports_non_blocking_phase_advisories() {
     let repo = portable_repo();
-    let mut spec = PORTABLE_SYSTEM_K.to_owned();
+    let mut spec = PORTABLE_SYSTEM_K.replace(
+        r#"statement = "Run fixture tick.""#,
+        r#"statement = "Run fixture tick.", writes = [ref.State("cycle")]"#,
+    );
     spec.push_str(r#"
 ael.State("cold") {
     owner = ref.Component("fixture")

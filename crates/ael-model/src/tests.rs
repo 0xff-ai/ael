@@ -999,6 +999,64 @@ fn call_state_access_and_lint_checks() {
 }
 
 #[test]
+fn an_operation_that_makes_a_transition_must_write_the_state() {
+    let graph = |seal_writes: Value| {
+        let transition = |from: &str, to: &str, via: Value| json!({ "from": { "name": from }, "to": { "name": to }, "via": via });
+        Scn::new()
+            .cmp("ledger")
+            .state_with(
+                "log",
+                "ledger",
+                json!({
+                    "phases": [{ "name": "open" }, { "name": "sealed" }],
+                    "transitions": [
+                        transition("open", "sealed", json!([ro("seal"), ro("append")])),
+                        transition("sealed", "open", json!([ro("seal")])),
+                    ]
+                }),
+            )
+            .state_with("index", "ledger", json!({}))
+            .op_with("append", "ledger", json!({ "writes": [rs("log")] }))
+            .op_with("seal", "ledger", json!({ "writes": seal_writes }))
+            .build()
+    };
+
+    // One diagnostic covers both transitions, and a write of another state does not count.
+    for writes in [json!([]), json!([rs("index")])] {
+        let g = graph(writes);
+        assert!(g.has_errors());
+        let reported: Vec<_> = g
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule == Rule::ArchUndeclaredWrite)
+            .map(|d| d.entity.as_ref().map(ToString::to_string))
+            .collect();
+        assert_eq!(reported, [Some("operation.seal".to_owned())]);
+    }
+
+    assert!(!graph(json!([rs("log")])).has_errors());
+}
+
+#[test]
+fn an_unresolved_operation_in_a_transition_is_not_reported_as_an_undeclared_write() {
+    let g = Scn::new()
+        .cmp("ledger")
+        .state_with(
+            "log",
+            "ledger",
+            json!({
+                "phases": [{ "name": "open" }, { "name": "sealed" }],
+                "transitions": [{
+                    "from": { "name": "open" }, "to": { "name": "sealed" }, "via": [ro("missing")]
+                }]
+            }),
+        )
+        .build();
+    assert!(g.has_rule(Rule::SpecUnresolvedRef));
+    assert!(!g.has_rule(Rule::ArchUndeclaredWrite));
+}
+
+#[test]
 fn unresolved_refs_and_extra_refs_are_validated() {
     let g = Scn::new()
         .cmp_with(

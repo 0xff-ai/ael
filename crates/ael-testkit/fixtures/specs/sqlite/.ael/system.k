@@ -243,6 +243,7 @@ ael.State("wal_file") {
 
 ael.State("file_lock") {
     owner = ref.Component("pager")
+    access = "shared_write"
     title = "File lock"
     statement = "OS advisory lock ladder serializing concurrent multi-process writers in rollback mode."
     guarantees = {
@@ -274,7 +275,7 @@ ael.Operation("sql_prepare_step") {
     title = "SQL prepare step"
     statement = "Compile a SQL statement to VDBE bytecode and step through result rows or mutations."
     reads = [ref.State("vdbe_bytecode"), ref.State("page_cache"), ref.State("db_file"), ref.State("wal_file")]
-    writes = [ref.State("vdbe_bytecode"), ref.State("page_cache")]
+    writes = [ref.State("vdbe_bytecode"), ref.State("page_cache"), ref.State("file_lock")]
     errors = {
         SQLITE_BUSY = "another connection holds an incompatible lock (caller retries or busy_timeout expires)"
         SQLITE_CONSTRAINT = "constraint violation; statement or transaction rolled back per ON CONFLICT clause"
