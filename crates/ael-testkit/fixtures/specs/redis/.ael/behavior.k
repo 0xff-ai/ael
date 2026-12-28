@@ -13,7 +13,7 @@ ext.RedisCommand("key_write_cmd") {
     title = "Key-writing commands"
     statement = "Standard mutating key commands (SET, HSET, LPUSH, ZADD, DEL, etc.)."
     reads = [ref.State("keyspace"), ref.State("client_conn")]
-    writes = [ref.State("keyspace"), ref.State("aof_buf"), ref.State("repl_backlog")]
+    writes = [ref.State("keyspace"), ref.State("client_conn"), ref.State("aof_buf"), ref.State("repl_backlog")]
     effects = ["allocates"]
     pre = ["client authenticated & ACL permits command", "memory within maxmemory or eviction succeeds"]
     post = ["dirty counter incremented", "WATCHed clients flagged CLIENT_DIRTY_CAS", "deterministic mutation propagated to AOF & replicas"]

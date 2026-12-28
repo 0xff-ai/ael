@@ -104,6 +104,7 @@ export const Rule = z.enum([
   'arch/forbidden-dep',
   'arch/undeclared-call',
   'arch/state-access',
+  'arch/undeclared-write',
   'security/taint',
   'arch/forbidden-effect',
   'arch/invariant-coverage',

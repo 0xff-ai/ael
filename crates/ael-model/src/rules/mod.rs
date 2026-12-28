@@ -8,6 +8,7 @@ mod lint;
 mod model;
 mod state_access;
 pub(crate) mod taint;
+mod transition;
 
 use std::collections::BTreeSet;
 
@@ -79,6 +80,7 @@ impl<'a> RuleRunner<'a> {
         self.check_forbidden_deps();
         self.check_undeclared_calls();
         self.check_state_access();
+        self.check_undeclared_writes();
         if self.graph.enabled_packs.contains(&PackId::Security) {
             self.check_taint();
         }

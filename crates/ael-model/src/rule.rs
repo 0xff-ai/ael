@@ -94,7 +94,7 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 32] = [$(Self::$variant),+];
+            pub const ALL: [Self; 33] = [$(Self::$variant),+];
 
             /// Canonical human-readable rule ID (e.g. `"arch/forbidden-dep"`).
             #[must_use]
@@ -228,6 +228,13 @@ define_rules! {
         statement: "Fires when an operation of another component reads `owner_only` state or writes state that is not `shared_write`, or when a component lists another component's `owner_only` state in `uses` parts.",
         fix: "Replace direct foreign state access with an operation call exposed by the owning component.",
         escalate: "Escalate if `State.access` should legitimately be widened to `shared_read` or `shared_write`.",
+    },
+    ArchUndeclaredWrite => {
+        id: "arch/undeclared-write",
+        category: Arch,
+        statement: "Fires when an operation makes a transition of a state (`Transition.via`) but does not list that state in its `writes`.",
+        fix: "List the state in the `writes` of the operation, or remove the operation from `via` if it does not make the transition.",
+        escalate: "Escalate if the operation belongs to another component and `State.access` does not let it write the state.",
     },
     SecurityTaint => {
         id: "security/taint",
