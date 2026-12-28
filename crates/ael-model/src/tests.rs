@@ -386,7 +386,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "assumes": [rasm("asm_fsync")]
         })),
         (K::Component, "storage", json!({
-            "parent": null, "external": false, "runtime": "tokio",
+            "parent": null, "external": false,
             "uses": [rc("fs"), ri("disk_io")], "forbids": [rc("net")], "implements": [ri("kv_api")],
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),

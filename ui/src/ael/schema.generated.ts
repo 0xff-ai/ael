@@ -816,7 +816,6 @@ export const ComponentSpec = z.strictObject({
   implements: z.array(InterfaceRef).optional(),
   parent: z.strictObject({ id: EntityId, kind: z.literal('component') }).optional(),
   preserves: z.array(InvariantRef).optional(),
-  runtime: z.string().optional(),
   satisfies: z.array(RequirementRef).optional(),
   uses: z.array(ComponentUse).optional(),
 });

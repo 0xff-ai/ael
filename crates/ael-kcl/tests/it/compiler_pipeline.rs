@@ -1992,7 +1992,7 @@ import ael.ref
 import ext
 
 ael.Component("api") {{ title = "API", statement = "Serves.", uses = [ref.{etcd}("etcd")] }}
-ael.{etcd}("etcd") {{ title = "etcd", statement = "Stores.", runtime = "raft" }}
+ael.{etcd}("etcd") {{ title = "etcd", statement = "Stores." }}
 ext.Vendor("s3") {{ title = "S3", statement = "Stores.", tier = "gold" }}
 _shards = [ael.Extern("shard_${{i}}") {{ title = "Shard", statement = "Stores." }} for i in range(2)]
 "#

@@ -111,7 +111,6 @@ ael.Invariant("wal_snapshot_isolation") {
 # --- Components, Interfaces & State ---
 
 ael.Extern("os_vfs") {
-    runtime = "os_kernel_filesystem"
     title = "OS VFS"
     statement = "Operating system filesystem, advisory file locks, shared memory, and fsync barriers."
 }
@@ -119,7 +118,6 @@ ael.Extern("os_vfs") {
 ael.Component("compiler") {
     title = "Compiler"
     statement = "SQL tokenizer, Lemon parser, query planner, and VDBE bytecode generator."
-    runtime = "caller_thread"
     uses = [ref.Component("vdbe")]
     forbids = [ref.Component("pager"), ref.Component("wal"), ref.Extern("os_vfs")]
     implements = [ref.Interface("c_api")]
@@ -128,7 +126,6 @@ ael.Component("compiler") {
 ael.Component("vdbe") {
     title = "VDBE"
     statement = "Register-based Virtual Database Engine executing compiled bytecode programs row by row."
-    runtime = "caller_thread"
     uses = [ref.Component("btree")]
     forbids = [ref.Extern("os_vfs")]
     implements = [ref.Interface("c_api")]
@@ -137,7 +134,6 @@ ael.Component("vdbe") {
 ael.Component("btree") {
     title = "B-Tree"
     statement = "Transactional B-tree and B+tree table/index storage over fixed-size database pages."
-    runtime = "caller_thread"
     uses = [ref.Component("pager")]
     forbids = [ref.Extern("os_vfs")]
     implements = [ref.Interface("db_file_v3")]
@@ -146,7 +142,6 @@ ael.Component("btree") {
 ael.Component("pager") {
     title = "Pager"
     statement = "Page cache, rollback journal, crash recovery, and multi-process OS file locking."
-    runtime = "caller_thread"
     uses = [ref.Component("wal"), ref.Extern("os_vfs"), ref.Interface("vfs_abi")]
     satisfies = [ref.Requirement("acid_transactions"), ref.Requirement("zero_config_embedded")]
     preserves = [ref.Invariant("atomic_commit_on_power_loss"), ref.Invariant("no_daemon_process"), ref.Invariant("single_writer_serialization")]
@@ -156,7 +151,6 @@ ael.Component("wal") {
     parent = ref.Component("pager")
     title = "WAL"
     statement = "Write-Ahead Log append path, shared-memory wal-index (-shm), snapshot read marks, and checkpointing."
-    runtime = "caller_thread"
     uses = [ref.Extern("os_vfs"), ref.Interface("vfs_abi")]
     implements = [ref.Interface("wal_file_v1")]
     satisfies = [ref.Requirement("concurrent_readers_in_wal")]

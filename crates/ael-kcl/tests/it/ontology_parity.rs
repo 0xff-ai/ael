@@ -172,7 +172,7 @@ fn all_entity_schemas_overlays_and_helpers_match_ael_model() {
             "field list mismatch for core schema `{kind}`"
         );
     }
-    assert_eq!(extern_fields, ["runtime", "implements"]);
+    assert_eq!(extern_fields, ["implements"]);
 }
 
 #[test]

@@ -322,15 +322,10 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         .filter(|e| e.key.kind == EntityKind::Component)
         .map(|cmp| {
             let mut details = Vec::new();
-            if let Some(spec) = cmp.as_component() {
-                details.extend(
-                    spec.runtime
-                        .iter()
-                        .map(|runtime| DetailItem::line(format!("runtime: {runtime}"))),
-                );
-                if spec.is_external() {
-                    details.push(DetailItem::line("external: true"));
-                }
+            if let Some(spec) = cmp.as_component()
+                && spec.is_external()
+            {
+                details.push(DetailItem::line("external: true"));
             }
             if let Some(bind) = env.impl_bindings.get(&cmp.key) {
                 let globs: Vec<_> = bind.glob_refs().collect();

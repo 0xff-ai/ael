@@ -263,7 +263,6 @@ ael.Invariant("durable_before_ack") {
 }
 
 ael.Component("ledger") {
-    runtime = "single_writer_service"
     title = "Ledger"
     statement = "Validates and appends immutable double-entry postings before updating account views."
     implements = [ref.Interface("posting_api")]
