@@ -57,6 +57,13 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A spec can no longer change an entity's `kind`, `id` or `component` away from
+  its constructor arguments. Before, `ael.Component("core") { kind = "requirement" }`
+  silently became a requirement. Extension schemas must set `id` from their slug
+  ([#235](https://github.com/0xff-ai/ael/pull/235)).
+- Diagnostics for entities built in a comprehension, a lambda or from a template
+  instance now show the file and line when only one expression could have built them
+  ([#235](https://github.com/0xff-ai/ael/pull/235)).
 - Python boundaries now cover `importlib.import_module("…")` and
   `__import__("…")` calls with a literal module name
   ([#152](https://github.com/0xff-ai/ael/issues/152)).
