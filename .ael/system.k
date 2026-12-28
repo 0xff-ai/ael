@@ -109,7 +109,7 @@ ael.Component("ael_project_npm") {
 
 ael.Component("ael_lang_c") {
     title = "C language pack"
-    statement = "Extracts C and header declarations, comment labels and preprocessor include edges."
+    statement = "Extracts C and header declarations and preprocessor include edges."
     parent = ref.Component("ael_langs")
     uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
     forbids = _forbid_others(ref.Component("ael_lang_c"), [ref.Component("ael_project_npm")])
@@ -136,7 +136,7 @@ ael.Component("ael_lang_gdscript") {
 
 ael.Component("ael_lang_cuda") {
     title = "CUDA language pack"
-    statement = "Extracts explicit device and global CUDA functions and comment labels."
+    statement = "Extracts explicit device and global CUDA functions."
     parent = ref.Component("ael_langs")
     uses = [ref.Component("ael_ast"), ref.Extern("tree_sitter")]
     forbids = _forbid_others(ref.Component("ael_lang_cuda"), [ref.Component("ael_project_npm")])

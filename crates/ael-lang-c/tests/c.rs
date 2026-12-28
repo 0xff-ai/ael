@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::{Registry, SymbolKind};
@@ -7,7 +6,7 @@ use ael_testkit::fixture;
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry::from_pack(ael_lang_c::register));
 
 #[test]
-fn c_headers_includes_declarations_and_labels() {
+fn c_headers_includes_declarations() {
     let fixture = fixture!("ledger");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
@@ -35,13 +34,6 @@ fn c_headers_includes_declarations_and_labels() {
         .find(|s| s.name == "clamp_zero")
         .unwrap();
     assert!(!helper.is_public());
-
-    let labels = REGISTRY.extract_labels(
-        Path::new("src/ledger.c"),
-        "int f(void) { /* @ael-label apply_delta */ return 1; }",
-    );
-    assert_eq!(labels.len(), 1);
-    assert_eq!(labels[0].tag, "apply_delta");
 }
 
 mod suite {
@@ -196,21 +188,7 @@ mod suite {
     }
 
     #[test]
-    fn c_labels_and_body_hash_track_tokens() {
-        REGISTRY.assert_labels(
-            "src/demo.c",
-            "\n// @ael-label c.top\nint f(void) {\n const char *s = \"/* @ael-label fake */\";\n /* @ael-label c.inner:2 */\n return s != 0;\n}",
-            &[("c.top", 2), ("c.inner:2", 5)],
-        );
-        REGISTRY.assert_label_hash_tracks_tokens(
-            "src/batch.c",
-            |body, n| {
-                format!("void commit(int skip) {{ {body} }}\nint other(void) {{ return {n}; }}")
-            },
-            "// @ael-label guard\n    write_wal();\n",
-            "// @ael-label guard\n    /* comment */\n    write_wal() ;\n",
-            "if (!skip) { // @ael-label guard\n    write_wal();\n }",
-        );
+    fn c_body_hash_tracks_tokens() {
         REGISTRY.assert_body_hash_tracks_tokens(
             "src/lib.c",
             "int compute(int x) {\n int y = x + 1;\n return y * 2;\n}",

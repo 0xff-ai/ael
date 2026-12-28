@@ -119,14 +119,12 @@ impl Pinfile {
         PinScheme::try_from(self.scheme)
     }
 
-    /// True when any pinned entry requires parsing source ASTs (signatures, verifier symbols, or labels).
+    /// True when any pinned entry requires parsing source ASTs (signatures or verifier symbols).
     #[must_use]
     pub fn requires_source(&self) -> bool {
-        self.entities.values().any(|entry| {
-            !entry.signatures.is_empty()
-                || !entry.verifier_symbols.is_empty()
-                || !entry.labels.is_empty()
-        })
+        self.entities
+            .values()
+            .any(|entry| !entry.signatures.is_empty() || !entry.verifier_symbols.is_empty())
     }
 
     /// Entries keyed by `<owner>::<id>`, the ID that operations and states had before `owner` was a
@@ -177,17 +175,10 @@ impl Pinfile {
             .map(|e| e.verifier_symbols.len() + e.verifier_files.len())
             .sum()
     }
-
-    /// Total number of pinned `@ael-label` anchors across all entities.
-    #[must_use]
-    pub fn total_labels(&self) -> usize {
-        self.entities.values().map(|e| e.labels.len()).sum()
-    }
 }
 
 /// Pinned BLAKE3 digests for a single AEL entity's `impl.Bind` entries: the signatures of its
-/// anchored `code` symbols, its verifiers, and its `@ael-label` sections. Code bodies and `code`
-/// files are not pinned.
+/// anchored `code` symbols and its verifiers. Code bodies and `code` files are not pinned.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedEntity {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -196,8 +187,6 @@ pub struct PinnedEntity {
     pub verifier_files: BTreeMap<String, PinnedFile>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub verifier_symbols: BTreeMap<String, PinnedSymbol>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub labels: BTreeMap<String, PinnedLabel>,
 }
 
 impl PinnedEntity {
@@ -220,13 +209,12 @@ impl PinnedEntity {
         only_match(symbol, files)
     }
 
-    /// True iff this entity has no pinned signatures, verifiers, or labels.
+    /// True iff this entity has no pinned signatures or verifiers.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.signatures.is_empty()
             && self.verifier_files.is_empty()
             && self.verifier_symbols.is_empty()
-            && self.labels.is_empty()
     }
 }
 
@@ -288,11 +276,4 @@ pub struct PinnedSymbol {
     pub signature_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_hash: Option<String>,
-}
-
-/// Pinned `@ael-label` BLAKE3 AST scope hash multiset (sorted) for an `impl.Label(...)` entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PinnedLabel {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub scope_hashes: Vec<String>,
 }

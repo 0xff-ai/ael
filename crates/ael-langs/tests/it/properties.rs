@@ -53,10 +53,6 @@ fn assert_valid(path: &Path, source: &str) {
             assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
         }
     }
-    for label in ael_langs::builtins().extract_labels(path, source) {
-        assert!((1..=ranges.len()).contains(&label.line));
-        assert!(!label.tag.is_empty());
-    }
 }
 
 #[hegel::test(database = Database::Disabled)]
@@ -85,38 +81,30 @@ fn multilingual_syntax(tc: TestCase) {
     let (path, lang) = PATHS[tc.draw(gs::integers::<usize>().max_value(PATHS.len() - 1))];
     let path = Path::new(path);
     let id = tc.draw(gs::from_regex("[a-z][a-z0-9_]{0,12}"));
-    let comment = tc.draw(gs::text().max_size(80)).replace(['\r', '\n'], " ");
     let literal = tc
         .draw(gs::text().max_size(60))
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace(['\r', '\n'], " ");
-    let tag = tc.draw(gs::from_regex("[a-z][a-z0-9_-]{0,10}"));
-    let marker = match lang {
-        "gdscript" | "python" => "#",
-        "luau" => "--",
-        _ => "//",
-    };
-    let label = format!("{marker} {comment}\n{marker} @ael-label {tag}\n");
     let value = format!("\"{literal}\"");
     let source = match lang {
-        "rust" => format!("{label}pub fn {id}() -> &'static str {{\n    {value}\n}}\n"),
-        "java" => format!("class App {{ {label}String {id}() {{ return {value}; }} }}"),
+        "rust" => format!("pub fn {id}() -> &'static str {{\n    {value}\n}}\n"),
+        "java" => format!("class App {{ String {id}() {{ return {value}; }} }}"),
         "solidity" => format!(
-            "contract Vault {{ {label}function {id}() external pure returns (string memory) {{ return unicode{value}; }} }}"
+            "contract Vault {{ function {id}() external pure returns (string memory) {{ return unicode{value}; }} }}"
         ),
-        "cuda" => format!("{label}__global__ void {id}() {{}}\n"),
-        "c" => format!("{label}const char *{id}(void) {{\n    return {value};\n}}\n"),
+        "cuda" => format!("__global__ void {id}() {{}}\n"),
+        "c" => format!("const char *{id}(void) {{\n    return {value};\n}}\n"),
         "csharp" => format!(
-            "{label}public class Sample {{\n    public void {id}() {{\n        var value = {value};\n    }}\n}}\n"
+            "public class Sample {{\n    public void {id}() {{\n        var value = {value};\n    }}\n}}\n"
         ),
         "typescript" => {
-            format!("{label}export function {id}(): string {{\n    return {value};\n}}\n")
+            format!("export function {id}(): string {{\n    return {value};\n}}\n")
         }
-        "go" => format!("package sample\n{label}func {id}() string {{\n    return {value}\n}}\n"),
-        "gdscript" => format!("{label}func {id}():\n    var value = {value}\n"),
-        "luau" => format!("{label}local function {id}()\n    local value = {value}\nend\n"),
-        "python" => format!("{label}def {id}():\n    return {value}\n"),
+        "go" => format!("package sample\nfunc {id}() string {{\n    return {value}\n}}\n"),
+        "gdscript" => format!("func {id}():\n    var value = {value}\n"),
+        "luau" => format!("local function {id}()\n    local value = {value}\nend\n"),
+        "python" => format!("def {id}():\n    return {value}\n"),
         _ => unreachable!(),
     };
     assert_valid(path, &source);
@@ -130,11 +118,6 @@ fn unsupported_extensions(tc: TestCase) {
     assert!(
         ael_langs::builtins()
             .extract_symbols(Path::new(path), &source)
-            .is_empty()
-    );
-    assert!(
-        ael_langs::builtins()
-            .extract_labels(Path::new(path), &source)
             .is_empty()
     );
 }

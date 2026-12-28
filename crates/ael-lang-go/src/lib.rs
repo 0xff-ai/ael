@@ -42,7 +42,6 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
-    label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
     notes: &[
         "Imports resolve to production package files through `go.mod` module roots, including nested modules, `go.work` workspaces and local `replace` directives.",
         "A declaration is also named through its package: `binding::Binding` or `gin::Context`. When build tags give one declaration a file per platform, the anchor resolves to the file with the shortest path, and the pin file tracks that file only.",
@@ -68,14 +67,6 @@ impl core::Language for GoLang {
     type State = ();
     fn meta(&self) -> &'static LanguageMeta {
         &META
-    }
-
-    fn syntax(&self) -> &'static core::SyntaxRules {
-        &core::SyntaxRules {
-            label_scope_kinds: &["function_declaration", "method_declaration"],
-            anonymous_scope_kinds: &["func_literal"],
-            ..core::SyntaxRules::DEFAULT
-        }
     }
 
     fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {

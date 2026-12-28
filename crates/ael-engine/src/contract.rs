@@ -738,22 +738,6 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         if let Some(bindings) = self.bound.file_bindings(file) {
             local.sites.clone_from(&bindings.sites);
             local.entities.extend(&bindings.entities);
-            if let Some(span) = focus {
-                local.sites.retain(|site| {
-                    site.label.as_ref().is_none_or(|label| {
-                        (span.start_line()..=span.end_line()).contains(&label.line)
-                    })
-                });
-                local.entities.retain(|key| {
-                    local
-                        .sites
-                        .iter()
-                        .any(|site| site.entity == key.to_string())
-                        || anchors
-                            .iter()
-                            .any(|anchor| anchor.entities.contains(&key.to_string()))
-                });
-            }
         }
         FileAnchors { anchors, local }
     }
@@ -848,15 +832,6 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                                 None,
                                 None,
                             )),
-                        }
-                    }
-                    (VerifierRef::Label(_), ResolvedVerifier::Label { matches }) => {
-                        locations.extend(matches.iter().map(|loc| {
-                            let span = self.bound.label_at(loc);
-                            (Some(span.file.as_str().to_owned()), Some(span.line), None)
-                        }));
-                        if locations.is_empty() {
-                            locations.push((None, None, None));
                         }
                     }
                     _ => {}
@@ -1050,7 +1025,6 @@ fn verifier_pin_state(
             crate::drift::pin::compare_verifier_file_pin(bound, pin, owner, path.as_ref())
                 .map(crate::drift::pin::AnchorPinStatus::into_pin_state)
         }
-        VerifierRef::Label(_) => Some(PinState::Unavailable),
     }
 }
 
@@ -1086,7 +1060,7 @@ fn contract_notes(
         )),
         OwnershipOutcome::Irrelevant => Some((
             ContractNoteCode::IrrelevantFile,
-            "Classified as irrelevant (non-production, non-test); excluded from ownership, boundaries, labels, and drift.",
+            "Classified as irrelevant (non-production, non-test); excluded from ownership, boundaries, and drift.",
         )),
         OwnershipOutcome::Ignored => Some((
             ContractNoteCode::IgnoredFile,

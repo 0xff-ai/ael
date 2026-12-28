@@ -28,7 +28,7 @@ pub use crate::index::{FileUpdate, FileUpdateMode, SymbolIndex};
 pub use crate::model::{
     AnchorTarget, ByteSpan, DeclDetails, DeclKind, EnabledLanguages, ImportBinding,
     ImportDestination, ImportDetails, ImportMention, ImportRef, ImportResolution, ImportRoute,
-    ImportSupport, InvalidRepoPath, LabelSpan, LanguageCapabilities, LanguageId, LanguageMaturity,
+    ImportSupport, InvalidRepoPath, LanguageCapabilities, LanguageId, LanguageMaturity,
     LanguageMeta, LineSpan, MappingProvenance, NamedImport, NormalizedSignature, PinScheme,
     ReexportHop, RepoPath, ResolvedExternalImport, ResolvedImportTarget, SchemeHashes,
     SignatureMode, SourceRootHint, SymbolDetails, SymbolKind, SymbolSpan, TestDetection,

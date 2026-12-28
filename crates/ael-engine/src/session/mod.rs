@@ -1621,7 +1621,7 @@ impl Engine {
         })
     }
 
-    /// Resolve matching declarations, labels and file anchors.
+    /// Resolve matching declarations and file anchors.
     ///
     /// # Errors
     /// Returns an error if `--path` escapes or does not exist in the repository, or if
@@ -1689,7 +1689,7 @@ impl Engine {
     }
 
     /// Recompute and atomically write `.ael/ael.pins` for all currently bound `code` symbol
-    /// signatures, verifiers, and `@ael-label` anchors.
+    /// signatures and verifiers.
     ///
     /// The new pin file is a `.ael/` change, so the next check against a base that contains `.ael/`
     /// needs it accepted.
@@ -1834,7 +1834,6 @@ impl Engine {
             entities: pin.entities.len(),
             signatures: pin.total_signatures(),
             verifiers: pin.total_verifiers(),
-            labels: pin.total_labels(),
             delta: Some(delta),
         })
     }
@@ -2226,13 +2225,6 @@ impl PinDelta {
                 entity,
                 old.map(|e| &e.verifier_files),
                 new.map(|e| &e.verifier_files),
-                PartialEq::ne,
-            );
-            delta.record_map_changes(
-                "label",
-                entity,
-                old.map(|e| &e.labels),
-                new.map(|e| &e.labels),
                 PartialEq::ne,
             );
         }

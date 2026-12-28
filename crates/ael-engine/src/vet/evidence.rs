@@ -167,7 +167,7 @@ impl Review {
         let evidence = files
             .into_iter()
             .map(|(file, (claims, all_purposed))| {
-                // Non-AST test files (.tcl, .sh, .sql) expose neither symbol nor @ael-label
+                // Non-AST test files (.tcl, .sh, .sql) expose no symbols
                 // anchors, so whole-file bindings with explicit purposes are already as
                 // narrow as AEL can anchor.
                 if ael_langs::builtins()

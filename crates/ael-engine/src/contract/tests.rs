@@ -453,20 +453,18 @@ fn contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner() {
 }
 
 #[test]
-fn contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_symbols() {
+fn contract_follows_code_bound_to_files_without_fabricating_symbols() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("sections", &[])
         .write_fixture(
             r#"
                 //- src/queue.rs
                 pub fn save() {
-                    // @ael-label receipt
                     commit();
                 }
 
                 //- src/other.rs
                 pub fn other() {
-                    // @ael-label receipt
                     skip();
                 }
 
@@ -498,7 +496,7 @@ fn contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_sy
                 ael.Operation("confirm") {
                     owner = ref.Component("queue")
                     title = "Confirm", statement = "Wait for commit."
-                    binds = [impl.Bind {code = [impl.Label("receipt") {purpose = "Releases the receipt."}]}]
+                    binds = [impl.Bind {code = [impl.File("src/queue.rs") {purpose = "Releases the receipt."}]}]
                 }
             "#,
         );
@@ -527,10 +525,8 @@ fn contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_sy
     let bindings = wire["code_bindings"].as_array().unwrap();
     assert_eq!(bindings.len(), 2);
     assert_eq!(bindings[0]["entity"], "operation.confirm");
-    assert_eq!(bindings[0]["label"]["tag"], "receipt");
-    assert_eq!(bindings[0]["label"]["line"], 2);
+    assert_eq!(bindings[0]["purpose"], "Releases the receipt.");
     assert_eq!(bindings[1]["entity"], "operation.submit");
-    assert!(bindings[1].get("label").is_none());
     assert_eq!(bindings[1]["purpose"], "Records job IDs.");
     assert_eq!(wire["owners"][0]["purpose"], bindings[1]["purpose"]);
     for file in ["src/other.rs", "tests/queue.rs"] {

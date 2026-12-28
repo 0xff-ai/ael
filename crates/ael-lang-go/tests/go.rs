@@ -370,21 +370,7 @@ mod suite {
     }
 
     #[test]
-    fn go_labels_and_body_hash_track_tokens() {
-        REGISTRY.assert_labels(
-            "pkg/p.go",
-            "package p\n// @ael-label go.lock\nvar s = \"// @ael-label fake\"\n",
-            &[("go.lock", 2)],
-        );
-        REGISTRY.assert_label_hash_tracks_tokens(
-            "pkg/batch.go",
-            |body, n| {
-                format!("package p\nfunc commit(skip bool) {{ {body} }}\nfunc other() int {{ return {n} }}")
-            },
-            "// @ael-label guard\n    writeWal()\n",
-            "// @ael-label guard\n    // harmless\n    writeWal()\n",
-            "if !skip { // @ael-label guard\n    writeWal()\n }",
-        );
+    fn go_body_hash_tracks_tokens() {
         REGISTRY.assert_body_hash_tracks_tokens(
             "pkg/lib.go",
             "package p\nfunc compute(x int) int {\n y := x + 1\n return y * 2\n}",

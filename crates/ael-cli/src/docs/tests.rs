@@ -236,14 +236,8 @@ fn advisory_topics_render_in_markdown_and_json() {
     false,
     "Component code globs claim repo files; unclaimed files fail `bind/unbound-file`"
 )]
-#[case(
-    "impl.Bind",
-    false,
-    "A label is looked up only in files that are not ignored"
-)]
 #[case("impl.Symbol", false, "a bare method name never matches")]
 #[case("impl.Symbol", false, "a file another component claims")]
-#[case("impl.Label", true, "Changes to comments do not count.")]
 #[case(
     "impl.File",
     false,

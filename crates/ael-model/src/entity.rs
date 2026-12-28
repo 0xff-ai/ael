@@ -1424,29 +1424,6 @@ impl MergedImplBinding {
         })
     }
 
-    /// All `@ael-label` references inside `impl.Bind.code`.
-    pub fn code_label_refs(&self) -> impl Iterator<Item = &LabelRef> {
-        self.code.iter().filter_map(|item| match item {
-            CodeRef::Label(label) => Some(label),
-            _ => None,
-        })
-    }
-
-    /// All `@ael-label` references across both `impl.Bind.code` and `impl.Bind.verifiers` (deduplicated).
-    #[must_use]
-    pub fn all_label_refs(&self) -> Vec<&LabelRef> {
-        let mut labels: Vec<&LabelRef> = self
-            .code_label_refs()
-            .chain(self.verifiers.iter().filter_map(|item| match item {
-                VerifierRef::Label(label) => Some(label),
-                VerifierRef::Symbol(_) | VerifierRef::File(_) => None,
-            }))
-            .collect();
-        labels.sort();
-        labels.dedup();
-        labels
-    }
-
     /// Flatten `impl.Bind.verifiers` into normalized [`VerifierAnchor`] descriptors for reporting,
     /// rendering, and verifier listings.
     #[must_use]

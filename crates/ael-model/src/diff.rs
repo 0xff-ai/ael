@@ -573,11 +573,6 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     },
     ChangeRule {
         tier: DiffTier::DriftBlocker,
-        matches: ChangeMatch::DriftRule(Rule::DriftLabelModified),
-        statement: "An `@ael-label` section changed without a repin in `.ael/ael.pins` blocks the gate at any severity.",
-    },
-    ChangeRule {
-        tier: DiffTier::DriftBlocker,
         matches: ChangeMatch::DriftRule(Rule::DriftVerifierModified),
         statement: "A verifier changed without a repin in `.ael/ael.pins` blocks the gate at any severity.",
     },

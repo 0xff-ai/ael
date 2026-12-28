@@ -32,23 +32,6 @@ fn main() {
             Ok(())
         }));
 
-        trials.push(Trial::test(
-            format!("label_comment_forms::{id}"),
-            move || {
-                for form in meta.label_comment_forms {
-                    let source = format!("{}\n", form.replace("<tag>", "probe_tag"));
-                    let labels = registry.extract_labels(Path::new(&path), &source);
-                    let tags: Vec<_> = labels.into_iter().map(|label| label.tag).collect();
-                    if tags != vec!["probe_tag".to_owned()] {
-                        return Err(Failed::from(format!(
-                            "{id}: `{form}` extracted tags {tags:?}"
-                        )));
-                    }
-                }
-                Ok(())
-            },
-        ));
-
         trials.push(Trial::test(format!("deep_ast::{id}"), move || {
             let deep = format!("{}1{}", "(".repeat(25_000), ")".repeat(25_000));
             let result = std::thread::Builder::new()
@@ -56,7 +39,6 @@ fn main() {
                 .stack_size(512 * 1024)
                 .spawn(move || {
                     let _ = registry.extract_symbols(Path::new(&deep_path), &deep);
-                    let _ = registry.extract_labels(Path::new(&deep_path), &deep);
                 })
                 .map_err(|err| Failed::from(format!("spawn worker thread for {id}: {err}")))?
                 .join();

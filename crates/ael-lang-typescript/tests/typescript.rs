@@ -200,7 +200,7 @@ mod suite {
         LanguageMeta, ProbeStatus, ReexportHop, Registry, RegistryBuilder, RepoPath,
         ResolvedImportTarget, SymbolKind as K, SymbolSpan, TypeOnlyOrigin,
         resolve::{LookupMode, ResolutionIssue, Role},
-        test_support::{assert_blake3_hex, assert_decls, find_symbol},
+        test_support::{assert_decls, find_symbol},
     };
     use ael_testkit::{TestRepo, fixture};
     use rstest::rstest;
@@ -900,7 +900,6 @@ mod suite {
             accepts_dot_anchor_separator: false,
             accepts_source_roots: false,
             collapse_build_variants: false,
-            label_comment_forms: &[],
             notes: &[],
             capabilities: LanguageCapabilities {
                 imports: ael_ast::ImportSupport::File,
@@ -1094,43 +1093,6 @@ mod suite {
     }
 
     #[rstest]
-    #[case("program = Effect.gen(function* ()", ")", "yield*", "/* note */")]
-    #[case(
-        r#"commit = Effect.fn("commit")(function* (skip: boolean)"#,
-        ")",
-        "yield*",
-        "// harmless comment"
-    )]
-    #[case("worker = function* (skip: boolean)", "", "yield", "/* ok */")]
-    fn ts_generator_label_scope(
-        #[case] header: &str,
-        #[case] close: &str,
-        #[case] op: &str,
-        #[case] comment: &str,
-    ) {
-        let hash = |body: &str, other| {
-            let src = format!(
-                "export const {header} {{\n{body}\n}}{close};\nexport const other = () => {other};\n"
-            );
-            REGISTRY
-                .extract_labels("src/tx.ts".as_ref(), &src)
-                .remove(0)
-                .scope_hash
-        };
-        let body = format!("// @ael-label guard\n{op} writeWal();");
-        let base = hash(&body, 1);
-        assert_blake3_hex(base.as_deref());
-        assert_eq!(
-            base,
-            hash(
-                &format!("// @ael-label guard\n{comment}\n{op}  writeWal() ;"),
-                2
-            )
-        );
-        assert_ne!(base, hash(&format!("if (!skip) {{\n{body}\n}}"), 1));
-    }
-
-    #[rstest]
     #[case::named_aliases_and_default_clause(r#"import Default, { original as local, default as namedDefault, "x-y" as stringName } from 'pkg';"#, &["default", "original", "x-y"])]
     #[case::type_declaration("import type { TypeName as Local } from 'pkg';", &["TypeName"])]
     #[case::type_specifier("import { type TypeName, value as local } from 'pkg';", &["TypeName", "value"])]
@@ -1162,12 +1124,7 @@ mod suite {
     }
 
     #[test]
-    fn ts_labels_and_body_hash_track_tokens() {
-        REGISTRY.assert_labels(
-            "src/app.ts",
-            "// @ael-label ts.boundary\nconst s = '// @ael-label fake';\n",
-            &[("ts.boundary", 1)],
-        );
+    fn ts_body_hash_tracks_tokens() {
         REGISTRY.assert_body_hash_tracks_tokens(
             "src/lib.ts",
             "export function compute(x: number): number {\n const y = x + 1;\n return y * 2;\n}",

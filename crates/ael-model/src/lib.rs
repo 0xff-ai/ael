@@ -28,7 +28,7 @@ pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, Gr
 pub use entity::{
     AnchorLocs, CodeRef, ComponentForbid, ComponentRef, ComponentSpec, ComponentUse,
     Confidentiality, DataIntegrity, Entity, EntityBody, EntityId, EntityKey, EntityKind, FileRef,
-    FlowMode, FlowRef, ForbidRule, GlobRef, ImplBinding, InvariantCategory, InvariantRef, LabelRef,
+    FlowMode, FlowRef, ForbidRule, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
     Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef, PackId, PackageRef, Phase,
     PhaseRef, Privilege, Regime, SecurityBinding, SourceAnchor, StateAccess, StateGuarantees, Step,
     StepTarget, SymbolRef, TradeoffDirection, TradeoffSide, Transition, UseTarget, VerifierAnchor,
@@ -40,7 +40,7 @@ pub use graph::{
 };
 pub use pin::{
     CURRENT_PIN_SCHEME, LEGACY_PIN_SCHEME, PinScheme, Pinfile, PinnedEntity, PinnedFile,
-    PinnedLabel, PinnedSignature, PinnedSymbol,
+    PinnedSignature, PinnedSymbol,
 };
 pub use rule::{Rule, RuleCategory};
 pub use strum::VariantArray;

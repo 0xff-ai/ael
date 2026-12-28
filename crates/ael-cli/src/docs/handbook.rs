@@ -63,7 +63,7 @@ pub(super) fn index() -> String {
 
 - `schema` — KCL schemas in `ael`, `ael.ref`, `ael.impl`, `ael.change`, and `packs.security` (`--full` for tables)
 - `rules` — severity and waivability by rule (`--full` for guidance). Categories include {categories}
-- `languages` — file extensions, label comments, and import routing
+- `languages` — file extensions and import routing
 - `commands` — usage and options for every command
 - `kcl.mod` — manifest dependencies, packs, ignore globs, and barrel files
 

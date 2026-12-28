@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ael_model::{
     Entity, EntityChange, EntityKey, EntityKind, Graph, Pinfile, PinnedEntity, PinnedFile,
-    PinnedLabel, PinnedSignature, PinnedSymbol, Rule,
+    PinnedSignature, PinnedSymbol, Rule,
 };
 use hegel::Database;
 use hegel::TestCase;
@@ -349,13 +349,6 @@ fn pinfile_json_roundtrip_preserves_exact_equality(tc: TestCase) {
             );
         }
 
-        let label_count = tc.draw(gs::integers::<usize>().max_value(2));
-        for _ in 0..label_count {
-            let tag = tc.draw(gs::from_regex("[a-z][a-z0-9_-]{0,10}"));
-            let scope_hashes = tc.draw(gs::vecs(gs::from_regex("[0-9a-f]{8,16}")).max_size(3));
-            pinned.labels.insert(tag, PinnedLabel { scope_hashes });
-        }
-
         pinfile.entities.insert(key, pinned);
     }
 
@@ -369,8 +362,6 @@ fn pinfile_json_roundtrip_preserves_exact_equality(tc: TestCase) {
         .values()
         .map(|e| e.verifier_symbols.len() + e.verifier_files.len())
         .sum();
-    let expected_labels: usize = pinfile.entities.values().map(|e| e.labels.len()).sum();
     assert_eq!(decoded.total_signatures(), expected_sigs);
     assert_eq!(decoded.total_verifiers(), expected_verifiers);
-    assert_eq!(decoded.total_labels(), expected_labels);
 }

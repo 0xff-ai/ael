@@ -20,26 +20,23 @@ fn intrinsic_flags(#[case] file: &str, #[case] src: &[u8], #[case] generated: bo
 }
 
 #[test]
-fn lower_once_keeps_labels_and_declaration_identity_across_roles() {
+fn lower_once_keeps_declaration_identity_across_roles() {
     let path = RepoPath::new("src/lib.rs");
-    let source = b"// @ael-label example\npub fn run() {}";
+    let source = b"pub fn run() {}";
     let lowered = ael_langs::builtins().lower(&path, source).unwrap();
     let span = lowered.spans.iter().find(|s| s.name == "run").unwrap();
     let decl = span.as_decl().unwrap();
     assert_eq!(decl.canonical, span.canonical_name());
     assert!(decl.verifier_eligible);
     assert!(decl.parts.is_empty());
-    assert_eq!(lowered.labels.len(), 1);
     let mut index = ael_langs::builtins().new_index();
     index.insert_lowered(lowered.clone(), Role::Test);
     assert!(!index.contains_file(&path));
-    assert!(index.labels().is_empty());
     assert_eq!(
         index.file_verification_spans(&path),
         std::slice::from_ref(span)
     );
     index.insert_lowered(lowered.clone(), Role::Production);
-    assert_eq!(index.labels(), lowered.labels.as_ref());
 
     let excluded = ael_langs::builtins().config_from_exclude_patterns(&["src/**".into()]);
     let mut excluded_index =
@@ -47,7 +44,6 @@ fn lower_once_keeps_labels_and_declaration_identity_across_roles() {
     excluded_index.insert_lowered(lowered.clone(), Role::Production);
     excluded_index.insert_lowered(lowered, Role::Test);
     assert_eq!(excluded_index.role(&path), None);
-    assert!(excluded_index.labels().is_empty());
 }
 
 #[test]

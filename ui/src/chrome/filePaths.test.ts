@@ -62,7 +62,6 @@ describe('workspaceFiles', () => {
           impl_binding: {
             code: [
               { kind: 'symbol', name: 'Pager' },
-              { kind: 'label', tag: 'x' },
               { kind: 'glob', pattern: 'src/pager*.h' },
               { kind: 'package', name: '@scope/pager' },
               { kind: 'file', path: 'src/bitvec.c' },

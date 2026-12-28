@@ -20,7 +20,7 @@ Run `ael contract <file>` before editing to see the file's owner, restrictions a
 
 AEL checks field types, references and the rules in `ael doc rules`. It sees dependencies in indexed imports and declared relationships. A dependency injected at runtime can escape both. See `ael doc languages` for the languages AEL indexes.
 
-`ael pin` records anchored signatures, verifiers and `@ael-label` sections. A change to a pinned item raises a drift error. A function body can change under the same signature, and an unchanged test can still fail. Review ordering, failure behavior and other prose against the implementation.
+`ael pin` records anchored signatures and verifiers. A change to a pinned item raises a drift error. A function body can change under the same signature, and an unchanged test can still fail. Review ordering, failure behavior and other prose against the implementation.
 
 ## Who accepts changes
 

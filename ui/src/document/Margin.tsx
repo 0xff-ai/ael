@@ -158,8 +158,6 @@ function CodeRefTarget({ item }: { item: Exclude<CodeRef, { kind: 'symbol' }> })
       return <FileLink path={item.path} />;
     case 'glob':
       return <FileLink path={item.pattern} />;
-    case 'label':
-      return <Mono>{item.tag}</Mono>;
     case 'package':
       return <Mono>{item.name}</Mono>;
   }
@@ -167,7 +165,6 @@ function CodeRefTarget({ item }: { item: Exclude<CodeRef, { kind: 'symbol' }> })
 
 const NON_SYMBOL_GROUPS = [
   ['file', 'files'],
-  ['label', 'labels'],
   ['glob', 'globs'],
   ['package', 'packages'],
 ] as const;

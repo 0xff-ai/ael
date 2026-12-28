@@ -19,7 +19,7 @@ export function filePath(raw: string): string | null {
   return path;
 }
 
-/** A file named by a binding target, or none when the target names symbols, labels or packages. */
+/** A file named by a binding target, or none when the target names symbols or packages. */
 function refFiles(r: { kind: string; path?: string; pattern?: string }): string[] {
   if (r.kind === 'file') return r.path === undefined ? [] : [r.path];
   if (r.kind === 'glob') return r.pattern === undefined ? [] : [r.pattern];

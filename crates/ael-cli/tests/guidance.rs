@@ -137,10 +137,8 @@ fn code_remedies_leave_binding_changes_for_review() {
     }
     let (fix, review) = Rule::DriftSignatureChanged.guidance();
     assert!(!fix.contains("ael pin") && review.contains("ael pin"));
-    for rule in [Rule::DriftLabelModified, Rule::DriftVerifierModified] {
-        let (_, review) = rule.guidance();
-        assert!(review.contains("ask the user") && !review.contains("ael pin"));
-    }
+    let (_, review) = Rule::DriftVerifierModified.guidance();
+    assert!(review.contains("ask the user") && !review.contains("ael pin"));
     assert!(!Rule::PinNeedsUpdate.guidance().1.contains("maintainer"));
 }
 

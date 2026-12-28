@@ -300,7 +300,7 @@ function tokenizeCodeSlice(
         continue;
       }
 
-      // `impl.<Schema>` (`impl.Bind`, `impl.Glob`, `impl.Symbol`, `impl.File`, `impl.Label`)
+      // `impl.<Schema>` (`impl.Bind`, `impl.Glob`, `impl.Symbol`, `impl.File`)
       const implMatch = /^(impl)(\.)([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
       if (implMatch !== null) {
         const ns = implMatch[1] as string;

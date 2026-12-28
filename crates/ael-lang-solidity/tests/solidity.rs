@@ -1,13 +1,13 @@
 //! Comprehensive integration tests for Solidity (Foundry & Hardhat) AST extraction,
-//! label scoping, test classification, and import resolution.
+//! test classification, and import resolution.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::{
-    DirSource, IndexConfig, LabelSpan, PinScheme, Registry, Role, SymbolIndex, SymbolKind,
-    SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
+    DirSource, IndexConfig, PinScheme, Registry, Role, SymbolIndex, SymbolKind, SymbolKind::*,
+    SymbolSpan, resolve::ResolutionIssue,
 };
 
 static REGISTRY: LazyLock<Registry> =
@@ -17,10 +17,6 @@ use ael_testkit::{TestRepo, fixture};
 
 fn extract_symbols(path: &Path, source: &str) -> Vec<SymbolSpan> {
     REGISTRY.extract_symbols(path, source)
-}
-
-fn extract_labels(path: &Path, source: &str) -> Vec<LabelSpan> {
-    REGISTRY.extract_labels(path, source)
 }
 
 fn build(repo: &TestRepo) -> SymbolIndex {
@@ -224,21 +220,20 @@ fn callable_scopes() {
     let src = r#"library Math { function add(uint x,uint y) internal pure returns(uint){return x+y;} }
 contract Vault {
  using Math for uint;
- constructor(){ // @ael-label init
+ constructor(){
    owner=msg.sender;
  }
- modifier guard(){ /// @ael-label check
-   require(msg.sender==owner,"// @ael-label decoy"); _;
+ modifier guard(){
+   require(msg.sender==owner,"decoy"); _;
  }
- receive() external payable { /* @ael-label receive */ }
- fallback() external payable { // @ael-label fallback
+ receive() external payable { }
+ fallback() external payable {
  }
  function deposit(uint x,uint y) external guard {
-   // @ael-label entry
-   string memory decoy="/* @ael-label fake */";
+   string memory decoy="fake";
    uint sum=x.add(y);
    (uint a,uint b)=(sum,y);
-   assembly { // @ael-label yul
+   assembly {
      function plus(lhs,rhs) -> out { let tmp := add(lhs,rhs) out := tmp }
      result := plus(a,b)
    }
@@ -253,14 +248,7 @@ contract Vault {
         let expected = "Math Math::add Vault Vault::constructor Vault::guard Vault::receive \
                         Vault::fallback Vault::deposit";
         assert!(names.eq(expected.split_whitespace()));
-        let labels = extract_labels(path, src);
-        let tags = labels.iter().map(|l| l.tag.as_str());
-        assert!(tags.eq("init check receive fallback entry yul".split_whitespace()));
-        let hashes = labels
-            .into_iter()
-            .map(|l| l.scope_hash.unwrap())
-            .collect::<Vec<_>>();
-        (syms.last().unwrap().body_hash().unwrap().to_owned(), hashes)
+        syms.last().unwrap().body_hash().unwrap().to_owned()
     };
     let before = snapshot(src);
     assert_eq!(
@@ -268,10 +256,7 @@ contract Vault {
         snapshot(&src.replace("sum=", "sum /* comment */ = "))
     );
     let after = snapshot(&src.replace("x.add(y)", "y.add(x)"));
-    assert_ne!(before.0, after.0);
-    assert_eq!(before.1[..4], after.1[..4]);
-    assert_ne!(before.1[4], after.1[4]);
-    assert_ne!(before.1[5], after.1[5]);
+    assert_ne!(before, after);
 }
 
 #[test]
@@ -603,27 +588,6 @@ fn workspace_exclusion_and_provider_changes_match_cold_routing() {
 }
 
 #[test]
-fn labels_cover_the_whole_solidity_callable() {
-    for header in [
-        "constructor()",
-        "modifier guard()",
-        "receive() external payable",
-        "fallback() external",
-    ] {
-        let hash = |value| {
-            let source = format!(
-                "contract C {{ uint x; {header} {{ // @ael-label guarded\nx = 1; x = {value}; }} }}"
-            );
-            extract_labels(Path::new("C.sol"), &source)
-                .remove(0)
-                .scope_hash
-                .unwrap()
-        };
-        assert_ne!(hash(2), hash(3), "{header}");
-    }
-}
-
-#[test]
 fn both_pin_schemes_cover_each_overload_header_only() {
     let source = "contract C { function f(uint x) external {} function f(bool x) external {} }";
     for scheme in [PinScheme::Legacy, PinScheme::Contract] {
@@ -675,19 +639,14 @@ fn rejected_vendored_profile_cannot_prove_an_external_package() {
 }
 
 #[test]
-fn body_and_label_hashes_include_literal_contents() {
+fn body_hashes_include_literal_contents() {
     let hashes = |literal: &str| {
         let path = Path::new("C.sol");
-        let source = format!(
-            "contract C {{ function verify() external {{ // @ael-label value\nconsume({literal}); }} }}"
-        );
+        let source =
+            format!("contract C {{ function verify() external {{ consume({literal}); }} }}");
         let spans = extract_symbols(path, &source);
         let method = spans.iter().find(|s| s.qualified == "C::verify").unwrap();
-        let label = extract_labels(path, &source).remove(0);
-        (
-            method.body_hash().unwrap().to_owned(),
-            label.scope_hash.unwrap(),
-        )
+        method.body_hash().unwrap().to_owned()
     };
     for (before, after) in [
         (r#""a b""#, r#""a  b""#),
@@ -695,10 +654,7 @@ fn body_and_label_hashes_include_literal_contents() {
         (r#"hex"ab""#, r#"hex"ac""#),
         ("1 ether", "2 ether"),
     ] {
-        let old = hashes(before);
-        let new = hashes(after);
-        assert_ne!(old.0, new.0, "{before}");
-        assert_ne!(old.1, new.1, "{before}");
+        assert_ne!(hashes(before), hashes(after), "{before}");
     }
     assert_eq!(hashes("1 ether"), hashes("1   ether"));
 }

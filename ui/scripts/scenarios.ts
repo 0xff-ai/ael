@@ -93,14 +93,17 @@ const wantRules = (o: Captures, wanted: readonly string[]): string[] =>
 
 const KEY_WRITE_CMD = 'operation.key_write_cmd';
 
-/** Owned by command_table; anchors KEY_WRITE_CMD (`call`, `processCommand`) and holds the `propagate` label. */
+/** Owned by command_table; anchors KEY_WRITE_CMD (`call`, `processCommand`). */
 const SERVER_C = `int processCommand(int argc) {
     return argc;
 }
 
 void call(int flags) {
-    /* @ael-label propagate */
     (void)flags;
+}
+
+void notify(int value) {
+    (void)value;
 }
 `;
 
@@ -485,7 +488,7 @@ ael.Flow("bgsave_snapshot") {
   },
   {
     name: 'needs-pin',
-    intent: "pin key_write_cmd's anchors, then bind the `propagate` label without repinning",
+    intent: "pin key_write_cmd's anchors, then bind a new symbol without repinning",
     steps: [
       ...serverSources,
       // Provide stub definitions for the remaining Redis example code and verifier anchors so `ael pin`
@@ -523,39 +526,17 @@ ael.Flow("bgsave_snapshot") {
         op: 'replace',
         file: '.ael/behavior.k',
         from: '                impl.Symbol("server::processCommand")\n',
-        to: '                impl.Symbol("server::processCommand")\n                impl.Label("propagate")\n',
+        to: '                impl.Symbol("server::processCommand")\n                impl.Symbol("server::notify")\n',
       },
       check,
     ],
-    // Only the new label should be missing from `.ael/ael.pins`.
+    // Only the new symbol should be missing from `.ael/ael.pins`.
     expect: (o) => [
       ...wantRules(o, ['pin/needs-update']),
       ...(o.check.diagnostics ?? [])
-        .filter((d: Json) => d.rule === 'pin/needs-update' && !d.message.includes('propagate'))
+        .filter((d: Json) => d.rule === 'pin/needs-update' && !d.message.includes('notify'))
         .map((d: Json) => `pinned anchor flagged: ${d.message}`),
     ],
-  },
-  {
-    name: 'label-modified',
-    intent: 'key_write_cmd binds the `propagate` label in call(); the labeled section is edited',
-    steps: [
-      ...serverSources,
-      {
-        op: 'replace',
-        file: '.ael/behavior.k',
-        from: '                impl.Symbol("server::processCommand")\n',
-        to: '                impl.Symbol("server::processCommand")\n                impl.Label("propagate")\n',
-      },
-      { op: 'commit', message: 'add server sources and label propagation' },
-      {
-        op: 'replace',
-        file: 'src/server.c',
-        from: '    (void)flags;\n',
-        to: '    if (flags) return;\n',
-      },
-      check,
-    ],
-    expect: (o) => wantRules(o, ['drift/label-modified']),
   },
   {
     name: 'verifier-modified',

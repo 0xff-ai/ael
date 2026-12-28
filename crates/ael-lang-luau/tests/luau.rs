@@ -7,24 +7,19 @@ static REGISTRY: LazyLock<Registry> =
     LazyLock::new(|| Registry::from_pack(ael_lang_luau::register));
 
 #[test]
-fn luau_declarations_and_labels() {
+fn luau_declarations() {
     let path = Path::new("movement.luau");
     let src = r#"local Utility=require("../utility")
 local deep=require("../shared/deep")
 local DEFAULT_SPEED <const> = 12
 local cache={}
 export type Config = { speed:number }
--- @ael-label helper
 local function helper()
- local message="-- @ael-label fake"
+ local message="message"
 end
 function Utility.run() end
 function Utility:step(dt) end
 local function test_movement() end"#;
-    let labels = REGISTRY.extract_labels(path, src);
-    assert_eq!(labels.len(), 1);
-    assert_eq!(labels[0].tag, "helper");
-    assert!(labels[0].scope_hash.is_some());
     let symbols = REGISTRY.extract_symbols(path, src);
     let mut decls = symbols.iter().filter(|s| s.as_decl().is_some());
     for (name, kind, public) in [

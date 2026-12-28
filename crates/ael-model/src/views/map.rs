@@ -504,7 +504,6 @@ fn search_haystack(graph: &Graph, entity: &Entity) -> String {
             match code {
                 CodeRef::Package(_) => continue,
                 CodeRef::Symbol(symbol) => push(&symbol.name),
-                CodeRef::Label(label) => push(&label.tag),
                 CodeRef::File(_) => {}
                 CodeRef::Glob(glob) => push(&glob.pattern),
             }

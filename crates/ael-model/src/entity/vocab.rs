@@ -255,7 +255,6 @@ pub enum InvariantCategory {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum VerifierKind {
     Symbol,
-    Label,
     File,
 }
 

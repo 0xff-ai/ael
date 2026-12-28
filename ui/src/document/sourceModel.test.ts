@@ -107,7 +107,7 @@ describe('sourceAnchors', () => {
     ]);
   });
 
-  it('a label is a label, and a verifier pin or a binding under verifiers makes a verifier', () => {
+  it('a verifier pin or a binding under verifiers makes a verifier', () => {
     const detail: Pick<ShowEntityDetail, 'impl_binding'> = {
       impl_binding: {
         verifiers: [{ kind: 'symbol', name: 'writeListSync' }],
@@ -116,14 +116,6 @@ describe('sourceAnchors', () => {
     const out = sourceAnchors(
       'src/test6.c',
       [
-        resolved({
-          anchor: '@ael-label hot_journal',
-          qualified: '@ael-label hot_journal',
-          file: 'src/test6.c',
-          start_line: 30,
-          end_line: 30,
-          pinned: undefined,
-        }),
         resolved({
           anchor: 'writeListSync',
           qualified: 'src::test6::writeListSync',
@@ -144,7 +136,6 @@ describe('sourceAnchors', () => {
     expect(out.map((a) => [a.kind, a.symbol])).toEqual([
       ['verifier', 'src::test6::other'],
       ['verifier', 'src::test6::writeListSync'],
-      ['label', '@ael-label hot_journal'],
     ]);
   });
 

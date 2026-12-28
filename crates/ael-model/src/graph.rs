@@ -11,8 +11,8 @@ use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severit
 use crate::entity::{
     AnchorLocs, CodeRef, ComponentForbid, Confidentiality, DataIntegrity, Entity, EntityBody,
     EntityKey, EntityKind, FileRef, Gap, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
-    LabelRef, MergedImplBinding, MergedSecurityBinding, PackId, PackageRef, Privilege,
-    SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
+    MergedImplBinding, MergedSecurityBinding, PackId, PackageRef, Privilege, SecurityBinding,
+    SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
 };
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
@@ -120,10 +120,7 @@ fn code_entry_allowed(kind: EntityKind, external_component: bool, item: &CodeRef
             CodeRef::Glob(_) | CodeRef::File(_) | CodeRef::Symbol(_)
         ),
         EntityKind::Operation | EntityKind::Interface | EntityKind::State | EntityKind::Flow => {
-            matches!(
-                item,
-                CodeRef::Symbol(_) | CodeRef::File(_) | CodeRef::Label(_)
-            )
+            matches!(item, CodeRef::Symbol(_) | CodeRef::File(_))
         }
         _ => false,
     }
@@ -132,7 +129,6 @@ fn code_entry_allowed(kind: EntityKind, external_component: bool, item: &CodeRef
 fn code_entry_kind(item: &CodeRef) -> &'static str {
     match item {
         CodeRef::Symbol(_) => "symbol",
-        CodeRef::Label(_) => "label",
         CodeRef::File(_) => "file",
         CodeRef::Glob(_) => "glob",
         CodeRef::Package(_) => "package",
@@ -727,20 +723,6 @@ impl Graph {
             .or_else(|| self.impl_bind_loc(key))
     }
 
-    /// Location of a label that `key` binds under `code` or `verifiers`: its own line, else its
-    /// `impl.Bind`, else the entity.
-    #[must_use]
-    pub fn label_loc(&self, key: &EntityKey, label: &LabelRef) -> Option<SourceLoc> {
-        self.anchor_locs
-            .get(key)
-            .and_then(|locs| {
-                locs.code(&CodeRef::Label(label.clone()))
-                    .or_else(|| locs.verifier(&VerifierRef::Label(label.clone())))
-            })
-            .cloned()
-            .or_else(|| self.impl_bind_loc(key))
-    }
-
     /// Location of the `impl.Bind` of `key`, else of the entity.
     #[must_use]
     pub fn impl_bind_loc(&self, key: &EntityKey) -> Option<SourceLoc> {
@@ -819,24 +801,6 @@ impl Graph {
         self.impl_bindings
             .get(key)
             .map(|binding| binding.symbol_refs().collect())
-            .unwrap_or_default()
-    }
-
-    /// `@ael-label` references attached to `key` via `impl.Bind.code`.
-    #[must_use]
-    pub fn code_label_refs(&self, key: &EntityKey) -> Vec<&LabelRef> {
-        self.impl_bindings
-            .get(key)
-            .map(|binding| binding.code_label_refs().collect())
-            .unwrap_or_default()
-    }
-
-    /// All `@ael-label` references attached to `key` via `impl.Bind.code` or `impl.Bind.verifiers`.
-    #[must_use]
-    pub fn label_refs(&self, key: &EntityKey) -> Vec<&LabelRef> {
-        self.impl_bindings
-            .get(key)
-            .map(MergedImplBinding::all_label_refs)
             .unwrap_or_default()
     }
 

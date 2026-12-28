@@ -721,7 +721,6 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: true,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
-    label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
     notes: &[
         "Experimental. Add `experimental = [\"lang:solidity\"]` under `[ael]` in `.ael/kcl.mod` to enable Solidity.",
         "Foundry remappings take precedence over library paths and npm workspace packages. Overloads share one qualified symbol.",
@@ -803,12 +802,6 @@ impl core::Language for SolidityLang {
                 "string_literal",
                 "hex_string_literal",
                 "unicode_string_literal",
-            ],
-            label_scope_kinds: &[
-                "function_definition",
-                "constructor_definition",
-                "modifier_definition",
-                "fallback_receive_definition",
             ],
             ..SyntaxRules::DEFAULT
         }

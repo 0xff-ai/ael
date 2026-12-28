@@ -192,8 +192,7 @@ fn historical_scheme(#[case] scheme: u32, #[case] payload: &str) {
 }
 #[rstest]
 #[case::stale(vec![(API,SERVICE.replace("Service","Service: Sync"))],&["Service"])]
-#[case::verifiers(vec![("tests/spec.rs","#[test] fn safe() { assert!(false); }".into()),("proof.txt","different".into()),
-    ("src/guard.rs","// @ael-label guard\nfn guard() { changed(); }".into())],&["tests::spec::safe","proof.txt","guard"])]
+#[case::verifiers(vec![("tests/spec.rs","#[test] fn safe() { assert!(false); }".into()),("proof.txt","different".into())],&["tests::spec::safe","proof.txt"])]
 fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) {
     let (mut r, mut e) = fixture();
     r.write_fixture(
@@ -206,7 +205,7 @@ fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) 
                 scope=[ref.Component("api")]
                 binds = [
                     impl.Bind {
-                        verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt"),impl.Label("guard")]
+                        verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt")]
                     }
                 ]
             }
@@ -218,8 +217,6 @@ fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) 
             proof
         "#,
     );
-    let guard = "// @ael-label guard\nfn guard() { work(); }";
-    r.write("src/guard.rs", guard);
     e.pin().unwrap();
     let base = legacy(&mut r, true);
     let old = pins(&r);
@@ -241,7 +238,7 @@ fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) 
         assert!(!r.path(PINS).exists());
     } else {
         e.pin().unwrap();
-        assert_eq!(e.diff(&base, &Worktree).unwrap().pinned_changes.len(), 3);
+        assert_eq!(e.diff(&base, &Worktree).unwrap().pinned_changes.len(), 2);
     }
 }
 #[test]
@@ -308,51 +305,13 @@ fn migration_changes(#[case] status: PinnedChangeStatus) {
     }
 }
 #[test]
-fn scheme_partial_label() {
-    let (mut r, mut e) = fixture();
-    bind(&r, "impl.Label('gate'),impl.Symbol('Service')", "");
-    let tag = "// @ael-label gate\n";
-    let src = format!("{tag}{SERVICE}");
-    r.write(API, &src);
-    e.pin().unwrap();
-    let base = commit(&mut r);
-    let old = pins(&r);
-    r.write(API, &format!("{src}{tag}"));
-    let head = commit(&mut r);
-    assert!(!e.pins_are_current().unwrap());
-    let check = e.check(&accepted_opts()).unwrap();
-    let ds = check.diagnostics();
-    let mut labels = ds.iter().filter(|d| d.rule == DriftLabelModified);
-    assert!(labels.any(|d| d.loc.as_ref().unwrap().line == 8));
-    for d in snapshot_diffs(&mut e, &base, head) {
-        assert_diag(&d.drift_findings, DriftLabelModified, None, "", "label");
-        assert!(d.pinned_changes.is_empty());
-    }
-    for result in [e.pin(), e.migrate_pins()] {
-        assert!(result.unwrap_err().to_string().contains("gate"));
-        assert_eq!(pins(&r), old);
-    }
-    let edited = src.replace("{ 1 }", "{ 2 }");
-    r.write(API, &edited);
-    e.pin().unwrap();
-    let d = e.diff(&base, &Worktree).unwrap();
-    assert_eq!(d.pinned_changes.len(), 1);
-    assert_eq!(d.pinned_changes[0].status, Repinned);
-    r.write(API, &format!("{edited}{tag}"));
-    let d = e.diff(&base, &Worktree).unwrap();
-    assert!(d.pinned_changes.is_empty());
-    let ds = d.drift_findings;
-    assert_diag(&ds, DriftLabelModified, None, "gate", "partial");
-}
-#[test]
 fn readonly_scheme_summary() {
     let (mut r, _) = fixture();
     for (scheme, key, h) in [(1, "old", "a"), (2, "new", "b")] {
         let data = json!({"scheme":scheme,"entities":{"component.api":{
         "signatures":{"Service":{"file":API,"signature_hash":h},(key):{"file":API}},
         "verifier_symbols":{"verify":{"file":API,"signature_hash":h,"body_hash":h}},
-        "verifier_files":{"proof.txt":{"content_hash":h}},
-        "labels":{"guard":{"scope_hashes":[h]}}
+        "verifier_files":{"proof.txt":{"content_hash":h}}
         }}});
         r.write(PINS, &data.to_string());
         if scheme == 1 {
@@ -362,7 +321,7 @@ fn readonly_scheme_summary() {
     let git = GitRepo::new(r.root());
     let msg = &git.check_readonly_spec(&GitRev::head()).unwrap()[0].message;
     assert!(msg.contains("pin scheme 1 → 2"));
-    let keys = ["old", "new", "verify", "proof.txt", "guard"];
+    let keys = ["old", "new", "verify", "proof.txt"];
     assert!(keys.iter().all(|s| msg.contains(s)));
     assert!(!msg.contains("Service"));
 }

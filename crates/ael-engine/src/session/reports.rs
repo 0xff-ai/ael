@@ -351,7 +351,7 @@ pub struct SourceSlice {
 }
 
 /// Changes between the prior `.ael/ael.pins` and the newly written one: every added, removed,
-/// or updated signature, verifier, and label, each of which needs review.
+/// or updated signature or verifier, each of which needs review.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinDelta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -365,7 +365,6 @@ pub struct PinReport {
     pub entities: usize,
     pub signatures: usize,
     pub verifiers: usize,
-    pub labels: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delta: Option<PinDelta>,
 }

@@ -15,7 +15,7 @@
         "crates::ael-wasm::src::snapshot::tests::file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "6daa2bfcef82de0e61efae660a1b3c030876ca47018cdee212f77c3622a86639",
-          "body_hash": "98e866aac8a70d7ff857b8aab35fc228b0cec7e6b047df785d394ba9d39907ec"
+          "body_hash": "7926e1ca58219f6c758b45746b3bb8ccfb8f90461c9e9c8d78a110fd5aa947de"
         },
         "crates::ael-wasm::src::snapshot::tests::wasm_bundle_matches_every_registered_workbench_schema": {
           "file": "crates/ael-wasm/src/snapshot.rs",
@@ -345,10 +345,10 @@
           "signature_hash": "02370be5166830a442899b8432f6dcec276bf5082baed7ac5e985bcedc51be5a",
           "body_hash": "35042064eba6d6adb79f3e4c1bad784fad7ba90887f8240906eede2f48028835"
         },
-        "crates::ael-langs::tests::ast_suite::verification_index_and_scoped_labels_work_across_ignored_paths": {
+        "crates::ael-langs::tests::ast_suite::verification_index_resolves_tests_in_ignored_paths": {
           "file": "crates/ael-langs/tests/ast_suite.rs",
-          "signature_hash": "6e0fbb078f41b89ae22d644d4b9f9811884bef3e6c52cf02ad0a3c72887c5c4b",
-          "body_hash": "ac019aacc926a9eae8e9330cee1bca3493ba9ae552942cd780e48b7525fee3c1"
+          "signature_hash": "80ff8ab31a114da4998133b2aea1b20649ec3d2b94f01467edd66ead60fcc640",
+          "body_hash": "de089feb88fcb13cacca0313d99ab3b4893ecd99eb12fdb815fc572675597713"
         }
       }
     },
@@ -451,10 +451,10 @@
         }
       },
       "verifier_symbols": {
-        "crates::ael-engine::tests::it::drift_change_diff::pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files": {
+        "crates::ael-engine::tests::it::drift_change_diff::pin_records_signatures_and_verifiers_but_no_code_bodies_or_files": {
           "file": "crates/ael-engine/tests/it/drift_change_diff.rs",
-          "signature_hash": "7e954a892d1b37a335d2a6fc5c1a1a8fdd88692f06c438e42e7a9d49b4cf1925",
-          "body_hash": "8e3c7599ec668d27cc1e0dc40e9a7e60762f9d76824ce2db4f5378d18dd626b2"
+          "signature_hash": "c7cc98f4fdf9bfc7c6e08f2da53a1908ba480d81f46941b1e251d59e011630e3",
+          "body_hash": "7b43521245331235a28c1e271e5a8eb5707eb6628c9926c12c0393852ef26f33"
         },
         "crates::ael-engine::tests::it::drift_change_diff::shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight": {
           "file": "crates/ael-engine/tests/it/drift_change_diff.rs",
