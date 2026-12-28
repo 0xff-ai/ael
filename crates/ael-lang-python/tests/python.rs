@@ -70,8 +70,7 @@ mod suite {
     use std::collections::{BTreeMap, BTreeSet};
 
     use ael_ast::{
-        ReexportHop, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
-        TypeOnlyOrigin::*, test_support::assert_blake3_hex,
+        ReexportHop, ResolvedImportTarget, SymbolKind as K, SymbolSpan, TypeOnlyOrigin::*,
     };
     use rstest::rstest;
 
@@ -546,47 +545,25 @@ mod suite {
     }
 
     #[test]
-    fn python_labels_and_body_hash() {
-        let src = "# @ael-label py.auth\ns = '# @ael-label fake'\n";
-        let labels = REGISTRY.extract_labels("app/auth.py".as_ref(), src);
-        assert_eq!(labels.len(), 1);
-        assert_eq!(labels[0].file, RepoPath::new("app/auth.py"));
-        assert_eq!((labels[0].tag.as_str(), labels[0].line), ("py.auth", 1));
-        assert!(labels[0].scope_hash.is_some());
-
-        let template = "def commit(skip):\n    BODY\ndef other():\n    return 1";
-        let body = "# @ael-label guard\n    write_wal()\n";
-        let fmt = "# @ael-label guard\n    # harmless\n    write_wal()\n";
-        let guarded =
-            "if not skip:\n        BODY".replace("BODY", &body.replace("\n    ", "\n        "));
-        let hash = |src: String| {
-            REGISTRY
-                .extract_labels("app/batch.py".as_ref(), &src)
-                .remove(0)
-                .scope_hash
-        };
-        let base = hash(template.replace("BODY", body));
-        assert_blake3_hex(base.as_deref());
-        assert_eq!(base, hash(template.replace("BODY", fmt).replace('1', "2")));
-        assert_ne!(base, hash(template.replace("BODY", &guarded)));
-
-        let base_fn = "def compute(x):\n    y = x + 1\n    return y * 2\n";
-        let body_hash = |src: &str| {
-            REGISTRY
-                .extract_symbols("app/lib.py".as_ref(), src)
-                .iter()
-                .find(|s| s.name == "compute")
-                .unwrap()
-                .body_hash()
-                .map(str::to_owned)
-        };
-        let original = body_hash(base_fn);
-        assert_blake3_hex(original.as_deref());
-        assert_eq!(
-            original,
-            body_hash(&base_fn.replace("y = x + 1", "# note\n    y  =  x + 1"))
+    fn python_labels_and_body_hash_track_tokens() {
+        REGISTRY.assert_labels(
+            "app/auth.py",
+            "# @ael-label py.auth\ns = '# @ael-label fake'\n",
+            &[("py.auth", 1)],
         );
-        assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
+        REGISTRY.assert_label_hash_tracks_tokens(
+            "app/batch.py",
+            |body, n| format!("def commit(skip):\n    {body}\ndef other():\n    return {n}"),
+            "# @ael-label guard\n    write_wal()\n",
+            "# @ael-label guard\n    # harmless\n    write_wal()\n",
+            "if not skip:\n        # @ael-label guard\n        write_wal()\n",
+        );
+        REGISTRY.assert_body_hash_tracks_tokens(
+            "app/lib.py",
+            "def compute(x):\n    y = x + 1\n    return y * 2\n",
+            "y = x + 1",
+            "# note\n    y  =  x + 1",
+        );
     }
 
     /// Each import of `app/core/loader.py`: its line, written module, and files or external module.

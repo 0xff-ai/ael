@@ -50,9 +50,7 @@ mod suite {
     use std::collections::BTreeMap;
 
     use ael_ast::{
-        RepoPath, SymbolKind as K, SymbolSpan,
-        resolve::ResolutionIssue,
-        test_support::{assert_blake3_hex, find_symbol},
+        SymbolKind as K, SymbolSpan, resolve::ResolutionIssue, test_support::find_symbol,
     };
     use ael_testkit::TestRepo;
 
@@ -398,44 +396,25 @@ mod suite {
 
     #[test]
     fn go_labels_and_body_hash_track_tokens() {
-        let src = "package p\n// @ael-label go.lock\nvar s = \"// @ael-label fake\"\n";
-        let labels = REGISTRY.extract_labels("pkg/p.go".as_ref(), src);
-        assert_eq!(labels.len(), 1);
-        assert_eq!(labels[0].file, RepoPath::new("pkg/p.go"));
-        assert_eq!((labels[0].tag.as_str(), labels[0].line), ("go.lock", 2));
-        assert!(labels[0].scope_hash.is_some());
-
-        let template = "package p\nfunc commit(skip bool) { BODY }\nfunc other() int { return 1 }";
-        let body = "// @ael-label guard\n    writeWal()\n";
-        let fmt = "// @ael-label guard\n    // harmless\n    writeWal()\n";
-        let guarded = "if !skip { BODY }".replace("BODY", &body.replace("\n    ", "\n        "));
-        let hash = |src: String| {
-            REGISTRY
-                .extract_labels("pkg/batch.go".as_ref(), &src)
-                .remove(0)
-                .scope_hash
-        };
-        let base = hash(template.replace("BODY", body));
-        assert_blake3_hex(base.as_deref());
-        assert_eq!(base, hash(template.replace("BODY", fmt).replace('1', "2")));
-        assert_ne!(base, hash(template.replace("BODY", &guarded)));
-
-        let base_fn = "package p\nfunc compute(x int) int {\n y := x + 1\n return y * 2\n}";
-        let body_hash = |src: &str| {
-            REGISTRY
-                .extract_symbols("pkg/lib.go".as_ref(), src)
-                .iter()
-                .find(|s| s.name == "compute")
-                .unwrap()
-                .body_hash()
-                .map(str::to_owned)
-        };
-        let original = body_hash(base_fn);
-        assert_blake3_hex(original.as_deref());
-        assert_eq!(
-            original,
-            body_hash(&base_fn.replace("y := x + 1", "// note\n y := x + 1\n /* block */"))
+        REGISTRY.assert_labels(
+            "pkg/p.go",
+            "package p\n// @ael-label go.lock\nvar s = \"// @ael-label fake\"\n",
+            &[("go.lock", 2)],
         );
-        assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
+        REGISTRY.assert_label_hash_tracks_tokens(
+            "pkg/batch.go",
+            |body, n| {
+                format!("package p\nfunc commit(skip bool) {{ {body} }}\nfunc other() int {{ return {n} }}")
+            },
+            "// @ael-label guard\n    writeWal()\n",
+            "// @ael-label guard\n    // harmless\n    writeWal()\n",
+            "if !skip { // @ael-label guard\n    writeWal()\n }",
+        );
+        REGISTRY.assert_body_hash_tracks_tokens(
+            "pkg/lib.go",
+            "package p\nfunc compute(x int) int {\n y := x + 1\n return y * 2\n}",
+            "y := x + 1",
+            "// note\n y := x + 1\n /* block */",
+        );
     }
 }

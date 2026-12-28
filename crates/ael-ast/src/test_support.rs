@@ -64,6 +64,79 @@ impl Registry {
         TestIndex(SymbolIndex::build_with_registry(root, &config, self))
     }
 
+    /// Assert that `source` yields exactly the `expected` `(tag, line)` labels in order, each in
+    /// `file` and with a scope hash.
+    #[track_caller]
+    pub fn assert_labels(&self, file: &str, source: &str, expected: &[(&str, usize)]) {
+        let labels = self.extract_labels(Path::new(file), source);
+        let found: Vec<_> = labels
+            .iter()
+            .map(|label| (label.tag.as_str(), label.line))
+            .collect();
+        assert_eq!(found, expected);
+        for label in &labels {
+            assert_eq!(label.file.as_str(), file);
+            assert_blake3_hex(label.scope_hash.as_deref());
+        }
+    }
+
+    /// Assert that the first label's scope hash covers the tokens of its own callable and nothing
+    /// else.
+    ///
+    /// `source(body, n)` renders the labelled callable around `body`, and a sibling that contains
+    /// `n`. `reformatted` differs from `body` only in comments and whitespace; `guarded` adds a
+    /// condition around it.
+    #[track_caller]
+    pub fn assert_label_hash_tracks_tokens(
+        &self,
+        file: &str,
+        source: impl Fn(&str, u32) -> String,
+        body: &str,
+        reformatted: &str,
+        guarded: &str,
+    ) {
+        let hash = |source: String| {
+            self.extract_labels(Path::new(file), &source)
+                .swap_remove(0)
+                .scope_hash
+        };
+        let base = hash(source(body, 1));
+        assert_blake3_hex(base.as_deref());
+        assert_eq!(base, hash(source(reformatted, 2)), "comments or a sibling");
+        assert_ne!(base, hash(source(guarded, 1)), "added condition");
+    }
+
+    /// Assert that the body hash of the function `compute` ignores comments and whitespace but
+    /// covers its tokens.
+    ///
+    /// `source` must contain `x + 1` and `statement`; `reformatted` differs from `statement` only
+    /// in comments and whitespace.
+    #[track_caller]
+    pub fn assert_body_hash_tracks_tokens(
+        &self,
+        file: &str,
+        source: &str,
+        statement: &str,
+        reformatted: &str,
+    ) {
+        let hash = |source: &str| {
+            self.extract_symbols(Path::new(file), source)
+                .iter()
+                .find(|span| span.name == "compute")
+                .expect("function `compute`")
+                .body_hash()
+                .map(str::to_owned)
+        };
+        let edit = |from: &str, to: &str| {
+            assert!(source.contains(from), "`{from}` is not in the source");
+            hash(&source.replace(from, to))
+        };
+        let base = hash(source);
+        assert_blake3_hex(base.as_deref());
+        assert_eq!(base, edit(statement, reformatted), "comments");
+        assert_ne!(base, edit("x + 1", "x + 2"), "changed token");
+    }
+
     /// Assert that building `root` cold matches sequentially inserting every non-excluded file
     /// into [`SymbolIndex::for_checkout`] followed by [`SymbolIndex::refresh_probes`].
     #[track_caller]
