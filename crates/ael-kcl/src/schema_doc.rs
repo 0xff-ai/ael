@@ -180,7 +180,7 @@ impl OntologyReference {
     /// - a schema name (e.g. `"Component"`, `"Bind"`, `"Waiver"`),
     /// - a qualified `module.Schema` or `module.TypeAlias` name (e.g. `"security.Label"`,
     ///   `"impl.Bind"`, `"packs.security.Label"`, `"ael.Component"`),
-    /// - a type alias name (e.g. `"Privilege"`, `"Visibility"`), or
+    /// - a type alias name (e.g. `"Privilege"`, `"Mechanism"`), or
     /// - a module/pack name (e.g. `"security"`, `"packs.security"`, `"impl"`, `"change"`,
     ///   `"arch"`, `"ael.arch"`, `"ael"`).
     ///

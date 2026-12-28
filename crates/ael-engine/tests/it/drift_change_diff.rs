@@ -352,7 +352,7 @@ fn diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions() {
     repo.with_kcl_mod("repo", &[])
         .spec(
             "system.k",
-            "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha.\"\n}\nael.Operation(ref.component(\"alpha\"), \"run\") {\n    title = \"Run\", statement = \"Run.\"\n}\nimpl.Bind(ref.component(\"alpha\")) {\n    code = [impl.glob(\"src/lib.rs\")]\n}\nimpl.Bind(ref.component(\"alpha\").operation(\"run\")) {\n    code = [impl.symbol(\"run\")]\n}\n",
+            "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha.\"\n    forbids = [ref.component(\"beta\")]\n}\nael.Component(\"beta\") {\n    title = \"Beta\", statement = \"Beta.\"\n}\nael.Operation(ref.component(\"alpha\"), \"run\") {\n    title = \"Run\", statement = \"Run.\"\n}\nimpl.Bind(ref.component(\"alpha\")) {\n    code = [impl.glob(\"src/lib.rs\")]\n}\nimpl.Bind(ref.component(\"alpha\").operation(\"run\")) {\n    code = [impl.symbol(\"run\")]\n}\n",
         )
         .write(
             "src/lib.rs",
@@ -362,7 +362,7 @@ fn diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions() {
 
     repo.spec(
         "system.k",
-        "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha v2.\"\n    visibility = \"internal\"\n}\nael.Operation(ref.component(\"alpha\"), \"run\") {\n    title = \"Run\", statement = \"Run.\"\n}\nimpl.Bind(ref.component(\"alpha\")) {\n    code = [impl.glob(\"src/lib.rs\")]\n}\nimpl.Bind(ref.component(\"alpha\").operation(\"run\")) {\n    code = [impl.symbol(\"run\")]\n}\n",
+        "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"alpha\") {\n    title = \"Fixture\", statement = \"Alpha v2.\"\n}\nael.Component(\"beta\") {\n    title = \"Beta\", statement = \"Beta.\"\n}\nael.Operation(ref.component(\"alpha\"), \"run\") {\n    title = \"Run\", statement = \"Run.\"\n}\nimpl.Bind(ref.component(\"alpha\")) {\n    code = [impl.glob(\"src/lib.rs\")]\n}\nimpl.Bind(ref.component(\"alpha\").operation(\"run\")) {\n    code = [impl.symbol(\"run\")]\n}\n",
     )
     .write(
         "src/lib.rs",
@@ -375,7 +375,7 @@ fn diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions() {
     assert!(git_diff.diff.breaking_changes.iter().any(|b| matches!(
         b,
         BreakingChange::FieldChanged { key, field }
-            if *key == EntityKey::new(EntityKind::Component, "alpha") && field == "visibility"
+            if *key == EntityKey::new(EntityKind::Component, "alpha") && field == "forbids[component.beta]"
     )));
     assert_diag(
         &git_diff.drift_findings,

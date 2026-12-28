@@ -233,7 +233,7 @@ describe('sourceRows', () => {
   it('a finding follows the line it flags; ones past the end pin to the last line', () => {
     const f = (line: number) => ({
       line,
-      rule: 'arch/visibility' as const,
+      rule: 'arch/forbidden-dep' as const,
       severity: 'error' as const,
       message: `${line}`,
     });

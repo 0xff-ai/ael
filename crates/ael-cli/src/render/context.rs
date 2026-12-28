@@ -343,7 +343,6 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         .map(|cmp| {
             let mut details = Vec::new();
             if let Some(spec) = cmp.as_component() {
-                details.push(DetailItem::line(format!("visibility: {}", spec.visibility)));
                 details.extend(
                     spec.runtime
                         .iter()

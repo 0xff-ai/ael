@@ -94,9 +94,9 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 33] = [$(Self::$variant),+];
+            pub const ALL: [Self; 32] = [$(Self::$variant),+];
 
-            /// Canonical human-readable rule slug (e.g. `"arch/visibility"`).
+            /// Canonical human-readable rule slug (e.g. `"arch/forbidden-dep"`).
             #[must_use]
             pub const fn as_str(self) -> &'static str {
                 match self {
@@ -207,13 +207,6 @@ define_rules! {
         statement: "Fires when a file under `.ael/` outside `.ael/.gen/` differs from a protected base without human acceptance.",
         fix: "Review the listed paths against the base. Undo only your own unintended changes. Leave other edits intact.",
         escalate: "Ask the user to review intentional changes.",
-    },
-    ArchVisibility => {
-        slug: "arch/visibility",
-        category: Arch,
-        statement: "Fires when an entity outside an `internal` component's parent subtree reaches that component or its descendants through `uses`, `uses` parts, `calls`, `reads`, `writes` or `derived_from`.",
-        fix: "Route the cross-boundary dependency through a `public` component API or move the caller inside the target's parent subtree.",
-        escalate: "Ask the owner for review if the target component's `visibility` should be promoted or boundaries redrawn.",
     },
     ArchForbiddenDep => {
         slug: "arch/forbidden-dep",

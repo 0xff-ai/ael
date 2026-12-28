@@ -83,7 +83,7 @@ function Badge({ children, mono = false }: { children: ReactNode; mono?: boolean
   );
 }
 
-/** Visibility, `external` when it is, the runtime, the parent; then the way into the graph. */
+/** `external` when it is, the runtime, the parent; then the way into the graph. */
 function Standing({
   detail,
   spec,
@@ -105,7 +105,6 @@ function Standing({
     't-label ml-auto inline-flex h-5 shrink-0 items-center gap-1 text-secondary hover:text-ink';
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
-      <Badge>{spec.visibility}</Badge>
       {spec.external && <Badge>external</Badge>}
       {spec.runtime !== undefined && <Badge mono>{spec.runtime}</Badge>}
       {spec.parent !== undefined && (

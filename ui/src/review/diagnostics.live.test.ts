@@ -8,15 +8,15 @@ it('orders categories by registry, rules by first occurrence and findings by inp
   const [first] = report.diagnostics;
   if (!first) throw new Error('expected a forbidden dependency');
   const second = { ...first, message: 'another dependency' };
-  const visibility = { ...first, rule: 'arch/visibility' } as const;
+  const undeclared = { ...first, rule: 'arch/undeclared-call' } as const;
   const duplicate = { ...first, rule: 'spec/duplicate-id' } as const;
-  const diagnostics = [first, visibility, duplicate, second];
+  const diagnostics = [first, undeclared, duplicate, second];
   const { groups } = groupDiagnostics({ ...report, diagnostics });
   expect(groups.map((g) => g.category)).toEqual(['spec', 'arch']);
   expect(groups.flatMap((g) => g.rules.map((r) => r.items.map((item) => item.d)))).toEqual([
     [duplicate],
     [first, second],
-    [visibility],
+    [undeclared],
   ]);
 });
 

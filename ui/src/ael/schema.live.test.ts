@@ -116,7 +116,7 @@ describe('strictness', () => {
   it('preserves own extension keys without changing the map prototype', () => {
     const entity = {
       key: { kind: 'component', id: 'test' },
-      body: { Component: { external: false, visibility: 'internal' } },
+      body: { Component: { external: false } },
       title: 'Test',
       statement: '',
     };

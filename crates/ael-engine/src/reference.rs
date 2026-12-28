@@ -204,7 +204,7 @@ pub struct DepthAdvisoryDoc {
 
 /// Load the live AEL rule registry from [`Rule::ALL`], optionally filtered by an
 /// exact [`RuleCategory`] name (case-insensitive, e.g. `"security"`, `"arch"`) or an exact
-/// [`Rule`] slug (case-insensitive, e.g. `"security/taint"`, `"arch/visibility"`).
+/// [`Rule`] slug (case-insensitive, e.g. `"security/taint"`, `"arch/forbidden-dep"`).
 ///
 /// # Errors
 /// Returns [`EngineError::InvalidInput`] if `filter` is non-empty and matches neither a known
@@ -394,12 +394,12 @@ mod tests {
                 .all(|r| r.category == RuleCategory::Security)
         );
 
-        let single = rules_reference(Some("arch/visibility")).expect("exact rule slug filter");
+        let single = rules_reference(Some("arch/forbidden-dep")).expect("exact rule slug filter");
         assert_eq!(single.rules.len(), 1);
-        assert_eq!(single.rules[0].slug, "arch/visibility");
+        assert_eq!(single.rules[0].slug, "arch/forbidden-dep");
 
         let md = single.render_markdown();
-        assert!(md.contains("arch/visibility"));
+        assert!(md.contains("arch/forbidden-dep"));
 
         let err = rules_reference(Some("not-a-rule")).expect_err("unknown rule must fail");
         assert!(matches!(err, EngineError::InvalidInput(_)));

@@ -564,7 +564,7 @@
         "crates::ael-model::src::tests::static_checks_and_agent_diagnostics_fire_accurately": {
           "file": "crates/ael-model/src/tests.rs",
           "signature_hash": "fbeda227a75b6947193b6d7ccdb6df1d9c2fe7adc1cc49d492db154de595908c",
-          "body_hash": "1c72e9a8385fef0d0ec48e932690eb08a4d35719813fe027b90cf3fa507213b1"
+          "body_hash": "1550f6d89c6bc4c5bb535d2c8e00b614428892956b3fa8885c232f4c2e97889f"
         }
       }
     },

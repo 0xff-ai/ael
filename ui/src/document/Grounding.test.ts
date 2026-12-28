@@ -67,7 +67,7 @@ it('applies forbid styling only to forbids edges and excludes forbids_per decisi
       key: { kind: 'component', id: 'vdbe' },
       title: 'VDBE',
       statement: 'Bytecode interpreter.',
-      body: { Component: { external: false, visibility: 'public' } },
+      body: { Component: { external: false } },
     },
     outgoing: [
       {
@@ -87,7 +87,7 @@ it('applies forbid styling only to forbids edges and excludes forbids_per decisi
       key: { kind: 'component', id: 'wal' },
       title: 'WAL',
       statement: 'Write-ahead log.',
-      body: { Component: { external: false, visibility: 'public' } },
+      body: { Component: { external: false } },
     },
     incoming: [
       {

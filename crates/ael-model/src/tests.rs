@@ -183,8 +183,8 @@ impl Scn {
     fn cmp_with(self, id: &str, raw: Value) -> Self {
         self.entity(K::Component, id, raw)
     }
-    fn cmp_child(self, id: &str, parent: &str, vis: &str) -> Self {
-        self.cmp_with(id, json!({ "parent": rc(parent), "visibility": vis }))
+    fn cmp_child(self, id: &str, parent: &str) -> Self {
+        self.cmp_with(id, json!({ "parent": rc(parent) }))
     }
     fn iface(self, id: &str, mechanism: &str) -> Self {
         self.entity(K::Interface, id, json!({ "mechanism": mechanism }))
@@ -389,7 +389,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "assumes": [rasm("asm_fsync")]
         })),
         (K::Component, "storage", json!({
-            "parent": null, "external": false, "visibility": "public", "runtime": "tokio",
+            "parent": null, "external": false, "runtime": "tokio",
             "uses": [rc("fs")], "forbids": [rc("net")], "implements": [ri("kv_api")],
             "consumes": [ri("disk_io")], "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),
@@ -682,14 +682,14 @@ fn null_defaults_for_change_base_and_effect_spec() {
     let change: Change = serde_json::from_value(json!({
         "id": "mig-1", "title": "Migration", "statement": null, "rationale": null, "base": null,
         "motivated_by": null, "deprecates": null,
-        "waivers": [{ "rule": "arch/visibility", "scope": null, "reason": null }]
+        "waivers": [{ "rule": "arch/forbidden-dep", "scope": null, "reason": null }]
     }))
     .unwrap();
     assert_eq!(change.base, "main");
     assert_eq!(change.statement, "");
     assert_eq!(
         change.waivers[0].rule,
-        WaiverRule::Rule(Rule::ArchVisibility)
+        WaiverRule::Rule(Rule::ArchForbiddenDep)
     );
     assert!(change.waivers[0].scope.is_empty());
     assert_eq!(change.waivers[0].reason, "");
@@ -742,10 +742,6 @@ fn domain_types_reject_invalid_values() {
     assert!(Entity::from_raw_map(bad_op.as_object().unwrap().clone()).is_err());
 
     assert!(EntityId::new("").is_err());
-
-    assert!(Visibility::Internal.is_narrower_than(Visibility::Public));
-    assert!(!Visibility::Public.is_narrower_than(Visibility::Internal));
-    assert!(!Visibility::Internal.is_narrower_than(Visibility::Internal));
 
     // `kind.id` and `kind:id` both parse, and an id may itself contain `::`.
     for (input, want) in [
@@ -923,7 +919,7 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
     let g = Scn::new()
         .sec_packs()
         .cmp("parent")
-        .cmp_child("child", "parent", "internal")
+        .cmp_child("child", "parent")
         .cmp_with(
             "outsider",
             json!({ "uses": [rc("child")], "forbids": [rc("child")] }),
@@ -954,7 +950,6 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
     assert_eq!(
         g.rules(),
         BTreeSet::from([
-            Rule::ArchVisibility,
             Rule::ArchForbiddenDep,
             Rule::SecurityTaint,
             Rule::ArchForbiddenEffect,
@@ -1046,56 +1041,9 @@ fn unresolved_refs_and_extra_refs_are_validated() {
 }
 
 #[test]
-fn visibility_propagation_cases() {
-    let cases: Vec<(&str, Scn, &[&str])> = vec![
-        (
-            "descendant_of_internal",
-            Scn::new()
-                .cmp("root")
-                .cmp_child("sub", "root", "internal")
-                .cmp_child("leaf", "sub", "public")
-                .op("leaf::work", "leaf")
-                .state_with("leaf::buf", "leaf", json!({ "access": "shared_read" }))
-                .cmp_with("sibling", json!({ "parent": rc("root"), "uses": [rc("leaf")] }))
-                .op_with("sibling::call_leaf", "sibling", json!({ "calls": [ro("leaf::work")], "reads": [rs("leaf::buf")] }))
-                .cmp_with("outsider", json!({ "uses": [rc("leaf")] }))
-                .op_with("outsider::call_leaf", "outsider", json!({ "calls": [ro("leaf::work")], "reads": [rs("leaf::buf")] })),
-            &["component.outsider", "operation.outsider::call_leaf", "operation.outsider::call_leaf"],
-        ),
-        (
-            "nested_internal",
-            Scn::new()
-                .cmp("root")
-                .cmp_child("sub", "root", "internal")
-                .cmp_child("nested_int", "sub", "internal")
-                .cmp_child("deep_leaf", "nested_int", "public")
-                .cmp_with("root_sibling_bad", json!({ "parent": rc("root"), "uses": [rc("deep_leaf")] }))
-                .cmp_with("sub_child_ok", json!({ "parent": rc("sub"), "uses": [rc("deep_leaf")] })),
-            &["component.root_sibling_bad"],
-        ),
-        (
-            "orphan_internal_fallback",
-            Scn::new()
-                .cmp_with("orphan_int", json!({ "parent": rc("missing_parent"), "visibility": "internal", "uses": [rc("orphan_child")] }))
-                .cmp_child("orphan_child", "orphan_int", "public")
-                .cmp_with("outside_orphan", json!({ "uses": [rc("orphan_child")] })),
-            &["component.outside_orphan"],
-        ),
-    ];
-
-    for (name, scn, want) in cases {
-        assert_eq!(
-            scn.build().entities_with(Rule::ArchVisibility),
-            want,
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn hierarchy_helpers_guard_missing_keys_and_prevent_spurious_arch_cascades() {
     let g = Scn::new()
-        .cmp_with("real_cmp", json!({ "visibility": "internal" }))
+        .cmp("real_cmp")
         .op("real_cmp::serve", "real_cmp")
         .state_with(
             "real_cmp::secret",
@@ -1898,14 +1846,14 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
     let before = Scn::new()
         .cmp_with(
             "core",
-            json!({ "statement": "Core service.", "visibility": "public" }),
+            json!({ "statement": "Core service.", "implements": [ri("core_api")] }),
         )
         .cmp("legacy")
         .build();
     let after = Scn::new()
         .cmp_with(
             "core_v2",
-            json!({ "statement": "Core service.", "visibility": "internal", "uses": [rc("legacy")] }),
+            json!({ "statement": "Core service.", "uses": [rc("legacy")] }),
         )
         .cmp("legacy")
         .build();
@@ -1918,13 +1866,13 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
     ));
     assert_eq!(
         breaking_field_set(&diff),
-        BTreeSet::from([("component.core_v2".to_string(), "visibility".to_string())])
+        BTreeSet::from([("component.core_v2".to_string(), "implements".to_string())])
     );
 
     let e_before = before.entities.get(&key(K::Component, "core")).unwrap();
     let e_after = after.entities.get(&key(K::Component, "core_v2")).unwrap();
     let field_diffs = e_before.diff_fields(e_after);
-    assert!(field_diffs.iter().any(|fc| fc.field == "visibility"));
+    assert!(field_diffs.iter().any(|fc| fc.field == "implements"));
 
     let mut dep = make_change("change.deprecate_legacy");
     dep.deprecates.push(key(K::Component, "legacy"));
@@ -2100,11 +2048,11 @@ fn waiver_rule_is_strict_explicit_slug_only() {
     let g = Scn::new().cmp("core").build();
     let core_k = key(K::Component, "core");
 
-    let valid: WR = serde_json::from_value(json!("arch/visibility")).unwrap();
-    assert_eq!(valid, WR::Rule(Rule::ArchVisibility));
+    let valid: WR = serde_json::from_value(json!("arch/undeclared-call")).unwrap();
+    assert_eq!(valid, WR::Rule(Rule::ArchUndeclaredCall));
     assert_eq!(
         serde_json::to_value(&valid).unwrap(),
-        json!("arch/visibility")
+        json!("arch/undeclared-call")
     );
     assert!(valid.validate("change.ok", None).is_none());
 
@@ -2133,7 +2081,7 @@ fn waiver_rule_is_strict_explicit_slug_only() {
 
     let mut chg = make_change("change.strict_waivers");
     chg.waivers = vec![
-        waiver(WR::Rule(Rule::ArchVisibility), vec![core_k.clone()]),
+        waiver(WR::Rule(Rule::ArchUndeclaredCall), vec![core_k.clone()]),
         waiver(WR::Unknown("lint/*".to_string()), vec![core_k.clone()]),
         waiver(WR::Rule(Rule::ArchDeprecatedCaller), vec![core_k]),
         waiver(WR::Rule(Rule::ArchForbiddenDep), vec![]),
@@ -2258,7 +2206,7 @@ fn component_use_rules_and_target_keyed_diff() {
     let cmp_secret_internal = ent(
         K::Component,
         "rdb_internal",
-        json!({ "parent": rc("persistence"), "visibility": "internal" }),
+        json!({ "parent": rc("persistence") }),
     );
     let cmp_other = ent(
         K::Component,
@@ -2373,7 +2321,6 @@ fn component_use_rules_and_target_keyed_diff() {
         (Rule::SpecInvalidDependency, "duplicate `uses`"),
         (Rule::SpecInvalidDependency, "not implemented"),
         (Rule::SpecInvalidDependency, "not owned"),
-        (Rule::ArchVisibility, "rdb_internal::raw_fd"),
         (Rule::ArchForbiddenDep, "rdb_internal::raw_fd"),
         (Rule::ArchStateAccess, "rdb::private_lock"),
     ] {
@@ -2607,7 +2554,7 @@ fn inherited_forbid_provenance_and_renamed_target_diff() {
 fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
     let g = Scn::new()
         .cmp("ledger")
-        .cmp_child("ledger_writer", "ledger", "internal")
+        .cmp_child("ledger_writer", "ledger")
         .op("append_entry", "ledger_writer")
         .inv("wal_before_balance", "safety", &["ledger"])
         .req(
