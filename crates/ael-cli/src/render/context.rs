@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use ael_model::{ComponentForbid, ComponentUse, Entity, EntityKey, EntityKind, StepTarget};
+use ael_model::{ComponentForbid, ComponentUse, Entity, EntityKey, EntityKind};
 use askama::Template;
 use itertools::Itertools as _;
 use serde_json::Value;
@@ -640,23 +640,15 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                     spec.effects.has.iter().join(", ")
                 )));
             }
-            let mut steps = Vec::new();
-            for step in &spec.steps {
-                match &step.target {
-                    StepTarget::Prose(s) => steps.push(s.clone()),
-                    other => {
-                        if let Some(k) = other.entity_key() {
-                            if let Some(action) = step.action.as_deref()
-                                && !action.is_empty()
-                            {
-                                steps.push(format!("`{k}` — {action}"));
-                            } else {
-                                steps.push(format!("`{k}`"));
-                            }
-                        }
-                    }
-                }
-            }
+            let steps: Vec<String> = spec
+                .steps
+                .iter()
+                .filter_map(|step| match (&step.run, &step.action) {
+                    (Some(target), Some(action)) => Some(format!("`{}` — {action}", target.key())),
+                    (Some(target), None) => Some(format!("`{}`", target.key())),
+                    (None, action) => action.clone(),
+                })
+                .collect();
             if !steps.is_empty() {
                 details.push(DetailItem::ordered("steps:", steps));
             }

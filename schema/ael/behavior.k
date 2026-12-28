@@ -45,25 +45,26 @@ schema Operation[_id: str](Entity):
     check:
         _effects_are_consistent(effects) if effects, "EffectSpec cannot both declare and forbid the same effect"
 
-schema Step[exec: OperationRef | FlowRef | ComponentRef | ExternRef]:
-    """Qualified `Flow.steps` entry attaching an `action` summary and/or `on_error` recovery target.
+schema Step:
+    """One entry of `Flow.steps`: something the flow runs, a description of what happens, or both.
 
     Examples
     --------
     ```kcl
-    ael.Step(ref.Component("card_vault")) {
+    ael.Step {
+        run = ref.Component("card_vault")
         action = "Detokenizes PAN inside PCI enclave and authorizes via card_network."
         on_error = ref.Operation("void_auth")
     }
     ```
     """
-    target: OperationRef | FlowRef | ComponentRef | ExternRef = exec
-    action?: str # Concise present-tense description of what `target` does at this step.
+    run?: OperationRef | FlowRef | ComponentRef | ExternRef # What this step runs.
+    action?: str # Concise present-tense description of what happens at this step. Required without `run`.
     on_error?: OperationRef | FlowRef # Fallback `Operation` or recovery `Flow` invoked on failure.
 
     check:
         len(action.strip()) > 0 if action is not Undefined and action is not None, "Step action must be non-empty when set"
-        (action and len(action.strip()) > 0) or on_error, "Step must declare at least one of action or on_error"
+        run or action, "Step must declare run or action"
 
 schema Flow[_id: str](Entity):
     """Multi-component pipeline, reconciliation loop, periodic loop, or crash-recovery path."""
@@ -73,7 +74,7 @@ schema Flow[_id: str](Entity):
     trigger?: OperationRef | str # Entry `Operation` or external event initiating the flow.
     watches?: [StateRef] # `State` entities observed to trigger `reconcile` or `loop` iterations.
     recovers?: [Ref] # Entities restored to a safe state (required when `mode == "recovery"`).
-    steps: [OperationRef | FlowRef | ComponentRef | ExternRef | str | Step] # Non-empty ordered steps (bare refs, prose strings, or `ael.Step(...)`).
+    steps: [Step] # Non-empty ordered steps.
     effects?: [Effect] | EffectSpec # Hazards declared or transitively forbidden across all steps and `on_error` handlers. A `ComponentRef` step is not looked inside, so its operations' effects are not checked. Neither is an `ExternRef` step.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this flow.
     preserves?: [InvariantRef] # `Invariant`s upheld by this flow's ordering or recovery semantics.

@@ -71,7 +71,7 @@ const KINDS: [(&str, &str); 11] = [
     ),
     (
         "flow.drain",
-        r#"ael.Flow("drain") {mode = "pipeline", title = "Drain", statement = "Empties the queue.", steps = [ref.Operation("run")]"#,
+        r#"ael.Flow("drain") {mode = "pipeline", title = "Drain", statement = "Empties the queue.", steps = [ael.Step {run = ref.Operation("run")}]"#,
     ),
     (
         "requirement.fast",

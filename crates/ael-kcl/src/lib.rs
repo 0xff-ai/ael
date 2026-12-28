@@ -13,6 +13,7 @@ mod layout;
 mod phases;
 mod references;
 mod schema_doc;
+mod steps;
 mod timeout;
 
 use std::fmt;

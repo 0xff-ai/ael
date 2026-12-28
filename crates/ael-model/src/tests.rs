@@ -48,11 +48,14 @@ fn rasm(id: &str) -> Value {
 fn key(kind: K, id: &str) -> EntityKey {
     EntityKey::new(kind, id)
 }
-fn step(target: Value) -> Value {
-    target
+fn step(run: Value) -> Value {
+    json!({ "run": run })
 }
-fn step_err(target: Value, on_error: Value) -> Value {
-    json!({ "target": target, "on_error": on_error })
+fn step_text(action: &str) -> Value {
+    json!({ "action": action })
+}
+fn step_err(run: Value, on_error: Value) -> Value {
+    json!({ "run": run, "on_error": on_error })
 }
 
 pub(crate) fn make_entity(kind: K, id: &str, raw: Value) -> Entity {
@@ -407,7 +410,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         })),
         (K::Flow, "write_path", json!({
             "mode": "pipeline", "trigger": ro("append"), "watches": [rs("wal_log")], "recovers": [rs("wal_log")],
-            "steps": [step_err(ro("append"), ro("seal")), step(rc("storage")), step(json!("emit metrics"))],
+            "steps": [step_err(ro("append"), ro("seal")), step(rc("storage")), step_text("emit metrics")],
             "effects": { "forbids": ["unsafe"] },
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),
@@ -514,8 +517,7 @@ fn entity_wire_shape_preserves_keys_and_tagged_bodies() {
         );
     }
 
-    // Effects split into `has`/`forbids`, and flow steps stay untagged (refs, prose, or
-    // annotated targets).
+    // Effects split into `has`/`forbids`, and a step omits the fields it does not set.
     let operation = wire(&entities[&K::Operation]);
     assert_eq!(
         operation["body"]["Operation"]["effects"],
@@ -525,9 +527,9 @@ fn entity_wire_shape_preserves_keys_and_tagged_bodies() {
     assert_eq!(
         flow["body"]["Flow"]["steps"],
         json!([
-            { "target": ro("append"), "on_error": ro("seal") },
-            rc("storage"),
-            "emit metrics",
+            { "run": ro("append"), "on_error": ro("seal") },
+            { "run": rc("storage") },
+            { "action": "emit metrics" },
         ])
     );
 }
@@ -612,22 +614,25 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
             ),
         ),
         (
-            "Step must declare",
-            decode_error::<Step>(json!({ "target": rc("card_vault") })),
+            "Step must declare run or action",
+            decode_error::<Step>(json!({ "on_error": ro("void_auth") })),
         ),
         (
-            "Step target",
-            decode_error::<Step>(json!({ "target": "Already prose", "action": "Duplicate prose" })),
+            "Step action must be non-empty",
+            decode_error::<Step>(json!({ "run": rc("card_vault"), "action": "  " })),
+        ),
+        (
+            "Step.run must be operation, flow or component",
+            decode_error::<Step>(json!({ "run": rs("wal") })),
         ),
     ] {
         assert!(err.contains(needle), "missing `{needle}` in {err}");
     }
 
-    // Steps decode from bare refs, bare prose, and annotated targets alike.
     for step in [
-        ro("scan"),
-        json!("Flush WAL buffer."),
-        json!({ "target": rc("card_vault"), "action": "Detokenize PAN." }),
+        json!({ "run": ro("scan") }),
+        json!({ "action": "Flush WAL buffer.", "on_error": rf("recover") }),
+        json!({ "run": rc("card_vault"), "action": "Detokenize PAN." }),
     ] {
         assert_eq!(round_trip::<Step>(step.clone()), step);
     }
@@ -1091,7 +1096,7 @@ fn arch_forbids_effects_and_invariant_coverage_cases() {
                 .op_with("launder", "a", json!({ "effects": ["unsafe"] }))
                 .flow_with("on_err_flow", json!({
                     "effects": { "forbids": ["unsafe"] },
-                    "steps": [step_err(rc("a"), ro("launder")), step(rc("b")), step(json!("prose step"))]
+                    "steps": [step_err(rc("a"), ro("launder")), step(rc("b")), step_text("prose step")]
                 })),
             &["flow.on_err_flow"],
             &["operation.launder"],
@@ -1102,7 +1107,7 @@ fn arch_forbids_effects_and_invariant_coverage_cases() {
                 .cmp("core")
                 .op_with("disk_sync", "core", json!({ "effects": ["io", "blocking"] }))
                 .op_with("hot_loop", "core", json!({ "calls": [ro("disk_sync")], "effects": { "has": ["allocates"], "forbids": ["blocking", "io"] } }))
-                .flow_with("inner_io", json!({ "effects": ["io"], "steps": [step(json!("write bytes"))] }))
+                .flow_with("inner_io", json!({ "effects": ["io"], "steps": [step_text("write bytes")] }))
                 .flow_with("outer_pure", json!({ "effects": { "forbids": ["io"] }, "steps": [step(rf("inner_io"))] })),
             &["flow.outer_pure", "operation.hot_loop"],
             &["operation.disk_sync", "flow.inner_io"],

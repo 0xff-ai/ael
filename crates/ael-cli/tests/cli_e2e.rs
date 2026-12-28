@@ -4988,7 +4988,7 @@ fn daemon_and_local_inspect_contract_and_scoped_scan_parity() {
             ael.Flow("write_path") {
                 mode = "pipeline"
                 title = "Fixture", statement = "Main write pipeline."
-                steps = [ref.Operation("append")]
+                steps = [ael.Step {run = ref.Operation("append")}]
                 effects = ael.EffectSpec { forbids = ["io"] }
             }
         "#,
@@ -5253,7 +5253,7 @@ fn inspect_through_the_daemon_prints_what_the_in_process_run_prints() {
                 ael.Flow("hot_loop") {
                     mode = "loop"
                     title = "Fixture", statement = "Latency-critical main tick loop."
-                    steps = [ref.Operation("tick")]
+                    steps = [ael.Step {run = ref.Operation("tick")}]
                     effects = ael.EffectSpec { forbids = ["io"] }
                 }
             "#,

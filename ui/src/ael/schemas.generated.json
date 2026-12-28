@@ -2828,53 +2828,39 @@
         "type": "object"
       },
       "Step": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/StepTarget"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "action": {
-                "type": "string"
-              },
-              "on_error": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/OperationRef"
-                  },
-                  {
-                    "$ref": "#/$defs/FlowRef"
-                  }
-                ],
-                "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`)."
-              },
-              "target": {
-                "$ref": "#/$defs/StepTarget"
-              }
-            },
-            "required": ["target"],
-            "type": "object"
-          }
-        ],
-        "description": "Single step in a `Flow`, accepting either a bare [`StepTarget`] or a structured `ael.Step`\nobject carrying a typed `target`, optional present-tense `action`, and/or `on_error`.\n\nSerializes as a bare [`StepTarget`] when neither `action` nor `on_error` is set."
-      },
-      "StepTarget": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/OperationRef"
-          },
-          {
-            "$ref": "#/$defs/FlowRef"
-          },
-          {
-            "$ref": "#/$defs/ComponentRef"
-          },
-          {
+        "additionalProperties": false,
+        "description": "One entry of `Flow.steps`: something the flow runs, a description of what happens, or both.\n\nDecoding rejects a step with neither `run` nor `action`, and one with a blank `action`.",
+        "properties": {
+          "action": {
             "type": "string"
+          },
+          "on_error": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OperationRef"
+              },
+              {
+                "$ref": "#/$defs/FlowRef"
+              }
+            ],
+            "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`)."
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OperationRef"
+              },
+              {
+                "$ref": "#/$defs/FlowRef"
+              },
+              {
+                "$ref": "#/$defs/ComponentRef"
+              }
+            ],
+            "description": "What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef`)."
           }
-        ],
-        "description": "Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`)."
+        },
+        "type": "object"
       },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
@@ -9453,53 +9439,39 @@
         "type": "object"
       },
       "Step": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/StepTarget"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "action": {
-                "type": "string"
-              },
-              "on_error": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/OperationRef"
-                  },
-                  {
-                    "$ref": "#/$defs/FlowRef"
-                  }
-                ],
-                "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`)."
-              },
-              "target": {
-                "$ref": "#/$defs/StepTarget"
-              }
-            },
-            "required": ["target"],
-            "type": "object"
-          }
-        ],
-        "description": "Single step in a `Flow`, accepting either a bare [`StepTarget`] or a structured `ael.Step`\nobject carrying a typed `target`, optional present-tense `action`, and/or `on_error`.\n\nSerializes as a bare [`StepTarget`] when neither `action` nor `on_error` is set."
-      },
-      "StepTarget": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/OperationRef"
-          },
-          {
-            "$ref": "#/$defs/FlowRef"
-          },
-          {
-            "$ref": "#/$defs/ComponentRef"
-          },
-          {
+        "additionalProperties": false,
+        "description": "One entry of `Flow.steps`: something the flow runs, a description of what happens, or both.\n\nDecoding rejects a step with neither `run` nor `action`, and one with a blank `action`.",
+        "properties": {
+          "action": {
             "type": "string"
+          },
+          "on_error": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OperationRef"
+              },
+              {
+                "$ref": "#/$defs/FlowRef"
+              }
+            ],
+            "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`)."
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OperationRef"
+              },
+              {
+                "$ref": "#/$defs/FlowRef"
+              },
+              {
+                "$ref": "#/$defs/ComponentRef"
+              }
+            ],
+            "description": "What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef`)."
           }
-        ],
-        "description": "Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`)."
+        },
+        "type": "object"
       },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
@@ -12802,53 +12774,39 @@
         "type": "object"
       },
       "Step": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/StepTarget"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "action": {
-                "type": "string"
-              },
-              "on_error": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/OperationRef"
-                  },
-                  {
-                    "$ref": "#/$defs/FlowRef"
-                  }
-                ],
-                "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`)."
-              },
-              "target": {
-                "$ref": "#/$defs/StepTarget"
-              }
-            },
-            "required": ["target"],
-            "type": "object"
-          }
-        ],
-        "description": "Single step in a `Flow`, accepting either a bare [`StepTarget`] or a structured `ael.Step`\nobject carrying a typed `target`, optional present-tense `action`, and/or `on_error`.\n\nSerializes as a bare [`StepTarget`] when neither `action` nor `on_error` is set."
-      },
-      "StepTarget": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/OperationRef"
-          },
-          {
-            "$ref": "#/$defs/FlowRef"
-          },
-          {
-            "$ref": "#/$defs/ComponentRef"
-          },
-          {
+        "additionalProperties": false,
+        "description": "One entry of `Flow.steps`: something the flow runs, a description of what happens, or both.\n\nDecoding rejects a step with neither `run` nor `action`, and one with a blank `action`.",
+        "properties": {
+          "action": {
             "type": "string"
+          },
+          "on_error": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OperationRef"
+              },
+              {
+                "$ref": "#/$defs/FlowRef"
+              }
+            ],
+            "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`)."
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OperationRef"
+              },
+              {
+                "$ref": "#/$defs/FlowRef"
+              },
+              {
+                "$ref": "#/$defs/ComponentRef"
+              }
+            ],
+            "description": "What a [`Step`] runs (`OperationRef | FlowRef | ComponentRef`)."
           }
-        ],
-        "description": "Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`)."
+        },
+        "type": "object"
       },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",

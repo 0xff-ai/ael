@@ -146,11 +146,11 @@ ael.Flow("evidence_review") {
     statement = "A maintainer investigates drift, updates accepted hashes and reviews the resulting differences against the same trusted base."
     trigger = "A developer intentionally changes a bound signature, label or verifier."
     steps = [
-        ael.Step(ref.Operation("compare_revisions")) {action = "Identify affected contracts and inspect the implementation and tests."}
-        "Run the relevant verifiers separately. Stop on failure or unintended drift."
-        ael.Step(ref.Operation("record_pins")) {action = "Record candidate evidence only after binding preflight succeeds."}
-        ael.Step(ref.Operation("compare_revisions")) {action = "Review every changed pin and any remaining blockers."}
-        "Obtain review for protected changes and require a successful strict verification."
+        ael.Step {run = ref.Operation("compare_revisions"), action = "Identify affected contracts and inspect the implementation and tests."}
+        ael.Step {action = "Run the relevant verifiers separately. Stop on failure or unintended drift."}
+        ael.Step {run = ref.Operation("record_pins"), action = "Record candidate evidence only after binding preflight succeeds."}
+        ael.Step {run = ref.Operation("compare_revisions"), action = "Review every changed pin and any remaining blockers."}
+        ael.Step {action = "Obtain review for protected changes and require a successful strict verification."}
     ]
     satisfies = [ref.Requirement("review_changes")]
 }

@@ -54,11 +54,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     }
 
     for (module, name, args) in [
-        (
-            "ael.behavior",
-            "Step",
-            &["exec: OperationRef | FlowRef | ComponentRef | ExternRef"][..],
-        ),
+        ("ael.behavior", "Step", &[][..]),
         ("ael.arch", "State", &["_id: str"]),
         ("packs.security", "Bind", &[]),
     ] {
@@ -66,7 +62,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         assert_eq!(item.args, args, "{name}");
         assert!(!item.checks.is_empty(), "{name}");
         if name == "Step" {
-            let example = format!("ael.{name}(");
+            let example = format!("ael.{name} {{");
             assert!(item.examples.as_deref().unwrap().contains(&example));
         }
     }

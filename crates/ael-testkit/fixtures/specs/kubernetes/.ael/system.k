@@ -316,10 +316,10 @@ ael.Flow("deployment_reconcile") {
     trigger = "watch: state.deployments | state.pods changes in state.informer_cache"
     watches = [ref.State("deployments"), ref.State("pods")]
     steps = [
-        "1. enqueue owning Deployment key on workqueue (deduplicated)"
-        "2. read desired Deployment spec and observed Pods from state.informer_cache"
-        "3. compute diff (scale up/down or rolling update surge/unavailable bounds)"
-        ref.Operation("resource_crud")
+        ael.Step {action = "1. enqueue owning Deployment key on workqueue (deduplicated)"}
+        ael.Step {action = "2. read desired Deployment spec and observed Pods from state.informer_cache"}
+        ael.Step {action = "3. compute diff (scale up/down or rolling update surge/unavailable bounds)"}
+        ael.Step {run = ref.Operation("resource_crud")}
     ]
     preserves = [ref.Invariant("optimistic_concurrency_rv")]
 }
@@ -331,9 +331,9 @@ ael.Flow("kubelet_pod_sync") {
     trigger = "watch: Pods assigned to this node OR periodic housekeeping sync"
     watches = [ref.State("pods"), ref.State("node_containers")]
     steps = [
-        "1. compare desired Pod spec against observed state.node_containers via CRI"
-        "2. create/start pod sandbox (CRI + CNI) and containers as needed"
-        "3. run liveness/readiness probes and report observed Pod status back to apiserver"
+        ael.Step {action = "1. compare desired Pod spec against observed state.node_containers via CRI"}
+        ael.Step {action = "2. create/start pod sandbox (CRI + CNI) and containers as needed"}
+        ael.Step {action = "3. run liveness/readiness probes and report observed Pod status back to apiserver"}
     ]
     preserves = [ref.Invariant("pod_sandbox_isolation")]
 }

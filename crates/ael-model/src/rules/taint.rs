@@ -94,7 +94,7 @@ impl<'a> TaintSolver<'a> {
         flows
     }
 
-    /// Flows that participate in an unconditional `target`-edge cycle (`Flow` can reach itself via >= 1
+    /// Flows that participate in an unconditional `run`-edge cycle (`Flow` can reach itself via >= 1
     /// flow step). Because AEL has no conditional branch syntax on steps, these flows conservatively
     /// preserve incoming taint (`out_taint(flow, Tainted)` seeded at `Tainted`) so steps following a
     /// recursive `FlowRef` remain checked rather than treated as unreachable or sanitized.
@@ -105,7 +105,7 @@ impl<'a> TaintSolver<'a> {
             let mut stack: Vec<EntityKey> = Vec::new();
             if let Some(steps) = flows.get(start) {
                 for step in *steps {
-                    if let Some(target) = step.target.flow_key()
+                    if let Some(target) = step.flow_key()
                         && flows.contains_key(&target)
                     {
                         stack.push(target);
@@ -122,7 +122,7 @@ impl<'a> TaintSolver<'a> {
                 }
                 if let Some(steps) = flows.get(&cur) {
                     for step in *steps {
-                        if let Some(target) = step.target.flow_key()
+                        if let Some(target) = step.flow_key()
                             && flows.contains_key(&target)
                             && !visited.contains(&target)
                         {
@@ -364,7 +364,7 @@ impl<'a> TaintSolver<'a> {
                     Taint::Clean
                 }
             }
-            StepTarget::Flow(_) | StepTarget::Prose(_) => in_taint,
+            StepTarget::Flow(_) => in_taint,
         }
     }
 
@@ -401,7 +401,7 @@ impl<'a> TaintSolver<'a> {
                 (self.graph.component_privilege(&cmp_key) == Privilege::Privileged)
                     .then_some(FlowViolation::PrivilegedSink(cmp_key))
             }
-            StepTarget::Flow(_) | StepTarget::Prose(_) => None,
+            StepTarget::Flow(_) => None,
         }
     }
 
@@ -435,8 +435,8 @@ impl<'a> TaintSolver<'a> {
     }
 
     fn eval_phase1_step(&mut self, state: &FlowState, step: &Step, step_in: Taint) -> Taint {
-        let run_out = match &step.target {
-            StepTarget::Flow(f_ref) if self.flows.contains_key(&f_ref.key()) => {
+        let run_out = match &step.run {
+            Some(StepTarget::Flow(f_ref)) if self.flows.contains_key(&f_ref.key()) => {
                 let target = f_ref.key();
                 let callee_clean = FlowState::new(target.clone(), Taint::Clean);
                 self.discover(callee_clean.clone());
@@ -454,7 +454,8 @@ impl<'a> TaintSolver<'a> {
                 }
                 self.read_joined_flow_out(&target, step_in)
             }
-            other => self.eval_non_flow_out_taint(other, step_in),
+            Some(target) => self.eval_non_flow_out_taint(target, step_in),
+            None => step_in,
         };
 
         // Recovery branches do not alter the caller's success-path `out_taint`, but we
@@ -474,7 +475,7 @@ impl<'a> TaintSolver<'a> {
     }
 
     /// Phase 1: monotone worklist converging `out_taint` for all reachable `(Flow, incoming_taint)`
-    /// states (discovering states across both `target` and `on_error` edges).
+    /// states (discovering states across both `run` and `on_error` edges).
     /// Phase 2: iterative multi-source backward sink propagation over the converged state graph.
     pub(crate) fn solve(
         mut self,
@@ -524,8 +525,8 @@ impl<'a> TaintSolver<'a> {
 
             let mut step_in = state.incoming;
             for step in steps {
-                let run_out = match &step.target {
-                    StepTarget::Flow(f_ref) if self.flows.contains_key(&f_ref.key()) => {
+                let run_out = match &step.run {
+                    Some(StepTarget::Flow(f_ref)) if self.flows.contains_key(&f_ref.key()) => {
                         let target = f_ref.key();
                         rev_edges
                             .entry(FlowState::new(target.clone(), step_in))
@@ -533,12 +534,13 @@ impl<'a> TaintSolver<'a> {
                             .insert(state.clone());
                         self.read_joined_flow_out(&target, step_in)
                     }
-                    other => {
-                        if let Some(sink) = self.direct_non_flow_violation(other, step_in) {
+                    Some(target) => {
+                        if let Some(sink) = self.direct_non_flow_violation(target, step_in) {
                             direct_violations.entry(state.clone()).or_insert(sink);
                         }
-                        self.eval_non_flow_out_taint(other, step_in)
+                        self.eval_non_flow_out_taint(target, step_in)
                     }
+                    None => step_in,
                 };
 
                 if let Some(err_target) = &step.on_error {

@@ -125,9 +125,9 @@ fn operation(component: &str, id: &str) -> Entity {
     entity(raw)
 }
 
-/// A `Flow` whose only step is the operation `step`.
-fn flow(id: &str, step: &str) -> Entity {
-    let steps = json!([{"kind": "operation", "id": step}]);
+/// A `Flow` whose only step runs the operation `operation`.
+fn flow(id: &str, operation: &str) -> Entity {
+    let steps = json!([{"run": {"kind": "operation", "id": operation}}]);
     let raw = json!({"kind": "flow", "id": id, "statement": "Pipeline.",
         "mode": "pipeline", "steps": steps});
     entity(raw)
@@ -994,7 +994,7 @@ fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
             ael.Operation("guard_a") { owner = ref.Component("core"), title = "Fixture", statement = "Guard." }
             ael.Flow("guarded_flow") {
                 mode = "pipeline", title = "Fixture", statement = "Guarded."
-                steps = [ref.Operation("guard_a")]
+                steps = [ael.Step {run = ref.Operation("guard_a")}]
             }
             ael.Invariant("gate_inv") {
                 title = "Fixture", statement = "Gate.", scope = [ref.Flow("guarded_flow")]

@@ -513,7 +513,7 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
         ael.Flow("f") { # error: spec/schema EffectSpec cannot both declare and forbid the same effect
             **_doc
             mode = "pipeline"
-            steps = [ref.Component("c")]
+            steps = [ael.Step {run = ref.Component("c")}]
             effects = ael.EffectSpec {has = ["io"], forbids = ["io"]}
         }
     "#
@@ -598,14 +598,14 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
         }
     "#
 )]
-#[case::step_empty_context(
+#[case::step_without_run_or_action(
     r#"
         //- .ael/system.k
         ael.Component("edge") { **_doc }
         ael.Flow("bad_flow") {
             mode = "pipeline"
             title = "Fixture", statement = "Bad flow."
-            steps = [ael.Step(ref.Component("edge")) {}] # error: spec/schema Step must declare at least one of action or on_error
+            steps = [ael.Step {on_error = ref.Flow("bad_flow")}] # error: spec/schema Step must declare run or action
         }
     "#
 )]
@@ -616,12 +616,51 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
         ael.Flow("bad_flow") {
             mode = "pipeline"
             title = "Fixture", statement = "Bad flow."
-            steps = [ael.Step(ref.Component("edge")) { action = "   " }] # error: spec/schema Step action must be non-empty when set
+            steps = [ael.Step { run = ref.Component("edge"), action = "   " }] # error: spec/schema Step action must be non-empty when set
         }
     "#
 )]
 fn ontology_kcl_checks_reject_invalid_declarations(#[case] fixture: &str) {
     check(fixture);
+}
+
+#[test]
+fn a_step_that_is_not_an_ael_step_is_reported_at_its_own_line() {
+    check(
+        r#"
+            //- .ael/system.k
+            ael.Component("edge") {**_doc}
+            ael.Operation("save") {**_doc, owner = ref.Component("edge")}
+            ael.Flow("upload") {
+                **_doc
+                mode = "pipeline"
+                steps = [
+                    ael.Step {action = "Reads the request."}
+                    "Checks the size." # error: spec/schema write `ael.Step {action = "..."}` around the text
+                    ref.Operation("save") # error: spec/schema write `ael.Step {run = ref.Operation("save")}`
+                    ael.Step(ref.Component("edge")) { # error: spec/schema `ael.Step` has no argument: write `ael.Step {run = ref.Component("edge")}`
+                        action = "Replies."
+                    }
+                ]
+            }
+        "#,
+    );
+}
+
+/// The entry is computed, so only KCL sees it, and KCL knows the line of the field.
+#[test]
+fn a_computed_step_of_the_wrong_type_is_reported_at_the_field() {
+    check(
+        r#"
+            //- .ael/system.k
+            _steps = ["Reads the request."]
+            ael.Flow("upload") {
+                **_doc
+                mode = "pipeline"
+                steps = _steps # error: spec/schema expected [Step]
+            }
+        "#,
+    );
 }
 
 #[test]
@@ -1548,18 +1587,19 @@ fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
                 mode = "pipeline"
                 title = "Fixture", statement = "End-to-end request flow."
                 steps = [
-                    ael.Step(ref.Component("edge")) {
+                    ael.Step {
+                        run = ref.Component("edge")
                         action = "Parses HTTP payload and authenticates caller."
                     }
-                    ref.Operation("apply")
-                    "Emits structured audit log."
+                    ael.Step {run = ref.Operation("apply")}
+                    ael.Step {action = "Emits structured audit log."}
                 ]
             }
         "#,
     );
 
     let ws = load_workspace(repo.root())
-        .expect("compile workspace with an explained forbid and bare Flow.steps");
+        .expect("compile workspace with an explained forbid and each form of `ael.Step`");
     assert!(!ws.graph.has_errors(), "{:#?}", ws.graph.diagnostics);
 
     let core = ws
@@ -1590,9 +1630,10 @@ fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
         Some("Parses HTTP payload and authenticates caller.")
     );
     assert_eq!(flow.steps[1].action, None);
+    assert_eq!(flow.steps[2].run, None);
     assert_eq!(
-        flow.steps[2].target,
-        ael_model::StepTarget::Prose("Emits structured audit log.".to_string())
+        flow.steps[2].action.as_deref(),
+        Some("Emits structured audit log.")
     );
 
     // Duplicate `forbids` target emits `spec/invalid-dependency`.
