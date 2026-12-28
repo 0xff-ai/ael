@@ -91,7 +91,6 @@
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
-          "lint/challenged-assumption",
           "lint/unused-regime-field",
           "index/manifest-rejected",
           "index/source-decoded",
@@ -1217,7 +1216,6 @@
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
-          "lint/challenged-assumption",
           "lint/unused-regime-field",
           "index/manifest-rejected",
           "index/source-decoded",
@@ -1493,19 +1491,10 @@
           "if_broken": {
             "default": "",
             "type": "string"
-          },
-          "status": {
-            "$ref": "#/$defs/AssumptionStatus",
-            "default": "active"
           }
         },
-        "required": ["if_broken", "status"],
+        "required": ["if_broken"],
         "type": "object"
-      },
-      "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
-        "enum": ["active", "challenged"],
-        "type": "string"
       },
       "CodeRef": {
         "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
@@ -4619,7 +4608,6 @@
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
-          "lint/challenged-assumption",
           "lint/unused-regime-field",
           "index/manifest-rejected",
           "index/source-decoded",
@@ -5153,11 +5141,6 @@
         "required": ["symbol", "lines", "entities", "signature", "pin_state"],
         "type": "object"
       },
-      "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
-        "enum": ["active", "challenged"],
-        "type": "string"
-      },
       "BoundVerifierDto": {
         "additionalProperties": false,
         "description": "Bound verifier projected onto a file's edit contract.",
@@ -5600,14 +5583,11 @@
           "statement": {
             "type": "string"
           },
-          "status": {
-            "$ref": "#/$defs/AssumptionStatus"
-          },
           "title": {
             "type": "string"
           }
         },
-        "required": ["key", "title", "statement", "if_broken", "status"],
+        "required": ["key", "title", "statement", "if_broken"],
         "type": "object"
       },
       "ImportAvailability": {
@@ -6155,11 +6135,6 @@
         "required": ["kind", "id"],
         "type": "object"
       },
-      "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
-        "enum": ["active", "challenged"],
-        "type": "string"
-      },
       "ChangeRelation": {
         "description": "Relationship between an active `Change` envelope and the target entity.",
         "enum": ["deprecated", "motivated_by", "waived"],
@@ -6238,14 +6213,11 @@
           "statement": {
             "type": "string"
           },
-          "status": {
-            "$ref": "#/$defs/AssumptionStatus"
-          },
           "title": {
             "type": "string"
           }
         },
-        "required": ["key", "title", "statement", "if_broken", "status"],
+        "required": ["key", "title", "statement", "if_broken"],
         "type": "object"
       },
       "HistoryBatchItem": {
@@ -6689,11 +6661,6 @@
         "required": ["kind", "id"],
         "type": "object"
       },
-      "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
-        "enum": ["active", "challenged"],
-        "type": "string"
-      },
       "ChangeRelation": {
         "description": "Relationship between an active `Change` envelope and the target entity.",
         "enum": ["deprecated", "motivated_by", "waived"],
@@ -6772,14 +6739,11 @@
           "statement": {
             "type": "string"
           },
-          "status": {
-            "$ref": "#/$defs/AssumptionStatus"
-          },
           "title": {
             "type": "string"
           }
         },
-        "required": ["key", "title", "statement", "if_broken", "status"],
+        "required": ["key", "title", "statement", "if_broken"],
         "type": "object"
       },
       "HistoryChange": {
@@ -7899,19 +7863,10 @@
           "if_broken": {
             "default": "",
             "type": "string"
-          },
-          "status": {
-            "$ref": "#/$defs/AssumptionStatus",
-            "default": "active"
           }
         },
-        "required": ["if_broken", "status"],
+        "required": ["if_broken"],
         "type": "object"
-      },
-      "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
-        "enum": ["active", "challenged"],
-        "type": "string"
       },
       "CodeRef": {
         "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
@@ -10142,7 +10097,6 @@
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
-          "lint/challenged-assumption",
           "lint/unused-regime-field",
           "index/manifest-rejected",
           "index/source-decoded",
@@ -11398,19 +11352,10 @@
           "if_broken": {
             "default": "",
             "type": "string"
-          },
-          "status": {
-            "$ref": "#/$defs/AssumptionStatus",
-            "default": "active"
           }
         },
-        "required": ["if_broken", "status"],
+        "required": ["if_broken"],
         "type": "object"
-      },
-      "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
-        "enum": ["active", "challenged"],
-        "type": "string"
       },
       "CodeRef": {
         "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",

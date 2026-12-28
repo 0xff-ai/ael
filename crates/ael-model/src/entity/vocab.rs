@@ -284,31 +284,3 @@ pub enum TradeoffDirection {
     Improves,
     Degrades,
 }
-
-/// Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum AssumptionStatus {
-    #[default]
-    Active,
-    Challenged,
-}

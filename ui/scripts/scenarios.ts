@@ -206,20 +206,6 @@ ael.Operation("client_kill") {
     ],
   },
   {
-    name: 'challenged-assumption',
-    intent: 'an assumption is challenged with no change motivated by it (warning only)',
-    steps: [
-      {
-        op: 'replace',
-        file: '.ael/behavior.k',
-        from: 'ael.Assumption("everysec_fsync_within_2s") {\n',
-        to: 'ael.Assumption("everysec_fsync_within_2s") {\n    status = "challenged"\n',
-      },
-      check,
-    ],
-    expect: (o) => wantRules(o, ['lint/challenged-assumption']),
-  },
-  {
     name: 'active-change',
     intent:
       'a change deprecates rdb, waives a real forbidden-dep and declares a waiver that matches nothing',

@@ -94,7 +94,7 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 32] = [$(Self::$variant),+];
+            pub const ALL: [Self; 31] = [$(Self::$variant),+];
 
             /// Canonical human-readable rule ID (e.g. `"arch/forbidden-dep"`).
             #[must_use]
@@ -340,13 +340,6 @@ define_rules! {
         statement: "Fires when a `safety` or `security` invariant has neither `verifiers` nor `gaps` in an `impl.Bind`.",
         fix: "Attach at least one verifier in the safety/security `Invariant` with `binds = [impl.Bind {verifiers = [impl.Symbol(\"...\")]}]` (or `impl.Label`/`impl.File`), or document the missing coverage with `gaps = [impl.Gap {reason = \"...\"}]`.",
         escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
-    },
-    LintChallengedAssumption => {
-        id: "lint/challenged-assumption",
-        category: Lint,
-        statement: "Fires when an `Assumption` has status `challenged` and no active `Change` lists it in `motivated_by`.",
-        fix: "Create or link an active `Change` motivated by the challenged `Assumption`, or resolve the assumption challenge.",
-        escalate: "Ask the owner to decide whether to accept the broken assumption or migrate away from it.",
     },
     LintUnusedRegimeField => {
         id: "lint/unused-regime-field",

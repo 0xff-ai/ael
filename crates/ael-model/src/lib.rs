@@ -26,13 +26,13 @@ pub use context::{SystemContext, Term, WorkspaceContext, normalize_context_key};
 pub use diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
 pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff};
 pub use entity::{
-    AnchorLocs, AssumptionStatus, CodeRef, ComponentForbid, ComponentRef, ComponentSpec,
-    ComponentUse, Confidentiality, DataIntegrity, Entity, EntityBody, EntityId, EntityKey,
-    EntityKind, FileRef, FlowMode, FlowRef, ForbidRule, GlobRef, ImplBinding, InvariantCategory,
-    InvariantRef, LabelRef, Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef,
-    PackId, PackageRef, Phase, PhaseRef, Privilege, Regime, SecurityBinding, SourceAnchor,
-    StateAccess, StateGuarantees, Step, StepTarget, SymbolRef, TradeoffDirection, TradeoffSide,
-    Transition, UseTarget, VerifierAnchor, VerifierKind, VerifierRef, entity_key_map,
+    AnchorLocs, CodeRef, ComponentForbid, ComponentRef, ComponentSpec, ComponentUse,
+    Confidentiality, DataIntegrity, Entity, EntityBody, EntityId, EntityKey, EntityKind, FileRef,
+    FlowMode, FlowRef, ForbidRule, GlobRef, ImplBinding, InvariantCategory, InvariantRef, LabelRef,
+    Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef, PackId, PackageRef, Phase,
+    PhaseRef, Privilege, Regime, SecurityBinding, SourceAnchor, StateAccess, StateGuarantees, Step,
+    StepTarget, SymbolRef, TradeoffDirection, TradeoffSide, Transition, UseTarget, VerifierAnchor,
+    VerifierKind, VerifierRef, entity_key_map,
 };
 pub use graph::{
     AuthoredLocs, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedTradeoff,

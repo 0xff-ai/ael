@@ -1,13 +1,12 @@
 //! Pure graph-level `Change` migration rules: reference validation, `arch/deprecated-caller`
-//! base-revision inbound deprecation ratchet, `lint/challenged-assumption` tracking, and scoped
-//! self-expiring rule waivers.
+//! base-revision inbound deprecation ratchet, and scoped self-expiring rule waivers.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{Diagnostic, SourceLoc};
-use crate::entity::{AssumptionStatus, EntityKey};
+use crate::entity::EntityKey;
 use crate::graph::{EdgeRel, Graph};
 use crate::rule::Rule;
 use crate::workspace::{Change, WaiverRule, Workspace};
@@ -176,36 +175,6 @@ impl Workspace {
             .iter()
             .flat_map(|chg| chg.validate_against(&self.graph))
             .collect()
-    }
-
-    /// Enforce `lint/challenged-assumption`: every challenged `Assumption` must have at least one
-    /// active [`Change`] listing it in `motivated_by`.
-    #[must_use]
-    pub fn evaluate_challenged_assumptions(&self) -> Vec<Diagnostic> {
-        let motivated: BTreeSet<&EntityKey> = self
-            .active_changes
-            .iter()
-            .flat_map(|chg| chg.motivated_by.iter())
-            .collect();
-
-        let mut diagnostics = Vec::new();
-        for (key, entity) in &self.graph.entities {
-            let Some(asm) = entity.as_assumption() else {
-                continue;
-            };
-            if asm.status != AssumptionStatus::Challenged || motivated.contains(key) {
-                continue;
-            }
-            diagnostics.push(
-                Diagnostic::new(
-                    Rule::LintChallengedAssumption,
-                    format!("{key} is marked `challenged` with no active `Change` motivated by it"),
-                )
-                .with_entity(key.clone())
-                .with_loc(entity.loc.clone()),
-            );
-        }
-        diagnostics
     }
 
     /// Apply scoped waivers from `self.active_changes` to `diagnostics`, removing waived diagnostics

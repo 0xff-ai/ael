@@ -7,9 +7,6 @@ and which unproven premises the design relies on. Edit or delete when reversed; 
 # Whether a `TradeoffSide` improves or degrades a commitment.
 type TradeoffDirection = "improves" | "degrades"
 
-# Status of an `Assumption` (`active` or `challenged`).
-type AssumptionStatus = "active" | "challenged"
-
 schema Decision[_id: str](Entity):
     """Active architectural choice in force today. Surfaced automatically for every entity in `affects`."""
     id = _id
@@ -65,7 +62,6 @@ schema Assumption[_id: str](Entity):
     id = _id
     kind = "assumption"
     if_broken: str # What concretely fails or degrades if this premise is false, such as "acknowledged writes vanish after power loss".
-    status: AssumptionStatus = "active" # `"active"` (default) or `"challenged"` (triggers `lint/challenged-assumption`).
 
     check:
         len(if_broken) > 0, "Assumption if_broken must be non-empty"
