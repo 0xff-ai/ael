@@ -94,7 +94,7 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 31] = [$(Self::$variant),+];
+            pub const ALL: [Self; 30] = [$(Self::$variant),+];
 
             /// Canonical human-readable rule ID (e.g. `"arch/forbidden-dep"`).
             #[must_use]
@@ -177,14 +177,14 @@ define_rules! {
         id: "spec/invalid-bind",
         category: Spec,
         statement: "Fires when an entry of `binds` does not fit its entity: a field that this kind of entity cannot have, such as `gaps` on a component or `privilege` on an operation, a `code` entry of the wrong type for the entity, `sanitizes` on an invariant that is not `security` or `safety`, or two entries of one pack.",
-        fix: "Delete a field that this kind of entity cannot have, or move it to the entity it belongs to. Use `impl.Glob`/`impl.File`/`impl.Symbol` in `impl.Bind.code` for a `Component`, `impl.Package` for an `Extern`, and `impl.Symbol`/`impl.File`/`impl.Label` for behavior targets. Use `sanitizes` with security or safety invariants, and join several `impl.Bind` or `security.Bind` of one entity into one.",
+        fix: "Delete a field that this kind of entity cannot have, or move it to the entity it belongs to. Use `impl.Glob`/`impl.File`/`impl.Symbol` in `impl.Bind.code` for a `Component`, `impl.Package` for an `Extern`, and `impl.Symbol`/`impl.File` for behavior targets. Use `sanitizes` with security or safety invariants, and join several `impl.Bind` or `security.Bind` of one entity into one.",
         escalate: "Escalate if the choice between `Component` and `Extern`, the invariant category, or security privilege/classification needs a design decision.",
     },
     SpecInvalidWaiver => {
         id: "spec/invalid-waiver",
         category: Spec,
         statement: "Fires when a `Change` waiver does not name exactly one waivable rule ID, or its `scope` is empty.",
-        fix: "Name one waivable rule ID per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unbound-file`, `bind/unbound-symbol`, `drift/verifier-modified`, `drift/label-modified`, `lint/unused-regime-field`, `pin/needs-update`.",
+        fix: "Name one waivable rule ID per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unbound-file`, `bind/unbound-symbol`, `drift/verifier-modified`, `lint/unused-regime-field`, `pin/needs-update`.",
         escalate: "Ask a maintainer to fix the underlying violation in the design instead of waiving it.",
     },
     SpecSchema => {
@@ -274,15 +274,15 @@ define_rules! {
     BindBrokenAnchor => {
         id: "bind/broken-anchor",
         category: Bind,
-        statement: "Fires when a `code` glob matches no source file, or a `code` anchor (`impl.Symbol`, `impl.File` or `impl.Label`) matches nothing or, for a symbol, more than one declaration, looked up in the owning component's files first and in every production file when nothing matches there.",
-        fix: "Restore the expected file, symbol or label. If a symbol name is ambiguous, use the longer name that the message lists for the declaration you mean, or bind its file or an `@ael-label` when it has none.",
+        statement: "Fires when a `code` glob matches no source file, or a `code` anchor (`impl.Symbol` or `impl.File`) matches nothing or, for a symbol, more than one declaration, looked up in the owning component's files first and in every production file when nothing matches there.",
+        fix: "Restore the expected file or symbol. If a symbol name is ambiguous, use the longer name that the message lists for the declaration you mean, or bind its file when it has none.",
         escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `code = [...]` binding if the target intentionally moved.",
     },
     BindMissingVerifier => {
         id: "bind/missing-verifier",
         category: Bind,
-        statement: "Fires when a `verifiers` entry (`impl.Symbol`, `impl.Label` or `impl.File`) matches no test, label or file, or a symbol matches more than one declaration.",
-        fix: "Restore the missing test, label or proof file. If a test name is ambiguous, use the longer name that the message lists for the test you mean, or bind its file when it has none.",
+        statement: "Fires when a `verifiers` entry (`impl.Symbol` or `impl.File`) matches no test or file, or a symbol matches more than one declaration.",
+        fix: "Restore the missing test or proof file. If a test name is ambiguous, use the longer name that the message lists for the test you mean, or bind its file when it has none.",
         escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `verifiers` binding if the verification strategy changed.",
     },
     DriftSignatureChanged => {
@@ -291,13 +291,6 @@ define_rules! {
         statement: "Fires when the signature of a symbol anchored in `code` differs from `.ael/ael.pins`, or, for an unpinned symbol, from the base revision; it is an error until a maintainer runs `ael pin`, and for Python functions the message adds whether the change is `compatible`, `needs review` or `breaking` for existing callers, and why.",
         fix: "Restore the expected signature in code.",
         escalate: "For an intentional signature change, ask the user to review the API and run `ael pin`.",
-    },
-    DriftLabelModified => {
-        id: "drift/label-modified",
-        category: Drift,
-        statement: "Fires when code inside a bound `@ael-label` section differs from `.ael/ael.pins` or the base revision, loses its scope, or has fewer occurrences; it is an error and cannot be waived.",
-        fix: "Restore the code inside the `@ael-label` section. Keep its scope and location intact.",
-        escalate: "If the labeled section must change, ask the user to review it and update the pins. This rule cannot be waived.",
     },
     DriftVerifierModified => {
         id: "drift/verifier-modified",
@@ -316,7 +309,7 @@ define_rules! {
     PinNeedsUpdate => {
         id: "pin/needs-update",
         category: Pin,
-        statement: "Fires when `.ael/ael.pins` is missing, when a bound code signature, verifier, or label is not pinned, when a pinned code symbol moved to another file, when the pin file records a binding the spec no longer has, or when it names an operation or state by its old ID, `<component>::<id>`; it is a warning and cannot be waived.",
+        statement: "Fires when `.ael/ael.pins` is missing, when a bound code signature or verifier is not pinned, when a pinned code symbol moved to another file, when the pin file records a binding the spec no longer has, or when it names an operation or state by its old ID, `<component>::<id>`; it is a warning and cannot be waived.",
         fix: "No code change is needed. The pins do not match the current bindings.",
         escalate: "For a first spec, review the bindings and run `ael pin`. For an existing spec, ask the user to review the bindings and update the pins. This rule cannot be waived.",
     },
@@ -338,7 +331,7 @@ define_rules! {
         id: "lint/unverified-invariant",
         category: Lint,
         statement: "Fires when a `safety` or `security` invariant has neither `verifiers` nor `gaps` in an `impl.Bind`.",
-        fix: "Attach at least one verifier in the safety/security `Invariant` with `binds = [impl.Bind {verifiers = [impl.Symbol(\"...\")]}]` (or `impl.Label`/`impl.File`), or document the missing coverage with `gaps = [impl.Gap {reason = \"...\"}]`.",
+        fix: "Attach at least one verifier in the safety/security `Invariant` with `binds = [impl.Bind {verifiers = [impl.Symbol(\"...\")]}]` (or `impl.File`), or document the missing coverage with `gaps = [impl.Gap {reason = \"...\"}]`.",
         escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
     },
     LintUnusedRegimeField => {
@@ -380,7 +373,6 @@ impl Rule {
             | Self::BindUnboundFile
             | Self::BindUnboundSymbol
             | Self::DriftVerifierModified
-            | Self::DriftLabelModified
             // No entity to scope a waiver to.
             | Self::LintUnusedRegimeField => false,
             _ => self.category().is_waivable(),

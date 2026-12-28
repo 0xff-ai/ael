@@ -44,7 +44,6 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
-    label_comment_forms: &["-- @ael-label <tag>"],
     notes: &[
         "Experimental. Add `experimental = [\"lang:luau\"]` under `[ael]` in `.ael/kcl.mod` to enable Luau.",
         "Only this opt-in claims `.lua` files. Relative string-literal `require` calls try `.luau`, `.lua`, `init.luau` and `init.lua` in order. Instance paths are unsupported.",
@@ -338,14 +337,6 @@ impl core::Language for LuauLang {
 
     fn meta(&self) -> &'static LanguageMeta {
         &META
-    }
-
-    fn syntax(&self) -> &'static core::SyntaxRules {
-        &core::SyntaxRules {
-            label_scope_kinds: &["function_declaration"],
-            anonymous_scope_kinds: &["function_definition"],
-            ..core::SyntaxRules::DEFAULT
-        }
     }
 
     fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {

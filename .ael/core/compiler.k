@@ -106,7 +106,7 @@ ael.Invariant("language_pack_isolation") {
 ael.Operation("extract_and_index") {
     owner = ref.Component("ael_ast")
     title = "Index source evidence"
-    statement = "Extracts symbol spans, labels and imports and resolves language-specific targets against the selected repository files."
+    statement = "Extracts symbol spans and imports and resolves language-specific targets against the selected repository files."
     description = "Ignored tests remain available to verifier lookup. Import resolution can follow re-exports through files outside production coverage."
     errors = {ambiguous = "Multiple plausible targets require disambiguation before an anchor can identify one declaration."}
     preserves = [ref.Invariant("language_pack_isolation")]
@@ -114,7 +114,7 @@ ael.Operation("extract_and_index") {
         impl.Bind {
             code = [impl.Symbol("SymbolIndex::build_with_registry"), impl.Symbol("SymbolIndex::build_from_source"), impl.Symbol("SymbolIndex::resolve_import")]
             verifiers = [
-                impl.Symbol("verification_index_and_scoped_labels_work_across_ignored_paths")
+                impl.Symbol("verification_index_resolves_tests_in_ignored_paths")
                 impl.Symbol("language_import_resolution_precedence_and_disambiguation")
             ]
             gaps = [impl.Gap {reason = "The import fixture does not establish Go module precedence. Finding an ignored test alone cannot rule out counting it as production."}]

@@ -30,7 +30,7 @@ For an audit, review or proposal, stop here. Report IDs, paths, evidence, conseq
 
 ## 2. Prepare the authorized revision
 
-- Stay within the user's approval. For a coordinated revision, update the approved bound test, source and `.ael/` together. Include pinned signatures or `@ael-label` sections only as authorized. Never edit a verifier or spec to silence a failure.
+- Stay within the user's approval. For a coordinated revision, update the approved bound test, source and `.ael/` together. Include pinned signatures only as authorized. Never edit a verifier or spec to silence a failure.
 - Trace changed promises through consumers, flows and decisions. Preserve IDs or repair every reference on rename. Remove claims only with evidence that intent changed.
 - For a multi-PR migration, put a temporary `Change` in `.ael/changes/<id>.k`. Use `Change.deprecates` to block new callers. Give each `Waiver` one waivable rule, a narrow `scope` and a `reason`. Delete the file when the migration lands.
 

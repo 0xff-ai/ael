@@ -84,7 +84,6 @@
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
-          "drift/label-modified",
           "drift/verifier-modified",
           "pin/invalid",
           "pin/needs-update",
@@ -199,7 +198,7 @@
         "type": "object"
       },
       "AnchorBindingKind": {
-        "description": "Role of an existing spec binding referencing a symbol or label.",
+        "description": "Role of an existing spec binding referencing a symbol.",
         "enum": ["code", "verifier"],
         "type": "string"
       },
@@ -286,43 +285,8 @@
         ],
         "type": "object"
       },
-      "AnchorLabelRow": {
-        "additionalProperties": false,
-        "description": "One `@ael-label` anchor candidate in scope.",
-        "properties": {
-          "bound_by": {
-            "items": {
-              "$ref": "#/$defs/BoundByEntry"
-            },
-            "type": "array"
-          },
-          "file": {
-            "type": "string"
-          },
-          "line_end": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "line_start": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "recipe": {
-            "type": "string"
-          },
-          "tag": {
-            "type": "string"
-          }
-        },
-        "required": ["file", "tag", "line_start", "line_end", "recipe"],
-        "type": "object"
-      },
       "AnchorPinStatus": {
-        "description": "Pin state for an anchored symbol or label.",
+        "description": "Pin state for an anchored symbol.",
         "enum": ["unavailable", "match", "unpinned", "drifted"],
         "type": "string"
       },
@@ -362,7 +326,7 @@
       },
       "BoundByEntry": {
         "additionalProperties": false,
-        "description": "Existing entity binding referencing an indexed declaration or label.",
+        "description": "Existing entity binding referencing an indexed declaration.",
         "properties": {
           "entity": {
             "$ref": "#/$defs/EntityKey"
@@ -502,7 +466,7 @@
           },
           {
             "const": "none",
-            "description": "Declarations and labels only; imports are not resolved.",
+            "description": "Declarations only; imports are not resolved.",
             "type": "string"
           }
         ]
@@ -770,12 +734,6 @@
         "maximum": 18446744073709551615,
         "minimum": 0,
         "type": "integer"
-      },
-      "labels": {
-        "items": {
-          "$ref": "#/$defs/AnchorLabelRow"
-        },
-        "type": "array"
       },
       "macro_suites": {
         "items": {
@@ -1209,7 +1167,6 @@
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
-          "drift/label-modified",
           "drift/verifier-modified",
           "pin/invalid",
           "pin/needs-update",
@@ -1497,7 +1454,7 @@
         "type": "object"
       },
       "CodeRef": {
-        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
+        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -1515,24 +1472,6 @@
               }
             },
             "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
             "type": "object"
           },
           {
@@ -2549,7 +2488,7 @@
       },
       "ResolvedAnchor": {
         "additionalProperties": false,
-        "description": "Live code location for a declared component, operation, check, or label anchor.",
+        "description": "Live code location for a declared component, operation, check, or symbol anchor.",
         "properties": {
           "anchor": {
             "type": "string"
@@ -2577,8 +2516,8 @@
             "type": "array"
           },
           "pinned": {
-            "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.",
-            "enum": ["signature", "verifier", "label"],
+            "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature or a verifier.",
+            "enum": ["signature", "verifier"],
             "type": "string"
           },
           "purpose": {
@@ -2598,7 +2537,7 @@
         "type": "object"
       },
       "SourceAnchor": {
-        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...) | impl.Label(...)`).",
+        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -2616,24 +2555,6 @@
               }
             },
             "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
             "type": "object"
           },
           {
@@ -3610,7 +3531,7 @@
           },
           {
             "const": "none",
-            "description": "Declarations and labels only; imports are not resolved.",
+            "description": "Declarations only; imports are not resolved.",
             "type": "string"
           }
         ]
@@ -4480,7 +4401,7 @@
       },
       "PinnedChange": {
         "additionalProperties": false,
-        "description": "Advisory change to a pinned signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
+        "description": "Advisory change to a pinned signature or verifier surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
           "compat": {
             "anyOf": [
@@ -4533,8 +4454,8 @@
         "type": "object"
       },
       "PinnedChangeKind": {
-        "description": "Kind of pinned item (signature, verifier or label) tracked across revisions.",
-        "enum": ["signature", "verifier_symbol", "verifier_file", "label"],
+        "description": "Kind of pinned item (signature or verifier) tracked across revisions.",
+        "enum": ["signature", "verifier_symbol", "verifier_file"],
         "type": "string"
       },
       "PinnedChangeStatus": {
@@ -4547,7 +4468,7 @@
           },
           {
             "const": "removed_or_repointed",
-            "description": "A base-pinned verifier or label binding was removed or repointed in `.ael/`.",
+            "description": "A base-pinned verifier binding was removed or repointed in `.ael/`.",
             "type": "string"
           }
         ]
@@ -4601,7 +4522,6 @@
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
-          "drift/label-modified",
           "drift/verifier-modified",
           "pin/invalid",
           "pin/needs-update",
@@ -4662,7 +4582,7 @@
       },
       "VerifierKind": {
         "description": "Typed verifier kind matching `schema/ael/impl/bind.k`.",
-        "enum": ["symbol", "label", "file"],
+        "enum": ["symbol", "file"],
         "type": "string"
       },
       "WaivedDiagnostic": {
@@ -5182,42 +5102,16 @@
       },
       "CodeBindingDto": {
         "additionalProperties": false,
-        "description": "A whole-file binding has no label and carries no implied signature or line number.",
+        "description": "A whole-file binding carries no implied signature or line number.",
         "properties": {
           "entity": {
             "type": "string"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/CodeLabelDto"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "purpose": {
             "type": ["string", "null"]
           }
         },
         "required": ["entity"],
-        "type": "object"
-      },
-      "CodeLabelDto": {
-        "additionalProperties": false,
-        "properties": {
-          "line": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "tag": {
-            "type": "string"
-          }
-        },
-        "required": ["tag", "line"],
         "type": "object"
       },
       "ContractNoteCode": {
@@ -5335,7 +5229,7 @@
             "type": "string"
           },
           "code_bindings": {
-            "description": "Code attached to the whole file or a labeled section, independent of symbol ownership.",
+            "description": "Code attached to the whole file, independent of symbol ownership.",
             "items": {
               "$ref": "#/$defs/CodeBindingDto"
             },
@@ -5819,7 +5713,7 @@
           },
           {
             "const": "binding",
-            "description": "Local code identified by a whole-file or label binding.",
+            "description": "Local code identified by a whole-file binding.",
             "type": "string"
           }
         ]
@@ -7534,7 +7428,7 @@
           },
           {
             "const": "none",
-            "description": "Declarations and labels only; imports are not resolved.",
+            "description": "Declarations only; imports are not resolved.",
             "type": "string"
           }
         ]
@@ -7869,7 +7763,7 @@
         "type": "object"
       },
       "CodeRef": {
-        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
+        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -7887,24 +7781,6 @@
               }
             },
             "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
             "type": "object"
           },
           {
@@ -9007,7 +8883,7 @@
       },
       "ResolvedAnchor": {
         "additionalProperties": false,
-        "description": "Live code location for a declared component, operation, check, or label anchor.",
+        "description": "Live code location for a declared component, operation, check, or symbol anchor.",
         "properties": {
           "anchor": {
             "type": "string"
@@ -9035,8 +8911,8 @@
             "type": "array"
           },
           "pinned": {
-            "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.",
-            "enum": ["signature", "verifier", "label"],
+            "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature or a verifier.",
+            "enum": ["signature", "verifier"],
             "type": "string"
           },
           "purpose": {
@@ -9056,7 +8932,7 @@
         "type": "object"
       },
       "SourceAnchor": {
-        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...) | impl.Label(...)`).",
+        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -9074,24 +8950,6 @@
               }
             },
             "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
             "type": "object"
           },
           {
@@ -9969,7 +9827,7 @@
       },
       "PinnedChange": {
         "additionalProperties": false,
-        "description": "Advisory change to a pinned signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
+        "description": "Advisory change to a pinned signature or verifier surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
           "compat": {
             "anyOf": [
@@ -10022,8 +9880,8 @@
         "type": "object"
       },
       "PinnedChangeKind": {
-        "description": "Kind of pinned item (signature, verifier or label) tracked across revisions.",
-        "enum": ["signature", "verifier_symbol", "verifier_file", "label"],
+        "description": "Kind of pinned item (signature or verifier) tracked across revisions.",
+        "enum": ["signature", "verifier_symbol", "verifier_file"],
         "type": "string"
       },
       "PinnedChangeStatus": {
@@ -10036,7 +9894,7 @@
           },
           {
             "const": "removed_or_repointed",
-            "description": "A base-pinned verifier or label binding was removed or repointed in `.ael/`.",
+            "description": "A base-pinned verifier binding was removed or repointed in `.ael/`.",
             "type": "string"
           }
         ]
@@ -10090,7 +9948,6 @@
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
-          "drift/label-modified",
           "drift/verifier-modified",
           "pin/invalid",
           "pin/needs-update",
@@ -10151,7 +10008,7 @@
       },
       "VerifierKind": {
         "description": "Typed verifier kind matching `schema/ael/impl/bind.k`.",
-        "enum": ["symbol", "label", "file"],
+        "enum": ["symbol", "file"],
         "type": "string"
       },
       "WaivedDiagnostic": {
@@ -10740,7 +10597,7 @@
           },
           {
             "const": "none",
-            "description": "Declarations and labels only; imports are not resolved.",
+            "description": "Declarations only; imports are not resolved.",
             "type": "string"
           }
         ]
@@ -11358,7 +11215,7 @@
         "type": "object"
       },
       "CodeRef": {
-        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
+        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.Symbol(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -11376,24 +11233,6 @@
               }
             },
             "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
             "type": "object"
           },
           {
@@ -12343,7 +12182,7 @@
         "type": "object"
       },
       "SourceAnchor": {
-        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...) | impl.Label(...)`).",
+        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.Symbol(...) | impl.File(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -12361,24 +12200,6 @@
               }
             },
             "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.Label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
             "type": "object"
           },
           {

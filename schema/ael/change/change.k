@@ -19,7 +19,7 @@ schema Change[_id: str](ael.Documented):
     """Active multi-PR system change under `.ael/changes/*.k` coordinating `deprecates` ratchets and `waivers`.
 
     Adding this file requires accepting the spec edit. Waivers cannot bypass `spec/*` or the
-    `drift/*` trust rules `drift/label-modified` and `drift/verifier-modified`.
+    `drift/*` trust rule `drift/verifier-modified`.
     `drift/signature-changed` allows scoped waivers.
 
     Examples

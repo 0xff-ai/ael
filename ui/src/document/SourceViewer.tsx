@@ -2,7 +2,7 @@
 // lines highlighted once the grammar has tokenized the file (plain mono until then), the `#L`
 // range marked and scrolled to, and the architecture bound into the file set on the code itself.
 // A band before the line an anchor starts on names the entity that binds it (a Ref), how (code,
-// verifier, label) and what for; a rule in the gutter carries its extent; a finding of the check
+// verifier) and what for; a rule in the gutter carries its extent; a finding of the check
 // follows the line it flags. The pane scrolls on its own, both ways, so the page never does.
 import type { ThemedToken } from '@pierre/highlights/core';
 import { useQuery } from '@tanstack/react-query';
@@ -59,7 +59,7 @@ const LINE = 20;
 /** The line-number gutter's width. */
 const GUTTER = 56;
 
-const KIND_LABEL = { code: 'Code', verifier: 'Verifier', label: 'Label' } as const;
+const KIND_LABEL = { code: 'Code', verifier: 'Verifier' } as const;
 
 const capitalize = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 

@@ -12,8 +12,8 @@ use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::language::{FilesView, Impact, Language, LanguageDelta, ResolveCx, SyntaxRules};
 use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
 use crate::model::SymbolKind;
-use crate::model::{LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan};
-use crate::query::{NodeExt, extract_comment_labels_from_tree, parse_tree};
+use crate::model::{LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan};
+use crate::query::{NodeExt, parse_tree};
 use crate::resolve::{FileFlags, LowerIssue, ParseRecoverySummary, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
 
@@ -32,7 +32,6 @@ pub struct LanguageMeta {
     pub accepts_dot_anchor_separator: bool,
     pub accepts_source_roots: bool,
     pub collapse_build_variants: bool,
-    pub label_comment_forms: &'static [&'static str],
     pub notes: &'static [&'static str],
     pub capabilities: LanguageCapabilities,
     pub maturity: LanguageMaturity,
@@ -73,7 +72,6 @@ pub struct ParsedFile {
     pub flags: FileFlags,
     pub digest: blake3::Hash,
     pub spans: Arc<[SymbolSpan]>,
-    pub labels: Arc<[LabelSpan]>,
     pub issues: Vec<LowerIssue>,
     pub parse_recovery: Option<ParseRecoverySummary>,
     pub data: Arc<dyn Any + Send + Sync>,
@@ -346,22 +344,8 @@ impl<L: Language> LangEntry for TypedEntry<L> {
             "language `{}` SyntaxRules.comment_kinds must not be empty",
             meta.id
         );
-        assert!(
-            !syntax.label_scope_kinds.is_empty(),
-            "language `{}` SyntaxRules.label_scope_kinds must not be empty",
-            meta.id
-        );
-        let named_scopes: BTreeSet<&str> = syntax.label_scope_kinds.iter().copied().collect();
-        let anon_scopes: BTreeSet<&str> = syntax.anonymous_scope_kinds.iter().copied().collect();
-        assert!(
-            named_scopes.is_disjoint(&anon_scopes),
-            "language `{}` SyntaxRules.label_scope_kinds and anonymous_scope_kinds overlap",
-            meta.id
-        );
         for (field, kinds) in [
             ("comment_kinds", syntax.comment_kinds),
-            ("label_scope_kinds", syntax.label_scope_kinds),
-            ("anonymous_scope_kinds", syntax.anonymous_scope_kinds),
             ("hidden_literal_kinds", syntax.hidden_literal_kinds),
         ] {
             let mut seen = BTreeSet::new();
@@ -396,12 +380,10 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
         });
     }
     let mut parse_recovery = None;
-    let (mut spans, labels, data) = if let Some(tree) = parse_tree(&lang.grammar(path), &source) {
+    let (mut spans, data) = if let Some(tree) = parse_tree(&lang.grammar(path), &source) {
         let has_error = tree.root_node().has_error();
         let extracted = lang.extract(file, &source, &tree);
         flags.insert(extracted.flags);
-        let labels =
-            extract_comment_labels_from_tree(tree.root_node(), path, &source, lang.syntax());
         if has_error {
             parse_recovery = Some(parse_recovery_summary(
                 tree.root_node(),
@@ -409,10 +391,10 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
                 &extracted.spans,
             ));
         }
-        (extracted.spans, labels, extracted.data)
+        (extracted.spans, extracted.data)
     } else {
         flags.insert(FileFlags::PARSE_FAILED);
-        (Vec::new(), Vec::new(), L::FileData::default())
+        (Vec::new(), L::FileData::default())
     };
     for span in &mut spans {
         span.lang = Some(crate::model::SpanLanguage {
@@ -427,7 +409,6 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
         flags,
         digest: blake3::hash(bytes),
         spans: spans.into(),
-        labels: labels.into(),
         issues,
         parse_recovery,
         data: Arc::new(data),
@@ -785,20 +766,12 @@ impl Registry {
             .parse(path, bytes)
     }
 
-    pub fn extract_file(&self, path: &Path, source: &str) -> (Vec<SymbolSpan>, Vec<LabelSpan>) {
+    pub fn extract_symbols(&self, path: &Path, source: &str) -> Vec<SymbolSpan> {
         let Some(meta) = self.language_for_path(path) else {
-            return Default::default();
+            return Vec::new();
         };
         let parsed = self.parse(meta.id, &RepoPath::from_path(path), source.as_bytes());
-        (parsed.spans.to_vec(), parsed.labels.to_vec())
-    }
-
-    pub fn extract_symbols(&self, path: &Path, source: &str) -> Vec<SymbolSpan> {
-        self.extract_file(path, source).0
-    }
-
-    pub fn extract_labels(&self, path: &Path, source: &str) -> Vec<LabelSpan> {
-        self.extract_file(path, source).1
+        parsed.spans.to_vec()
     }
 }
 

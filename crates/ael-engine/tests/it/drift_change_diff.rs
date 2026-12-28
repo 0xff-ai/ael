@@ -8,8 +8,8 @@ use ael_engine::{
     ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus, SpecDir,
 };
 use ael_model::{
-    AgentDiagnostic, Diagnostic, Entity, EntityKey, EntityKind, FileRef, Graph, ImplBinding,
-    LabelRef, Rule, Severity, SourceLoc, SymbolRef, VerifierRef,
+    AgentDiagnostic, Diagnostic, Entity, EntityKey, EntityKind, FileRef, Graph, ImplBinding, Rule,
+    Severity, SourceLoc, SymbolRef, VerifierRef,
 };
 use ael_testkit::{TestRepo, kcl};
 use rstest::rstest;
@@ -125,14 +125,6 @@ fn operation(component: &str, id: &str) -> Entity {
     entity(raw)
 }
 
-/// A `Flow` whose only step runs the operation `operation`.
-fn flow(id: &str, operation: &str) -> Entity {
-    let steps = json!([{"run": {"kind": "operation", "id": operation}}]);
-    let raw = json!({"kind": "flow", "id": id, "statement": "Pipeline.",
-        "mode": "pipeline", "steps": steps});
-    entity(raw)
-}
-
 /// A safety `Invariant` scoped to the single reference `kind`/`scope`.
 fn invariant(id: &str, kind: &str, scope: &str) -> Entity {
     let scoped = json!([{"kind": kind, "id": scope}]);
@@ -148,10 +140,6 @@ fn vref_symbol(name: &str) -> VerifierRef {
 
 fn vref_file(path: &str) -> VerifierRef {
     VerifierRef::File(FileRef::new(path))
-}
-
-fn vref_label(name: &str) -> VerifierRef {
-    VerifierRef::Label(LabelRef::new(name))
 }
 
 /// An `impl.Bind` overlay whose only non-default field is `verifiers`.
@@ -571,7 +559,6 @@ fn grounding_pin_end_to_end_drift_and_readonly_pinfile() {
 }}
 
 pub fn enforce_invariant(flag: bool) -> i32 {{
-    // @ael-label safety_barrier
     if flag {{
         {guard_stmt}
     }} else {{
@@ -600,7 +587,7 @@ pub fn enforce_invariant(flag: bool) -> i32 {{
                 category = "safety"
                 title = "Fixture", statement = "Guard check must protect critical update."
                 scope = [ref.Component("core")]
-                binds = [impl.Bind {verifiers = [impl.Label("safety_barrier")]}]
+                binds = [impl.Bind {verifiers = [impl.Symbol("enforce_invariant")]}]
             }
 
             ael.Operation("process") {
@@ -628,8 +615,7 @@ pub fn enforce_invariant(flag: bool) -> i32 {{
     assert_eq!(report.path, PINS_REL_PATH);
     assert_eq!(report.entities, 2);
     assert_eq!(report.signatures, 1);
-    assert_eq!(report.verifiers, 0);
-    assert_eq!(report.labels, 1);
+    assert_eq!(report.verifiers, 1);
     assert!(repo.path(PINS_REL_PATH).is_file());
     assert!(SpecDir::new(repo.root()).read_pins().unwrap().is_some());
     repo.commit("commit ael pin");
@@ -652,7 +638,7 @@ pub fn enforce_invariant(flag: bool) -> i32 {{
             mutate: |r| {
                 r.write(
                     "src/lib.rs",
-                    "pub fn process(x: i32) -> i32 {\n    // comment only\n\n    x   +   1\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    // @ael-label safety_barrier\n    if flag {\n        1\n    } else {\n        0\n    }\n}\n",
+                    "pub fn process(x: i32) -> i32 {\n    // comment only\n\n    x   +   1\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    if flag {\n        1\n    } else {\n        0\n    }\n}\n",
                 );
             },
             expect_strict_pass: true,
@@ -663,7 +649,7 @@ pub fn enforce_invariant(flag: bool) -> i32 {{
             mutate: |r| {
                 r.write(
                     "src/lib.rs",
-                    "pub fn process(x: i32) -> i32 {\n    x + 2\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    // @ael-label safety_barrier\n    if flag {\n        1\n    } else {\n        0\n    }\n}\n",
+                    "pub fn process(x: i32) -> i32 {\n    x + 2\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    if flag {\n        1\n    } else {\n        0\n    }\n}\n",
                 );
             },
             // The pin holds signatures, not code bodies.
@@ -684,33 +670,26 @@ pub fn enforce_invariant(flag: bool) -> i32 {{
             mutate: |r| {
                 r.write(
                     "src/lib.rs",
-                    "pub fn process(x: i64) -> i64 {\n    x + 2\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    // @ael-label safety_barrier\n    if flag {\n        1\n    } else {\n        0\n    }\n}\n",
+                    "pub fn process(x: i64) -> i64 {\n    x + 2\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    if flag {\n        1\n    } else {\n        0\n    }\n}\n",
                 );
             },
             expect_strict_pass: false,
             want: &[(Rule::DriftSignatureChanged, Severity::Error, "process")],
         },
         PinCase {
-            name: "labeled_scope_change",
+            name: "verifier_body_change",
             mutate: |r| {
                 r.write(
                     "src/lib.rs",
-                    "pub fn process(x: i32) -> i32 {\n    x + 1\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    // @ael-label safety_barrier\n    if flag {\n        42\n    } else {\n        0\n    }\n}\n",
+                    "pub fn process(x: i32) -> i32 {\n    x + 1\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    let _ = flag;\n    0\n}\n",
                 );
             },
             expect_strict_pass: false,
-            want: &[(Rule::DriftLabelModified, Severity::Error, "safety_barrier")],
-        },
-        PinCase {
-            name: "label_detached_from_protected_scope",
-            mutate: |r| {
-                r.write(
-                    "src/lib.rs",
-                    "pub fn process(x: i32) -> i32 {\n    x + 1\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    let _ = flag;\n    0\n}\n// @ael-label safety_barrier\n",
-                );
-            },
-            expect_strict_pass: false,
-            want: &[(Rule::DriftLabelModified, Severity::Error, "safety_barrier")],
+            want: &[(
+                Rule::DriftVerifierModified,
+                Severity::Error,
+                "enforce_invariant",
+            )],
         },
     ];
 
@@ -982,73 +961,6 @@ fn workspace_drift_in_monorepo_subdirectory_uses_relative_git_paths() {
     assert!(cites(signature.loc.as_ref(), "src/lib.rs"), "{signature:?}");
 }
 
-const TWO_GATES: &str = "pub fn guard_a(ok: bool) -> i32 {\n    // @ael-label safety_gate\n    if ok { 1 } else { 0 }\n}\n\npub fn guard_b(ok: bool) -> i32 {\n    // @ael-label safety_gate\n    if ok { 1 } else { 0 }\n}\n";
-const ONE_GATE: &str = "pub fn guard_a(ok: bool) -> i32 {\n    // @ael-label safety_gate\n    if ok { 1 } else { 0 }\n}\n\npub fn guard_b(ok: bool) -> i32 {\n    if ok { 1 } else { 0 }\n}\n";
-const NO_GATE: &str = "pub fn guard_a(ok: bool) -> i32 {\n    if ok { 1 } else { 0 }\n}\n\npub fn guard_b(ok: bool) -> i32 {\n    if ok { 1 } else { 0 }\n}\n";
-
-#[test]
-fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
-    let mut repo = kcl_repo(
-        r#"
-            ael.Component("core") { title = "Fixture", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-            ael.Operation("guard_a") { owner = ref.Component("core"), title = "Fixture", statement = "Guard." }
-            ael.Flow("guarded_flow") {
-                mode = "pipeline", title = "Fixture", statement = "Guarded."
-                steps = [ael.Step {run = ref.Operation("guard_a")}]
-            }
-            ael.Invariant("gate_inv") {
-                title = "Fixture", statement = "Gate.", scope = [ref.Flow("guarded_flow")]
-                binds = [impl.Bind {verifiers = [impl.Label("safety_gate")]}]
-            }
-        "#,
-    );
-    repo.write("src/lib.rs", TWO_GATES);
-    repo.commit("two safety_gate labels");
-
-    let verified = vec![vref_label("safety_gate")];
-    let gate_bind = bind_verified(EntityKind::Invariant, "gate_inv", verified);
-    let graph = graph(
-        vec![
-            component("core"),
-            operation("core", "guard_a"),
-            flow("guarded_flow", "guard_a"),
-            invariant("gate_inv", "flow", "guarded_flow"),
-        ],
-        vec![bind_code("core", &["src/**"]), gate_bind],
-    );
-    let ignore = ael_ast::IgnoreFilter::default();
-    let gate = EntityKey::new(EntityKind::Invariant, "gate_inv");
-
-    // The Flow-scoped label resolves, so the baseline anchor check is clean.
-    let base_index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
-    let bound = BoundWorkspace::new(repo.root(), &graph, &base_index);
-    assert!(bound.verify_anchors().is_empty());
-
-    // Dropping one label keeps the verifier resolving while changing what it protects; dropping
-    // both removes it. `verify_code` and `Engine::diff` see each deletion differently.
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    for (src, rule, needle) in [
-        (ONE_GATE, Rule::DriftLabelModified, "fewer occurrences"),
-        (NO_GATE, Rule::BindMissingVerifier, "removed"),
-    ] {
-        repo.write("src/lib.rs", src);
-        let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
-        let head = GitRev::head();
-        let check = BoundWorkspace::new(repo.root(), &graph, &index);
-        let base = DriftBase::new(&head);
-        let diags = check.verify_code(&base, &ignore);
-        assert_diag(&diags, rule, None, "", "label deletion");
-
-        let drift = engine
-            .diff(&head, &DiffTarget::Worktree)
-            .unwrap()
-            .drift_findings;
-        let label = only_owned(&drift, Rule::DriftLabelModified);
-        assert_eq!(label.entity.as_ref(), Some(&gate));
-        assert!(label.message.contains(needle), "{}", label.message);
-    }
-}
-
 #[test]
 fn worktree_diff_catches_untracked_forbidden_imports_and_unowned_errors() {
     let spec = r#"
@@ -1096,10 +1008,10 @@ fn deleting_last_indexed_source_file_still_flags_broken_anchors() {
             title = "Fixture"
             statement = "Guarded."
             scope = [ref.Component("core")]
-            binds = [impl.Bind {verifiers = [impl.Label("guard")]}]
+            binds = [impl.Bind {verifiers = [impl.Symbol("run")]}]
         }
     "#;
-    let lib = "pub fn run(ok: bool) -> i32 {\n    // @ael-label guard\n    if !ok {\n        return -1;\n    }\n    0\n}\n";
+    let lib = "pub fn run(ok: bool) -> i32 {\n    if !ok {\n        return -1;\n    }\n    0\n}\n";
     let fixture = DriftFixture::new(spec, &[("src/lib.rs", lib)]);
     fixture.repo.remove("src/lib.rs");
 
@@ -1866,16 +1778,15 @@ ael.Invariant("safe") {
     category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.Component("core")]
     binds = [
         impl.Bind {
-            verifiers = [impl.Symbol("tests::spec::run_is_safe"), impl.File("proofs/safe.tla"), impl.Label("guard")]
+            verifiers = [impl.Symbol("tests::spec::run_is_safe"), impl.File("proofs/safe.tla")]
         }
     ]
 }
 "#;
 
-const PIN_LIB: &str = "pub fn run(x: i32) -> i32 {\n    x * 2\n}\n\nfn guard(x: i32) -> i32 {\n    // @ael-label guard\n    if x < 0 {\n        return 0;\n    }\n    x\n}\n";
+const PIN_LIB: &str = "pub fn run(x: i32) -> i32 {\n    x * 2\n}\n\nfn guard(x: i32) -> i32 {\n    if x < 0 {\n        return 0;\n    }\n    x\n}\n";
 
-/// A pinned corpus: a shared signature, a `code` file, a verifier symbol, a verifier file, and a
-/// label.
+/// A pinned corpus: a shared signature, a `code` file, a verifier symbol and a verifier file.
 fn pin_fixture() -> DriftFixture {
     let files = [
         ("src/lib.rs", PIN_LIB),
@@ -1951,7 +1862,7 @@ fn legacy_pins_are_only_used_for_revisions_without_a_pin_file() {
 }
 
 #[test]
-fn pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
+fn pin_records_signatures_and_verifiers_but_no_code_bodies_or_files() {
     let mut fixture = pin_fixture();
     let raw = fs::read(fixture.repo.path(PINS_REL_PATH)).unwrap();
     let pin: Value = serde_json::from_slice(&raw).unwrap();
@@ -1970,10 +1881,7 @@ fn pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
     let invariant = entities["invariant.safe"].as_object().unwrap();
     let mut invariant_keys: Vec<_> = invariant.keys().collect();
     invariant_keys.sort();
-    assert_eq!(
-        invariant_keys,
-        ["labels", "verifier_files", "verifier_symbols"]
-    );
+    assert_eq!(invariant_keys, ["verifier_files", "verifier_symbols"]);
     let verifier = invariant["verifier_symbols"].as_object().unwrap().values();
     assert!(verifier.into_iter().next().unwrap()["body_hash"].is_string());
 
@@ -1990,7 +1898,7 @@ fn pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
 fn stale_pin_entries_warn_until_repinned() {
     let mut fixture = pin_fixture();
     let bind = "    binds = [impl.Bind {code = [impl.Symbol(\"run\")]}]\n";
-    let proof = "impl.File(\"proofs/safe.tla\"), ";
+    let proof = ", impl.File(\"proofs/safe.tla\")";
     assert!(PIN_SPEC.contains(bind) && PIN_SPEC.contains(proof));
     fixture.spec(&PIN_SPEC.replace(bind, "").replace(proof, ""));
 
@@ -2496,21 +2404,17 @@ fn malformed_pin_evidence_is_visible_to_queries_and_drift_checks() {
         .unwrap()
         .unwrap();
     for entry in pin.entities.values_mut() {
-        for label in entry.labels.values_mut() {
-            label.scope_hashes.clear();
-        }
         for verifier in entry.verifier_symbols.values_mut() {
             verifier.body_hash = None;
         }
     }
     SpecDir::new(fixture.repo.root()).write_pins(&pin).unwrap();
     let report = fixture.check(&accepted_opts());
-    only(report.diagnostics(), Rule::PinInvalid);
     only(report.diagnostics(), Rule::DriftVerifierModified);
     let base = fixture.commit("partial pins");
     only_owned(
         &fixture.diff(&base).drift_findings,
-        Rule::DriftLabelModified,
+        Rule::DriftVerifierModified,
     );
 }
 

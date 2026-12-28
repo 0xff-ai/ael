@@ -165,11 +165,11 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         if entity.key.kind.is_anchorable() {
             // Without a source index, a symbol is located only where `.ael/ael.pins` recorded it.
             for file in binding.file_refs() {
-                bindings_by_file.entry(&file.path).or_default().whole.bind(
-                    &entity.key,
-                    None,
-                    file.purpose.as_deref(),
-                );
+                bindings_by_file
+                    .entry(&file.path)
+                    .or_default()
+                    .whole
+                    .bind(&entity.key, file.purpose.as_deref());
             }
             for sym in binding.symbol_refs() {
                 if let Some(file) = projection
@@ -358,7 +358,7 @@ impl SnapshotProjection<'_> {
     ) -> Option<&'v str> {
         match verifier {
             VerifierRef::Symbol(sym) => self.pins.as_ref()?.entities.get(owner)?.verifier_file(sym),
-            VerifierRef::File(_) | VerifierRef::Label(_) => verifier.file_path(),
+            VerifierRef::File(_) => verifier.file_path(),
         }
     }
 
@@ -841,7 +841,7 @@ mod tests {
                     title = "Poll", statement = "Check an in-memory counter."
                     binds = [
                         impl.Bind {
-                            code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}, impl.Label("counter")]
+                            code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}]
                             verifiers = [impl.File("tests/poll.rs")]
                         }
                     ]
@@ -881,7 +881,7 @@ mod tests {
                 .any(|note| { note["code"] == "source_unavailable" })
         );
         let sites = poll_wire["code_bindings"].as_array().unwrap();
-        assert_eq!(sites.len(), 1, "a label needs an index");
+        assert_eq!(sites.len(), 1, "one file binding site");
         assert_eq!(sites[0]["purpose"], "Reads job counters.");
         assert_eq!(sites[0]["entity"], "operation.unrelated");
         assert_eq!(contract.verifiers[0].target, "tests/poll.rs");

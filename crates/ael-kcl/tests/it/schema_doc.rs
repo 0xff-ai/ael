@@ -87,7 +87,6 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         ("Symbol", "symbol: str"),
         ("Glob", "glob: str"),
         ("File", "file: str"),
-        ("Label", "label: str"),
         ("Package", "package: str"),
     ] {
         assert_eq!(schema(&reference, "ael.impl", name).args, [argument]);

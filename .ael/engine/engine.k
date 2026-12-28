@@ -75,7 +75,7 @@ ael.Invariant("protected_spec") {
 ael.State("pins") {
     owner = ref.Component("ael_engine")
     title = "Accepted evidence hashes"
-    statement = "The versioned .ael/ael.pins file stores signature, verifier and label hashes keyed by the bound entity."
+    statement = "The versioned .ael/ael.pins file stores signature and verifier hashes keyed by the bound entity."
     access = "owner_only"
     guarantees = {
         durability = "Pins outlive the process. A crash or power loss while they are written leaves the previous file or the new one, never part of one."
@@ -191,7 +191,7 @@ ael.Operation("record_pins") {
             ]
             verifiers = [
                 impl.Symbol("shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight")
-                impl.Symbol("pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files")
+                impl.Symbol("pin_records_signatures_and_verifiers_but_no_code_bodies_or_files")
             ]
             gaps = [impl.Gap {reason = "An interrupted replacement or two simultaneous writers could escape these sequential tests."}]
         }

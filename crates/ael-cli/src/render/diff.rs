@@ -121,8 +121,6 @@ fn field_delta(field: &FieldChange) -> String {
 fn proof(kind: PinnedChangeKind, removed: bool, key: Option<&EntityKey>, location: &str) -> String {
     let label = match (kind, removed) {
         (PinnedChangeKind::Signature, _) => "Bound signature changed",
-        (PinnedChangeKind::Label, true) => "Labeled code binding removed or redirected",
-        (PinnedChangeKind::Label, false) => "Labeled code block modified",
         (_, true) => "Verification binding removed or redirected",
         (PinnedChangeKind::VerifierSymbol, false) => {
             return format!(
@@ -191,7 +189,6 @@ fn breaking_item(
                 .unwrap_or_default();
             let kind = match rule {
                 Rule::DriftSignatureChanged => Some(PinnedChangeKind::Signature),
-                Rule::DriftLabelModified => Some(PinnedChangeKind::Label),
                 Rule::DriftVerifierModified
                     if *verifier_kind == Some(ael_model::VerifierKind::File) =>
                 {
@@ -421,7 +418,6 @@ pub fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
                 PinnedChangeKind::Signature => "signature",
                 PinnedChangeKind::VerifierSymbol => "verifier",
                 PinnedChangeKind::VerifierFile => "verifier file",
-                PinnedChangeKind::Label => "label",
             },
             target_short: short_symbol_name(&d.target),
             entity: &d.entity,

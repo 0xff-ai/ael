@@ -1,4 +1,4 @@
-//! Graph-agnostic symbol, import, label, language, and source-span data model.
+//! Graph-agnostic symbol, import, language, and source-span data model.
 
 use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1110,16 +1110,4 @@ fn eq_with_dot_alias(canonical: &str, candidate: &str) -> bool {
             .or_else(|| rest.strip_prefix('.'))?
             .strip_prefix(part)
     }) == Some("")
-}
-
-/// `@ael-label <tag>` comment anchor extracted from source syntax trees.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct LabelSpan {
-    pub file: RepoPath,
-    pub tag: String,
-    pub line: usize,
-    /// Deterministic 256-bit BLAKE3 hex digest of non-comment AST tokens in the labeled scope
-    /// (enclosing callable, or the immediately following declaration/statement when placed
-    /// above a top-level item). Used to detect modifications to labeled critical sections.
-    pub scope_hash: Option<String>,
 }

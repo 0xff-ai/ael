@@ -80,9 +80,6 @@ fn verifier_sym(s: &str) -> VerifierRef {
 fn code_glob(s: &str) -> CodeRef {
     CodeRef::Glob(GlobRef::new(s))
 }
-fn code_label(s: &str) -> CodeRef {
-    CodeRef::Label(LabelRef::new(s))
-}
 fn code_package(s: &str) -> CodeRef {
     CodeRef::Package(PackageRef::new(s))
 }
@@ -620,7 +617,6 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
     for anchor in [
         json!({ "kind": "symbol", "name": "write" }),
         json!({ "kind": "symbol", "name": "write", "purpose": "Appends a record." }),
-        json!({ "kind": "label", "tag": "append" }),
         json!({ "kind": "file", "path": "src/storage.rs" }),
     ] {
         assert_eq!(round_trip::<VerifierRef>(anchor.clone()), anchor);
@@ -1401,8 +1397,6 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
         "verifiers": [
             { "kind": "symbol", "name": "t1" },
             { "kind": "symbol", "name": "bench_confirm" },
-            { "kind": "label", "tag": "g1" },
-            { "kind": "label", "tag": "g2" },
             { "kind": "file", "path": "fuzz/f.rs" },
             { "kind": "file", "path": "clippy.toml" },
         ],
@@ -1413,8 +1407,6 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
         "code": [
             { "kind": "symbol", "name": "confirm_payment" },
             { "kind": "file", "path": "src/payments/confirm.rs" },
-            { "kind": "label", "tag": "l1" },
-            { "kind": "label", "tag": "l2" },
         ],
     }))
     .unwrap();
@@ -1449,10 +1441,6 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
         vec![&SymbolRef::new("A"), &SymbolRef::new("B")]
     );
     assert_eq!(
-        g.label_refs(&k),
-        ["g1", "g2"].map(LabelRef::new).iter().collect::<Vec<_>>()
-    );
-    assert_eq!(
         g.verifiers_for(&k)
             .iter()
             .map(|c| c.kind)
@@ -1460,16 +1448,9 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
         [
             VerifierKind::Symbol,
             VerifierKind::Symbol,
-            VerifierKind::Label,
-            VerifierKind::Label,
             VerifierKind::File,
             VerifierKind::File
         ]
-    );
-    let op_k = key(K::Operation, "confirm");
-    assert_eq!(
-        g.code_label_refs(&op_k),
-        ["l1", "l2"].map(LabelRef::new).iter().collect::<Vec<_>>()
     );
     let pkg_k = key(K::Component, "tanstack_query");
     let packages = g.packages(&pkg_k);
@@ -1495,7 +1476,6 @@ fn code_variants_are_validated_per_target_kind() {
             vec![
                 code_file("src/core/mod.rs"),
                 code_sym("Core"),
-                code_label("bad-label"),
                 code_package("bad-pkg"),
             ],
             vec![],
@@ -1514,7 +1494,6 @@ fn code_variants_are_validated_per_target_kind() {
             vec![
                 code_sym("run"),
                 code_file("src/core/run.rs"),
-                code_label("run-entry"),
                 code_glob("src/core/**"),
                 code_package("bad-op-pkg"),
             ],
@@ -1535,7 +1514,6 @@ fn code_variants_are_validated_per_target_kind() {
     assert_msgs_contain(
         &g.msgs_with(Rule::SpecInvalidBind),
         &[
-            "entry `label` is not valid for an internal component",
             "entry `package` is not valid for an internal component",
             "entry `file` is not valid for an external component",
             "entry `glob` is not valid for an operation",
@@ -1548,7 +1526,6 @@ fn code_variants_are_validated_per_target_kind() {
     assert_eq!(g.owned_globs(&core_k), vec!["src/core/**"]);
     assert_eq!(g.file_refs(&core_k), vec![&FileRef::new("src/core/mod.rs")]);
     assert_eq!(g.symbol_refs(&core_k), vec![&SymbolRef::new("Core")]);
-    assert!(g.code_label_refs(&core_k).is_empty());
     assert!(g.packages(&core_k).is_empty());
 
     let ext_k = key(K::Component, "ext");
@@ -1559,8 +1536,7 @@ fn code_variants_are_validated_per_target_kind() {
     let op_k = key(K::Operation, "run");
     assert!(g.owned_globs(&op_k).is_empty());
     assert!(g.packages(&op_k).is_empty());
-    assert_eq!(g.code_refs(&op_k).len(), 3);
-    assert_eq!(g.code_label_refs(&op_k), vec![&LabelRef::new("run-entry")]);
+    assert_eq!(g.code_refs(&op_k).len(), 2);
 }
 
 #[test]
@@ -2594,7 +2570,6 @@ fn deprecated_caller_ignores_forbids_and_affects_edges_but_flags_new_callers() {
 fn pin_rules_have_fixed_severity_and_waivability() {
     for (rule, severity, waivable) in [
         (Rule::DriftSignatureChanged, Severity::Error, true),
-        (Rule::DriftLabelModified, Severity::Error, false),
         (Rule::DriftVerifierModified, Severity::Error, false),
         (Rule::PinInvalid, Severity::Error, false),
         (Rule::PinNeedsUpdate, Severity::Warning, false),

@@ -152,7 +152,7 @@
       ]
     },
     "impl-anchors": {
-      "match": "\\b(impl)\\.(Symbol|Glob|File|Label|Package)\\b",
+      "match": "\\b(impl)\\.(Symbol|Glob|File|Package)\\b",
       "captures": {
         "1": { "name": "support.namespace.ael" },
         "2": { "name": "entity.name.type.anchor.ael" }

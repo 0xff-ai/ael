@@ -28,8 +28,8 @@ struct S { __device__ void visible(); private: __device__ void secret(); };
 }
 
 #[rstest]
-fn cuda_symbols_and_labels(#[values("example.cu", "example.cuh")] file: &str) {
-    let source = r#"// @ael-label entry
+fn cuda_symbols(#[values("example.cu", "example.cuh")] file: &str) {
+    let source = r#"
 namespace ops {
 template<class T> __global__ void add(T* x) { x[0]++; }
 static __host__ __device__ __forceinline__ float score(float x) { return x; }
@@ -41,7 +41,6 @@ extern "C" __global__ void __launch_bounds__(128) run() {}
 struct V { __device__ float operator[](int k) const { return k; } };
 void launch() { ops::add<<<1,32>>>(nullptr); }
 // __global__ void fake() {}
-const char *s = "__device__ int bogus(); // @ael-label bogus";
 "#;
     let path = Path::new(file);
     assert_eq!(
@@ -49,7 +48,6 @@ const char *s = "__device__ int bogus(); // @ael-label bogus";
         "cuda"
     );
     let symbols = REGISTRY.extract_symbols(path, source);
-    let labels = REGISTRY.extract_labels(path, source);
     let declarations: Vec<_> = symbols.iter().filter(|s| s.as_decl().is_some()).collect();
     assert!(declarations.iter().map(|s| s.qualified.as_str()).eq([
         "ops::add",
@@ -61,9 +59,6 @@ const char *s = "__device__ int bogus(); // @ael-label bogus";
     assert_eq!(declarations[0].span.start_line(), 3);
     assert!(!declarations[1].is_public());
     assert!(!declarations[2].is_definition());
-    assert_eq!(labels.len(), 1);
-    assert_eq!(labels[0].tag, "entry");
-    assert_eq!(labels[0].line, 1);
 }
 
 #[test]

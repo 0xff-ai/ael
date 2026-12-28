@@ -13,8 +13,8 @@ use ael_kcl::{
     load_workspace_with_timeout,
 };
 use ael_model::{
-    Confidentiality, DataIntegrity, EntityKey, EntityKind, FileRef, LabelRef, PackId, Privilege,
-    Rule, Severity, SymbolRef, VerifierAnchor, VerifierKind, WaiverRule,
+    Confidentiality, DataIntegrity, EntityKey, EntityKind, FileRef, PackId, Privilege, Rule,
+    Severity, SymbolRef, VerifierAnchor, VerifierKind, WaiverRule,
 };
 use ael_testkit::TestRepo;
 use rstest::rstest;
@@ -1077,8 +1077,6 @@ fn ref_constructors_and_impl_bind_slots() {
                 binds = [
                     impl.Bind {
                         verifiers = [
-                            impl.Label("token-expiry"),
-                            impl.Label("jwt-alg"),
                             impl.Symbol("test_issue_token"),
                             impl.Symbol("test_ttl"),
                             impl.File("fuzz/corpus/jwt.bin"),
@@ -1115,7 +1113,6 @@ fn ref_constructors_and_impl_bind_slots() {
                             impl.File("src/auth/mod.rs"),
                             impl.Symbol("issue_token"),
                             impl.Symbol("sign_jwt"),
-                            impl.Label("issue-entry"),
                         ]
                     }
                 ]
@@ -1143,8 +1140,6 @@ fn ref_constructors_and_impl_bind_slots() {
     let s_issue = SymbolRef::new("issue_token");
     let s_jwt = SymbolRef::new("sign_jwt");
     assert_eq!(ws.graph.symbol_refs(&op_key), vec![&s_issue, &s_jwt]);
-    let l_entry = LabelRef::new("issue-entry");
-    assert_eq!(ws.graph.label_refs(&op_key), vec![&l_entry]);
     let packages = ws.graph.packages(&pkg_key);
     assert_eq!(packages.len(), 1);
     assert_eq!(packages[0].name, "@tanstack/react-query");
@@ -1162,8 +1157,6 @@ fn ref_constructors_and_impl_bind_slots() {
         vec![
             anchor(VerifierKind::Symbol, "test_issue_token"),
             anchor(VerifierKind::Symbol, "test_ttl"),
-            anchor(VerifierKind::Label, "jwt-alg"),
-            anchor(VerifierKind::Label, "token-expiry"),
             anchor(VerifierKind::File, "fuzz/corpus/jwt.bin"),
         ]
     );
@@ -1198,7 +1191,6 @@ fn every_anchor_reports_wrong_values_where_they_are_written() {
         ("Symbol", "name"),
         ("Glob", "pattern"),
         ("File", "path"),
-        ("Label", "tag"),
         ("Package", "name"),
     ] {
         for (arguments, detail) in [
@@ -1263,7 +1255,7 @@ fn an_anchor_built_from_a_variable_or_helper_reports_the_line_of_its_schema() {
 
 #[test]
 fn lowercase_anchor_functions_fail_where_they_are_written() {
-    for function in ["symbol", "glob", "file", "label", "package"] {
+    for function in ["symbol", "glob", "file", "package"] {
         let errors = anchor_errors(&format!("impl.File(\"src/ok.rs\")\nimpl.{function}(\"a\")"));
         assert!(
             matches!(errors.as_slice(), [(8, _)]),

@@ -115,10 +115,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `component.etcd` stays. `ael diff` cannot compare against a revision that still
   uses the lowercase constructors.
 - **Breaking:** the anchors of `ael.impl` are written like every other declaration:
-  `impl.Symbol("wal::append")`, `impl.Glob`, `impl.File`, `impl.Label` and
-  `impl.Package`. The name, pattern, path or tag is the only argument, and a purpose
+  `impl.Symbol("wal::append")`, `impl.Glob`, `impl.File` and
+  `impl.Package`. The name, pattern or path is the only argument, and a purpose
   goes in the block: `impl.File("Cargo.toml") {purpose = "Pins the format version."}`.
-  The functions `impl.symbol`, `impl.glob`, `impl.file`, `impl.label` and
+  The functions `impl.symbol`, `impl.glob`, `impl.file` and
   `impl.package` are gone, and `ael check` reports each leftover at its line. An
   empty `purpose`, which used to be dropped, is now an error. `ael check` reports an
   empty name at the line of the anchor instead of line 1. JSON reports do not
@@ -179,6 +179,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Breaking:** `impl.label`, `@ael-label` comments, label pins and the rule
+  `drift/label-modified` are gone. Bind a test that fails without the marked
+  code. To keep a hash of the code itself, list its function in `verifiers`.
 - **Breaking:** `status` on `ael.Assumption`, `AssumptionStatus` and the rule
   `lint/challenged-assumption` are gone. Delete the field, and list the assumption
   in `motivated_by` of a `Change`.
@@ -214,8 +217,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a symbol anchor no longer takes a `file`. Delete the argument, and
   add the qualifiers that `ael check` lists if it then reports an ambiguity.
   `ael check` rejects a leftover `file` at its line. When no name is unique,
-  such as for the same function in `view.ts` and `view.tsx`, bind `impl.File` or
-  an `impl.Label`. JSON reports name the symbol without `file#`. The Workbench
+  such as for the same function in `view.ts` and `view.tsx`, bind `impl.File`.
+  JSON reports name the symbol without `file#`. The Workbench
   in the browser locates symbols from `.ael/ael.pins`, so it leaves out unpinned
   ones. `ael diff` cannot compare against a revision that still passes a `file`.
 - **Breaking:** `ael.Forbid` is gone. `forbids` is a list of references, and

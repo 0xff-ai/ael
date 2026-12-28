@@ -71,9 +71,9 @@ mod target;
 pub(crate) mod vet;
 
 pub use crate::anchor_recipe::{
-    AnchorBindingKind, AnchorDeclRow, AnchorLabelRow, AnchorPinStatus, AnchorResolutionStatus,
-    AnchorScanOptions, AnchorScanReport, AnchorTargetResult, AnchorTargetStatus, BoundByEntry,
-    MacroTestSuiteRow, render_anchor_scan_markdown,
+    AnchorBindingKind, AnchorDeclRow, AnchorPinStatus, AnchorResolutionStatus, AnchorScanOptions,
+    AnchorScanReport, AnchorTargetResult, AnchorTargetStatus, BoundByEntry, MacroTestSuiteRow,
+    render_anchor_scan_markdown,
 };
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::context::{

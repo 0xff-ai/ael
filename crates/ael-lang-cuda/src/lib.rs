@@ -42,10 +42,9 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: false,
     accepts_dot_anchor_separator: false,
     accepts_source_roots: false,
-    label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
     notes: &[
         "Experimental. Add `experimental = [\"lang:cuda\"]` under `[ael]` in `.ael/kcl.mod` to enable CUDA.",
-        "Anchor explicit `__global__` and `__device__` functions and comment labels. AEL does not expand macros or resolve CUDA includes.",
+        "Anchor explicit `__global__` and `__device__` functions. AEL does not expand macros or resolve CUDA includes.",
     ],
     capabilities: LanguageCapabilities {
         imports: ImportSupport::None,
@@ -204,14 +203,6 @@ impl core::Language for CudaLang {
 
     fn meta(&self) -> &'static LanguageMeta {
         &META
-    }
-
-    fn syntax(&self) -> &'static core::SyntaxRules {
-        &core::SyntaxRules {
-            label_scope_kinds: &["function_definition"],
-            anonymous_scope_kinds: &["lambda_expression"],
-            ..core::SyntaxRules::DEFAULT
-        }
     }
 
     fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {

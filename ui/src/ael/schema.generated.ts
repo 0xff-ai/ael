@@ -113,7 +113,6 @@ export const Rule = z.enum([
   'bind/broken-anchor',
   'bind/missing-verifier',
   'drift/signature-changed',
-  'drift/label-modified',
   'drift/verifier-modified',
   'pin/invalid',
   'pin/needs-update',
@@ -201,24 +200,6 @@ export const AnchorDeclRow = z.strictObject({
   visibility: z.string(),
 });
 export type AnchorDeclRow = z.infer<typeof AnchorDeclRow>;
-
-export const AnchorLabelRow = z.strictObject({
-  bound_by: z.array(BoundByEntry).optional(),
-  file: z.string(),
-  line_end: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  line_start: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  recipe: z.string(),
-  tag: z.string(),
-});
-export type AnchorLabelRow = z.infer<typeof AnchorLabelRow>;
 
 export const Findings_AnchorDeclRow = z.strictObject({
   items: z.array(AnchorDeclRow),
@@ -402,7 +383,6 @@ export const AnchorScanReport = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
-  labels: z.array(AnchorLabelRow).optional(),
   macro_suites: z.array(MacroTestSuiteRow).optional(),
   non_ast_recipes: z.array(z.string()).optional(),
   owners: z.array(z.string()).optional(),
@@ -468,7 +448,7 @@ export const BoundVerifierDto = z.strictObject({
 });
 export type BoundVerifierDto = z.infer<typeof BoundVerifierDto>;
 
-export const VerifierKind = z.enum(['symbol', 'label', 'file']);
+export const VerifierKind = z.enum(['symbol', 'file']);
 export type VerifierKind = z.infer<typeof VerifierKind>;
 
 export const BreakingChange = z.discriminatedUnion('kind', [
@@ -661,15 +641,8 @@ export const CheckReport = z.discriminatedUnion('status', [
 ]);
 export type CheckReport = z.infer<typeof CheckReport>;
 
-export const CodeLabelDto = z.strictObject({
-  line: z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
-  tag: z.string(),
-});
-export type CodeLabelDto = z.infer<typeof CodeLabelDto>;
-
 export const CodeBindingDto = z.strictObject({
   entity: z.string(),
-  label: z.union([CodeLabelDto, z.null()]).optional(),
   purpose: z.string().nullable().optional(),
 });
 export type CodeBindingDto = z.infer<typeof CodeBindingDto>;
@@ -682,11 +655,6 @@ export const CodeRef = z.discriminatedUnion('kind', [
     kind: z.literal('symbol'),
     name: z.string(),
     purpose: z.string().nullable().optional(),
-  }),
-  z.strictObject({
-    kind: z.literal('label'),
-    purpose: z.string().nullable().optional(),
-    tag: z.string(),
   }),
   z.strictObject({
     kind: z.literal('file'),
@@ -1010,11 +978,6 @@ export const SourceAnchor = z.discriminatedUnion('kind', [
     purpose: z.string().nullable().optional(),
   }),
   z.strictObject({
-    kind: z.literal('label'),
-    purpose: z.string().nullable().optional(),
-    tag: z.string(),
-  }),
-  z.strictObject({
     kind: z.literal('file'),
     path: z.string(),
     purpose: z.string().nullable().optional(),
@@ -1052,7 +1015,7 @@ export const ResolvedAnchor = z.strictObject({
   entity: EntityKey,
   file: z.string(),
   foreign_owners: z.array(EntityKey).optional(),
-  pinned: z.enum(['signature', 'verifier', 'label']).optional(),
+  pinned: z.enum(['signature', 'verifier']).optional(),
   purpose: z.string().nullable().optional(),
   qualified: z.string(),
   start_line: z
@@ -1553,7 +1516,7 @@ export const PinnedChangeCompat = z.strictObject({
 });
 export type PinnedChangeCompat = z.infer<typeof PinnedChangeCompat>;
 
-export const PinnedChangeKind = z.enum(['signature', 'verifier_symbol', 'verifier_file', 'label']);
+export const PinnedChangeKind = z.enum(['signature', 'verifier_symbol', 'verifier_file']);
 export type PinnedChangeKind = z.infer<typeof PinnedChangeKind>;
 
 export const PinnedChangeStatus = z.enum(['repinned', 'removed_or_repointed']);

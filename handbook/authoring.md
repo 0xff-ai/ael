@@ -179,7 +179,7 @@ Write a limit in the `statement` of the requirement or invariant that promises i
 ## Checked, pinned or reviewed
 
 - **Checked.** `ael doc rules` lists everything the engine compares with the code. Schema `check:` blocks, including those in `.ael/ext/`, validate declarations without reading source code.
-- **Pinned.** AEL knows that an anchored signature, a verifier or a labeled section exists and has not changed. It does not know that a test passes. When you report on a change, say whether the verifiers ran.
+- **Pinned.** AEL knows that an anchored signature or a verifier exists and has not changed. It does not know that a test passes. When you report on a change, say whether the verifiers ran.
 - **Reviewed.** Ordering, partial failure, retries, idempotency, and every `pre`, `post` and `statement` are prose. Confirm them against the source.
 
 ## Binding claims to code and tests
@@ -187,7 +187,7 @@ Write a limit in the `statement` of the requirement or invariant that promises i
 An entity lists its bindings in `binds`, after its other fields, with at most one `Bind` per pack. `impl.Bind` holds the code anchors, verifiers and gaps. `security.Bind` holds the security classification and needs the `security` pack.
 
 - Anchor each guard, state mutation or synchronization point that an entity names. There is no quota.
-- In `verifiers`, bind the smallest existing test that would fail if the claim broke. Do not bind a whole test directory when one test or one `@ael-label` section does the work.
+- In `verifiers`, bind the smallest existing test that would fail if the claim broke. Do not bind a whole test directory when one test does the work.
 - Read the assertion before writing `purpose`. “Tests settlement” says little. “Submits unequal totals and asserts that the journal length stays unchanged” names a regression the test catches. Even a passing restart test can miss acknowledgment before sync. That needs a test that holds sync pending and checks that no confirmation escapes.
 - For a requirement, invariant or operation, put an `impl.Gap` in `impl.Bind.gaps` to name an untested regression. Keep any `verifiers` entries that cover other parts of the claim.
 
@@ -370,9 +370,9 @@ ael.Decision("append_only_ledger") {
 }
 ```
 
-An anchor takes one argument: a symbol name, glob pattern, file path, label tag or package name. Say what it does for the entity with `purpose` in its block.
+An anchor takes one argument: a symbol name, glob pattern, file path or package name. Say what it does for the entity with `purpose` in its block.
 
-Write the short name of a symbol, or `Type::method` for a method. When several declarations share it, `ael check` lists a longer name for each, such as `impl.Symbol("posting::Ledger")`; add those qualifiers only then. Two files that differ only in their extension can leave a declaration without a unique name. Bind such a file with `impl.File`, or mark the code with an `@ael-label` and bind `impl.Label`.
+Write the short name of a symbol, or `Type::method` for a method. When several declarations share it, `ael check` lists a longer name for each, such as `impl.Symbol("posting::Ledger")`; add those qualifiers only then. Two files that differ only in their extension can leave a declaration without a unique name. Bind such a file with `impl.File`.
 
 Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.post_entry` to see which claims are bound to code.
 

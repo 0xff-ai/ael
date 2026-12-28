@@ -64,18 +64,12 @@ fn fixture_repo(files: &[(&str, &str)]) -> TestRepo {
 }
 
 #[test]
-fn verification_index_and_scoped_labels_work_across_ignored_paths() {
+fn verification_index_resolves_tests_in_ignored_paths() {
     let dir = TestRepo::non_git();
-    dir.write(
-        "src/engine.c",
-        "// @ael-label engine_bounds\nint engine_run(void) { return 0; }\n",
-    )
-    .write(
-        "src/other.rs",
-        "// @ael-label engine_bounds\npub fn other() {}\n",
-    )
-    .write("tests/test_engine.c", "void test_smoke(void) {}\n")
-    .write("tests/spec.rs", "#[test]\nfn rust_smoke() {}\n");
+    dir.write("src/engine.c", "int engine_run(void) { return 0; }\n")
+        .write("src/other.rs", "pub fn other() {}\n")
+        .write("tests/test_engine.c", "void test_smoke(void) {}\n")
+        .write("tests/spec.rs", "#[test]\nfn rust_smoke() {}\n");
 
     let index = ael_langs::builtins().build_index(dir.root(), &[]);
     for (file, name) in [
@@ -84,40 +78,7 @@ fn verification_index_and_scoped_labels_work_across_ignored_paths() {
     ] {
         assert_eq!(index.resolve_verification_target_in(file, name).len(), 1);
     }
-    assert!(index.has_source() && index.labels().len() == 2);
-
-    let scoped = BTreeSet::from(["src/engine.c".to_string()]);
-    let matches = index.resolve_label(&scoped, "engine_bounds");
-    assert_eq!(matches.len(), 1);
-    assert_eq!(matches[0].file.as_str(), "src/engine.c");
-
-    // `resolve_label` matches tags literally without splitting on `#`, and `@ael-label` allows `#`.
-    assert!(
-        index
-            .resolve_label(&scoped, "src/other.rs#engine_bounds")
-            .is_empty()
-    );
-
-    let issue_index = index_with(&[(
-        "src/issue.rs",
-        "// @ael-label issue#123\npub fn handle_issue() {}\n",
-    )]);
-    let issue_scoped = BTreeSet::from(["src/issue.rs".to_string()]);
-    let issue_matches = issue_index.resolve_label(&issue_scoped, "issue#123");
-    assert_eq!(issue_matches.len(), 1);
-    assert_eq!(
-        (
-            issue_matches[0].tag.as_str(),
-            issue_matches[0].file.as_str()
-        ),
-        ("issue#123", "src/issue.rs")
-    );
-    assert_eq!(
-        issue_index
-            .resolve_label(&BTreeSet::new(), "issue#123")
-            .len(),
-        1
-    );
+    assert!(index.has_source());
 }
 
 #[test]
@@ -331,11 +292,9 @@ fn assert_same_index(live: &SymbolIndex, cold: &SymbolIndex) {
     assert_eq!(live.indexed_languages(), cold.indexed_languages());
     assert_eq!(live.spans(), cold.spans());
     assert_eq!(live.verification_spans(), cold.verification_spans());
-    assert_eq!(live.labels(), cold.labels());
     assert!(live.same_model_state(cold));
     for file in cold.parsed_files() {
         assert_eq!(live.file(file), cold.file(file));
-        assert_eq!(live.file_labels(file), cold.file_labels(file));
         let got = resolved_imports(live, file);
         assert_eq!(got, resolved_imports(cold, file), "{file}");
     }
@@ -365,7 +324,7 @@ fn replacing_and_removing_sources_preserves_cold_index_and_barrel_routing() {
         "p/api.go" => "package p\nfunc Open() {}",
         rust_root => "pub mod caller; pub mod private; pub use private::S;",
         "src/caller.rs" => "use crate::S;",
-        "src/private.rs" => "pub struct S;\n// @ael-label payload\npub fn foo() {}",
+        "src/private.rs" => "pub struct S;\npub fn foo() {}",
     ]);
     let mut live = ael_langs::builtins().build_index(repo.root(), &ignore);
     let cold = || ael_langs::builtins().build_index(repo.root(), &ignore);

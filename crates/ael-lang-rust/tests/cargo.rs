@@ -923,21 +923,7 @@ mod suite {
     }
 
     #[test]
-    fn rust_labels_body_hash_and_notes() {
-        REGISTRY.assert_labels(
-            "src/demo.rs",
-            "\n// @ael-label top.rust:1\npub fn demo() {\n let s = \"// @ael-label not-a-comment\";\n /* multi-line\n * @ael-label inner_rust-label\n */\n let _ = s;\n}",
-            &[("top.rust:1", 2), ("inner_rust-label", 6)],
-        );
-        REGISTRY.assert_label_hash_tracks_tokens(
-            "src/batch.rs",
-            |body, n| {
-                format!("pub fn commit(skip: bool) {{ {body} }}\npub fn other() -> i32 {{ {n} }}")
-            },
-            "// @ael-label guard\n    write_wal();\n",
-            "// @ael-label guard\n    // harmless comment\n    write_wal() ;\n",
-            "if !skip { // @ael-label guard\n    write_wal();\n }",
-        );
+    fn rust_body_hash_and_notes() {
         REGISTRY.assert_body_hash_tracks_tokens(
             "src/lib.rs",
             "pub fn compute(x: i32) -> i32 {\n let y = x + 1;\n y * 2\n}",

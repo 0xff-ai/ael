@@ -100,7 +100,7 @@ pub enum ImportPrecisionKind {
     File,
     /// Transitive `#include` reachability (C).
     TransitiveInclude,
-    /// Declarations and labels only; imports are not resolved.
+    /// Declarations only; imports are not resolved.
     None,
 }
 

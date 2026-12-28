@@ -472,7 +472,6 @@ pub(crate) fn disabled_pack_imports(
 fn anchor_kind(schema: &str) -> Option<&'static str> {
     match schema {
         "Symbol" => Some("symbol"),
-        "Label" => Some("label"),
         "File" => Some("file"),
         "Glob" => Some("glob"),
         "Package" => Some("package"),
