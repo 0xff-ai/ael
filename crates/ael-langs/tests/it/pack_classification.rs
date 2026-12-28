@@ -108,19 +108,6 @@ fn rust_fallback_without_cargo_toml() {
 }
 
 #[test]
-fn foundry_classification_uses_manifest_dirs() {
-    let mut index = ael_langs::builtins().new_index();
-    index.insert(
-        "foundry.toml",
-        "[profile.default]\nsrc = \"contracts\"\ntest = \"verify\"\nscript = \"deploy\"\n",
-    );
-    assert_eq!(index.classify_path("contracts/Vault.sol"), Role::Production);
-    assert_eq!(index.classify_path("contracts/Vault.t.sol"), Role::Test);
-    assert_eq!(index.classify_path("verify/VaultTest.sol"), Role::Test);
-    assert_eq!(index.classify_path("deploy/Deploy.sol"), Role::Irrelevant);
-}
-
-#[test]
 fn typescript_classification_separates_tests_declarations_and_irrelevant_files() {
     let index = ael_langs::builtins().new_index();
 
@@ -178,13 +165,14 @@ fn typescript_classification_separates_tests_declarations_and_irrelevant_files()
 }
 
 #[test]
-fn foundry_scripts_and_hardhat_config_are_irrelevant() {
+fn foundry_manifest_dirs_and_hardhat_config_set_file_roles() {
     let mut index = ael_langs::builtins().new_index();
     index.insert(
         "foundry.toml",
         "[profile.default]\nsrc = \"contracts\"\ntest = \"verify\"\nscript = \"deploy\"\n",
     );
     assert_eq!(index.classify_path("contracts/Vault.sol"), Role::Production);
+    assert_eq!(index.classify_path("contracts/Vault.t.sol"), Role::Test);
     assert_eq!(index.classify_path("verify/VaultTest.sol"), Role::Test);
     assert_eq!(index.classify_path("deploy/Deploy.sol"), Role::Irrelevant);
     assert_eq!(

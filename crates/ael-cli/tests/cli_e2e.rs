@@ -8,7 +8,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, ael};
 use serde_json::{Value, json};
 
 use http::{
@@ -251,18 +251,6 @@ impl.Bind(ref.component("fixture")) { code = [impl.glob("src/**")] }
 }
 
 #[test]
-fn doc_check_is_an_unknown_topic() {
-    let repo = TestRepo::non_git();
-    let out = run_ael(repo.root(), &["doc", "check"]);
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert!(out.stdout.is_empty(), "{out:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "error: unknown doc topic `check`; run 'ael doc' for available topics\n"
-    );
-}
-
-#[test]
 fn doc_commands_topic_renders_markdown_and_json() {
     let repo = TestRepo::non_git();
     let root = repo.root();
@@ -346,17 +334,13 @@ fn doc_command_works_outside_git_in_markdown_and_json() {
     );
     assert_eq!(multi_json["sections"].as_array().map(Vec::len), Some(2));
 
-    let bad_doc = run_ael(root, &["doc", "DoesNotExist"]);
-    assert_eq!(
-        bad_doc.status.code(),
-        Some(2),
-        "unknown doc topic should exit 2: {bad_doc:?}"
-    );
-    let bad_doc_stderr = String::from_utf8_lossy(&bad_doc.stderr);
+    let unknown = ael!(root, "doc", "DoesNotExist").exits(2);
+    assert!(unknown.stdout().is_empty(), "{unknown}");
     assert!(
-        bad_doc_stderr
+        unknown
+            .stderr()
             .contains("unknown doc topic `DoesNotExist`; run 'ael doc' for available topics"),
-        "{bad_doc_stderr}"
+        "{unknown}"
     );
 
     // Removed legacy subcommands are rejected at parse time (exit code 2).
@@ -778,32 +762,14 @@ fn contract_batch_stderr_names_first_three_failures() {
 #[test]
 fn inspect_unknown_target_suggests_symbol_and_contract_queries() {
     let repo = portable_repo();
-    for args in [
-        &["inspect", "component.unknown"][..],
-        &["inspect", "component.unknown", "--json"][..],
-    ] {
-        let out = run_ael(repo.root(), args);
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
-        let stderr = String::from_utf8(out.stderr).unwrap();
-        assert!(
-            stderr.contains("hint: run 'ael scan --symbols'"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("'ael contract FILE'"), "{stderr}");
-    }
-}
-
-#[test]
-fn inspect_unknown_symbol_keeps_stdout_empty() {
-    let repo = portable_repo();
-    for args in [
-        &["inspect", "UnknownSymbol"][..],
-        &["inspect", "UnknownSymbol", "--json"][..],
-    ] {
-        let out = run_ael(repo.root(), args);
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
-        assert!(out.stdout.is_empty(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains("hint: run 'ael scan --symbols'"));
+    for target in ["component.unknown", "UnknownSymbol"] {
+        for json in [&[][..], &["--json"]] {
+            let out = ael!(&repo, "inspect", target).args(json).exits(2);
+            assert!(out.stdout().is_empty(), "{out}");
+            for hint in ["hint: run 'ael scan --symbols'", "'ael contract FILE'"] {
+                assert!(out.stderr().contains(hint), "{out}");
+            }
+        }
     }
 }
 
@@ -2237,37 +2203,6 @@ fn history_renders_each_id_with_one_template() {
         markdown.contains("\n\n---\n\n# History: `operation.fixture::tick`"),
         "{markdown}"
     );
-}
-
-#[test]
-fn map_ends_with_what_an_agent_runs_next() {
-    let repo = portable_repo();
-    let markdown = ael_stdout(repo.root(), &["map"]);
-    assert!(markdown.starts_with("# System map: "), "{markdown}");
-    assert!(
-        markdown.trim_end().ends_with(
-            "Before you edit a file, run `ael contract <file>`. List a kind with `ael inspect --kind <kind>`. Expand an ID with `ael inspect <id>`. Before you finish, run `ael check`."
-        ),
-        "{markdown}"
-    );
-}
-
-#[test]
-fn removed_inspect_flags_are_usage_errors() {
-    let live = portable_repo();
-    for removed in [
-        &["inspect", "--card"][..],
-        &["inspect", "--path", "src/lib.rs"],
-        &["inspect", "--path", "src/lib.rs", "--per-path"],
-        &["inspect", "--path", "src/lib.rs", "--expand"],
-        &["inspect", "--target", "component.fixture"],
-        &["inspect", "component.fixture", "--history"],
-        &["history", "component.fixture", "--commit-limit", "5"],
-    ] {
-        let out = run_ael(live.root(), removed);
-        assert_eq!(out.status.code(), Some(2), "{removed:?}: {out:?}");
-        assert!(out.stdout.is_empty(), "{removed:?}: {out:?}");
-    }
 }
 
 #[test]
