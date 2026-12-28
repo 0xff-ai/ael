@@ -30,6 +30,18 @@ pub fn kcl_change(body: &str) -> String {
     format!("{KCL_CHANGE_IMPORTS}\n\n{body}")
 }
 
+/// The path of `$name` under the calling crate's `tests/fixtures/`.
+///
+/// This is a macro because `CARGO_MANIFEST_DIR` must expand in the calling crate.
+#[macro_export]
+macro_rules! fixture {
+    ($name:expr) => {
+        ::std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join($name)
+    };
+}
+
 /// The `.ael/` directory of the spec-only fixture `name` under `fixtures/specs/`.
 ///
 /// Compiling writes `.gen/` next to the sources, so copy the directory before compiling it.

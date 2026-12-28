@@ -1,23 +1,13 @@
-use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use ael_ast::{Registry, RegistryBuilder, SymbolKind};
+use ael_ast::{Registry, SymbolKind};
+use ael_testkit::fixture;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_go::register(&mut b);
-    b.build()
-});
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry::from_pack(ael_lang_go::register));
 
 #[test]
 fn go_workspace_imports_methods_and_tests() {
-    let fixture = fixture("workspace");
+    let fixture = fixture!("workspace");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
 
@@ -45,31 +35,16 @@ fn go_workspace_imports_methods_and_tests() {
 }
 
 mod suite {
-    use super::{REGISTRY, fixture};
+    use super::REGISTRY;
 
     use std::collections::BTreeMap;
 
     use ael_ast::{
-        SymbolKind as K, SymbolSpan, resolve::ResolutionIssue, test_support::find_symbol,
+        SymbolKind as K, SymbolSpan,
+        resolve::ResolutionIssue,
+        test_support::{assert_decls, find_symbol},
     };
-    use ael_testkit::TestRepo;
-
-    fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
-        for &(kind, name, public) in expected {
-            assert!(
-                spans.iter().any(|s| s.kind() == kind
-                    && s.qualified == name
-                    && public.is_none_or(|p| s.is_public() == p)),
-                "missing ({kind:?}, {name}, {public:?}) in {spans:?}"
-            );
-        }
-        for name in absent {
-            assert!(
-                !spans.iter().any(|s| s.name == *name),
-                "unexpected `{name}` in {spans:?}"
-            );
-        }
-    }
+    use ael_testkit::{TestRepo, fixture};
 
     fn names(list: &[&str]) -> Option<Vec<String>> {
         Some(list.iter().map(|name| (*name).to_owned()).collect())
@@ -216,7 +191,7 @@ mod suite {
 
     #[test]
     fn go_workspace_modules_resolve_each_others_packages() {
-        let fixture = fixture("workspace_modules");
+        let fixture = fixture!("workspace_modules");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let repo = TestRepo::non_git();
         repo.copy_dir(&fixture);
@@ -238,7 +213,7 @@ mod suite {
 
     #[test]
     fn go_module_replacements_resolve_only_inside_the_workspace() {
-        let fixture = fixture("module_replacements");
+        let fixture = fixture!("module_replacements");
         let caller = "nested/cmd/main.go";
         let manifest = "nested/go.mod";
         let source = std::fs::read_to_string(fixture.join(manifest)).unwrap();
@@ -304,7 +279,7 @@ mod suite {
 
     #[test]
     fn go_imports_read_the_exported_names_selected_through_their_package_name() {
-        let fixture = fixture("import_names");
+        let fixture = fixture!("import_names");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let index = REGISTRY.fixture_index(&fixture);
         let client = ["client/v3/build.go", "client/v3/client.go"];

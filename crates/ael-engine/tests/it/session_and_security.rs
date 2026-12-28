@@ -11,8 +11,8 @@ use ael_testkit::{TestRepo, kcl, kcl_change};
 use rstest::rstest;
 
 use crate::{
-    accepted_opts, assert_diag, assert_no_rule, frozen_head_opts, strict_opts,
-    write_minimal_workspace,
+    accepted_opts, assert_diag, assert_no_rule, frozen_head_opts, open_engine as engine,
+    strict_opts, write_minimal_workspace,
 };
 
 /// A Git repo with an `.ael/kcl.mod` package `package`, `system.k` set to `body` verbatim, and
@@ -45,10 +45,6 @@ fn committed_kcl_engine(spec_body: &str, files: &[(&str, &str)]) -> (TestRepo, E
     repo.commit("baseline");
     let engine = engine(&repo);
     (repo, engine)
-}
-
-fn engine(repo: &TestRepo) -> Engine {
-    Engine::new(EngineConfig::new(repo.root())).unwrap()
 }
 
 /// Check `repo` with a fresh engine, as a cold CLI run would.

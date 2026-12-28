@@ -1,21 +1,10 @@
 use std::{path::Path, sync::LazyLock};
 
-use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
+use ael_ast::{Registry, SymbolKind::*};
 use rstest::rstest;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_luau::register(&mut b);
-    b.build()
-});
-
-macro_rules! index_with {
-    ($($file:expr => $body:expr),+ $(,)?) => {{
-        let mut index = SymbolIndex::new(&REGISTRY);
-        $(index.insert($file, $body);)+
-        index
-    }};
-}
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_luau::register));
 
 #[test]
 fn luau_declarations_and_labels() {
@@ -83,10 +72,10 @@ fn luau_module_precedence() {
 #[case("[=[./lib]=]")]
 #[case(r#""@self/lib""#)]
 fn require_literals(#[case] literal: &str) {
-    let index = index_with![
-        "src/init.luau" => &format!("local lib=require({literal})"),
-        "src/lib.luau" => "return {}",
-    ];
+    let index = REGISTRY.test_index(&[
+        ("src/init.luau", &format!("local lib=require({literal})")),
+        ("src/lib.luau", "return {}"),
+    ]);
     let span = index.file_imports("src/init.luau").next().unwrap();
     assert_eq!(index.resolve_import_targets(span), ["src/lib.luau"]);
 }

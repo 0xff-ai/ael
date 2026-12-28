@@ -8,11 +8,19 @@ use std::ops::{Deref, DerefMut};
 use std::path::Path;
 
 use crate::{
-    DirSource, PinScheme, Registry, ResolvedImportTarget, SourceSet as _, SymbolIndex, SymbolKind,
-    SymbolSpan,
+    DirSource, PinScheme, Registry, RegistryBuilder, ResolvedImportTarget, SourceSet as _,
+    SymbolIndex, SymbolKind, SymbolSpan,
 };
 
 impl Registry {
+    /// Build a registry holding only what `register`, a language crate's entry point, adds.
+    #[must_use]
+    pub fn from_pack(register: impl FnOnce(&mut RegistryBuilder)) -> Self {
+        let mut builder = RegistryBuilder::new();
+        register(&mut builder);
+        builder.build()
+    }
+
     /// Build an in-memory [`TestIndex`] containing `files`.
     #[must_use]
     pub fn test_index(&'static self, files: &[(&str, &str)]) -> TestIndex {
@@ -224,6 +232,30 @@ pub fn find_symbol<'a>(spans: &'a [SymbolSpan], kind: SymbolKind, name: &str) ->
         .iter()
         .find(|s| s.kind() == kind && s.name == name)
         .unwrap_or_else(|| panic!("missing ({kind:?}, {name}) in {spans:?}"))
+}
+
+/// Assert that `spans` contains every `expected` `(kind, qualified name, is_public)` and no span
+/// whose short name is in `absent`. A visibility of `None` is not checked.
+#[track_caller]
+pub fn assert_decls(
+    spans: &[SymbolSpan],
+    expected: &[(SymbolKind, &str, Option<bool>)],
+    absent: &[&str],
+) {
+    for &(kind, name, public) in expected {
+        assert!(
+            spans.iter().any(|s| s.kind() == kind
+                && s.qualified == name
+                && public.is_none_or(|p| s.is_public() == p)),
+            "missing ({kind:?}, {name}, {public:?}) in {spans:?}"
+        );
+    }
+    for name in absent {
+        assert!(
+            !spans.iter().any(|s| s.name == *name),
+            "unexpected `{name}` in {spans:?}"
+        );
+    }
 }
 
 /// Contract-scheme signature hash hex digest for the first declaration named `name`.

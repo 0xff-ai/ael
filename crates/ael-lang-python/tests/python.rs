@@ -1,34 +1,19 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::signature_compat::CompatClass::{self, Breaking, Compatible, Review};
-use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind};
+use ael_ast::{IndexConfig, Registry, SymbolKind};
+use ael_testkit::fixture;
 use rstest::rstest;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_python::register(&mut b);
-    b.build()
-});
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
-    index
-        .file_imports(file)
-        .map(|s| index.resolve_import_targets(s))
-        .collect()
-}
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_python::register));
 
 #[rstest]
 #[case("a/pkg/__init__.py")]
 #[case("a/pkg.py")]
 fn concrete_python_prefix_blocks_later_children(#[case] parent: &str) {
-    let mut index = SymbolIndex::new(&REGISTRY);
+    let mut index = REGISTRY.test_index(&[]);
     let config = IndexConfig::from_exclude_patterns_in(REGISTRY.schema(), &[])
         .try_with_source_roots(&[("python".into(), vec!["a".into(), "b".into()])].into())
         .unwrap();
@@ -36,20 +21,20 @@ fn concrete_python_prefix_blocks_later_children(#[case] parent: &str) {
     index.insert("app.py", "import pkg.sub\nfrom pkg import sub\n");
     index.insert("b/pkg/sub.py", "");
     index.insert("a/pkg/other.py", "");
-    assert_eq!(targets(&index, "app.py")[0], ["b/pkg/sub.py"]);
+    assert_eq!(index.imports("app.py")[0], ["b/pkg/sub.py"]);
     index.insert(parent, "");
-    let routes = targets(&index, "app.py");
+    let routes = index.imports("app.py");
     assert!(routes[0].is_empty());
     assert_eq!(routes[1], [parent]);
 }
 
 #[test]
 fn python_declarations_labels_and_pyproject_roots() {
-    let fixture = fixture("pyproject_billing");
+    let fixture = fixture!("pyproject_billing");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
     assert_eq!(
-        targets(&index, "src/billing/api.py"),
+        index.imports("src/billing/api.py"),
         [vec!["src/billing/ledger.py"], vec![]]
     );
     let post = index.resolve("Ledger.post").next().unwrap();
@@ -65,31 +50,16 @@ fn python_declarations_labels_and_pyproject_roots() {
 }
 
 mod suite {
-    use super::{REGISTRY, fixture};
+    use super::REGISTRY;
 
     use std::collections::{BTreeMap, BTreeSet};
 
     use ael_ast::{
         ReexportHop, ResolvedImportTarget, SymbolKind as K, SymbolSpan, TypeOnlyOrigin::*,
+        test_support::assert_decls,
     };
+    use ael_testkit::fixture;
     use rstest::rstest;
-
-    fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
-        for &(kind, name, public) in expected {
-            assert!(
-                spans.iter().any(|s| s.kind() == kind
-                    && s.qualified == name
-                    && public.is_none_or(|p| s.is_public() == p)),
-                "missing ({kind:?}, {name}, {public:?}) in {spans:?}"
-            );
-        }
-        for name in absent {
-            assert!(
-                !spans.iter().any(|s| s.name == *name),
-                "unexpected `{name}` in {spans:?}"
-            );
-        }
-    }
 
     fn hop(file: &str, barrel: &str, line: usize) -> ResolvedImportTarget {
         ResolvedImportTarget {
@@ -262,7 +232,7 @@ mod suite {
 
     #[test]
     fn python_module_imports_reach_only_the_attributes_read_from_indexed_modules() {
-        let fixture = fixture("module_imports");
+        let fixture = fixture!("module_imports");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let caller = "pkg/app.py";
         let index = REGISTRY.fixture_index(&fixture);
@@ -445,7 +415,7 @@ mod suite {
 
     #[test]
     fn python_imports_read_the_names_they_reach_through_reexports_and_submodules() {
-        let fixture = fixture("reexport_names");
+        let fixture = fixture!("reexport_names");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let index = REGISTRY.fixture_index(&fixture);
         let routes = index.import_names("app.py");
@@ -693,7 +663,7 @@ mod suite {
 }
 
 fn compatibility(before: &str, after: &str) -> ael_ast::signature_compat::SignatureCompat {
-    let mut index = SymbolIndex::new(&REGISTRY);
+    let mut index = REGISTRY.test_index(&[]);
     index.insert("pkg/mod.py", &format!("{before}:\n    pass\n"));
     let old = index.resolve("f").next().unwrap().clone();
     index.replace_file("pkg/mod.py", &format!("{after}:\n    pass\n"));

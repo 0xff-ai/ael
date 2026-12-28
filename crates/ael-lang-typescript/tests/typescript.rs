@@ -1,28 +1,11 @@
-use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use ael_ast::{ImportMention, Registry, RegistryBuilder, SymbolIndex, TypeOnlyOrigin};
+use ael_ast::{ImportMention, Registry, TypeOnlyOrigin};
+use ael_testkit::fixture;
 use rstest::rstest;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_typescript::register(&mut b);
-    b.build()
-});
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-macro_rules! index_with {
-    ($($file:expr => $body:expr),+ $(,)?) => {{
-        let mut index = SymbolIndex::new(&REGISTRY);
-        $(index.insert($file, $body);)+
-        index
-    }};
-}
+static REGISTRY: LazyLock<Registry> =
+    LazyLock::new(|| Registry::from_pack(ael_lang_typescript::register));
 
 fn assert_visibility(src: &str, expected: &[(&str, bool)]) {
     let spans = REGISTRY.extract_symbols("src/visibility.ts".as_ref(), src);
@@ -148,11 +131,11 @@ fn ts_regression_type_only_star_reexport_parses_and_resolves() {
 
 #[test]
 fn unresolved_probes() {
-    let before = index_with![
-        "caller.ts" => "import './untracked';",
-        "other.ts" => "import './present';",
-        "present.ts" => "export const x=1;",
-    ];
+    let before = REGISTRY.test_index(&[
+        ("caller.ts", "import './untracked';"),
+        ("other.ts", "import './present';"),
+        ("present.ts", "export const x=1;"),
+    ]);
     let mut i = before.clone();
     assert_eq!(
         i.routing_affected(&before, &["README.md".into()]),
@@ -169,7 +152,7 @@ fn unresolved_probes() {
 
 #[test]
 fn typescript_workspace_barrels_type_only_and_vitest_blocks() {
-    let fixture = fixture("workspace_barrels");
+    let fixture = fixture!("workspace_barrels");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
 
@@ -206,7 +189,7 @@ fn typescript_workspace_barrels_type_only_and_vitest_blocks() {
 }
 
 mod suite {
-    use super::{REGISTRY, fixture};
+    use super::REGISTRY;
 
     use std::collections::BTreeSet;
     use std::path::Path;
@@ -217,27 +200,10 @@ mod suite {
         LanguageMeta, ProbeStatus, ReexportHop, Registry, RegistryBuilder, RepoPath,
         ResolvedImportTarget, SymbolKind as K, SymbolSpan, TypeOnlyOrigin,
         resolve::{LookupMode, ResolutionIssue, Role},
-        test_support::{assert_blake3_hex, find_symbol},
+        test_support::{assert_blake3_hex, assert_decls, find_symbol},
     };
-    use ael_testkit::TestRepo;
+    use ael_testkit::{TestRepo, fixture};
     use rstest::rstest;
-
-    fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
-        for &(kind, name, public) in expected {
-            assert!(
-                spans.iter().any(|s| s.kind() == kind
-                    && s.qualified == name
-                    && public.is_none_or(|p| s.is_public() == p)),
-                "missing ({kind:?}, {name}, {public:?}) in {spans:?}"
-            );
-        }
-        for name in absent {
-            assert!(
-                !spans.iter().any(|s| s.name == *name),
-                "unexpected `{name}` in {spans:?}"
-            );
-        }
-    }
 
     fn hop(file: &str, barrel: &str, line: usize) -> ResolvedImportTarget {
         ResolvedImportTarget {
@@ -756,7 +722,7 @@ mod suite {
 
     #[test]
     fn npm_workspaces_tsconfig_chains_duplicates_and_rejection() {
-        let npm_dir = fixture("npm_workspace");
+        let npm_dir = fixture!("npm_workspace");
         REGISTRY.assert_cold_matches_incremental(&npm_dir);
         let app = "apps/web/main.ts";
         let index = REGISTRY.fixture_index(&npm_dir);
@@ -789,7 +755,7 @@ mod suite {
 
         // `config/*.json` are discovered via `referenced_manifests` in cold/`apply_batch` builds,
         // so single-file `insert()` order cannot classify them before `tsconfig.json` arrives.
-        let chain = REGISTRY.fixture_index(&fixture("tsconfig_chain"));
+        let chain = REGISTRY.fixture_index(&fixture!("tsconfig_chain"));
         assert_eq!(chain.imports("app.ts"), vec![vec!["impl.ts"]]);
 
         for (file, body) in [

@@ -1,17 +1,14 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ael_ast::{Registry, RegistryBuilder, SymbolKind};
+use ael_ast::{Registry, SymbolKind};
+use ael_testkit::fixture;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_c::register(&mut b);
-    b.build()
-});
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry::from_pack(ael_lang_c::register));
 
 #[test]
 fn c_headers_includes_declarations_and_labels() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ledger");
+    let fixture = fixture!("ledger");
     REGISTRY.assert_cold_matches_incremental(&fixture);
     let index = REGISTRY.fixture_index(&fixture);
 
@@ -49,32 +46,16 @@ fn c_headers_includes_declarations_and_labels() {
 
 mod suite {
     use super::REGISTRY;
-    use std::path::Path;
 
     use ael_ast::{
-        ReexportHop, ResolvedImportTarget, SymbolKind as K, SymbolSpan, test_support::find_symbol,
+        ReexportHop, ResolvedImportTarget, SymbolKind as K,
+        test_support::{assert_decls, find_symbol},
     };
-
-    fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
-        for &(kind, name, public) in expected {
-            assert!(
-                spans.iter().any(|s| s.kind() == kind
-                    && s.qualified == name
-                    && public.is_none_or(|p| s.is_public() == p)),
-                "missing ({kind:?}, {name}, {public:?}) in {spans:?}"
-            );
-        }
-        for name in absent {
-            assert!(
-                !spans.iter().any(|s| s.name == *name),
-                "unexpected `{name}` in {spans:?}"
-            );
-        }
-    }
+    use ael_testkit::fixture;
 
     #[test]
     fn extracts_c_modules_functions_types_values_and_includes() {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aof");
+        let fixture = fixture!("aof");
         REGISTRY.assert_cold_matches_incremental(&fixture);
         let index = REGISTRY.fixture_index(&fixture);
         let h_syms = index.file("include/aof.h");
