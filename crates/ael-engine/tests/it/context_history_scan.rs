@@ -101,18 +101,8 @@ fn context_builds_transitive_footprints_snippets() {
         ],
         vec![
             impl_bind(EntityKind::Component, "core", &["src/lib.rs"], &[]),
-            impl_bind(
-                EntityKind::Operation,
-                "core::leaf",
-                &[],
-                &["src/lib.rs#leaf_fn"],
-            ),
-            impl_bind(
-                EntityKind::Operation,
-                "core::entry",
-                &[],
-                &["src/lib.rs#entry_fn", "entry_fn"],
-            ),
+            impl_bind(EntityKind::Operation, "core::leaf", &[], &["leaf_fn"]),
+            impl_bind(EntityKind::Operation, "core::entry", &[], &["entry_fn"]),
         ],
         Vec::new(),
         BTreeSet::new(),

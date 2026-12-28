@@ -842,12 +842,22 @@ impl.Bind(ref.component("queue").operation("unrelated")) {
 }
 ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
 impl.Bind(ref.component("queue").operation("enqueue")) {
-    code = [impl.symbol("route", "src/queue.rs", purpose = "Read the job."), impl.symbol("store")]
+    code = [impl.symbol("route", purpose = "Read the job."), impl.symbol("store")]
 }
 impl.Bind(ref.component("queue").operation("inspect")) {
-    code = [impl.symbol("route", "src/queue.rs", purpose = "Read the ticket.")]
+    code = [impl.symbol("route", purpose = "Read the ticket.")]
 }
 "#,
+        )
+        .write(
+            ".ael/ael.pins",
+            r#"{
+  "scheme": 2,
+  "entities": {
+    "operation.queue::enqueue": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } },
+    "operation.queue::inspect": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } }
+  }
+}"#,
         );
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let poll = &bundle.files[bundle.index.files["src/poll.rs"].index].contract;
@@ -888,7 +898,7 @@ impl.Bind(ref.component("queue").operation("inspect")) {
             panic!("expected a file contract");
         };
         let [anchor] = contract.anchors.as_slice() else {
-            panic!("only the explicit file binding applies");
+            panic!("only the pinned symbol has a file");
         };
         assert_eq!(contract.unverified_gaps.len(), 1);
         assert_eq!(contract.unverified_gaps[0].entity, "requirement.receipt");

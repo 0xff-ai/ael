@@ -200,8 +200,8 @@ ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Ru
 impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 impl.Bind(ref.component("core").operation("run")) {
     code = [
-        impl.symbol("alpha", file = "src/lib.rs")
-        impl.symbol("beta", file = "src/lib.rs")
+        impl.symbol("alpha")
+        impl.symbol("beta")
     ]
 }
 "#,
