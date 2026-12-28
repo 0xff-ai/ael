@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path};
 use serde_json::Value;
 
 const SECRET: &str = "let body_marker = 41;";
@@ -10,19 +10,7 @@ const SECRET: &str = "let body_marker = 41;";
 fn fixture() -> TestRepo {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("fixture") { title = "Fixture", statement = "Fixture." }
-ael.Operation(ref.component("fixture"), "tick") { title = "Tick", statement = "Tick." }
-impl.Bind(ref.component("fixture")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("fixture").operation("tick")) { code = [impl.symbol("tick", file = "src/lib.rs")] }
-"#,
-        )
-        .write("src/lib.rs", &format!("pub fn tick() {{\n    {SECRET}\n}}\n"));
+        .copy_dir(fixture_path!("export/shared/fixture"));
     repo.commit("init");
     repo
 }

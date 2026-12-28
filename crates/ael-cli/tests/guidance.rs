@@ -1,5 +1,5 @@
 mod support;
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path, fixture_str};
 use serde_json::Value;
 use std::process::Command;
 fn command(repo: &TestRepo) -> Command {
@@ -26,22 +26,10 @@ fn check(repo: &TestRepo) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-const PORTABLE_SYSTEM_K: &str = r#"import ael
-import ael.impl
-import ael.ref
-ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
-ael.Operation(ref.component("fixture"), "tick") { title = "Tick", statement = "Run a tick." }
-impl.Bind(ref.component("fixture")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("fixture").operation("tick")) {
-    code = [impl.file("src/lib.rs")]
-}
-"#;
-
 fn portable_repo() -> TestRepo {
     let mut repo = TestRepo::new();
-    repo.write("src/lib.rs", "pub fn tick() {}")
-        .with_kcl_mod("fixture", &[])
-        .spec("system.k", PORTABLE_SYSTEM_K);
+    repo.with_kcl_mod("fixture", &[])
+        .copy_dir(fixture_path!("guidance/shared/portable_repo"));
     repo.commit("fixture");
     repo
 }
@@ -86,18 +74,11 @@ fn incremental_header_counts_suppressed_errors() {
 #[test]
 fn typescript_verifier_requires_registration_in_test_files() {
     let mut repo = portable_repo();
-    let file = "tests/test-utils.ts";
-    repo.write(
-        file,
-        "export function replacer() {}\nit('works', () => {});",
-    );
+    let scenario =
+        fixture_path!("guidance/typescript_verifier_requires_registration_in_test_files");
+    repo.copy_dir(scenario.join("base"));
     for (name, resolved) in [("replacer", 0), ("works", 1)] {
-        let proof = format!(r#"verifiers = [impl.symbol("{name}", "{file}")]"#);
-        let spec = PORTABLE_SYSTEM_K.replace(
-            "    code = [impl.file(\"src/lib.rs\")]",
-            &format!("    {proof}\n    code = [impl.file(\"src/lib.rs\")]"),
-        );
-        repo.spec("system.k", &spec);
+        repo.copy_dir(scenario.join(name));
         repo.commit(name);
         let report = check(&repo);
         assert_eq!(report["total_verifiers"], 1);
@@ -159,32 +140,9 @@ fn code_remedies_leave_binding_changes_for_review() {
 #[test]
 fn routed_import_repairs_match_for_one_or_many_callers() {
     let repo = TestRepo::new();
-    let spec = ael_testkit::kcl(
-        r#"ael.Component("legacy") { title = "Legacy", statement = "Legacy services." }
-ael.Component("caller") {
-    title = "Caller", statement = "Independent caller."
-    forbids = [ael.Forbid(ref.component("legacy")) {
-        per = [ref.constraint("standalone")]
-        reason = "Keep the caller independent."
-    }]
-}
-ael.Constraint("standalone") {
-    category = "platform", title = "Standalone", statement = "Use standalone services."
-    scope = [ref.component("caller")]
-}
-ael.Decision("isolation") {
-    title = "Isolation", statement = "Keep services separate."
-    rationale = "Avoid coupling."
-    affects = [ref.constraint("standalone")]
-}
-impl.Bind(ref.component("caller")) { code = [impl.glob("caller/**")] }
-impl.Bind(ref.component("legacy")) { code = [impl.glob("legacy/**")] }
-"#,
-    );
-    repo.with_kcl_mod("fixture", &[])
-        .spec("system.k", &spec)
-        .write("caller/server.h", "#include \"../legacy/ae.h\"\n")
-        .write("legacy/ae.h", "void ae(void);");
+    repo.with_kcl_mod("fixture", &[]).copy_dir(fixture_path!(
+        "guidance/routed_import_repairs_match_for_one_or_many_callers"
+    ));
     for file in ["caller/a.c", "caller/b.c"] {
         repo.write(file, "#include \"server.h\"\n");
         let text = text(command(&repo).arg("check"), 1);
@@ -197,8 +155,9 @@ impl.Bind(ref.component("legacy")) { code = [impl.glob("legacy/**")] }
 #[test]
 fn readonly_summary_locates_changes_and_names_pin_entries() {
     let repo = portable_repo();
-    let edited = PORTABLE_SYSTEM_K.replace("Runs ticks.", "Schedules ticks.");
-    repo.spec("system.k", &edited);
+    repo.copy_dir(fixture_path!(
+        "guidance/readonly_summary_locates_changes_and_names_pin_entries/edited"
+    ));
     repo.spec("ael.pins", r#"{"entities":{"component.fixture":{"verifier_files":{"proof.txt":{"content_hash":"new"}}}}}"#);
     let output = text(command(&repo).args(["check", "--json"]), 3);
     let report: Value = serde_json::from_str(&output).unwrap();
@@ -233,7 +192,10 @@ fn doctor_guides_each_stage_before_commit() {
     let empty = inspect(1);
     assert_eq!(empty["fix"], "ael doc authoring");
     assert!(empty["detail"].as_str().unwrap().contains("0 entities"));
-    repo.spec("system.k", PORTABLE_SYSTEM_K);
+    repo.spec(
+        "system.k",
+        fixture_str!("guidance/shared/portable_repo/.ael/system.k"),
+    );
     assert_eq!(inspect(0)["status"], "ok");
 }
 
@@ -289,8 +251,10 @@ fn contracts_warn_only_for_unowned_production_files() {
 #[test]
 fn check_distinguishes_a_spec_only_workspace_from_deleted_sources() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("fixture", &[])
-        .spec("system.k", PORTABLE_SYSTEM_K);
+    repo.with_kcl_mod("fixture", &[]).spec(
+        "system.k",
+        fixture_str!("guidance/shared/portable_repo/.ael/system.k"),
+    );
     assert_eq!(check(&repo)["phases"]["code_boundaries"], "inapplicable");
     repo.write("src/lib.rs", "pub fn tick() {}");
     assert_eq!(check(&repo)["phases"]["code_boundaries"], "ran");
@@ -302,22 +266,9 @@ fn check_distinguishes_a_spec_only_workspace_from_deleted_sources() {
 #[test]
 fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
     let repo = portable_repo();
-    let spec = PORTABLE_SYSTEM_K.replace(
-        "impl.file(\"src/lib.rs\")",
-        "impl.file(\"src/lib.rs\", purpose = \"Whole-file tick entrypoint.\")",
-    );
-    let proof = r#"ael.Invariant("once") {
-    category = "safety", title = "Once", statement = "Never duplicate ticks."
-    scope = [ref.component("fixture")]
-}
-impl.Bind(ref.component("fixture").operation("tick")) {
-    verifiers = [impl.file("tests/tick.rs", purpose = "Exercises tick.")]
-}
-impl.Bind(ref.invariant("once")) {
-    verifiers = [impl.file("tests/tick.rs", purpose = "Checks timing.")]
-}"#;
-    repo.write("tests/tick.rs", "#[test] fn tick_test() {}")
-        .spec("system.k", &format!("{spec}\n{proof}"));
+    repo.copy_dir(fixture_path!(
+        "guidance/inspect_retains_whole_file_purposes_and_shared_test_claims/with_claims"
+    ));
     let inspect = run(&repo, &["inspect", "operation.fixture::tick"]);
     assert!(inspect.contains("Whole-file tick entrypoint.") && inspect.contains("Exercises tick."));
     let contract = run(&repo, &["contract", "src/lib.rs"]);

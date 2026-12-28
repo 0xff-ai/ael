@@ -2,7 +2,7 @@ use super::*;
 
 use ael_model::views::{ImportAvailability, ScopeLevel};
 use ael_testkit::middleware::{AUTH, AUTH_TEST, HMAC, middleware_repo};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_path};
 
 /// Prefix a spec body with only the `ael` import.
 fn kcl_core(body: &str) -> String {
@@ -62,21 +62,9 @@ fn contract_component_anchor_keeps_sibling_invariant_at_component_scope() {
 fn contract_test_file_lists_only_verifiers_in_that_file() {
     let repo = middleware_repo();
     let file = "src/utils/buffer.test.ts";
-    repo.write(file, "test('checks buffer', () => {});\n").spec(
-        "buffer.k",
-        &kcl(r#"
-ael.Invariant("buffer_size") {
-title = "Fixture", statement = "Buffer sizes are stable."
-scope = [ref.component("middleware")]
-}
-impl.Bind(ref.invariant("buffer_size")) {
-verifiers = [
-    impl.symbol("checks_buffer"),
-    impl.file("src/middleware/jwt/jwt.test.ts")
-]
-}
-"#),
-    );
+    repo.copy_dir(fixture_path!(
+        "unit_contract/contract_test_file_lists_only_verifiers_in_that_file"
+    ));
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     assert!(
         workspace.compile_errors().is_empty(),
@@ -132,19 +120,10 @@ fn contract_directory_uses_glob_ownership() {
 #[test]
 fn contract_directory_matches_extension_globs_even_before_children_are_indexed() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("directory_contract", &[])
-        .write("src/caller.ts", "export function caller() {}")
-        .write("src/nested/other.ts", "export function other() {}")
-        .spec(
-            "system.k",
-            &kcl(r#"ael.Component("caller") {
-title = "Fixture", statement = "Call application services."
-forbids = [ref.component("callee")]
-}
-ael.Component("callee") { title = "Fixture", statement = "Provide an isolated service." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/*.ts")] }
-"#),
-        );
+    repo.with_kcl_mod("directory_contract", &[]);
+    repo.copy_dir(fixture_path!(
+        "unit_contract/contract_directory_matches_extension_globs_even_before_children_are_indexed"
+    ));
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     assert!(
         workspace.compile_errors().is_empty(),
@@ -361,47 +340,10 @@ fn scope_contract(repo: &TestRepo, path: &str) -> EditContract {
 #[test]
 fn contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("shared_symbols", &[])
-        .write("src/queue.rs", "pub fn route() {}\npub fn store() {}\n")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
-impl.Bind(ref.component("queue")) {
-    code = [impl.glob("src/**"), impl.symbol("route", purpose = "Public entry point.")]
-}
-ael.Requirement("ticket") {
-    title = "Submission receipt", statement = "Callers can track a submitted job."
-}
-impl.Bind(ref.requirement("ticket")) { verifiers = [impl.file("tests/ticket.rs")] }
-ael.Operation(ref.component("queue"), "enqueue") {
-    title = "Enqueue", statement = "Queue a job."
-    description = "Retries reuse the same ticket."
-    rationale = "Clients can lose a reply."
-    satisfies = [ref.requirement("ticket")]
-    effects = { has = ["io", "blocking"], forbids = ["unsafe"] }
-    post = ["Return a ticket."]
-}
-impl.Bind(ref.component("queue").operation("enqueue")) {
-    code = [
-        impl.symbol("route", purpose = "Read the job.")
-        impl.symbol("route", "src/queue.rs", purpose = "Reject invalid tickets.")
-        impl.symbol("store", purpose = "Persist the job.")
-        impl.symbol("store", "src/queue.rs", purpose = "Queue a job.")
-    ]
-}
-ael.Operation(ref.component("queue"), "inspect") {
-    title = "Inspect", statement = "Look up a ticket."
-    errors = { expired = "Request a new ticket." }
-}
-impl.Bind(ref.component("queue").operation("inspect")) {
-    code = [
-        impl.symbol("route", purpose = "Read the ticket.")
-        impl.file("src/queue.rs", purpose = "Look up a ticket.")
-    ]
-}
-"#),
-        );
+    repo.with_kcl_mod("shared_symbols", &[]);
+    repo.copy_dir(fixture_path!(
+        "unit_contract/contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner"
+    ));
     let contract = scope_contract(&repo, "src/queue.rs");
     let [route, store] = contract.anchors.as_slice() else {
         panic!("one entry per symbol: {contract:?}");
@@ -446,45 +388,8 @@ impl.Bind(ref.component("queue").operation("inspect")) {
 #[test]
 fn contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_symbols() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("sections", &[])
-        .write(
-            "src/queue.rs",
-            "pub fn save() {\n    // @ael-label receipt\n    commit();\n}\n",
-        )
-        .write(
-            "src/other.rs",
-            "pub fn other() {\n    // @ael-label receipt\n    skip();\n}\n",
-        )
-        .write("tests/queue.rs", "#[test] fn retry() {}\n")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
-impl.Bind(ref.component("queue")) {
-    code = [impl.glob("src/queue.rs", purpose = "Records job IDs.")]
-}
-ael.Component("other") { title = "Other", statement = "Serves reports." }
-impl.Bind(ref.component("other")) { code = [impl.glob("src/other.rs")] }
-ael.Operation(ref.component("queue"), "submit") {
-    title = "Submit", statement = "Return the original ticket on retry."
-    preserves = [ref.invariant("recoverable")]
-}
-ael.Invariant("recoverable") {
-    title = "Recovery", statement = "Published tickets survive a restart."
-    scope = [ref.component("queue").operation("submit")]
-}
-impl.Bind(ref.component("queue").operation("submit")) {
-    code = [impl.file("src/queue.rs", purpose = "Records job IDs.")]
-    verifiers = [impl.file("tests/queue.rs", purpose = "Resubmits a job.")]
-}
-ael.Operation(ref.component("queue"), "confirm") {
-    title = "Confirm", statement = "Wait for commit."
-}
-impl.Bind(ref.component("queue").operation("confirm")) {
-    code = [impl.label("receipt", purpose = "Releases the receipt.")]
-}
-"#),
-        );
+    repo.with_kcl_mod("sections", &[]);
+    repo.copy_dir(fixture_path!("unit_contract/contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_symbols"));
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     assert!(workspace.compile_error_messages().is_empty());
     let index = ael_langs::builtins().build_index(repo.root(), &[]);
@@ -531,23 +436,8 @@ impl.Bind(ref.component("queue").operation("confirm")) {
 #[test]
 fn contract_keeps_component_checks_when_the_same_rule_applies_through_a_file_binding() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("module", &[])
-        .write("src/module.h", "int load(void);")
-        .write("tests/abi.rs", "#[test] fn load_old_module() {}")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("modules") { title = "Modules", statement = "Runs extensions." }
-impl.Bind(ref.component("modules")) { code = [impl.glob("src/**")] }
-ael.Interface("abi") { title = "ABI", statement = "Loads modules.", mechanism = "plugin" }
-impl.Bind(ref.interface("abi")) { code = [impl.file("src/module.h")] }
-ael.Invariant("stable") {
-    title = "Stable ABI", statement = "Older modules still load."
-    scope = [ref.interface("abi"), ref.component("modules")]
-}
-impl.Bind(ref.invariant("stable")) { verifiers = [impl.file("tests/abi.rs")] }
-"#),
-        );
+    repo.with_kcl_mod("module", &[]);
+    repo.copy_dir(fixture_path!("unit_contract/contract_keeps_component_checks_when_the_same_rule_applies_through_a_file_binding"));
     let contract = scope_contract(&repo, "src/module.h");
     let [rule] = contract.invariants.as_slice() else {
         panic!("one rule expected: {contract:?}");
@@ -564,21 +454,10 @@ impl.Bind(ref.invariant("stable")) { verifiers = [impl.file("tests/abi.rs")] }
 #[test]
 fn contract_lists_verifiers_for_an_interface_bound_directly_to_a_file() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("wire", &[])
-        .write("wire.txt", "v2")
-        .write("tests/compat.rs", "#[test] fn read_old_data() {}")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Interface("format") {
-    title = "Format", statement = "Reads previous messages.", mechanism = "api"
-}
-impl.Bind(ref.interface("format")) {
-    code = [impl.file("wire.txt")]
-    verifiers = [impl.file("tests/compat.rs")]
-}
-"#),
-        );
+    repo.with_kcl_mod("wire", &[]);
+    repo.copy_dir(fixture_path!(
+        "unit_contract/contract_lists_verifiers_for_an_interface_bound_directly_to_a_file"
+    ));
     let contract = scope_contract(&repo, "wire.txt");
     assert!(contract.owners.is_empty() && !contract.boundaries_enforced);
     let [verifier] = contract.verifiers.as_slice() else {
@@ -590,81 +469,8 @@ impl.Bind(ref.interface("format")) {
 
 fn task_rules() -> TestRepo {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("qualifications", &[])
-        .write("src/tasks.rs", "pub fn publish() {}\npub fn confirm() {}\n")
-        .write("src/other.rs", "pub fn list() {}\n")
-        .write("tests/ids.rs", "#[test]\nfn rejects_duplicate() {}\n")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("tasks") {
-    title = "Tasks", statement = "Queue jobs."
-    preserves = [ref.invariant("recoverable")]
-}
-impl.Bind(ref.component("tasks")) { code = [impl.glob("src/**")] }
-ael.Config(ref.component("tasks"), "mode") {
-    title = "Mode", statement = "Select the delivery mode."
-    values = ["offline", "local", "remote"]
-}
-ael.Config(ref.component("tasks"), "confirm") {
-    title = "Confirmation", statement = "Choose when to confirm a job."
-    values = ["early", "synced"]
-}
-ael.Operation(ref.component("tasks"), "publish") {
-    title = "Publish", statement = "Accept a job."
-    when = [ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["local", "remote"] }]
-    preserves = [ref.invariant("durable")]
-}
-impl.Bind(ref.component("tasks").operation("publish")) { code = [impl.symbol("publish")] }
-ael.Operation(ref.component("tasks"), "confirm") {
-    title = "Confirm", statement = "Confirm the job."
-    preserves = [ref.invariant("durable")]
-}
-impl.Bind(ref.component("tasks").operation("confirm")) { code = [impl.symbol("confirm")] }
-ael.Operation(ref.component("tasks"), "deduplicate") {
-    title = "Deduplicate", statement = "Reject duplicate job IDs."
-    preserves = [ref.invariant("unique_ticket")]
-}
-ael.Invariant("unique_ticket") {
-    title = "Tickets", statement = "Job IDs are unique."
-    scope = [
-        ref.component("tasks").operation("publish")
-        ref.component("tasks").operation("deduplicate")
-    ]
-}
-impl.Bind(ref.invariant("unique_ticket")) { verifiers = [impl.file("tests/ids.rs")] }
-ael.Assumption("storage") {
-    title = "Stable medium", statement = "The device honors a sync."
-    status = "challenged", if_broken = "A confirmed job can disappear."
-}
-ael.Measure("lag") {
-    title = "Lag", statement = "Time from sync to confirmation.", unit = "ms"
-    scope = [ref.component("tasks")]
-}
-ael.Invariant("durable") {
-    title = "Durable", statement = "Confirm only after sync."
-    description = "A receipt alone never confirms a job."
-    scope = [ref.component("tasks")]
-    when = [
-        ael.ConfigGate { config = ref.component("tasks").config("confirm"), any_of = ["synced"] }
-        ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["remote"] }
-    ]
-    assumes = [ref.assumption("storage")]
-    bounds = [ael.Bound { measure = ref.measure("lag"), op = "<=", limit = 20, workload = "single job" }]
-}
-ael.Invariant("recoverable") {
-    title = "Recovery", statement = "Rebuild the queue on restart."
-    scope = [ref.component("tasks")]
-    assumes = [ref.assumption("storage")]
-}
-ael.Constraint("local_only") {
-    title = "Local", category = "policy", statement = "Keep all jobs on this host."
-    rationale = "The offline host cannot reach the broker."
-    scope = [ref.component("tasks")]
-    when = [ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["offline"] }]
-}
-"#),
-        );
+    repo.with_kcl_mod("qualifications", &[]);
+    repo.copy_dir(fixture_path!("unit_contract/task_rules"));
     repo
 }
 
@@ -726,60 +532,10 @@ fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
 #[test]
 fn contract_separates_declared_parts_calls_and_routes_from_imports() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("compact_fidelity", &[])
-        .write("src/api.rs", "pub fn submit() {}\n")
-        .write("src/storage.rs", "pub fn put() {}\npub fn list() {}\n")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Interface("jobs") { title = "Jobs API", statement = "Stores jobs.", mechanism = "api" }
-ael.Component("storage") {
-    title = "Storage", statement = "Owns durable journal."
-    implements = [ref.interface("jobs")]
-}
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage.rs")] }
-ael.State(ref.component("storage"), "journal") { title = "Journal", form = "log", access = "shared_read", statement = "Durable log." }
-ael.Config(ref.component("storage"), "retention") { title = "Retention", statement = "Keep window." }
-ael.Operation(ref.component("storage"), "put") { title = "Put", statement = "Append one job." }
-ael.Operation(ref.component("storage"), "list") { title = "List", statement = "List jobs." }
-impl.Bind(ref.component("storage").operation("put")) { code = [impl.symbol("put")] }
-impl.Bind(ref.component("storage").operation("list")) { code = [impl.symbol("list")] }
-
-ael.Measure("memory_allowance") {
-    title = "Memory allowance", statement = "Reported usage above limit.", unit = "bytes"
-    scope = [ref.component("api")]
-}
-ael.Invariant("bounded_memory") {
-    title = "Bounded memory", statement = "Accepted writes stay within one allowance of the limit."
-    description = "Applies only while eviction is enabled."
-    scope = [ref.component("api")]
-    bounds = [ael.Bound {
-        measure = ref.measure("memory_allowance")
-        op = "<="
-        limit = 4096
-        workload = "fill to limit plus 100 KiB while evicting"
-    }]
-}
-ael.Component("api") {
-    title = "API", statement = "Accepts jobs."
-    preserves = [ref.invariant("bounded_memory")]
-    uses = [ael.Use(ref.component("storage")) {
-        via = [ref.interface("jobs")]
-        parts = [
-            ref.component("storage").config("retention"),
-            ref.component("storage").state("journal"),
-            ref.component("storage").operation("list"),
-        ]
-    }]
-}
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api.rs")] }
-ael.Operation(ref.component("api"), "submit") {
-    title = "Submit", statement = "Submit a job."
-    calls = [ref.component("storage").operation("put")]
-}
-impl.Bind(ref.component("api").operation("submit")) { code = [impl.symbol("submit")] }
-"#),
-        );
+    repo.with_kcl_mod("compact_fidelity", &[]);
+    repo.copy_dir(fixture_path!(
+        "unit_contract/contract_separates_declared_parts_calls_and_routes_from_imports"
+    ));
 
     for (source, expected) in [
         ("pub fn submit() {}", vec![]),
@@ -807,40 +563,10 @@ impl.Bind(ref.component("api").operation("submit")) { code = [impl.symbol("submi
 
 fn protection_and_symbol_repo() -> TestRepo {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("protection", &[])
-        .write("src/lib.rs", "pub fn run() {}\n")
-        .write("tests/whole.rs", "#[test] fn whole_case() {}\n")
-        .write("tests/pinned.rs", "#[test] fn pinned_one() {}\n#[test] fn pinned_two() {}\n")
-        .write("tests/unpinned.rs", "#[test] fn unpinned_case() {}\n")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Runs core work." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-ael.Requirement("req_run") { title = "Run", statement = "Run executes safely." }
-ael.Operation(ref.component("core"), "run") {
-    title = "Run", statement = "Execute core work."
-    satisfies = [ref.requirement("req_run")]
-}
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", file = "src/lib.rs")] }
-impl.Bind(ref.requirement("req_run")) { verifiers = [impl.symbol("pinned_one", file = "tests/pinned.rs")] }
-ael.Invariant("whole_a") { title = "Whole A", statement = "Check A.", scope = [ref.component("core")] }
-ael.Invariant("whole_b") { title = "Whole B", statement = "Check B.", scope = [ref.component("core")] }
-ael.Invariant("whole_c") { title = "Whole C", statement = "Check C.", scope = [ref.component("core")] }
-ael.Invariant("whole_d") { title = "Whole D", statement = "Check D.", scope = [ref.component("core")] }
-impl.Bind(ref.invariant("whole_a")) { verifiers = [impl.file("tests/whole.rs")] }
-impl.Bind(ref.invariant("whole_b")) { verifiers = [impl.file("tests/whole.rs")] }
-impl.Bind(ref.invariant("whole_c")) { verifiers = [impl.file("tests/whole.rs")] }
-impl.Bind(ref.invariant("whole_d")) { verifiers = [impl.file("tests/whole.rs")] }
-ael.Invariant("pinned") { title = "Pinned", statement = "Pinned check.", scope = [ref.component("core")] }
-impl.Bind(ref.invariant("pinned")) {
-    verifiers = [
-        impl.symbol("pinned_one", "tests/pinned.rs")
-        impl.symbol("pinned_two", "tests/pinned.rs")
-    ]
-}
-"#),
-        );
+    repo.with_kcl_mod("protection", &[]);
+    repo.copy_dir(fixture_path!(
+        "unit_contract/shared/protection_and_symbol_repo"
+    ));
     repo
 }
 

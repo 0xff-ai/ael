@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use ael_testkit::fixture_str;
 use rstest::rstest;
 
 fn label_hash(file: &str, tag: &str, src: &str) -> String {
@@ -14,38 +15,38 @@ fn label_hash(file: &str, tag: &str, src: &str) -> String {
 #[rstest]
 #[case(
     "sample.rs",
-    "pub fn outer(flag: bool) {\n    if flag {\n        let f = || {\n            // @ael-label inner\n            work();\n        };\n        f();\n    }\n}\n",
-    "pub fn outer(flag: bool) {\n    if !flag {\n        let f = || {\n            // @ael-label inner\n            work();\n        };\n        f();\n    }\n}\n"
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_1/before.rs"),
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_1/after.rs")
 )]
 #[case(
     "sample.ts",
-    "export function outer(flag: boolean) {\n  if (flag) {\n    const f = () => {\n      // @ael-label inner\n      work();\n    };\n    f();\n  }\n}\n",
-    "export function outer(flag: boolean) {\n  if (!flag) {\n    const f = () => {\n      // @ael-label inner\n      work();\n    };\n    f();\n  }\n}\n"
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_2/before.ts"),
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_2/after.ts")
 )]
 #[case(
     "sample.go",
-    "package p\nfunc outer(flag bool) {\n\tif flag {\n\t\tf := func() {\n\t\t\t// @ael-label inner\n\t\t\twork()\n\t\t}\n\t\tf()\n\t}\n}\n",
-    "package p\nfunc outer(flag bool) {\n\tif !flag {\n\t\tf := func() {\n\t\t\t// @ael-label inner\n\t\t\twork()\n\t\t}\n\t\tf()\n\t}\n}\n"
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_3/before.go"),
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_3/after.go")
 )]
 #[case(
     "sample.luau",
-    "local function outer(flag)\n  if flag then\n    local f = function()\n      -- @ael-label inner\n      work()\n    end\n    f()\n  end\nend\n",
-    "local function outer(flag)\n  if not flag then\n    local f = function()\n      -- @ael-label inner\n      work()\n    end\n    f()\n  end\nend\n"
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_4/before.luau"),
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_4/after.luau")
 )]
 #[case(
     "sample.java",
-    "class C {\n  void outer(boolean flag) {\n    if (flag) {\n      Runnable r = () -> {\n        // @ael-label inner\n        work();\n      };\n      r.run();\n    }\n  }\n}\n",
-    "class C {\n  void outer(boolean flag) {\n    if (!flag) {\n      Runnable r = () -> {\n        // @ael-label inner\n        work();\n      };\n      r.run();\n    }\n  }\n}\n"
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_5/before.java"),
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_5/after.java")
 )]
 #[case(
     "sample.cs",
-    "class C {\n  void Outer(bool flag) {\n    if (flag) {\n      Action a = () => {\n        // @ael-label inner\n        Work();\n      };\n      a();\n    }\n  }\n}\n",
-    "class C {\n  void Outer(bool flag) {\n    if (!flag) {\n      Action a = () => {\n        // @ael-label inner\n        Work();\n      };\n      a();\n    }\n  }\n}\n"
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_6/before.cs"),
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_6/after.cs")
 )]
 #[case(
     "sample.gd",
-    "func outer(flag):\n\tif flag:\n\t\tvar f = func():\n\t\t\t# @ael-label inner\n\t\t\twork()\n\t\tf.call()\n",
-    "func outer(flag):\n\tif not flag:\n\t\tvar f = func():\n\t\t\t# @ael-label inner\n\t\t\twork()\n\t\tf.call()\n"
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_7/before.gd"),
+    fixture_str!("syntax_rules/nested_anonymous_callable_label_prefers_enclosing_named_scope/case_7/after.gd")
 )]
 fn nested_anonymous_callable_label_prefers_enclosing_named_scope(
     #[case] file: &str,
@@ -61,27 +62,27 @@ fn nested_anonymous_callable_label_prefers_enclosing_named_scope(
 #[rstest]
 #[case(
     "sample.rs",
-    "const OTHER: i32 = 1;\nstatic F: fn() = || {\n    // @ael-label anon\n    work();\n};\n",
-    "const OTHER: i32 = 2;\nstatic F: fn() = || {\n    // @ael-label anon\n    work();\n};\n",
-    "const OTHER: i32 = 1;\nstatic F: fn() = || {\n    // @ael-label anon\n    other();\n};\n"
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_1/base.rs"),
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_1/sibling_changed.rs"),
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_1/body_changed.rs")
 )]
 #[case(
     "sample.ts",
-    "const other = 1;\nconst f = () => {\n  // @ael-label anon\n  work();\n};\n",
-    "const other = 2;\nconst f = () => {\n  // @ael-label anon\n  work();\n};\n",
-    "const other = 1;\nconst f = () => {\n  // @ael-label anon\n  other();\n};\n"
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_2/base.ts"),
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_2/sibling_changed.ts"),
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_2/body_changed.ts")
 )]
 #[case(
     "sample.go",
-    "package p\nvar other = 1\nvar f = func() {\n\t// @ael-label anon\n\twork()\n}\n",
-    "package p\nvar other = 2\nvar f = func() {\n\t// @ael-label anon\n\twork()\n}\n",
-    "package p\nvar other = 1\nvar f = func() {\n\t// @ael-label anon\n\tother()\n}\n"
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_3/base.go"),
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_3/sibling_changed.go"),
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_3/body_changed.go")
 )]
 #[case(
     "sample.luau",
-    "local other = 1\nlocal f = function()\n  -- @ael-label anon\n  work()\nend\n",
-    "local other = 2\nlocal f = function()\n  -- @ael-label anon\n  work()\nend\n",
-    "local other = 1\nlocal f = function()\n  -- @ael-label anon\n  other()\nend\n"
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_4/base.luau"),
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_4/sibling_changed.luau"),
+    fixture_str!("syntax_rules/standalone_anonymous_callable_label_scopes_to_itself/case_4/body_changed.luau")
 )]
 fn standalone_anonymous_callable_label_scopes_to_itself(
     #[case] file: &str,

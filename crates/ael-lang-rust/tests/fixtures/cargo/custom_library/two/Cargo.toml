@@ -1,0 +1,4 @@
+[package]
+name='secret'
+[lib]
+path='two/mod.rs'

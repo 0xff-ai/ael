@@ -1,31 +1,7 @@
 use std::process::{Command, Output};
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path};
 use serde_json::Value;
-
-const SYSTEM_K: &str = r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("fixture") {
-    title = "Fixture", statement = "SHA-256 fixture component."
-}
-
-ael.Operation(ref.component("fixture"), "tick") {
-    title = "Fixture", statement = "Run fixture tick."
-}
-
-impl.Bind(ref.component("fixture")) {
-    code = [impl.glob("src/**")]
-}
-
-impl.Bind(ref.component("fixture").operation("tick")) {
-    code = [
-        impl.file("src/lib.rs")
-        impl.symbol("tick", file = "src/lib.rs")
-    ]
-}
-"#;
 
 fn run_ael(dir: &std::path::Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ael"))
@@ -41,15 +17,11 @@ fn run_ael(dir: &std::path::Path, args: &[&str]) -> Output {
 fn sha256_repository_supports_check_pin_incremental_and_history() {
     let repo = TestRepo::non_git();
     repo.git(&["init", "--object-format=sha256", "-q"]);
-    repo.write(
-        "Cargo.toml",
-        "[package]\nname = \"sha256_fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-    )
+    repo.copy_dir(fixture_path!(
+        "sha256_repo/sha256_repository_supports_check_pin_incremental_and_history"
+    ))
     .write(".gitignore", "ignored/\n")
-    .write("ignored/noise.rs", "pub fn ignored() {}\n")
-    .write("src/lib.rs", "pub fn tick() {}\n")
-    .with_kcl_mod("sha256_fixture", &[])
-    .spec("system.k", SYSTEM_K);
+    .with_kcl_mod("sha256_fixture", &[]);
 
     let root = repo.root();
     let pinned = run_ael(root, &["pin"]);

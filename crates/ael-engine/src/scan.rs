@@ -1284,24 +1284,9 @@ mod tests {
     #[test]
     fn rust_imports_count_packages_without_local_or_std_aliases() {
         let repo = TestRepo::non_git();
-        repo.write(
-            "src/lib.rs",
-            r#"
-mod docs;
-mod types;
-pub use types::Mode;
-use std::{env, fmt};
-use crate::docs as guide;
-use serde_json as json;
-fn run(_: fmt::Result) { guide::read(); docs::read(); env::args(); json::to_string(&1); }
-mod nested {
-    use crate::*;
-    use Mode as Local;
-    fn run() { ::env::lookup(); }
-}
-"#,
-        )
-        .write("src/types.rs", "pub enum Mode { On, Off }");
+        repo.copy_dir(ael_testkit::fixture_path!(
+            "unit_scan/rust_imports_count_packages_without_local_or_std_aliases"
+        ));
         let mut index = ael_langs::builtins().build_index(repo.root(), &[]);
         index.insert_test("src/docs/mod.rs", "pub fn read() {}");
         let scan = RepoScan::from_index(&index);

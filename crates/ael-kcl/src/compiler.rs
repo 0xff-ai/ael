@@ -1277,6 +1277,7 @@ pub(crate) fn is_readonly_io(err: &anyhow::Error) -> bool {
 #[cfg(test)]
 mod tests {
 
+    use ael_testkit::fixture_str;
     use tempfile::TempDir;
 
     use super::*;
@@ -1308,25 +1309,23 @@ mod tests {
 
     #[test]
     fn live_collector_is_deterministic_with_and_without_security() {
-        for packs in [&[][..], &[PackId::Security][..]] {
+        for (packs, spec) in [
+            (
+                &[][..],
+                fixture_str!(
+                    "compiler/live_collector_is_deterministic_with_and_without_security/without_security.k"
+                ),
+            ),
+            (
+                &[PackId::Security][..],
+                fixture_str!(
+                    "compiler/live_collector_is_deterministic_with_and_without_security/with_security.k"
+                ),
+            ),
+        ] {
             let repo = TempDir::new().unwrap();
             let report =
                 init_workspace_with_ignores(repo.path(), Some("demo"), packs, &[]).unwrap();
-            let mut spec = String::from("import ael\nimport ael.ref\nimport ael.impl\n");
-            if !packs.is_empty() {
-                spec.push_str("import packs.security as security\n");
-            }
-            spec.push_str(
-                r#"
-ael.Component("core") { title = "Core", statement = "Runs jobs." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-"#,
-            );
-            if !packs.is_empty() {
-                spec.push_str(
-                    r#"security.Label(ref.component("core")) { privilege = "privileged" }"#,
-                );
-            }
             fs::write(report.ael_dir.join("system.k"), spec).unwrap();
             let compile = || {
                 let layout = WorkspaceLayout::discover(&report.ael_dir).unwrap();

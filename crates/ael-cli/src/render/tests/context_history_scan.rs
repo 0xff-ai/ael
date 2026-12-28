@@ -9,7 +9,7 @@ use ael_model::{
     Confidentiality, DataIntegrity, EntityKey, EntityKind, Graph, InvariantRef, Privilege,
     Workspace,
 };
-use ael_testkit::{KCL_IMPORTS, TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_path};
 use rstest::rstest;
 
 use crate::render;
@@ -30,24 +30,18 @@ fn inspect(engine: &mut Engine, queries: &[&str], options: ContextOptions) -> Co
     engine.context(&queries, &options).expect("context")
 }
 
-/// Repo with `.ael/kcl.mod` enabling `packs`, the `system.k` body, files, and a ready [`Engine`].
-fn engine_with_packs(
-    spec_body: &str,
-    files: &[(&str, &str)],
-    packs: &[&str],
-) -> (TestRepo, Engine) {
+/// Repo with `.ael/kcl.mod` enabling `packs` and the `scenario` fixture files, and a ready [`Engine`].
+fn engine_with_packs(scenario: &str, packs: &[&str]) -> (TestRepo, Engine) {
     let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", packs).spec("system.k", spec_body);
-    for (path, body) in files {
-        repo.write(path, body);
-    }
+    repo.with_kcl_mod("repo", packs)
+        .copy_dir(fixture_path!("render_context_history_scan").join(scenario));
     let engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
     (repo, engine)
 }
 
 /// [`engine_with_packs`] with no optional ontology packs enabled.
-fn engine_with(spec_body: &str, files: &[(&str, &str)]) -> (TestRepo, Engine) {
-    engine_with_packs(spec_body, files, &[])
+fn engine_with(scenario: &str) -> (TestRepo, Engine) {
+    engine_with_packs(scenario, &[])
 }
 
 /// Parsed rows from `ael scan --jsonl`.
@@ -78,11 +72,6 @@ fn render_show_query(graph: &Graph, id: &str) -> String {
     })
 }
 
-/// Prefix a spec body with the `ael` and `ael.ref` imports.
-fn kcl_arch(body: &str) -> String {
-    format!("import ael\nimport ael.ref\n\n{body}")
-}
-
 /// Prefix a spec body with only the `ael` import.
 fn kcl_core(body: &str) -> String {
     format!("import ael\n\n{body}")
@@ -97,84 +86,8 @@ fn component_spec(id: &str, statement: &str) -> String {
 
 #[test]
 fn context_scopes_uses_forbids_and_flow_steps_to_the_first_hop() {
-    let (_repo, mut engine) = engine_with(
-        &kcl(r#"
-ael.Interface("rdb_format") { mechanism = "format", title = "Fixture", statement = "Snapshot format." }
-
-ael.Component("keyspace") { title = "Fixture", statement = "Keyspace." }
-
-ael.Component("rdb") {
-    title = "Fixture", statement = "Snapshot writer."
-    implements = [ref.interface("rdb_format")]
-    uses = [ael.Use(ref.component("keyspace")) {
-        purpose = "Peer-only purpose should stay compact when rdb is not root."
-    }]
-}
-
-ael.Operation(ref.component("rdb"), "bgsave") {
-    title = "Fixture", statement = "Dump RDB snapshot."
-    calls = [ref.component("rdb").operation("internal_flush")]
-    preserves = [ref.invariant("rdb_internal_inv")]
-}
-
-ael.Operation(ref.component("rdb"), "internal_flush") {
-    title = "Fixture", statement = "Internal flush helper."
-}
-
-ael.Invariant("rdb_internal_inv") {
-    category = "safety"
-    title = "Fixture", statement = "Internal RDB invariant."
-    scope = [ref.component("rdb")]
-}
-
-ael.Component("replication") {
-    title = "Fixture", statement = "Primary-to-replica streaming."
-    uses = [
-        ref.component("keyspace"),
-        ael.Use(ref.component("rdb")) {
-            purpose = "Streams full RDB snapshots on PSYNC2 fallback."
-            via = [ref.interface("rdb_format")]
-            parts = [ref.component("rdb").operation("bgsave")]
-        }
-    ]
-}
-
-ael.Constraint("pci_isolation") {
-    category = "security"
-    title = "Fixture", statement = "Only card_vault touches raw PANs."
-    scope = [ref.component("card_vault")]
-}
-
-ael.Component("card_vault") {
-    title = "Fixture", statement = "PCI enclave detokenizing card numbers."
-    preserves = [ref.invariant("card_vault_inv")]
-}
-
-ael.Invariant("card_vault_inv") {
-    category = "security"
-    title = "Fixture", statement = "PANs never leave the PCI enclave."
-    scope = [ref.component("card_vault")]
-}
-
-ael.Component("billing") {
-    title = "Fixture", statement = "Invoice calculation subsystem."
-    forbids = [ael.Forbid(ref.component("card_vault")) {
-        per = [ref.constraint("pci_isolation")]
-        reason = "Billing works on opaque tokens only."
-    }]
-}
-
-ael.Flow("charge_flow") {
-    mode = "pipeline"
-    title = "Fixture", statement = "Authorize payment."
-    steps = [
-        ael.Step(ref.component("card_vault")) { action = "Detokenizes PAN inside PCI enclave." },
-        "Persists audit record."
-    ]
-}
-"#),
-        &[("src/api.rs", "pub fn handle() -> usize { 1 }\n")],
-    );
+    let (_repo, mut engine) =
+        engine_with("context_scopes_uses_forbids_and_flow_steps_to_the_first_hop");
 
     // `Use.via`/`Use.parts` pull the referenced part and interface, never their own hops.
     let env = inspect(
@@ -251,40 +164,7 @@ ael.Flow("charge_flow") {
 #[test]
 fn context_renders_security_bindings_and_state_phases() {
     let (_repo, mut engine) = engine_with_packs(
-        &kcl(r#"import packs.security as security
-
-ael.Component("vault") {
-    title = "Fixture", statement = "Secret storage boundary."
-    implements = [ref.interface("vault_api")]
-}
-
-ael.Interface("vault_api") {
-    mechanism = "wire"
-    title = "Fixture", statement = "Authenticated RPC endpoint."
-}
-
-ael.State(ref.component("vault"), "keys") {
-    form = "store"
-    phases = ["active", "rotating", "revoked"]
-    title = "Fixture", statement = "Keyring records."
-}
-
-ael.Invariant("no_raw_key_leak") {
-    category = "security"
-    title = "Fixture", statement = "Raw key bytes must never cross unencrypted boundaries."
-    scope = [ref.component("vault")]
-}
-
-ael.Operation(ref.component("vault"), "unseal") {
-    title = "Fixture", statement = "Validate caller token and unseal key."
-}
-
-security.Label(ref.component("vault")) { privilege = "privileged" }
-security.Label(ref.interface("vault_api")) { integrity = "untrusted", confidentiality = "internal" }
-security.Label(ref.component("vault").state("keys")) { integrity = "trusted", confidentiality = "secret" }
-security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.invariant("no_raw_key_leak")] }
-"#),
-        &[],
+        "context_renders_security_bindings_and_state_phases",
         &["security"],
     );
     let opts = ContextOptions {
@@ -334,58 +214,8 @@ security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.in
 
 #[test]
 fn context_test_file_checks_reverse_lookup_pinned_badges_and_config_description() {
-    let (mut repo, mut engine) = engine_with(
-        &kcl(r#"
-ael.Component("ledger") {
-    title = "Fixture", statement = "Double-entry ledger."
-}
-
-ael.Invariant("wal_before_balance") {
-    category  = "safety"
-    title = "Fixture", statement = "WAL record must flush before balance update."
-    scope     = [ref.component("ledger")]
-}
-
-ael.Operation(ref.component("ledger"), "transfer") {
-    title = "Fixture", statement = "Transfer funds between accounts."
-    preserves = [ref.invariant("wal_before_balance")]
-}
-
-ael.Config(ref.component("ledger"), "fsync_mode") {
-    title = "Fixture", statement = "Controls WAL durability fsync behavior."
-    description = "Sync every commit to durable disk.\nSecond line omitted from 1-line summary."
-}
-
-impl.Bind(ref.component("ledger").operation("transfer")) {
-    code = [impl.symbol("Ledger::transfer")]
-}
-
-impl.Bind(ref.invariant("wal_before_balance")) {
-    verifiers = [
-        impl.symbol("test_wal_before_balance"),
-        impl.label("wal_barrier"),
-        impl.file("proofs/wal.tla"),
-    ]
-}
-"#),
-        &[
-            (
-                "src/ledger/mod.rs",
-                concat!(
-                    "pub struct Ledger;\n\nimpl Ledger {\n",
-                    "    pub fn transfer(&self, amount: u64) -> u64 {\n",
-                    "        // @ael-label wal_barrier\n",
-                    "        if amount == 0 {\n            return 0;\n        }\n        amount\n",
-                    "    }\n}\n",
-                ),
-            ),
-            (
-                "tests/ledger_tests.rs",
-                "#[test]\nfn test_wal_before_balance() {\n    assert_eq!(1, 1);\n}\n",
-            ),
-            ("proofs/wal.tla", "---- MODULE wal ----\n====\n"),
-        ],
-    );
+    let (mut repo, mut engine) =
+        engine_with("context_test_file_checks_reverse_lookup_pinned_badges_and_config_description");
     repo.commit("baseline");
     engine.pin().expect("pinfile generation");
 
@@ -441,56 +271,8 @@ impl.Bind(ref.invariant("wal_before_balance")) {
 
 #[test]
 fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
-    let (_repo, mut engine) = engine_with(
-        &kcl(r#"import ext.ops
-
-ael.Component("core") {
-    title = "Fixture", statement = "Core engine."
-    preserves = [ref.invariant("no_blocking")]
-}
-ops.GuardedOp(ref.component("core"), "hot_path") {
-    title = "Fixture", statement = "Hot request path."
-    sla_tier = "tier0"
-    effects = { forbids = ["blocking"] }
-}
-ael.Invariant("no_blocking") {
-    category = "safety"
-    title = "Fixture", statement = "Hot path must never block."
-    scope = [ref.component("core")]
-}
-impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/**")] + [impl.symbol("h${i}", file = "src/other.rs") for i in range(1, 8)]
-}
-impl.Bind(ref.component("core").operation("hot_path")) {
-    code = [impl.symbol("hot_fn", file = "src/hot.rs")]
-}
-impl.Bind(ref.invariant("no_blocking")) {
-    verifiers = [impl.symbol("test_no_blocking")]
-}
-
-ael.Flow("hot_loop") {
-    mode = "loop"
-    title = "Fixture", statement = "Latency-critical loop."
-    steps = [ref.component("core").operation("hot_path")]
-    effects = ael.EffectSpec { forbids = ["io"] }
-}
-"#),
-        &[
-            (
-                ".ael/ext/ops.k",
-                &kcl_core(
-                    "schema GuardedOp[_owner: ael.ComponentRef, _id: str](ael.Operation):\n    id = \"${_owner.id}::${_id}\"\n    component = _owner\n    sla_tier: str\n",
-                ),
-            ),
-            ("src/hot.rs", "pub fn hot_fn() -> u32 { 7 }\n"),
-            ("src/plain.rs", "pub fn plain_helper() -> u32 { 1 }\n"),
-            (
-                "src/other.rs",
-                "pub fn h1() {}\npub fn h2() {}\npub fn h3() {}\npub fn h4() {}\npub fn h5() {}\npub fn h6() {}\npub fn h7() {}\n",
-            ),
-            ("tests/hot_test.rs", "#[test]\nfn test_no_blocking() {}\n"),
-        ],
-    );
+    let (_repo, mut engine) =
+        engine_with("inspect_scopes_snippets_includes_related_anchors_and_enforced_effects");
     engine.pin().unwrap();
 
     let opts = ContextOptions {
@@ -525,60 +307,8 @@ ael.Flow("hot_loop") {
 
 #[test]
 fn inspect_renders_inherited_forbids_and_ranks_root_checks_first() {
-    let peers: Vec<String> = (0..12).map(|i| format!("aaa_peer_test_{i:02}")).collect();
-    let extra_tests: String = peers
-        .iter()
-        .map(|p| format!("#[test]\nfn {p}() {{}}\n"))
-        .collect();
-    let extra_verifiers: String = peers
-        .iter()
-        .map(|p| format!("impl.symbol(\"tests::peer_tests::{p}\"), "))
-        .collect();
-    let (_repo, mut engine) = engine_with(
-        &format!(
-            r#"{KCL_IMPORTS}
-
-ael.Component("net") {{ title = "Fixture", statement = "Network transport." }}
-impl.Bind(ref.component("net")) {{ code = [impl.glob("src/net/**")] }}
-
-ael.Component("storage") {{
-    title = "Fixture", statement = "Durable storage parent."
-    forbids = [ael.Forbid(ref.component("net")) {{ reason = "Storage must stay offline." }}]
-}}
-
-ael.Component("writer") {{
-    parent = ref.component("storage")
-    title = "Fixture", statement = "WAL writer child component."
-    preserves = [ref.invariant("wal_order")]
-}}
-ael.Operation(ref.component("writer"), "append") {{
-    title = "Fixture", statement = "Appends WAL entries."
-    preserves = [ref.invariant("wal_order")]
-}}
-impl.Bind(ref.component("writer").operation("append")) {{
-    code = [impl.symbol("writer::append")]
-    verifiers = [impl.symbol("tests::writer_tests::zzz_writer_append_durable")]
-}}
-
-ael.Invariant("wal_order") {{
-    category = "safety"
-    title = "Fixture", statement = "WAL appends precede visibility."
-    scope = [ref.component("writer"), ref.component("net")]
-}}
-impl.Bind(ref.invariant("wal_order")) {{
-    verifiers = [{extra_verifiers}]
-}}
-"#
-        ),
-        &[
-            ("src/net/http.rs", "pub fn send() {}\n"),
-            ("tests/peer_tests.rs", &extra_tests),
-            (
-                "tests/writer_tests.rs",
-                "#[test]\nfn zzz_writer_append_durable() {}\n",
-            ),
-        ],
-    );
+    let (_repo, mut engine) =
+        engine_with("inspect_renders_inherited_forbids_and_ranks_root_checks_first");
     let env = inspect(
         &mut engine,
         &["component.writer", "operation.writer::append"],
@@ -610,39 +340,19 @@ impl.Bind(ref.invariant("wal_order")) {{
 /// `ael history` follows renames through Git, surfaces governing decisions and
 /// assumptions, and reads provenance from both ASCII and non-ASCII `.ael/` spec filenames.
 #[rstest]
-#[case::ascii_spec_file("system.k")]
-#[case::utf8_spec_file("café.k")]
-fn history_walks_renames_decisions_assumptions_and_spec_filenames(#[case] spec_file: &str) {
+#[case::ascii_spec_file("ascii_spec_file", "system.k")]
+#[case::utf8_spec_file("utf8_spec_file", "café.k")]
+fn history_walks_renames_decisions_assumptions_and_spec_filenames(
+    #[case] scenario: &str,
+    #[case] spec_file: &str,
+) {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[]).spec(
         spec_file,
         &component_spec("old_store", "Keep durable records on disk across crashes."),
     );
     repo.commit("introduce old_store");
-    repo.spec(
-        spec_file,
-        &kcl_arch(
-            r#"
-ael.Component("storage") {
-    title = "Fixture", statement = "Keep durable records on disk across restarts."
-    rationale = "Clarity across subsystems."
-}
-
-ael.Assumption("disk_sync") {
-    title = "Fixture", statement = "fsync is durable."
-    if_broken = "Committed writes could vanish."
-}
-
-ael.Decision("use_wal") {
-    title = "Fixture", statement = "Append-only WAL."
-    rationale = "Crash recovery in O(log)."
-    rejected_alternatives = {"in_place": "Torn writes on crash."}
-    affects = [ref.component("storage")]
-    assumes = [ref.assumption("disk_sync")]
-}
-"#,
-        ),
-    );
+    repo.copy_dir(fixture_path!("render_context_history_scan/history_walks_renames_decisions_assumptions_and_spec_filenames").join(scenario).join("renamed"));
     repo.commit("rename old_store to storage");
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -715,24 +425,8 @@ ael.Decision("use_wal") {
 fn history_follows_verifier_bindings_through_multiple_renames() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[]);
-    for (name, statement) in [
-        ("first", "Initial store."),
-        ("middle", "Persist records."),
-        ("last", "Keep data on disk."),
-    ] {
-        repo.spec("system.k", &component_spec(name, statement));
-        repo.spec(
-            "bindings.k",
-            &format!(
-                r#"import ael.impl
-import ael.ref
-
-impl.Bind(ref.component("{name}")) {{
-    verifiers = [impl.file("tests/store.rs")]
-}}
-"#
-            ),
-        );
+    for name in ["first", "middle", "last"] {
+        repo.copy_dir(fixture_path!("render_context_history_scan/history_follows_verifier_bindings_through_multiple_renames").join(name));
         repo.commit(name);
     }
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -758,15 +452,9 @@ impl.Bind(ref.component("{name}")) {{
 #[test]
 fn history_leaves_ambiguous_replacements_unmatched() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).spec(
-        "system.k",
-        &kcl_core(
-            r#"
-ael.Component("one") { title = "One", statement = "Persist records." }
-ael.Component("two") { title = "Two", statement = "Persist records." }
-"#,
-        ),
-    );
+    repo.with_kcl_mod("repo", &[]).copy_dir(fixture_path!(
+        "render_context_history_scan/history_leaves_ambiguous_replacements_unmatched"
+    ));
     repo.commit("two stores");
     repo.spec("system.k", &component_spec("store", "Persist records."));
     repo.commit("consolidate");
@@ -799,12 +487,7 @@ fn history_orders_commits_by_utc_time_and_skips_per_file_treesame_merges() {
         1_767_265_200,
         0,
     );
-    repo.spec(
-        "a_svc.k",
-        &kcl_core(
-            "ael.Component(\"svc\") {\n    title = \"Fixture\", statement = \"Updated service.\"\n}\n\nael.Component(\"neighbor\") {\n    title = \"Fixture\", statement = \"Unrelated sibling.\"\n}\n",
-        ),
-    )
+    repo.copy_dir(fixture_path!("render_context_history_scan/history_orders_commits_by_utc_time_and_skips_per_file_treesame_merges/add_neighbor"))
     .remove(".ael/z_obsolete.k");
     repo.commit_at("add neighbor and delete obsolete", 1_767_267_000, 0);
 
@@ -873,35 +556,9 @@ fn history_orders_commits_by_utc_time_and_skips_per_file_treesame_merges() {
 #[test]
 fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     let repo = TestRepo::new();
-    repo.write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n")
-        .write("crates/journal/Cargo.toml", "[package]\nname = \"journal\"\n")
-        .write(
-            "crates/journal/src/manager.rs",
-            "pub struct Manager;\nimpl Manager { pub(crate) fn maintenance(&mut self) {} }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn journal_inline_test() {}\n}\n",
-        )
-        .write("crates/billing/Cargo.toml", "[package]\nname = \"billing\"\n")
-        .write("crates/billing/src/invoice.rs", "pub fn create_invoice() {}\n")
-        // Import graph: `src/base` <-> `src/core` is a cycle; the rest are neutral one-way edges.
-        .write("src/api/main.ts", "import { base } from '../base/main';\n")
-        .write(
-            "src/base/main.ts",
-            "import { core } from '../core/main';\nexport const base = 1;\n",
-        )
-        .write(
-            "src/core/main.ts",
-            "import { base } from '../base/main';\nexport const core = 1;\n",
-        )
-        .write("src/ui/main.ts", "import { core } from '../core/main';\n")
-        // Rust files exposing the `--anchors` recipe surface.
-        .write("src/rust.rs", "pub mod core;\n")
-        .write(
-            "src/rust/core.rs",
-            "pub fn compute() -> i32 { 42 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn inline_test() { assert_eq!(super::compute(), 42); }\n}\n",
-        )
-        .write(
-            "tests/integration.rs",
-            "use crate::rust::core::compute;\n#[test]\nfn external_test() { assert_eq!(compute(), 42); }\n",
-        );
+    repo.copy_dir(fixture_path!(
+        "render_context_history_scan/scan_report_scopes_sections_and_renders_anchor_recipes"
+    ));
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
@@ -1065,33 +722,7 @@ fn scan_shows_declarations_only_with_symbols() {
 
 #[test]
 fn transitive_footprints_show_effects_and_config_once() {
-    let (_repo, mut engine) = engine_with(
-        &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Core component." }
-ael.Config(ref.component("core"), "sync_mode") {
-    title = "Sync", statement = "Synchronization mode."
-    values = ["strict", "relaxed"]
-    default = "strict"
-    set_at = "boot"
-}
-ael.Operation(ref.component("core"), "leaf") {
-    title = "Leaf", statement = "Leaf operation."
-    effects = ["blocking"]
-    when = [ael.ConfigGate { config = ref.component("core").config("sync_mode"), any_of = ["strict"] }]
-}
-ael.Operation(ref.component("core"), "entry") {
-    title = "Entry", statement = "Entry operation."
-    calls = [ref.component("core").operation("leaf")]
-    effects = ["allocates"]
-}
-ael.Invariant("durability") {
-    title = "Durability", statement = "Ledger writes must flush before ack."
-    category = "safety"
-    scope = [ref.component("core").operation("leaf")]
-}
-"#),
-        &[("src/api.rs", "pub fn handle() -> usize { 1 }\n")],
-    );
+    let (_repo, mut engine) = engine_with("transitive_footprints_show_effects_and_config_once");
     let env = inspect(
         &mut engine,
         &["operation.core::entry"],
@@ -1113,89 +744,8 @@ ael.Invariant("durability") {
 
 #[test]
 fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs() {
-    let (_repo, mut engine) = engine_with(
-        &kcl(r#"
-ael.Component("api") {
-    title = "API\nGateway"
-    statement = "Handles incoming requests."
-    uses = [ref.component("store")]
-}
-ael.Component("store") {
-    title = "Storage engine."
-    statement = "Storage engine."
-}
-ael.Interface("wire") {
-    title = "Wire protocol"
-    statement = "Binary request framing."
-    mechanism = "wire"
-    description = "Length-prefixed frames."
-}
-ael.State(ref.component("store"), "cache") {
-    title = "Entry cache"
-    statement = "Caches hot records in memory."
-    form = "cache"
-    invalidation = "Evicts entries on write."
-}
-ael.Operation(ref.component("api"), "fetch") {
-    title = "Fetch record"
-    statement = "Reads a record through the cache."
-    interface = ref.interface("wire")
-    reads = [ref.component("store").state("cache")]
-    description = "Falls back to disk on a miss."
-}
-ael.Flow("serve_request") {
-    title = "Serve request"
-    statement = "Routes a request through cache lookup."
-    mode = "pipeline"
-    trigger = "Client connects."
-    steps = [
-        "Decode request frame."
-        ael.Step(ref.component("api").operation("fetch")) { action = "Resolve record." }
-    ]
-}
-ael.Requirement("fast_reads") {
-    title = "Fast reads"
-    statement = "Reads finish quickly."
-}
-ael.Requirement("fresh_reads") {
-    title = "Fresh reads"
-    statement = "Reads reflect committed writes."
-}
-ael.Measure("read_latency") {
-    title = "Read latency"
-    statement = "Time spent serving a read."
-    scope = [ref.component("api")]
-    unit = "ms"
-}
-ael.Invariant("bounded_reads") {
-    title = "Bounded reads"
-    statement = "Reads stay within budget."
-    category = "budget"
-    scope = [ref.component("api")]
-    bounds = [ael.Bound { measure = ref.measure("read_latency"), op = "<=", limit = 50, workload = "cold_start" }]
-}
-ael.Tradeoff("cache_vs_freshness") {
-    title = "Cache versus freshness"
-    statement = "Cache records in memory at the cost of explicit invalidation."
-    rationale = "Hot keys dominate traffic."
-    via = [ref.component("store").state("cache")]
-    sides = [
-        ael.TradeoffSide {
-            item = ref.requirement("fast_reads")
-            direction = "improves"
-            explanation = "Avoids disk reads."
-            measures = [ref.measure("read_latency")]
-        }
-        ael.TradeoffSide {
-            item = ref.requirement("fresh_reads")
-            direction = "degrades"
-            explanation = "Requires invalidation on write."
-        }
-    ]
-}
-"#),
-        &[("src/api.rs", "pub fn handle() -> usize { 1 }\n")],
-    );
+    let (_repo, mut engine) =
+        engine_with("inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs");
 
     // Single-root State: heading carries kind + title, statement is standalone prose, State fields labeled.
     let state_env = inspect(
@@ -1384,59 +934,7 @@ ael.Tradeoff("cache_vs_freshness") {
 #[test]
 fn inspect_and_history_polish_inverse_relations_transitions_multi_heading_and_self_tradeoff() {
     let (_repo, mut engine) = engine_with(
-        &kcl(r#"
-ael.Component("group") { title = "Group", statement = "Top-level subsystem." }
-ael.Component("a") { title = "A", statement = "Child A.", parent = ref.component("group") }
-ael.Component("b") { title = "B", statement = "Child B.", parent = ref.component("group") }
-ael.Component("c") { title = "C", statement = "Child C.", parent = ref.component("group") }
-ael.Component("d") { title = "D", statement = "Child D.", parent = ref.component("group") }
-ael.State(ref.component("a"), "session") {
-    title = "Session"
-    statement = "Tracks active session state."
-    form = "cache"
-    invalidation = "Expires on logout."
-    phases = ["cold", "warm"]
-    transitions = [
-        ael.Transition {
-            from = "cold"
-            to = "warm"
-            via = [ref.component("a").operation("warm_up")]
-            condition = "First request succeeds."
-        }
-    ]
-}
-ael.Operation(ref.component("a"), "warm_up") {
-    title = "Warm up"
-    statement = "Loads session state."
-    reads = [ref.component("a").state("session")]
-    writes = [ref.component("a").state("session")]
-}
-ael.Requirement("fast") { title = "Fast", statement = "Stay fast." }
-ael.Requirement("fresh") { title = "Fresh", statement = "Stay fresh." }
-ael.Decision("dec_one") {
-    title = "Decision one"
-    statement = "First decision."
-    rationale = "First reason."
-    affects = [ref.component("a")]
-}
-ael.Decision("dec_two") {
-    title = "Decision two"
-    statement = "Second decision."
-    rationale = "Second reason."
-    affects = [ref.component("a")]
-}
-ael.Tradeoff("speed_vs_freshness") {
-    title = "Speed versus freshness"
-    statement = "Cache warm sessions at the cost of explicit invalidation."
-    rationale = "Cold loads are expensive."
-    via = [ref.component("a").state("session")]
-    sides = [
-        ael.TradeoffSide { item = ref.requirement("fast"), direction = "improves", explanation = "Avoids cold loads." }
-        ael.TradeoffSide { item = ref.requirement("fresh"), direction = "degrades", explanation = "Needs invalidation." }
-    ]
-}
-"#),
-        &[],
+        "inspect_and_history_polish_inverse_relations_transitions_multi_heading_and_self_tradeoff",
     );
 
     // Parent component shows `parent of:` rather than `incoming parent:`.

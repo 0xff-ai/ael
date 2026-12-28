@@ -1,0 +1,2 @@
+[workspace.dependencies]
+http_util = '1.0'

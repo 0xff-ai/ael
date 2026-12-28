@@ -5,7 +5,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Output};
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path, fixture_str};
 
 const AEL: &str = env!("CARGO_BIN_EXE_ael");
 const CALLER: &str = "src/caller/index.ts";
@@ -18,31 +18,7 @@ const HOOK: &str = ".git/hooks/pre-commit";
 fn boundary_repo() -> TestRepo {
     let repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
-        .write(CALLER, CLEAN)
-        .write("src/legacy/index.ts", "export const legacy = true;\n")
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("caller") {
-    title = "Fixture", statement = "Independent caller."
-    forbids = [ael.Forbid(ref.component("legacy")) {
-        per = [ref.constraint("standalone")]
-        reason = "Keep the caller independent."
-    }]
-}
-ael.Component("legacy") { title = "Fixture", statement = "Legacy services." }
-ael.Constraint("standalone") {
-    category = "platform"
-    title = "Fixture", statement = "Use standalone services."
-    scope = [ref.component("caller")]
-}
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller/**")] }
-impl.Bind(ref.component("legacy")) { code = [impl.glob("src/legacy/**")] }
-"#,
-        );
+        .copy_dir(fixture_path!("hook_safety/shared/boundary_repo"));
     repo
 }
 
@@ -157,10 +133,10 @@ fn commit_accepts_clean_index_with_unstaged_violation() {
 fn regular_hook_stages_generated_source_before_ael_checks_the_index() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = committed_boundary(tmp.path());
-    let script = format!(
-        "#!/bin/sh -e\ncat generated.txt > {CALLER}\ngit add {CALLER}\ntest ! -f fail-hook\necho generator-succeeded >&2\nexit 0"
+    let script = fixture_str!(
+        "hook_safety/regular_hook_stages_generated_source_before_ael_checks_the_index/pre-commit.sh"
     );
-    repo.write(HOOK, &script);
+    repo.write(HOOK, script);
     fs::set_permissions(repo.path(HOOK), fs::Permissions::from_mode(0o755)).unwrap();
     install(&repo, tmp.path());
     let head = repo.git(&["rev-parse", "HEAD"]).stdout;

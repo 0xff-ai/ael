@@ -1,6 +1,6 @@
 //! Execute the command and file examples embedded in the README and handbook.
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -170,42 +170,12 @@ fn readme_example_prints_what_the_readme_shows() {
     assert_eq!(counts, (2, 3));
     assert!(repo.path(".ael/system.k").is_file());
 }
-const QUICK_START_SOURCES: &[(&str, &str)] = &[
-    (
-        "src/http/routes.ts",
-        "import { append } from \"../storage/wal\";\n\nexport function handle(body: string): void {\n  append(body);\n}\n",
-    ),
-    (
-        "src/storage/wal.ts",
-        "export function append(entry: string): void {}\n",
-    ),
-    (
-        "src/storage/wal.test.ts",
-        "import { append } from \"./wal\";\n\ntest(\"append keeps order\", () => {\n  append(\"x\");\n});\n",
-    ),
-];
 const QUICK_START_SETUP: &str = "ael setup --non-interactive --skills all && ael hook install all";
 const QUICK_START_COMMIT: &str =
     "ael vet && ael pin && ael check --strict && git add .ael && git commit -m 'Add AEL spec'";
-const QUICK_START_SYSTEM_K: &str = r#"import ael
-import ael.impl
-import ael.ref
-ael.Component("http") { title = "HTTP", statement = "HTTP request handling.", uses = [ref.component("storage")] }
-ael.Component("storage") { title = "Storage", statement = "Write-ahead log storage.", forbids = [ref.component("http")] }
-ael.Operation(ref.component("storage"), "append") { title = "Append", statement = "Append an entry to the WAL." }
-impl.Bind(ref.component("http")) { code = [impl.glob("src/http/**")] }
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage/**")] }
-impl.Bind(ref.component("storage").operation("append")) {
-    code = [impl.symbol("append", file="src/storage/wal.ts")]
-    verifiers = [impl.file("src/storage/wal.test.ts")]
-}
-"#;
-
 fn repo_with_committed_sources() -> TestRepo {
     let mut repo = TestRepo::new();
-    for &(path, content) in QUICK_START_SOURCES {
-        repo.write(path, content);
-    }
+    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start_sources"));
     repo.commit("add sources");
     repo
 }
@@ -224,7 +194,7 @@ fn repo_after_quick_start() -> TestRepo {
         assert!(quick_start.contains(command), "missing `{command}`");
     }
     run(&repo, QUICK_START_SETUP, 0);
-    repo.spec("system.k", QUICK_START_SYSTEM_K);
+    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start"));
     run(&repo, QUICK_START_COMMIT, 0);
     repo
 }
@@ -244,8 +214,6 @@ fn assert_pin_needed(output: &str) {
     assert!(findings[0].contains("pin/needs-update"), "{}", findings[0]);
 }
 
-const WEAKENED_TEST: &str =
-    "import { append } from \"./wal\";\n\ntest(\"append keeps order\", () => {});\n";
 const CHECK: &str = "ael check";
 const ALLOW_CHECK: &str = "ael check --allow-spec-edit";
 const STRICT_CHECK: &str = "ael check --strict";
@@ -263,10 +231,9 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
         assert!(hooks.contains(installed), "{hooks}");
     }
     let repo = repo_after_quick_start();
-    repo.spec(
-        "system.k",
-        &format!("{QUICK_START_SYSTEM_K}\n# An unreviewed edit.\n"),
-    );
+    repo.copy_dir(fixture_path!(
+        "doc_examples/quick_start_behaviors_remain_documented_and_pinned/unreviewed_edit"
+    ));
     run(&repo, CHECK, 3);
     run(&repo, ALLOW_CHECK, 0);
     run(&repo, "git commit -qam 'Edit the spec'", 1);
@@ -274,18 +241,15 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
 
     let repo = repo_with_committed_sources();
     run(&repo, "ael init", 0);
-    repo.spec("system.k", QUICK_START_SYSTEM_K);
+    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start"));
     run(&repo, CHECK, 0);
     assert_pin_needed(&run(&repo, STRICT_CHECK, 1));
     run(&repo, "ael pin && ael check --strict", 0);
 
     let repo = repo_after_quick_start();
-    repo.write(
-        "src/http/routes.test.ts",
-        "test(\"handles a body\", () => {});\n",
-    );
-    let binding = r#"impl.Bind(ref.component("http")) { verifiers = [impl.file("src/http/routes.test.ts")] }"#;
-    repo.spec("system.k", &format!("{QUICK_START_SYSTEM_K}{binding}"));
+    repo.copy_dir(fixture_path!(
+        "doc_examples/quick_start_behaviors_remain_documented_and_pinned/binding"
+    ));
     assert!(run(&repo, ALLOW_STRICT_CHECK, 1).contains("pin/needs-update"));
     run(&repo, "ael pin", 0);
     run(&repo, ALLOW_STRICT_CHECK, 0);
@@ -294,10 +258,10 @@ fn quick_start_behaviors_remain_documented_and_pinned() {
 #[test]
 fn workflow_guide_and_source_changes_require_updated_pins() {
     let repo = repo_after_quick_start();
-    repo.write("src/storage/wal.test.ts", WEAKENED_TEST);
+    repo.copy_dir(fixture_path!("doc_examples/shared/weakened_test"));
     assert_eq!(assert_example(&repo, WORKFLOW_GUIDE), (0, 1));
     let repo = repo_after_quick_start();
-    repo.write("src/storage/wal.test.ts", WEAKENED_TEST);
+    repo.copy_dir(fixture_path!("doc_examples/shared/weakened_test"));
     for (command, code) in [
         (CHECK, 1),
         (ALLOW_CHECK, 1),
@@ -321,12 +285,13 @@ fn workflow_guide_and_source_changes_require_updated_pins() {
 fn repo_upgrading_past_a_renamed_field() -> (TestRepo, String) {
     let mut repo = repo_with_committed_sources();
     run(&repo, "ael init", 0);
-    repo.spec("system.k", QUICK_START_SYSTEM_K);
+    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start"));
     run(&repo, "ael pin", 0);
-    let obsolete = QUICK_START_SYSTEM_K.replace("verifiers =", "verified_with =");
-    repo.spec("system.k", &obsolete);
+    repo.copy_dir(fixture_path!(
+        "doc_examples/repo_upgrading_past_a_renamed_field/obsolete"
+    ));
     let old = repo.commit("add a spec in the old spelling");
-    repo.spec("system.k", QUICK_START_SYSTEM_K);
+    repo.copy_dir(fixture_path!("doc_examples/shared/quick_start"));
     (repo, old)
 }
 

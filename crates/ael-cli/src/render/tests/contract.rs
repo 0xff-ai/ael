@@ -4,7 +4,7 @@ use ael_engine::{
 };
 use ael_model::views::{FileKind, ItemError, ItemErrorCode};
 use ael_testkit::{
-    TestRepo, kcl,
+    TestRepo, fixture_path,
     middleware::{AUTH, HMAC, middleware_repo, scope_repo},
 };
 
@@ -80,20 +80,9 @@ fn contract_verify_section_and_also_in_scope_cover_file_component_and_unowned_sc
 fn contract_of_a_non_code_check_file_lists_its_own_check() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("other_fixture", &[])
-        .write("src/lib.rs", "pub fn serve() {}\n")
-        .write("proofs/api.tla", "---- MODULE api ----\n====\n")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("api") { title = "Fixture", statement = "API." }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/**")] }
-ael.Operation(ref.component("api"), "serve") { title = "Fixture", statement = "Serve." }
-impl.Bind(ref.component("api").operation("serve")) {
-    code = [impl.symbol("serve")]
-    verifiers = [impl.file("proofs/api.tla")]
-}
-"#),
-        );
+        .copy_dir(fixture_path!(
+            "render_contract/contract_of_a_non_code_check_file_lists_its_own_check"
+        ));
     let (proof, md) = scope_contract(&mut engine(&repo), "proofs/api.tla");
     assert_eq!(proof.kind, FileKind::Other);
     assert_eq!(

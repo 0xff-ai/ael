@@ -1,0 +1,1 @@
+import type {Secret} from '../private/main'; export const value = 1;

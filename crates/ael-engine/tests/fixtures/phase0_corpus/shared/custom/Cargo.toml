@@ -1,0 +1,4 @@
+[package]
+name='secret'
+[lib]
+name='secret_lib'

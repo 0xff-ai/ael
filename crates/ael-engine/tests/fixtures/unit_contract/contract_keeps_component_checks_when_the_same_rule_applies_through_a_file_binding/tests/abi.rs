@@ -1,0 +1,1 @@
+#[test] fn load_old_module() {}

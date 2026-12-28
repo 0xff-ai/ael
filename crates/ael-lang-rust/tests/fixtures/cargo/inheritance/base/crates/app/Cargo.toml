@@ -1,0 +1,8 @@
+[package]
+name='app'
+[dependencies]
+normal={workspace=true,package='secret'}
+[dev-dependencies]
+alias={workspace=true,package='secret'}
+[target.'cfg(unix)'.build-dependencies]
+alias={workspace=true,package='secret'}

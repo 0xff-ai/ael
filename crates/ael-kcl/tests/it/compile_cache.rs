@@ -6,24 +6,15 @@ use std::time::Instant;
 
 use ael_kcl::{init_workspace_with_ignores, load_workspace};
 use ael_model::{PackId, Workspace};
+use ael_testkit::fixture_str;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const COMPONENT: &str =
     "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"A\" }\n";
-const CHANGE: &str = r#"
-import ael.change
-import ael.ref
-change.Change("migration") {
-    title = "Fixture", statement = "Migrate core."
-    rationale = "Test active waivers."
-    waivers = [change.Waiver {
-        rule = "arch/forbidden-effect"
-        scope = [ref.component("core")]
-        reason = "During migration"
-    }]
-}
-"#;
+const CHANGE: &str = fixture_str!(
+    "compile_cache/cache_preserves_clean_workspace_and_changes_with_waivers/migration.k"
+);
 
 fn fixture() -> TempDir {
     let repo = TempDir::new().unwrap();
@@ -348,7 +339,9 @@ fn cache_bypasses_ambient_builtin_shadowed_by_subsystem_dir() {
     fs::create_dir(&datetime_dir).unwrap();
     fs::write(
         datetime_dir.join("now.k"),
-        "import datetime\nimport ael\n_stamp = datetime.now()\nael.Component(\"clock\") { title = \"Clock\", statement = _stamp }\n",
+        fixture_str!(
+            "compile_cache/cache_bypasses_ambient_builtin_shadowed_by_subsystem_dir/now.k"
+        ),
     )
     .unwrap();
     let _ = run(repo.path(), cache.path(), false);

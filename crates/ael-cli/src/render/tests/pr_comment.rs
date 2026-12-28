@@ -1,7 +1,7 @@
 use super::diff::{engine, worktree_diff};
 use ael_engine::{DiffReport, DiffTarget, GitRev};
 use ael_model::{Diagnostic, Graph, Rule, SourceLoc};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_path, kcl};
 
 const CORE: &str = r#"ael.Component("core") { title = "Core", statement = "Core." }"#;
 const REQUIREMENT: &str =
@@ -103,26 +103,14 @@ fn verification_file_modified() {
 
 #[test]
 fn promise_and_proof_changes() {
-    let spec = r#"ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.component("core"), "save") { title = "Save records", statement = "Save.", post = ["Persisted"] }
-ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
-impl.Bind(ref.requirement("safe")) { verifiers = [impl.symbol("check_records"), impl.symbol("check_backup")] }
-"#;
-    let mut repo = fixture("system.k", spec);
-    let old = r#"ael.Requirement("old") { title = "Offline mode", statement = "Work offline." }"#;
-    let tests = "#[test]\nfn check_records() {assert!(true); }\n#[test]\nfn check_backup() {}\n";
-    repo.spec("old.k", &kcl(old)).write("tests/check.rs", tests);
+    let scenario = fixture_path!("render_pr_comment/promise_and_proof_changes");
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .copy_dir(scenario.join("base"));
+
     engine(&repo).pin().unwrap();
     repo.commit("baseline contracts");
-    repo.remove(".ael/old.k")
-        .spec(
-            "system.k",
-            &kcl(spec)
-                .replace("Persisted", "Queued")
-                .replace("Keep records.", "Retain records.")
-                .replace(r#", impl.symbol("check_backup")"#, ""),
-        )
-        .write("tests/check.rs", "#[test]\nfn check_records() {}\n");
+    repo.remove(".ael/old.k").copy_dir(scenario.join("changed"));
     engine(&repo).pin().unwrap();
     let comment = comment_for(&repo);
     includes(&comment, &["Offline mode", "Removed"]);
@@ -149,15 +137,8 @@ impl.Bind(ref.requirement("safe")) { verifiers = [impl.symbol("check_records"), 
 fn new_gap_and_waiver() {
     let mut repo = fixture("system.k", CORE);
     repo.commit("baseline");
-    repo.spec("gap.k", &kcl(&evidence(GAP)));
-    repo.spec("changes/migrate.k", r#"import ael.change
-import ael.ref
-change.Change("migrate") {
-    title = "Migration", statement = "Move core.", base = "HEAD"
-    rationale = "In stages."
-    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("core")], reason = "Temporary dependency" }]
-}
-"#);
+    repo.copy_dir(fixture_path!("render_pr_comment/new_gap_and_waiver"));
+
     let comment = comment_for(&repo);
     includes(
         &comment,

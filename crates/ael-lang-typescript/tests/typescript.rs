@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{ImportMention, Registry, RegistryBuilder, SymbolIndex, TypeOnlyOrigin};
+use ael_testkit::fixture_str;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut b = RegistryBuilder::new();
@@ -36,8 +37,8 @@ fn assert_visibility(src: &str, expected: &[(&str, bool)]) {
 
 #[test]
 fn ts_local_export_visibility() {
-    let aliased = "class Hono {\n  request() {}\n  #dispatch() {}\n  private _basePath = '';\n  protected helper() {}\n}\nexport { Hono as HonoBase };\n";
-    let imported = "import { X } from './a';\nexport { X };\nclass Other { run() {} }\n";
+    let aliased = fixture_str!("ts_local_export_visibility/aliased/visibility.ts");
+    let imported = fixture_str!("ts_local_export_visibility/imported/visibility.ts");
     for (src, expected) in [
         (
             "export { Foo };\nclass Foo { request() {} }\n",
@@ -66,7 +67,7 @@ fn ts_local_export_visibility() {
             &[("defaultFn", true)][..],
         ),
         (
-            "interface MyType { x: string }\ntype MyAlias = string;\nexport type { MyType, MyAlias };\n",
+            fixture_str!("ts_local_export_visibility/type_exports/visibility.ts"),
             &[("MyType", true), ("MyAlias", true)][..],
         ),
         (imported, &[("Other", false), ("Other::run", false)][..]),
@@ -93,7 +94,9 @@ fn ts_local_export_visibility() {
 
 #[test]
 fn ts_regression_semicolonless_generic_overloads_followed_by_exports() {
-    let src = "interface A {\n  <T>(x: T): T\n  <T>(): T\n}\nexport interface AfterOverloads {}\nexport function afterFn(): void {}\n";
+    let src = fixture_str!(
+        "ts_regression_semicolonless_generic_overloads_followed_by_exports/src/overloads.ts"
+    );
     let parsed = REGISTRY.parse(
         ael_lang_typescript::ID,
         &ael_ast::RepoPath::new("src/overloads.ts"),
@@ -229,7 +232,7 @@ mod suite {
         resolve::{LookupMode, ResolutionIssue, Role},
         test_support::{assert_blake3_hex, contract_hash, find_symbol},
     };
-    use ael_testkit::TestRepo;
+    use ael_testkit::{TestRepo, fixture_str};
     use rstest::rstest;
 
     fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
@@ -279,21 +282,9 @@ mod suite {
     fn extracts_ts_enriched_kinds_classes_getters_and_vitest_names() {
         let index = REGISTRY.test_index(&[(
             "src/engine.ts",
-            r#"
-    import { dep } from './dep';
-    export const DEFAULT_PORT = 8080;
-    export let activeCount = 0;
-    export const runArrow = (x: number): number => x + 1;
-    export interface Store { get(k: string): string; }
-    export type Key = string;
-    export enum Status { Ready, Closed }
-    export class Engine {
-        constructor() {}
-        public start(): void {}
-        private stop(): void {}
-        #secret(): void {}
-    }
-    "#,
+            fixture_str!(
+                "extracts_ts_enriched_kinds_classes_getters_and_vitest_names/src/engine.ts"
+            ),
         )]);
         assert_decls(
             index.file("src/engine.ts"),
@@ -314,7 +305,9 @@ mod suite {
 
         let syms = REGISTRY.extract_symbols(
             "src/context.ts".as_ref(),
-            "export class Context {\n    bodyCache: Record<string, unknown> = {}\n    json = (data: unknown) => data\n    get res(): string { return \"\" }\n    set res(v: string) {}\n}\n",
+            fixture_str!(
+                "extracts_ts_enriched_kinds_classes_getters_and_vitest_names/src/context.ts"
+            ),
         );
         for qualified in ["Context::bodyCache", "Context::json"] {
             assert!(
@@ -331,7 +324,7 @@ mod suite {
         }
         let vitest = REGISTRY.extract_symbols(
             "src/middleware/jwt/index.test.ts".as_ref(),
-            "describe('JWT middleware', () => {\n    it('rejects alg mismatch', () => {})\n    test('accepts valid HS256 token', () => {})\n})\n",
+            fixture_str!("extracts_ts_enriched_kinds_classes_getters_and_vitest_names/src/middleware/jwt/index.test.ts"),
         );
         for qualified in [
             "jwt_middleware::rejects_alg_mismatch",
@@ -347,7 +340,9 @@ mod suite {
 
     #[test]
     fn ts_test_literals_helpers_multi_declarators_and_callable_exports() {
-        let literal_src = "const target = 42;\ntest(target, \"trailing string is not a test name\");\nit(123, \"also not a test name\");\nit(\"actual test case\", () => {});\n";
+        let literal_src = fixture_str!(
+            "ts_test_literals_helpers_multi_declarators_and_callable_exports/tests/check.test.ts"
+        );
         let syms = REGISTRY.extract_symbols("tests/check.test.ts".as_ref(), literal_src);
         assert!(
             syms.iter()
@@ -368,7 +363,9 @@ mod suite {
 
         let multi = REGISTRY.extract_symbols(
             "src/multi.ts".as_ref(),
-            "export const alpha = () => 1,\n    beta = () => 2;\nexport const ONE = 1,\n    TWO = 2;\n",
+            fixture_str!(
+                "ts_test_literals_helpers_multi_declarators_and_callable_exports/src/multi.ts"
+            ),
         );
         for (first, second, line) in [("alpha", "beta", 1), ("ONE", "TWO", 3)] {
             let a = multi.iter().find(|s| s.name == first).unwrap();
@@ -380,7 +377,9 @@ mod suite {
             assert_ne!(a.body_hash(), b.body_hash());
         }
 
-        let wrapped = "const impl = () => 1;\nexport const cast = impl as unknown as T;\nexport const checked = impl satisfies T;\nexport const grouped = (() => 2);\nexport const wrapped = wrap(impl);\nexport const inline = memo((x: number) => x);\nexport const data = (1 as number);\nexport const items = xs.map(x => x);\nexport const plain = () => 0;\n";
+        let wrapped = fixture_str!(
+            "ts_test_literals_helpers_multi_declarators_and_callable_exports/src/store.ts"
+        );
         let functions: Vec<_> = REGISTRY
             .extract_symbols("src/store.ts".as_ref(), wrapped)
             .iter()
@@ -399,9 +398,9 @@ mod suite {
     #[test]
     fn ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel() {
         let client = REGISTRY.test_index(&[
-            ("index.ts", "export function rootFn() {}\n"),
-            ("shared/index.ts", "export function sharedTs() {}\n"),
-            ("src/client.ts", "import { sharedTs } from '../../shared';\nimport { rootFn } from '..';\nexport function c() { return [sharedTs, rootFn]; }\n"),
+            ("index.ts", fixture_str!("ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel/client/index.ts")),
+            ("shared/index.ts", fixture_str!("ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel/client/shared/index.ts")),
+            ("src/client.ts", fixture_str!("ts_rejects_out_of_repo_imports_and_resolves_root_and_dot_barrel/client/src/client.ts")),
         ]);
         assert_eq!(
             client.imports("src/client.ts"),
@@ -452,8 +451,8 @@ mod suite {
     )]
     #[case::indexed_facade_is_also_a_direct_dependency(
         "consumer/app.ts",
-        "import '../private/facade';\nimport('../private/facade');\nrequire('../private/facade');\nimport * as facade from '../private/facade';",
-        &[("private/facade.ts", "import { allowed } from '../permitted/lib';\nexport { allowed };"), ("permitted/lib.ts", "export const allowed = 1;")],
+        fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/indexed_facade_is_also_a_direct_dependency/consumer/app.ts"),
+        &[("private/facade.ts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/indexed_facade_is_also_a_direct_dependency/private/facade.ts")), ("permitted/lib.ts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/indexed_facade_is_also_a_direct_dependency/permitted/lib.ts"))],
         &[],
         vec![vec![hop("permitted/lib.ts", "private/facade.ts", 2), direct("private/facade.ts")]; 4]
     )]
@@ -466,18 +465,18 @@ mod suite {
     )]
     #[case::type_default_namespace_and_request_modes_route_through_barrels(
         "app.ts",
-        "import { PublicType } from './types.mts';\nimport { foo } from './facade.mjs';\nimport { ns } from './facade.mjs';\nimport type { Foo } from './permitted/gateway.js';\nimport { Foo as Value } from './permitted/gateway.js';",
+        fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/app.ts"),
         &[
-            ("impl.cts", "export type T = number;"),
-            ("default.cjs", "export default 1;"),
-            ("ns.jsx", "export const item = <div />;"),
-            ("pkg/lib.js", "export class Foo {}\n"),
-            ("pkg/lib.d.ts", "export declare class Foo {}\n"),
+            ("impl.cts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/impl.cts")),
+            ("default.cjs", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/default.cjs")),
+            ("ns.jsx", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/ns.jsx")),
+            ("pkg/lib.js", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/pkg/lib.js")),
+            ("pkg/lib.d.ts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/pkg/lib.d.ts")),
         ],
         &[
-            ("types.mts", "export type { T as PublicType } from './impl.cts';"),
-            ("facade.mjs", "export { default as foo } from './default.cjs';\nexport * as ns from './ns.jsx';"),
-            ("permitted/gateway.js", "export { Foo } from '../pkg/lib.js';\n"),
+            ("types.mts", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/types.mts")),
+            ("facade.mjs", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/facade.mjs")),
+            ("permitted/gateway.js", fixture_str!("barrel_and_facade_resolution_reports_real_targets_and_first_hops/type_default_namespace_and_request_modes_route_through_barrels/permitted/gateway.js")),
         ],
         vec![
             vec![hop("impl.cts", "types.mts", 1)],
@@ -674,12 +673,12 @@ mod suite {
         assert!(imports.next().is_none());
 
         let esc = REGISTRY.test_index(&[
-            ("consumer/app.ts", "import type { api } from '../private/\\u0061pi';\nexport { api } from '../private/\\u{61}pi';\nimport('..\\/private\\/api');\nimport('\\x2e\\x2e/private/api');\nrequire(`../private/\\x61pi`);\ntype T = typeof import('../private/a\\\npi');\nimport('../private/quote\\'');\nimport(\"../private/quote\\\"\");\nimport(`../private/tick\\``);\nimport('../private\\\\api');\nimport('../private/\\uD83D\\uDE80');"),
-            ("private/api.ts", "export const api = 1;"),
-            ("private/quote'.ts", "export {};"),
-            ("private/quote\".ts", "export {};"),
-            ("private/tick`.ts", "export {};"),
-            ("private/\u{1f680}.ts", "export {};"),
+            ("consumer/app.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/esc/consumer/app.ts")),
+            ("private/api.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/esc/private/api.ts")),
+            ("private/quote'.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/esc/private/quote_single.ts")),
+            ("private/quote\".ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/esc/private/quote_double.ts")),
+            ("private/tick`.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/esc/private/tick.ts")),
+            ("private/\u{1f680}.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/esc/private/rocket.ts")),
         ]);
         let mut expected = vec![vec!["private/api.ts"]; 6];
         expected.extend([
@@ -692,10 +691,10 @@ mod suite {
         assert_eq!(esc.imports("consumer/app.ts"), expected);
 
         let req = REGISTRY.test_index(&[
-            ("consumer/app.ts", "function call(require: (s: string) => string) { return require('../private/api'); }\nfunction normal() { return require('../private/api'); }\n{ require('../private/api'); const { loader: require } = loaders; }\n{ let require = loader; (() => require('../private/api'))(); }\nfunction hoisted() { require('../private/api'); if (flag) { var require = loader; } }\nfunction nested() { require('../private/api'); function require() {} }\ntry {} catch ({ require }) { require('../private/api'); }\nconst fn = function require() { require('../private/api'); };\nconst gen = function* require() { require('../private/api'); };\nconst methods = { require() { require('../private/api'); },\n    call(require: Loader) { require('../private/api'); } };\nrequire => require('../private/api');\n{ const { require: other } = loaders; require('../private/api'); }"),
-            ("consumer/hidden.ts", "import type { require } from 'loader';\ndeclare var require: NodeRequire;\nfunction load(x = require('../private/api')) {\n    require('../private/api');\n    var require = loader;\n}"),
-            ("consumer/imported.ts", "import { load as require } from 'loader'; require('../private/api');"),
-            ("private/api.ts", "export const api = 1;"),
+            ("consumer/app.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/req/consumer/app.ts")),
+            ("consumer/hidden.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/req/consumer/hidden.ts")),
+            ("consumer/imported.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/req/consumer/imported.ts")),
+            ("private/api.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/req/private/api.ts")),
         ]);
         assert_eq!(
             req.imports("consumer/app.ts"),
@@ -723,8 +722,8 @@ mod suite {
         );
 
         let calls = REGISTRY.test_index(&[
-            ("app.ts", "async function load() { await import(/* lazy */ './adapter/conninfo'); }\nconst required = require('./adapter/conninfo');\ntype T = typeof import('./adapter/conninfo');\ntype U = import('./adapter/conninfo').ConnInfo;\nconst ignored = [require(variable, './unrelated'), loader.require('./unrelated')];"),
-            ("adapter/conninfo.ts", "export interface ConnInfo {}"),
+            ("app.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/calls/app.ts")),
+            ("adapter/conninfo.ts", fixture_str!("ts_external_specifiers_escapes_shadowed_require_and_static_calls/calls/adapter/conninfo.ts")),
         ]);
         assert_eq!(
             calls.imports("app.ts"),
@@ -746,9 +745,9 @@ mod suite {
     #[case::declaration("import type { Foo } from '../pkg/lib.js';", &[LIB_JS, LIB_DECL], "pkg/lib.d.ts", 1)]
     #[case::jsx("import { View } from '../pkg/lib.js';", &[("pkg/lib.jsx", "export const View = <div />;")], "pkg/lib.jsx", 1)]
     #[case::extensionless("import type { Foo } from '../pkg/lib';", &[LIB_DECL], "pkg/lib.d.ts", 1)]
-    #[case::explicit("import '../private/pkg.mjs';\nimport '../private/pkg';\nimport '../private/source.mjs';\nimport '../private/view.jsx';\nimport '../private/legacy.cjs';", &[("private/pkg/index.ts", "export const pkg = 1;"), ("private/source.mts", "export const source = 1;"), ("private/view.ts", "export const view = 1;"), ("private/view.tsx", "export const view = <div />;"), ("private/legacy.cts", "export const legacy = 1;")], " | private/pkg/index.ts | private/source.mts | private/view.tsx | private/legacy.cts", 1)]
-    #[case::runtime("export { api } from '@';\nexport * from '@';\nimport '@';\nimport { api } from '@';\nimport { type Foo, api as mixed } from '@';\nvoid import('@');\nvoid require('@');", &[], "pkg/facade.mjs", 7)]
-    #[case::types("import type { api } from '@';\nexport type { api } from '@';\nimport { type Foo, type Bar } from '@';\ntype T = typeof import('@');\ntype U = import('@').Foo;", &[], "pkg/facade.d.mts", 5)]
+    #[case::explicit(fixture_str!("ts_extension_and_companion_precedence/explicit/consumer/app.ts"), &[("private/pkg/index.ts", fixture_str!("ts_extension_and_companion_precedence/explicit/private/pkg/index.ts")), ("private/source.mts", fixture_str!("ts_extension_and_companion_precedence/explicit/private/source.mts")), ("private/view.ts", fixture_str!("ts_extension_and_companion_precedence/explicit/private/view.ts")), ("private/view.tsx", fixture_str!("ts_extension_and_companion_precedence/explicit/private/view.tsx")), ("private/legacy.cts", fixture_str!("ts_extension_and_companion_precedence/explicit/private/legacy.cts"))], " | private/pkg/index.ts | private/source.mts | private/view.tsx | private/legacy.cts", 1)]
+    #[case::runtime(fixture_str!("ts_extension_and_companion_precedence/runtime/consumer/app.ts"), &[], "pkg/facade.mjs", 7)]
+    #[case::types(fixture_str!("ts_extension_and_companion_precedence/types/consumer/app.ts"), &[], "pkg/facade.d.mts", 5)]
     fn ts_extension_and_companion_precedence(
         #[case] src: &str,
         #[case] files: &[(&str, &str)],
@@ -1011,28 +1010,7 @@ mod suite {
 
     #[test]
     fn ts_effect_generators_vitest_and_modifiers() {
-        let source = r#"
-    import { Effect } from "effect";
-    export const plainGen = function* (x: number) { yield x; };
-    export const tracedGen = Effect.fn("Service.traced")(function* (id: string) { return yield* Effect.succeed(id); }, Effect.catchTag("Err", () => Effect.succeed("fallback")));
-    export const tracedArrow = Effect.fn("Service.arrow")((x: number) => Effect.succeed(x + 1));
-    export const tracedGeneric = Effect.fn("Service.generic")<string>(function* (x: string) { return x; });
-    export const tracedWithOpts = Effect.fn("Service.opts", { attributes: { k: "v" } })(function* (id: string) { return id; });
-    export const directGen = Effect.fn(function* (a: number) { return a; });
-    export const directArrow = Effect.fn((a: number) => Effect.succeed(a));
-    export const untracedGen = Effect.fnUntraced(function* (a: number) { return a; });
-    export const untracedArrow = Effect.fnUntraced((a: number) => Effect.succeed(a));
-    const localEffect = Effect.fn("local")(function* () { return 1; });
-    export const genValue = Effect.gen(function* () { return 1; });
-    export const otherFn = Other.fn("span")(function* () { return 1; });
-    export const curriedOnly = Effect.fn("span");
-    export const invalidCurriedUntraced = Effect.fnUntraced("span")(function* () { return 1; });
-    export class Repo {
-      find = Effect.fn("Repo.find")(function* (id: string) { return id; });
-      stream = function* (n: number) { yield n; };
-      private secret = Effect.fnUntraced(function* () { return 0; });
-    }
-    "#;
+        let source = fixture_str!("ts_effect_generators_vitest_and_modifiers/src/service.ts");
         let service = REGISTRY.extract_symbols("src/service.ts".as_ref(), source);
         assert_decls(
             &service,
@@ -1059,39 +1037,7 @@ mod suite {
             &[],
         );
 
-        let vitest = r#"
-    import { describe, it, layer, test } from "@effect/vitest";
-    import { Effect } from "effect";
-    describe("UserService", () => {
-      it.effect("loads user", () => Effect.void);
-      it.scoped("acquires resource", () => Effect.void);
-      it.live("uses live clock", () => Effect.void);
-      it.scopedLive("live scoped", () => Effect.void);
-      it.prop("holds invariant", [], () => true);
-      it.effect.prop("effect prop", [], () => Effect.void);
-      it.scoped.prop("scoped prop", [], () => Effect.void);
-      it.live.prop("live prop", [], () => Effect.void);
-      it.scopedLive.prop("scoped live prop", [], () => Effect.void);
-      it.effect.only("focused effect", () => Effect.void);
-      it.scoped.skip("skipped scoped", () => Effect.void);
-      it.live.fails("failing live", () => Effect.fail("boom"));
-      it.concurrent("parallel test", () => {});
-      it.sequential("serial test", () => {});
-      test.effect("test effect", () => Effect.void);
-      test.scoped("test scoped", () => Effect.void);
-      test.live("test live", () => Effect.void);
-      test.scopedLive("test scopedLive", () => Effect.void);
-      test.effect.prop("test effect prop", [], () => Effect.void);
-      test.fails("test fails", () => {});
-      it.todo("pending case");
-      other.effect("not a test", () => Effect.void);
-    });
-    describe.concurrent("Concurrent suite", () => { describe.sequential("Inner serial", () => { it.effect("runs inside modifiers", () => Effect.void); }); });
-    layer(TestLive)("UserLive layer", (it) => { it.effect("creates user", () => Effect.void); describe.only("Edge cases", () => { it.scoped("rolls back", () => Effect.void); }); });
-    it.layer(DbLive)("DbLive suite", (it) => { it.live("pings db", () => Effect.void); it.layer(NestedLive)("Nested layer", (it) => { it.effect("runs nested", () => Effect.void); }); });
-    test.layer(CacheLive)("CacheLive suite", (it) => { it.effect("reads cache", () => Effect.void); });
-    layer(TestLive)((it) => { it.effect("unnamed layer case", () => Effect.void); });
-    "#;
+        let vitest = fixture_str!("ts_effect_generators_vitest_and_modifiers/src/user.test.ts");
         let actual: BTreeSet<_> = REGISTRY
             .extract_symbols("src/user.test.ts".as_ref(), vitest)
             .iter()
@@ -1116,7 +1062,10 @@ mod suite {
         }
         assert_eq!(actual, expected);
 
-        let inv = REGISTRY.extract_symbols("repo.ts".as_ref(), "export const applied = Effect.fn(function* (cb) { return cb() })(() => 42);\nexport const wrapped = Effect.fn(((cb) => cb()))(() => 42);\nexport const pipeline = Effect.fn(\"p\")({}, value, () => 42);\nexport class Repo { find = Effect.fn(\"find\")({ self: this }, /* body */ function* () { return this.id }); }");
+        let inv = REGISTRY.extract_symbols(
+            "repo.ts".as_ref(),
+            fixture_str!("ts_effect_generators_vitest_and_modifiers/repo.ts"),
+        );
         assert_decls(
             &inv,
             &[
@@ -1131,7 +1080,10 @@ mod suite {
             Some(r#"find = Effect.fn("find")({ self: this }, /* body */ function* ()"#)
         );
 
-        let bad = REGISTRY.extract_symbols("repo.test.ts".as_ref(), "it.effect.only.only(\"duplicate\", fn);\nit.prop.concurrent(\"invalid\", fn);\ntest.concurrent.sequential(\"conflict\", fn);\ndescribe.skip.skip(\"ignored\", () => it(\"leaf\", fn));\ndescribe.concurrent.only(\"valid\", () => it.concurrent.skip(\"nested\", fn));");
+        let bad = REGISTRY.extract_symbols(
+            "repo.test.ts".as_ref(),
+            fixture_str!("ts_effect_generators_vitest_and_modifiers/repo.test.ts"),
+        );
         assert_decls(
             &bad,
             &[
@@ -1237,8 +1189,7 @@ mod suite {
         );
         assert!(labels[0].scope_hash.is_some());
 
-        let template =
-            "export function compute(x: number): number {\n const y = x + 1;\n return y * 2;\n}";
+        let template = fixture_str!("ts_labels_and_body_hash_track_tokens/src/lib.ts");
         let hash = |src: &str| {
             REGISTRY
                 .extract_symbols("src/lib.ts".as_ref(), src)

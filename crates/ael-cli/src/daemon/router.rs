@@ -1162,7 +1162,7 @@ fn now_epoch_secs() -> u64 {
 mod tests {
     use super::*;
     use crate::daemon::client::DaemonClient;
-    use ael_testkit::TestRepo;
+    use ael_testkit::{TestRepo, fixture_path};
     use std::net::SocketAddr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -1170,11 +1170,7 @@ mod tests {
     fn fixture_repo() -> TestRepo {
         let mut repo = TestRepo::new();
         repo.with_kcl_mod("fixture", &[])
-            .spec(
-                "system.k",
-                "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"fixture\") { title = \"Fixture\", statement = \"Fixture.\" }\nael.Operation(ref.component(\"fixture\"), \"tick\") { title = \"Fixture\", statement = \"Tick.\" }\nimpl.Bind(ref.component(\"fixture\")) { code = [impl.glob(\"src/**\")] }\nimpl.Bind(ref.component(\"fixture\").operation(\"tick\")) { code = [impl.symbol(\"tick\", file = \"src/lib.rs\")] }\n",
-            )
-            .write("src/lib.rs", "pub fn tick() {}\n");
+            .copy_dir(fixture_path!("daemon_router/shared/fixture_repo"));
         repo.commit("init");
         repo
     }

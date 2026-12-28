@@ -8,57 +8,10 @@ use ael_engine::{
 use ael_model::{
     CorpusStatus, EntityKey, EntityKind, FileKind, ItemErrorCode, MapPinStatus, PinState, Rule,
 };
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path, fixture_str};
 use serde::de::DeserializeOwned;
 
-const TWO_COMPONENT_SPEC: &str = r#"import ael
-import ael.impl
-import ael.ref
-ael.Component("api") { title = "API", statement = "Handles incoming requests.", forbids = [ref.component("storage")] }
-ael.Component("storage") { title = "Storage", statement = "Persists durable records." }
-ael.Invariant("isolated_storage") { title = "Isolated storage", statement = "API never imports storage directly.", scope = [ref.component("api")] }
-ael.Operation(ref.component("api"), "handle") { title = "Handle", statement = "Serve one API request.", preserves = [ref.invariant("isolated_storage")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api*.rs"), impl.glob("src/lib.rs")] }
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage*.rs")] }
-impl.Bind(ref.component("api").operation("handle")) { code = [impl.symbol("handle", file = "src/api.rs", purpose = "Request handler.")] }
-impl.Bind(ref.invariant("isolated_storage")) { verifiers = [impl.file("src/api.rs")] }
-"#;
-
-const VIEWS_SPEC: &str = r#"ael.Interface("store") { title = "Store", statement = "Write records.", mechanism = "api" }
-ael.Component("storage") { title = "Storage", statement = "Store records.", implements = [ref.interface("store")] }
-ael.Component("api") {
-    title = "API", statement = "Handle requests."
-    uses = [ael.Use(ref.component("storage")) { via = [ref.interface("store")], parts = [ref.component("storage").operation("list")] }]
-}
-impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage.rs")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api.rs")] }
-ael.Operation(ref.component("storage"), "persist") { title = "Persist", statement = "Write." }
-ael.Operation(ref.component("storage"), "list") { title = "List", statement = "Read." }
-ael.Operation(ref.component("api"), "handle") {
-    title = "Handle", statement = "Accept requests."
-    calls = [ref.component("storage").operation("persist")], preserves = [ref.invariant("latency")]
-    rationale = "Clients time out."
-}
-impl.Bind(ref.component("api").operation("handle")) { code = [impl.symbol("handle")] }
-ael.Config(ref.component("api"), "mode") { title = "Mode", statement = "Delivery mode.", values = ["sync", "async"] }
-ael.Assumption("local") { title = "Local", statement = "Storage is local.", if_broken = "Remote writes may stall." }
-ael.Measure("lag") { title = "Lag", statement = "Write delay.", unit = "ms", scope = [ref.component("api")] }
-ael.Constraint("local_storage") {
-    title = "Storage location", category = "platform", statement = "Use local storage."
-    description = "Except during migration."
-    scope = [ref.component("storage")]
-    when = [ael.ConfigGate { config = ref.component("api").config("mode"), any_of = ["sync"] }]
-    rationale = "Network partitions interrupt writes."
-}
-ael.Invariant("latency") {
-    title = "Latency", statement = "Bound write delay."
-    description = "Excludes recovery."
-    scope = [ref.component("api"), ref.component("storage")]
-    when = [ael.ConfigGate { config = ref.component("api").config("mode"), any_of = ["sync"] }]
-    assumes = [ref.assumption("local")]
-    bounds = [ael.Bound { measure = ref.measure("lag"), op = "<=", limit = 20, workload = "single writer" }]
-}
-"#;
+const TWO_COMPONENT_SPEC: &str = fixture_str!("cli_contracts/shared/fixture_repo/.ael/system.k");
 
 const SHARED_FACTS: &str = "Excludes recovery.\nconfig.api::mode\nsync\nassumption.local\nmeasure.lag` <= 20 ms (workload: single writer)";
 const DEPENDENCY_FACTS: &str = "via interface.store\nUse.parts operation.storage::list\nOperation.calls operation.api::handle → operation.storage::persist\nobserved import lines 1";
@@ -113,15 +66,8 @@ fn has_entity_change(report: &DiffReport, key: &EntityKey, removed: bool) -> boo
 
 fn fixture_repo() -> TestRepo {
     let mut repo = TestRepo::new();
-    repo.write(
-        "Cargo.toml",
-        "[package]\nname = \"contract_fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-    )
-    .write("src/lib.rs", "pub mod api;\npub mod storage;\n")
-    .write("src/api.rs", "pub fn handle() -> usize { 1 }\n")
-    .write("src/storage.rs", "pub fn persist() -> usize { 2 }\n")
-    .with_kcl_mod("contract_fixture", &[])
-    .spec("system.k", TWO_COMPONENT_SPEC);
+    repo.with_kcl_mod("contract_fixture", &[])
+        .copy_dir(fixture_path!("cli_contracts/shared/fixture_repo"));
     assert!(
         run_ael(repo.root(), &["pin"]).status.success(),
         "initial pin failed"
@@ -132,13 +78,13 @@ fn fixture_repo() -> TestRepo {
 
 #[test]
 fn check_json_contract() {
-    let edited = TWO_COMPONENT_SPEC.replace("Handles incoming requests.", "Handles HTTP requests.");
+    let edited = fixture_str!("cli_contracts/check_json_contract/edited_system.k");
     let forbidden = "use crate::storage::persist;\npub fn handle() -> usize { persist() }\n";
     let check = &["check", "--json"][..];
     let allow = &["check", "--allow-spec-edit", "--json"];
     let orphan = Some(("loose/orphan.rs", "pub fn orphan() {}\n"));
     let import = Some(("src/api.rs", forbidden));
-    let spec = Some((".ael/system.k", edited.as_str()));
+    let spec = Some((".ael/system.k", edited));
     for (edit, args, exit, rule) in [
         (None, check, 0, None),
         (orphan, check, 1, Some(Rule::BindUnboundFile)),
@@ -207,21 +153,15 @@ fn diff_json_contract() {
     assert!(unchanged.breaking_changes.is_empty());
     assert!(unchanged.contract_text_changes.is_empty());
 
-    let metrics =
-        r#"ael.Component("metrics") { title = "Metrics", statement = "Collects counters." }"#;
-    let added = diff(&format!("{TWO_COMPONENT_SPEC}\n{metrics}"), false);
+    let added = diff(
+        fixture_str!("cli_contracts/diff_json_contract/added_system.k"),
+        false,
+    );
     let key = EntityKey::new(EntityKind::Component, "metrics");
     assert!(has_entity_change(&added, &key, false));
 
-    let removed = TWO_COMPONENT_SPEC
-        .lines()
-        .filter(|line| {
-            !line.starts_with(r#"ael.Component("storage")"#)
-                && !line.starts_with(r#"impl.Bind(ref.component("storage"))"#)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let report = diff(&removed, true);
+    let removed = fixture_str!("cli_contracts/diff_json_contract/removed_system.k");
+    let report = diff(removed, true);
     let key = EntityKey::new(EntityKind::Component, "storage");
     assert!(has_entity_change(&report, &key, true));
     assert!(
@@ -232,11 +172,8 @@ fn diff_json_contract() {
             .any(|c| matches!(c, BreakingChange::EntityRemoved { key: found } if found == &key))
     );
 
-    let revised = TWO_COMPONENT_SPEC.replace(
-        "API never imports storage directly.",
-        "API must never import the storage module directly.",
-    );
-    let changes = diff(&revised, false).diff.contract_text_changes;
+    let revised = fixture_str!("cli_contracts/diff_json_contract/revised_system.k");
+    let changes = diff(revised, false).diff.contract_text_changes;
     let key = EntityKey::new(EntityKind::Invariant, "isolated_storage");
     assert!(changes.iter().any(|c| c.key == key));
 }
@@ -294,13 +231,9 @@ fn edit_contract_json_contract() {
 #[test]
 fn compact_views_keep_inherited_conditions_and_dependency_origins() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("views", &[])
-        .write("src/storage.rs", "pub fn persist() {}")
-        .write(
-            "src/api.rs",
-            "use crate::storage::persist;\npub fn handle() {}",
-        )
-        .spec("system.k", &ael_testkit::kcl(VIEWS_SPEC));
+    repo.with_kcl_mod("views", &[]).copy_dir(fixture_path!(
+        "cli_contracts/compact_views_keep_inherited_conditions_and_dependency_origins"
+    ));
     let render = |args: &[&str]| {
         let out = run_ael(repo.root(), args);
         assert!(out.status.success(), "{out:?}");

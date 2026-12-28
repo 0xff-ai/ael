@@ -1,0 +1,1 @@
+pub trait Task { fn id(&self) -> u32; }

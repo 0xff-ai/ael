@@ -54,7 +54,7 @@ mod suite {
         resolve::ResolutionIssue,
         test_support::{assert_blake3_hex, find_symbol},
     };
-    use ael_testkit::TestRepo;
+    use ael_testkit::{TestRepo, fixture_str};
 
     fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
         for &(kind, name, public) in expected {
@@ -79,21 +79,7 @@ mod suite {
 
     #[test]
     fn extracts_go_enriched_kinds_and_blocks() {
-        let src = r#"
-    package store
-    import (
-        "fmt"
-        "github.com/acme/app/pkg/wal"
-    )
-    const MaxBatch = 64
-    var GlobalRegistry = map[string]int{}
-    var _ Reader = (*Engine)(nil)
-    type Reader interface { Read() error }
-    type Engine struct { id int }
-    type EngineID = string
-    func NewEngine() *Engine { return &Engine{} }
-    func (e *Engine) Close() error { return nil }
-    "#;
+        let src = fixture_str!("extracts_go_enriched_kinds_and_blocks/store/pkg/store/engine.go");
         let index = REGISTRY.test_index(&[("pkg/store/engine.go", src)]);
         let syms = index.file("pkg/store/engine.go");
         assert_decls(
@@ -117,11 +103,11 @@ mod suite {
         let cfg = REGISTRY.test_index(&[
             (
                 "pkg/cfg/cfg.go",
-                "package cfg\nconst (\n    A = 1\n    B = 2\n)\nvar (\n    State int\n    _ = 0\n)\n",
+                fixture_str!("extracts_go_enriched_kinds_and_blocks/cfg/pkg/cfg/cfg.go"),
             ),
             (
                 "pkg/cfg/cfg_test.go",
-                "package cfg\nfunc TestCfg(t *int) {}\n",
+                fixture_str!("extracts_go_enriched_kinds_and_blocks/cfg/pkg/cfg/cfg_test.go"),
             ),
         ]);
         assert_decls(
@@ -143,7 +129,7 @@ mod suite {
 
     #[test]
     fn go_type_signatures_exclude_braces() {
-        let source = "package p\ntype Reader interface {\n    Read() error\n}\ntype EmptyIface interface{}\ntype Engine struct {\n    id int\n}\ntype EmptyStruct struct{}\ntype Alias = string\n";
+        let source = fixture_str!("go_type_signatures_exclude_braces/pkg/p.go");
         let syms = REGISTRY.extract_symbols("pkg/p.go".as_ref(), source);
         for (name, signature) in [
             ("Reader", "type Reader interface"),
@@ -162,18 +148,18 @@ mod suite {
         let index = REGISTRY.test_index(&[
             (
                 "context.go",
-                "package gin\n\ntype Context struct{}\n\nfunc (c *Context) JSON() {}\n",
+                fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/context.go"),
             ),
-            ("render/json.go", "package render\n\ntype JSON struct{}\n"),
+            ("render/json.go", fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/render/json.go")),
             (
                 "binding/binding.go",
-                "//go:build !nomsgpack\n\npackage binding\n\ntype Binding interface{}\n",
+                fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/binding/binding.go"),
             ),
             (
                 "binding/binding_nomsgpack.go",
-                "//go:build nomsgpack\n\npackage binding\n\ntype Binding interface{}\n",
+                fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/binding/binding_nomsgpack.go"),
             ),
-            ("api/v2/client.go", "package api\n\ntype Client struct{}\n"),
+            ("api/v2/client.go", fixture_str!("go_declarations_are_named_through_their_package_after_their_file/named/api/v2/client.go")),
         ]);
         for (anchors, file) in [
             ("gin.Context gin::Context::JSON", "context.go"),
@@ -199,8 +185,8 @@ mod suite {
         );
 
         let shadowed = REGISTRY.test_index(&[
-            ("render/json.go", "package render\n\ntype JSON struct{}\n"),
-            ("api/render.go", "package api\n\ntype JSON struct{}\n"),
+            ("render/json.go", fixture_str!("go_declarations_are_named_through_their_package_after_their_file/shadowed/render/json.go")),
+            ("api/render.go", fixture_str!("go_declarations_are_named_through_their_package_after_their_file/shadowed/api/render.go")),
         ]);
         assert!(
             shadowed
@@ -287,11 +273,7 @@ mod suite {
     fn go_subtests_with_literal_names_are_nested_test_symbols() {
         let spans = REGISTRY.extract_symbols(
             "context_test.go".as_ref(),
-            "package gin\n\nimport \"testing\"\n\nfunc TestContextFile(t *testing.T) {\n\
-             \tt.Run(\"serve existing file\", func(t *testing.T) {\n\
-             \t\tt.Run(`HEAD  request`, func(t *testing.T) {})\n\t})\n\
-             \tfor _, tc := range cases {\n\t\tt.Run(tc.name, func(t *testing.T) {})\n\t}\n}\n\n\
-             func helper(t *testing.T) {\n\tt.Run(\"not a test\", func(t *testing.T) {})\n}\n",
+            fixture_str!("go_subtests_with_literal_names_are_nested_test_symbols/context_test.go"),
         );
         let tests = spans
             .iter()
@@ -331,12 +313,24 @@ mod suite {
     #[test]
     fn go_package_rename_changes_selections_at_the_same_destination() {
         let before = REGISTRY.test_index(&[
-            ("go.mod", "module example.org/app"),
+            (
+                "go.mod",
+                fixture_str!(
+                    "go_package_rename_changes_selections_at_the_same_destination/before/go.mod"
+                ),
+            ),
             (
                 "main.go",
-                "package main\nimport \"example.org/app/lib\"\nvar x = old.X\n",
+                fixture_str!(
+                    "go_package_rename_changes_selections_at_the_same_destination/before/main.go"
+                ),
             ),
-            ("lib/lib.go", "package old\nconst X = 1\n"),
+            (
+                "lib/lib.go",
+                fixture_str!(
+                    "go_package_rename_changes_selections_at_the_same_destination/before/lib/lib.go"
+                ),
+            ),
         ]);
         let mut after = before.clone();
         after.replace_file("lib/lib.go", "package renamed\nconst X = 1\n");
@@ -398,7 +392,7 @@ mod suite {
 
     #[test]
     fn go_labels_and_body_hash_track_tokens() {
-        let src = "package p\n// @ael-label go.lock\nvar s = \"// @ael-label fake\"\n";
+        let src = fixture_str!("go_labels_and_body_hash_track_tokens/pkg/p.go");
         let labels = REGISTRY.extract_labels("pkg/p.go".as_ref(), src);
         assert_eq!(labels.len(), 1);
         assert_eq!(labels[0].file, RepoPath::new("pkg/p.go"));
@@ -407,7 +401,7 @@ mod suite {
 
         let template = "package p\nfunc commit(skip bool) { BODY }\nfunc other() int { return 1 }";
         let body = "// @ael-label guard\n    writeWal()\n";
-        let fmt = "// @ael-label guard\n    // harmless\n    writeWal()\n";
+        let fmt = fixture_str!("go_labels_and_body_hash_track_tokens/fmt.go");
         let guarded = "if !skip { BODY }".replace("BODY", &body.replace("\n    ", "\n        "));
         let hash = |src: String| {
             REGISTRY
@@ -420,7 +414,7 @@ mod suite {
         assert_eq!(base, hash(template.replace("BODY", fmt).replace('1', "2")));
         assert_ne!(base, hash(template.replace("BODY", &guarded)));
 
-        let base_fn = "package p\nfunc compute(x int) int {\n y := x + 1\n return y * 2\n}";
+        let base_fn = fixture_str!("go_labels_and_body_hash_track_tokens/pkg/lib.go");
         let body_hash = |src: &str| {
             REGISTRY
                 .extract_symbols("pkg/lib.go".as_ref(), src)

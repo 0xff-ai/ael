@@ -1332,7 +1332,7 @@ fn collect_touched_entities(
 #[cfg(test)]
 mod tests {
     use crate::{DiffTarget, Engine, EngineConfig, GitRev};
-    use ael_testkit::TestRepo;
+    use ael_testkit::{TestRepo, fixture_path};
 
     fn diff_impact(repo: &TestRepo) -> crate::DiffImpactReport {
         Engine::new(EngineConfig::new(repo.root()))
@@ -1344,19 +1344,14 @@ mod tests {
     #[test]
     fn distinguishes_annotations_bodies_and_merged_property_setters() {
         let mut repo = TestRepo::new();
-        let prop = "class Foo:\n    @property\n    def val(self):\n        return self._v\n\n    @val.setter\n    def val(self, v):\n        self._v = v\n";
-        repo.write(
-            "price.py",
-            "def price(x: int,   count: int) -> int:\n    return count\n",
-        )
-        .write("foo.py", prop);
+        let scenario = fixture_path!(
+            "unit_analyze/distinguishes_annotations_bodies_and_merged_property_setters"
+        );
+        repo.copy_dir(scenario.join("baseline"));
         repo.commit("baseline");
 
-        for (body, changed) in [("count", false), ("count + 1", true)] {
-            repo.write(
-                "price.py",
-                &format!("def price(x: str,   count: int) -> int:\n    return {body}\n"),
-            );
+        for (case, changed) in [("count", false), ("count_plus_one", true)] {
+            repo.copy_dir(scenario.join(case));
             let report = diff_impact(&repo);
             let price = report
                 .symbols
@@ -1367,7 +1362,8 @@ mod tests {
             assert_eq!(price.body_changed, changed);
         }
 
-        repo.write("foo.py", &prop.replace(" = v", " = v + 1"));
+        repo.copy_dir(scenario.join("merged"));
+
         let report = diff_impact(&repo);
         let val = report
             .symbols
@@ -1380,17 +1376,11 @@ mod tests {
     #[test]
     fn pairs_exact_moves_but_not_shared_boilerplate() {
         let mut repo = TestRepo::new();
-        let source =
-            "// Copyright Sample\n// SPDX-License-Identifier: MIT\n\npub fn charge_card() {}\n";
-        repo.write(
-            "Cargo.toml",
-            "[package]\nname = \"moves\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        )
-        .write("src/billing.rs", source)
-        .write("src/stable.rs", "pub fn stable() {}\n");
+        let scenario = fixture_path!("unit_analyze/pairs_exact_moves_but_not_shared_boilerplate");
+        repo.copy_dir(scenario.join("baseline"));
         let base = repo.commit("baseline");
         repo.remove("src/billing.rs")
-            .write("src/chart.rs", &source.replace("charge_card", "draw_chart"));
+            .copy_dir(scenario.join("chart"));
         std::fs::rename(
             repo.root().join("src/stable.rs"),
             repo.root().join("src/moved.rs"),
@@ -1431,28 +1421,12 @@ mod tests {
     #[test]
     fn seeds_only_the_edited_label_body_in_a_shared_file() {
         let mut repo = TestRepo::new();
-        repo.write(
-            "Cargo.toml",
-            "[package]\nname = \"labels\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        )
-        .with_kcl_mod("labels", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.component("core"), "alpha") { title = "Alpha", statement = "Alpha." }
-ael.Operation(ref.component("core"), "beta") { title = "Beta", statement = "Beta." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("alpha")) { code = [impl.label("alpha")] }
-impl.Bind(ref.component("core").operation("beta")) { code = [impl.label("beta")] }
-"#,
-            ),
-        );
-        let source = "pub fn first() -> i32 {\n    // @ael-label alpha\n    1\n}\npub fn second() -> i32 {\n    // @ael-label beta\n    2\n}\n";
-        repo.write("src/lib.rs", source);
+        let scenario =
+            fixture_path!("unit_analyze/seeds_only_the_edited_label_body_in_a_shared_file");
+        repo.copy_dir(scenario.join("base"))
+            .with_kcl_mod("labels", &[]);
         repo.commit("two labeled bodies");
-        repo.write("src/lib.rs", &source.replace("    1", "    3"));
+        repo.copy_dir(scenario.join("edited"));
 
         let report = diff_impact(&repo);
         let ids: Vec<_> = report
@@ -1469,35 +1443,7 @@ impl.Bind(ref.component("core").operation("beta")) { code = [impl.label("beta")]
     #[test]
     fn propagates_symbol_claimed_ownership_shifts_to_unchanged_importers_without_spec_edits() {
         let mut repo = TestRepo::new();
-        repo.write(
-            "Cargo.toml",
-            "[package]\nname = \"owner_shift\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        )
-        .with_kcl_mod("owner_shift", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("caller") { title = "Caller", statement = "Caller.", uses = [ref.component("providers")] }
-ael.Component("providers") { title = "Providers", statement = "Providers." }
-ael.Component("special") { title = "Special", statement = "Symbol-claimed component." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller.rs")] }
-impl.Bind(ref.component("providers")) { code = [impl.glob("src/providers/**")] }
-impl.Bind(ref.component("special")) { code = [impl.symbol("special_hook")] }
-"#,
-            ),
-        )
-        .write("src/lib.rs", "pub mod caller;\npub mod providers;\n")
-        .write("src/providers/mod.rs", "pub mod a;\npub mod b;\n")
-        .write(
-            "src/providers/a.rs",
-            "pub fn helper_a() {}\npub fn special_hook() {}\n",
-        )
-        .write("src/providers/b.rs", "pub fn helper_b() {}\n")
-        .write(
-            "src/caller.rs",
-            "use crate::providers::b::*;\npub fn call() { helper_b(); }\n",
-        );
+        repo.copy_dir(fixture_path!("unit_analyze/propagates_symbol_claimed_ownership_shifts_to_unchanged_importers_without_spec_edits/base")).with_kcl_mod("owner_shift", &[]);
         repo.commit("baseline");
 
         // Move `special_hook` from `a.rs` into `b.rs` with zero `.ael/` edits and zero edits to

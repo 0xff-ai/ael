@@ -1,5 +1,6 @@
 use super::*;
 use ael_ast::{RegistryBuilder, SymbolIndex};
+use ael_testkit::fixture_str;
 use rstest::rstest;
 
 impl Param {
@@ -113,27 +114,17 @@ fn callable(params: Vec<Param>) -> SignatureShape {
     },
 )]
 #[case::method_receiver_is_not_part_of_the_call(
-    "class C:
-    def m(self, x):
-        pass
-",
+    fixture_str!("unit_signature/python_signature_shape_reads_the_call_contract/method_receiver_is_not_part_of_the_call/mod.py"),
     "C.m",
     callable(vec![param("x", ParamKind::PositionalOrKeyword)]),
 )]
 #[case::classmethod_receiver_is_not_part_of_the_call(
-    "class C:
-    @classmethod
-    def m(cls, x):
-        pass
-",
+    fixture_str!("unit_signature/python_signature_shape_reads_the_call_contract/classmethod_receiver_is_not_part_of_the_call/mod.py"),
     "C.m",
     callable(vec![param("x", ParamKind::PositionalOrKeyword)]),
 )]
 #[case::receiver_with_no_other_parameter(
-    "class C:
-    def m(self):
-        pass
-",
+    fixture_str!("unit_signature/python_signature_shape_reads_the_call_contract/receiver_with_no_other_parameter/mod.py"),
     "C.m",
     callable(vec![]),
 )]

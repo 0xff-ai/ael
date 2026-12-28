@@ -4,7 +4,7 @@ use DiffTarget::{Revision, Worktree};
 use EngineError::{Compile, InvalidInput};
 use ael_engine::*;
 use ael_model::{Rule::*, Severity::Warning};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_str, kcl};
 use itertools::Itertools;
 use rstest::rstest;
 use serde_json::json;
@@ -55,7 +55,7 @@ fn app() -> TestRepo {
     r.write("private/marker.py", "");
     r
 }
-const ROOTS: &str = "[ael.source_roots]\nunknown=[]\nrust=['lib']\npython=['','/etc','../outside','src/*','private','./private/']";
+const ROOTS: &str = fixture_str!("index_config/shared/source_roots.toml");
 #[rstest]
 #[case::gate("experimental=['lang:unknown','lang:rust']",1,"lang:unknown",&["unknown","rust"])]
 #[case::assets("track_assets=['[bad','*.sql','{bad']",2,"",&[])]
@@ -387,19 +387,7 @@ ael.Component("vendor.h") {title="Header",statement="External header.",external=
 #[test]
 fn manifest_wire_order() {
     let repo = TestRepo::new();
-    fixture!(
-        repo,
-        "Cargo.toml" => "[package]\nname='rust'\n[workspace]\nmembers=['crates/*']",
-        "crates/lib/Cargo.toml" => "[package]\nname='lib'",
-        "other/Cargo.toml" => "[package]\nname='other'",
-        "package.json" => r#"{"name":"js","workspaces":{"packages":["packages/*"]},"exports":"./index.js"}"#,
-        "pnpm-workspace.yaml" => "packages:\n  - 'apps/*'\n  - '!packages/private'\n",
-        "apps/web/package.json" => r#"{"name":"web"}"#,
-        "packages/private/package.json" => r#"{"name":"private"}"#,
-        "packages/api/package.json" => r#"{"name":"api","exports":{"./z":"./z.js",".":"./main.js"}}"#,
-        "go.mod" => "module example.com/root\n",
-        "pyproject.toml" => "[tool.poetry]\nname='py'",
-    );
+    repo.copy_dir(crate::fixture_path("index_config/manifest_wire_order"));
     let expected = json!({"units":[
         {"kind":"go","root":".","name":"example.com/root"},
         {"kind":"npm","root":".","name":"js","exports":["./index.js"]},

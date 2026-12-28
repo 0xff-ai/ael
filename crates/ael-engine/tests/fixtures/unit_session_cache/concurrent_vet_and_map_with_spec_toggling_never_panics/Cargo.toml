@@ -1,0 +1,4 @@
+[package]
+name = "vet_race"
+version = "0.1.0"
+edition = "2021"

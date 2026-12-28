@@ -1,7 +1,7 @@
 use std::{path::Path, sync::LazyLock};
 
 use ael_ast::{DeclKind, IndexConfig, Registry, RegistryBuilder, SymbolIndex};
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_str};
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut b = RegistryBuilder::new();
@@ -108,16 +108,7 @@ fn java_declared_package_visibility_and_overloads() {
 #[test]
 fn java_signatures_and_constructor_scope() {
     let path = Path::new("Service.java");
-    let source = r#"public class Service {
- Service() { init(); // @ael-label setup
- finish(); }
- /** @ael-label route */
- @GetMapping("/items")
- public static <T> T get(T key) throws Failure {return key;}
- String s="""
- // @ael-label fake
- """;
-}"#;
+    let source = fixture_str!("java/java_signatures_and_constructor_scope/Service.java");
     let signature = |src: &str| {
         let syms = REGISTRY.extract_symbols(path, src);
         let method = syms.iter().find(|s| s.qualified == "Service::get").unwrap();

@@ -1,0 +1,1 @@
+pub fn flush() {} pub struct Pager; impl Pager { pub fn flush_page(&self) {} }

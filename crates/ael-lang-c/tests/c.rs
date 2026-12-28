@@ -49,6 +49,7 @@ fn c_headers_includes_declarations_and_labels() {
 
 mod suite {
     use super::REGISTRY;
+    use ael_testkit::fixture_str;
     use std::path::Path;
 
     use ael_ast::{
@@ -142,8 +143,12 @@ mod suite {
 
     #[test]
     fn c_distinguishes_prototypes_externs_and_forward_decls_from_definitions() {
-        let header = "typedef struct redisServer redisServer;\nextern struct redisServer server;\nvoid setKey(int db, const char *key);\n";
-        let source = "struct redisServer { int port; };\nstruct redisServer server;\nstatic void helper(void);\nstatic void helper(void) {}\nvoid setKey(int db, const char *key) { (void)db; (void)key; }\n";
+        let header = fixture_str!(
+            "c_distinguishes_prototypes_externs_and_forward_decls_from_definitions/src/server.h"
+        );
+        let source = fixture_str!(
+            "c_distinguishes_prototypes_externs_and_forward_decls_from_definitions/src/db.c"
+        );
         let header_syms = REGISTRY.extract_symbols("src/server.h".as_ref(), header);
         let source_syms = REGISTRY.extract_symbols("src/db.c".as_ref(), source);
         let defines = |syms: &[ael_ast::SymbolSpan], name: &str, expected: bool| {
@@ -169,19 +174,19 @@ mod suite {
         let index = REGISTRY.consumer_index(
             (
                 caller,
-                "#include \"public.h\"\n#include <stdio.h>\n#include \"local.h\"\n",
+                fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/app/caller.c"),
             ),
             &[
-                ("internal/secret.h", "#include \"public.h\"\n"),
-                ("src/secondary.h", "#include \"../internal/secret.h\"\n"),
-                ("app/local.h", "void local(void);\n"),
-                ("include/local.h", "void fallback(void);\n"),
-                ("stdio.h", "void system_decoy(void);\n"),
-                ("public.h", "void root_decoy(void);\n"),
+                ("internal/secret.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/internal/secret.h")),
+                ("src/secondary.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/src/secondary.h")),
+                ("app/local.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/app/local.h")),
+                ("include/local.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/include/local.h")),
+                ("stdio.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/stdio.h")),
+                ("public.h", fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/public.h")),
             ],
             &[(
                 umbrella,
-                "#include \"../internal/secret.h\"\n#include \"secondary.h\"\n",
+                fixture_str!("c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection/include/public.h"),
             )],
         );
         assert!(index.file(umbrella).is_empty());
@@ -218,10 +223,13 @@ mod suite {
     #[test]
     fn c_rejects_out_of_repo_relative_includes() {
         let index = REGISTRY.test_index(&[
-            ("shared.h", "void shared_c(void);\n"),
+            (
+                "shared.h",
+                fixture_str!("c_rejects_out_of_repo_relative_includes/shared.h"),
+            ),
             (
                 "src/client.c",
-                "#include \"../../shared.h\"\n#include \"../shared.h\"\nvoid cc(void) {}\n",
+                fixture_str!("c_rejects_out_of_repo_relative_includes/src/client.c"),
             ),
         ]);
         assert_eq!(
@@ -232,8 +240,7 @@ mod suite {
 
     #[test]
     fn c_labels_ignore_strings_and_scope_hash_tracks_tokens() {
-        let src = "\n// @ael-label c.top\nint f(void) {\n const char *s = \"/* @ael-label fake */\";\n \
-                   /* @ael-label c.inner:2 */\n return s != 0;\n}";
+        let src = fixture_str!("c_labels_ignore_strings_and_scope_hash_tracks_tokens/src/demo.c");
         let labels = REGISTRY.extract_labels("src/demo.c".as_ref(), src);
         assert_eq!(labels.len(), 2);
         for (label, (tag, line)) in labels.iter().zip([("c.top", 2), ("c.inner:2", 5)]) {
@@ -244,7 +251,7 @@ mod suite {
 
         let template = "void commit(int skip) { BODY }\nint other(void) { return 1; }";
         let body = "// @ael-label guard\n    write_wal();\n";
-        let fmt = "// @ael-label guard\n    /* comment */\n    write_wal() ;\n";
+        let fmt = fixture_str!("c_labels_ignore_strings_and_scope_hash_tracks_tokens/fmt.c");
         let guarded = "if (!skip) { BODY }".replace("BODY", &body.replace("\n    ", "\n        "));
         let hash = |src: String| {
             REGISTRY
@@ -260,7 +267,7 @@ mod suite {
 
     #[test]
     fn c_body_hash_tracks_tokens() {
-        let base = "int compute(int x) {\n int y = x + 1;\n return y * 2;\n}";
+        let base = fixture_str!("c_body_hash_tracks_tokens/src/lib.c");
         let hash = |src: &str| {
             REGISTRY
                 .extract_symbols("src/lib.c".as_ref(), src)

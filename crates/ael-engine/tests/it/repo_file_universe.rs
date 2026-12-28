@@ -10,7 +10,7 @@ use ael_testkit::TestRepo;
 use hegel::{Database, TestCase, generators as gs};
 use serde_json::json;
 
-use crate::{bind_code, entity, graph};
+use crate::{bind_code, entity, fixture_path, graph};
 
 const DIRS: [&str; 5] = ["spec", "cmd", "kernels", "ci", "src"];
 const EXTS: [&str; 5] = [".go", ".rs", ".lean", ".cu", ".yml"];
@@ -56,7 +56,7 @@ fn materialize(repo: &mut TestRepo, files: &[(String, Placement)]) -> Vec<String
         .map(|(path, _)| format!("{path}\n"))
         .collect();
     repo.write(".gitignore", &gitignore);
-    repo.write(ANCHOR_SOURCE, "package main\n\nfunc main() {}\n");
+    repo.copy_dir(fixture_path("repo_file_universe/shared/anchor"));
     for (path, placement) in files {
         if *placement == Placement::Tracked {
             repo.write(path, "def placeholder := 0\n");
@@ -159,20 +159,9 @@ fn ownership_check_and_contract_agree_on_every_repository_file(tc: TestCase) {
 #[test]
 fn warm_engine_revalidates_globs_when_a_lean_file_appears() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("spec_core") {
-    title = "Formal specification core"
-    statement = "The specification core defines the contracts that guide changes to the runtime."
-}
-impl.Bind(ref.component("spec_core")) { code = [impl.glob("spec/**")] }
-"#,
-    );
-    repo.write("cmd/main.go", "package main\n\nfunc main() {}\n");
+    repo.with_kcl_mod("repo", &[]).copy_dir(fixture_path(
+        "repo_file_universe/warm_engine_revalidates_globs_when_a_lean_file_appears",
+    ));
     repo.commit("spec without a Lean file");
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 

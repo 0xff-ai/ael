@@ -1,0 +1,5 @@
+[package]
+name = 'app'
+[dependencies]
+http_util = '1.0'
+my_serde = { package = 'serde', version = '1' }

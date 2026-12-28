@@ -27,6 +27,33 @@ pub fn kcl_change(body: &str) -> String {
     format!("{KCL_CHANGE_IMPORTS}\n\n{body}")
 }
 
+/// Absolute path of `tests/fixtures/<rel>` in the calling crate.
+///
+/// Pass a scenario directory to [`TestRepo::copy_dir`]; never compile or index-and-edit it in place.
+#[macro_export]
+macro_rules! fixture_path {
+    ($rel:expr) => {
+        ::std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join($rel)
+    };
+}
+
+/// Contents of the calling crate's `tests/fixtures/<rel>` as a `&'static str`.
+///
+/// Embeds the file at compile time, so a missing or non-UTF-8 fixture is a build error. Use it
+/// where a test needs source text rather than a repository; `$rel` must be a string literal.
+#[macro_export]
+macro_rules! fixture_str {
+    ($rel:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/",
+            $rel
+        ))
+    };
+}
+
 /// The `.ael/` directory of the spec-only fixture `name` under `fixtures/specs/`.
 ///
 /// Compiling writes `.gen/` next to the sources, so copy the directory before compiling it.

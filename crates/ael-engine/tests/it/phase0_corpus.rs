@@ -1,9 +1,11 @@
 use super::index_config::{boundary, commit, configure, operation};
-use crate::{accepted_opts, assert_diag, assert_no_rule, open_engine, snapshot_diffs};
+use crate::{
+    accepted_opts, assert_diag, assert_no_rule, fixture_path, open_engine, snapshot_diffs,
+};
 use DiffTarget::{Revision, Worktree};
 use ael_engine::*;
 use ael_model::{AgentDiagnostic, Diagnostic, EntityKey, EntityKind, Rule::*, Severity::Error};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_str, kcl};
 use itertools::Itertools;
 use rstest::rstest;
 use std::{fs, path::Path};
@@ -83,11 +85,10 @@ const EXTRA: &str = "secret/extra.ts";
 const IMPORT: &str = "import '../secret/extra';";
 const PUBLIC_API: &str = "import '../allowed/api';";
 const GATE: &str = "gateway.ts";
-const HIDDEN: &str = "use real_lib::secret;";
-const PROVIDER: &str = "[package]\nname='secret'\nversion='0.1.0'\n";
-const CUSTOM: &str = "[package]\nname='secret'\n[lib]\nname='secret_lib'\n";
-const DEP: &str =
-    "[package]\nname='caller'\n[dependencies]\nsneaky={package='real-secret',path='../allowed'}";
+const HIDDEN: &str = fixture_str!("phase0_corpus/shared/hidden/lib.rs");
+const PROVIDER: &str = fixture_str!("phase0_corpus/shared/provider/Cargo.toml");
+const CUSTOM: &str = fixture_str!("phase0_corpus/shared/custom/Cargo.toml");
+const DEP: &str = fixture_str!("phase0_corpus/shared/dep/Cargo.toml");
 
 fn parity(r: &TestRepo, e: &mut Engine, b: &GitRev) -> Evidence {
     let warm = evidence(e, b);
@@ -186,26 +187,29 @@ fn setup(glob: &str, extra: &str, files: Files) -> TestRepo {
     }
     r
 }
-const WORKSPACE: (&str, &str) = ("Cargo.toml", "[workspace]\nmembers=['crates/*']");
+const WORKSPACE: (&str, &str) = (
+    "Cargo.toml",
+    fixture_str!("phase0_corpus/shared/workspace/Cargo.toml"),
+);
 const CALLER: (&str, &str) = (
     CARGO,
-    "[package]\nname='caller'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nsecret={path='../secret'}",
+    fixture_str!("phase0_corpus/shared/caller/Cargo.toml"),
 );
 #[rstest]
-#[case::rust_workspace(RS,"pub mod api;\n","pub mod api;\nuse crate::api::run;\nuse secret::hidden;\n#[cfg(test)]\nmod tests { use secret::hidden; #[test] fn smoke() { hidden(); } }",
+#[case::rust_workspace(RS,fixture_str!("phase0_corpus/corpus/rust_workspace/crates/caller/src/lib.rs"),fixture_str!("phase0_corpus/corpus/rust_workspace/edit/crates/caller/src/lib.rs"),
     &[(2,"caller"),(3,"secret")],"crates/caller/tests/check.rs","use secret::hidden;\n#[test] fn works() { hidden(); }",
-    &[WORKSPACE,CALLER,(MANIFEST,PROVIDER),(LIB,"pub fn hidden() {}"),(TASK,"pub trait Task { fn id(&self) -> u32; }\npub(crate) fn run() {}")])]
+    &[WORKSPACE,CALLER,(MANIFEST,PROVIDER),(LIB,fixture_str!("phase0_corpus/corpus/rust_workspace/crates/secret/src/lib.rs")),(TASK,fixture_str!("phase0_corpus/corpus/rust_workspace/crates/caller/src/api.rs"))])]
 #[case::typescript_node(TS,"export {};","import type { Task } from '@api';\nimport { Task as Value } from '@api';",
     &[(1,"secret"),(2,"secret")],"caller/main.test.ts","import { Task } from '../secret/core.js';\ntest('works', () => new Task());",
     &[("package.json",r#"{"type":"module"}"#),("tsconfig.json",r#"{"compilerOptions":{"baseUrl":".","paths":{"@api":["./allowed/index.ts"]}}}"#),
       ("secret/core.js","export class Task {}"),("secret/core.d.ts","export declare class Task {}"),("allowed/index.ts","export { Task } from '../secret/core.js';")])]
-#[case::go_module("caller/main.go","package main","package main\nimport _ \"example.com/app/allowed\"\nimport _ \"example.com/lib\"\n",
-    &[(2,"allowed"),(3,"secret")],"caller/main_test.go","package main\nimport _ \"example.com/lib\"\nimport \"testing\"\nfunc TestRun(t *testing.T) {}\n",
-    &[("go.mod","module example.com/app\nrequire example.com/lib v0.1.0\nreplace example.com/lib => ./secret\n"),("allowed/api.go","package allowed\n"),("secret/go.mod","module example.com/lib\n"),
-      ("secret/a.go","//go:build fast\n\npackage lib\nfunc Run() {}\n"),("secret/b.go","//go:build !fast\n\npackage lib\nfunc Run() {}\n")])]
-#[case::python_project("app/src/caller/main.py","pass","from .local import helper\nfrom secret.api import run\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from secret.api import Task\n",
+#[case::go_module("caller/main.go",fixture_str!("phase0_corpus/corpus/go_module/caller/main.go"),fixture_str!("phase0_corpus/corpus/go_module/edit/caller/main.go"),
+    &[(2,"allowed"),(3,"secret")],"caller/main_test.go",fixture_str!("phase0_corpus/corpus/go_module/body/caller/main_test.go"),
+    &[("go.mod",fixture_str!("phase0_corpus/corpus/go_module/go.mod")),("allowed/api.go",fixture_str!("phase0_corpus/corpus/go_module/allowed/api.go")),("secret/go.mod",fixture_str!("phase0_corpus/corpus/go_module/secret/go.mod")),
+      ("secret/a.go",fixture_str!("phase0_corpus/corpus/go_module/secret/a.go")),("secret/b.go",fixture_str!("phase0_corpus/corpus/go_module/secret/b.go"))])]
+#[case::python_project("app/src/caller/main.py",fixture_str!("phase0_corpus/corpus/python_project/app/src/caller/main.py"),fixture_str!("phase0_corpus/corpus/python_project/edit/app/src/caller/main.py"),
     &[(1,"caller"),(2,"secret")],"app/src/caller/test_main.py","from secret.api import run\ndef test_run(): run()\n",
-    &[("app/pyproject.toml","[project]\nname='app'\nversion='0.1.0'\n"),("app/src/secret/api.py","class Task: pass\ndef run(): pass\n"),("app/src/caller/local.py","def helper(): pass\n")])]
+    &[("app/pyproject.toml",fixture_str!("phase0_corpus/corpus/python_project/app/pyproject.toml")),("app/src/secret/api.py",fixture_str!("phase0_corpus/corpus/python_project/app/src/secret/api.py")),("app/src/caller/local.py",fixture_str!("phase0_corpus/corpus/python_project/app/src/caller/local.py"))])]
 #[case::c_headers("caller/main.c","int main(void) { return 0; }","#include \"../allowed/api.h\"\n#include <stdio.h>\n",
     &[(1,"allowed"),(1,"secret"),(2,"stdio.h")],"caller/test_main.c","#include \"../secret/core.h\"\nvoid test_run(void) { run(); }\n",
     &[("secret/core.h","int run(void);\n"),("allowed/api.h","#include \"../secret/core.h\"\n")])]
@@ -267,22 +271,22 @@ fn corpus(
 }
 
 #[rstest]
-#[case::library_name("crates/dir_alias/**","",(RS,HIDDEN.to_owned()),&[],SECRET,
-    &[WORKSPACE,(CARGO,"[package]\nname='caller'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nreal-crate={path='../dir_alias'}"),
-      ("crates/dir_alias/Cargo.toml","[package]\nname='real-crate'\nversion='0.1.0'\n[lib]\nname='real_lib'"),
-      ("crates/dir_alias/src/lib.rs","pub fn secret() {}"),(RS,"use dir_alias::secret;")])]
-#[case::manifest_only("crates/secret/**","impl.symbol('secret')",(MANIFEST,format!("{PROVIDER}[lib]\nname='real_lib'")),&[],SECRET,
-    &[WORKSPACE,CALLER,(MANIFEST,PROVIDER),(LIB,"pub fn secret() {}"),(RS,HIDDEN)])]
-#[case::custom_library("crates/secret/**","impl.symbol('Root')",(MANIFEST,format!("{CUSTOM}path='custom/entry.rs'")),&[],&[(1,"secret"),(2,"secret")],
-    &[WORKSPACE,CALLER,(MANIFEST,CUSTOM),("crates/secret/custom/entry.rs","pub mod inner; pub struct Root;"),
-      ("crates/secret/custom/inner.rs","pub struct Token;"),(RS,"use secret_lib::inner::Token;\nuse secret_lib::Root;")])]
-#[case::dependency("crates/secret/**","",(CARGO,DEP.replace("allowed","secret")),PUBLIC,SECRET,
-    &[(CARGO,DEP),(RS,"use sneaky::Token;"),(MANIFEST,"[package]\nname='real-secret'"),(LIB,"pub struct Token;"),
-      ("crates/allowed/Cargo.toml","[package]\nname='real-secret'"),("crates/allowed/src/lib.rs","pub struct Token;")])]
+#[case::library_name("crates/dir_alias/**","",(RS,HIDDEN),&[],SECRET,
+    &[WORKSPACE,(CARGO,fixture_str!("phase0_corpus/cargo_redirect/library_name/crates/caller/Cargo.toml")),
+      ("crates/dir_alias/Cargo.toml",fixture_str!("phase0_corpus/cargo_redirect/library_name/crates/dir_alias/Cargo.toml")),
+      ("crates/dir_alias/src/lib.rs",fixture_str!("phase0_corpus/cargo_redirect/library_name/crates/dir_alias/src/lib.rs")),(RS,fixture_str!("phase0_corpus/cargo_redirect/library_name/crates/caller/src/lib.rs"))])]
+#[case::manifest_only("crates/secret/**","impl.symbol('secret')",(MANIFEST,fixture_str!("phase0_corpus/cargo_redirect/manifest_only/edit/crates/secret/Cargo.toml")),&[],SECRET,
+    &[WORKSPACE,CALLER,(MANIFEST,PROVIDER),(LIB,fixture_str!("phase0_corpus/cargo_redirect/manifest_only/crates/secret/src/lib.rs")),(RS,HIDDEN)])]
+#[case::custom_library("crates/secret/**","impl.symbol('Root')",(MANIFEST,fixture_str!("phase0_corpus/cargo_redirect/custom_library/edit/crates/secret/Cargo.toml")),&[],&[(1,"secret"),(2,"secret")],
+    &[WORKSPACE,CALLER,(MANIFEST,CUSTOM),("crates/secret/custom/entry.rs",fixture_str!("phase0_corpus/cargo_redirect/custom_library/crates/secret/custom/entry.rs")),
+      ("crates/secret/custom/inner.rs",fixture_str!("phase0_corpus/cargo_redirect/custom_library/crates/secret/custom/inner.rs")),(RS,fixture_str!("phase0_corpus/cargo_redirect/custom_library/crates/caller/src/lib.rs"))])]
+#[case::dependency("crates/secret/**","",(CARGO,fixture_str!("phase0_corpus/cargo_redirect/dependency/edit/crates/caller/Cargo.toml")),PUBLIC,SECRET,
+    &[(CARGO,DEP),(RS,fixture_str!("phase0_corpus/cargo_redirect/dependency/crates/caller/src/lib.rs")),(MANIFEST,fixture_str!("phase0_corpus/cargo_redirect/dependency/crates/secret/Cargo.toml")),(LIB,fixture_str!("phase0_corpus/cargo_redirect/dependency/crates/secret/src/lib.rs")),
+      ("crates/allowed/Cargo.toml",fixture_str!("phase0_corpus/cargo_redirect/dependency/crates/allowed/Cargo.toml")),("crates/allowed/src/lib.rs",fixture_str!("phase0_corpus/cargo_redirect/dependency/crates/allowed/src/lib.rs"))])]
 fn cargo_redirect(
     #[case] glob: &str,
     #[case] code: &str,
-    #[case] edit: (&str, String),
+    #[case] edit: (&str, &str),
     #[case] from: Routes,
     #[case] to: Routes,
     #[case] files: Files,
@@ -293,7 +297,7 @@ fn cargo_redirect(
         operation(&r, "secret", code);
         pin(&r, 1);
     }
-    assert_edit_parity(&mut r, RS, FileEdit::Write(edit.0, &edit.1), from, to, None);
+    assert_edit_parity(&mut r, RS, FileEdit::Write(edit.0, edit.1), from, to, None);
 }
 
 const BOTH: Routes = &[(1, "allowed"), (1, "secret")];
@@ -477,16 +481,8 @@ impl.Bind(ref.component("gateway")) { code = [impl.glob("gateway.ts")] }"#,
     ("caller/api.ts","export interface Job { id: string }"),("caller/code.ts","export type Code = \"a\" | \"c\";")])]
 fn contract_signatures(#[case] changes: Files) {
     let mut r = TestRepo::new();
-    let spec = kcl(
-        r#"ael.Component("caller") { title="Caller",statement="Task contracts." }
-ael.Operation(ref.component("caller"), "contracts") { title="Contracts", statement="Type contracts." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("caller/**")] }
-impl.Bind(ref.component("caller").operation("contracts")) { code = [impl.symbol("Task"), impl.symbol("Job"), impl.symbol("Code")] }"#,
-    );
-    r.with_kcl_mod("corpus", &[]).spec("system.k", &spec);
-    r.write("caller/api.rs", "pub trait Task { fn id(&self) -> u32; }");
-    r.write("caller/api.ts", "export interface Job { id: number }");
-    r.write("caller/code.ts", "export type Code = \"a\" | \"b\";");
+    r.with_kcl_mod("corpus", &[])
+        .copy_dir(fixture_path("phase0_corpus/contract_signatures/base"));
     pin(&r, 3);
     let b = commit(&mut r);
     let mut e = open_engine(&r);

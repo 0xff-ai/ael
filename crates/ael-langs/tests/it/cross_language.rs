@@ -1,15 +1,28 @@
 use crate::support::TestRepo;
 use ael_ast::*;
+use ael_testkit::fixture_str;
 use std::collections::BTreeSet;
 use std::path::Path;
 
 #[test]
 fn production_line_counts_and_changed_symbols() {
     let mut index = ael_langs::builtins().new_index();
-    index.insert("a.rs", "");
-    index.insert("b.rs", "use crate::b;\nfn alpha() {}\nfn beta(){\n\n}");
-    index.insert("c.py", "def f():\n return 1\n");
-    index.insert_test("tests/t.rs", "fn t(){}");
+    index.insert(
+        "a.rs",
+        fixture_str!("cross_language/production_line_counts_and_changed_symbols/a.rs"),
+    );
+    index.insert(
+        "b.rs",
+        fixture_str!("cross_language/production_line_counts_and_changed_symbols/b.rs"),
+    );
+    index.insert(
+        "c.py",
+        fixture_str!("cross_language/production_line_counts_and_changed_symbols/c.py"),
+    );
+    index.insert_test(
+        "tests/t.rs",
+        fixture_str!("cross_language/production_line_counts_and_changed_symbols/tests/t.rs"),
+    );
     let counts = [("a.rs", 1), ("b.rs", 5), ("c.py", 2)];
     assert_eq!(index.file_line_counts(), counts.into());
     let touched = symbols_touching_lines(index.file("b.rs"), &BTreeSet::from([1, 2]));
@@ -55,11 +68,21 @@ fn named_and_wildcard_imports() {
 
 #[test]
 fn contract_hashes_preserve_literals_and_elide_bodies() {
-    let rust = r##"trait Api<T> { type A: Send = T; const S: &str = r#"a  b"#; fn get(x: T) -> (T,) { (x,) } }"##;
-    let interface = r#"export interface Api<T> { readonly x: "a  b"; get(t:T): T; }"#;
-    let alias = r#"type Api<T extends string> = "a  b" | `x  ${T}`;"#;
-    let body = r##"trait Api<T> { type A: Send = T; const S: &str = r#"a  b"#; fn get(x:T, /* note */) -> (T, /* note */) { todo!() } }"##;
-    let wrapped = "export interface Api<T> {\n readonly x:\"a  b\", // note\n get(t: T,):T\n}";
+    let rust = fixture_str!(
+        "cross_language/contract_hashes_preserve_literals_and_elide_bodies/rust/api.rs"
+    );
+    let interface = fixture_str!(
+        "cross_language/contract_hashes_preserve_literals_and_elide_bodies/interface/api.ts"
+    );
+    let alias = fixture_str!(
+        "cross_language/contract_hashes_preserve_literals_and_elide_bodies/alias/api.ts"
+    );
+    let body = fixture_str!(
+        "cross_language/contract_hashes_preserve_literals_and_elide_bodies/body/api.rs"
+    );
+    let wrapped = fixture_str!(
+        "cross_language/contract_hashes_preserve_literals_and_elide_bodies/wrapped/api.ts"
+    );
     let split = alias.replace("= ", "=\n | /* note */ ").replace(';', "");
     let rust_changes = &["Send", "= T", "(T,)", "{ (x,) }", "x: T"][..];
     for (file, source, equivalent, changes) in [
@@ -83,8 +106,8 @@ fn contract_hashes_preserve_literals_and_elide_bodies() {
 #[test]
 fn type_only_origins() {
     use TypeOnlyOrigin::*;
-    let ts = "import type {T} from 't'; import {type A,b} from 'm';";
-    let py = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n import t\nelse:\n import m";
+    let ts = fixture_str!("cross_language/type_only_origins/a.ts");
+    let py = fixture_str!("cross_language/type_only_origins/a.py");
     let cases = [
         ("a.ts", ts, ExplicitTypeDeclaration),
         ("a.py", py, ProvenTypingGuard),

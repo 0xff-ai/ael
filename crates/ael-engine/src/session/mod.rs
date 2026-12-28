@@ -2296,21 +2296,10 @@ mod tests {
         );
     }
 
-    const CHECK_CACHE_SPEC: &str = r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") { title = "Core", statement = "Core module." }
-ael.Operation(ref.component("core"), "run") { title = "Run", statement = "Run primary logic." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
-"#;
-
     fn cache_repo() -> ael_testkit::TestRepo {
         let mut repo = ael_testkit::TestRepo::new();
-        repo.with_kcl_mod("repo", &[])
-            .spec("system.k", CHECK_CACHE_SPEC)
-            .write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");
+        repo.with_kcl_mod("repo", &[]);
+        repo.copy_dir(ael_testkit::fixture_path!("unit_session/cache_repo"));
         repo.commit("baseline");
         let mut setup = Engine::new(EngineConfig::new(repo.root().to_path_buf())).unwrap();
         setup.pin().unwrap();

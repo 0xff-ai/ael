@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path};
 use rstest::rstest;
 use serde_json::Value;
 
@@ -20,38 +20,9 @@ enum Layout {
     LeanOnly,
 }
 
-fn spec_with_glob(layout: Layout, spec_glob: &str) -> String {
-    let spec_component = format!(
-        r#"ael.Component("spec_core") {{
-    title = "Formal specification core"
-    statement = "The specification core defines the contracts that guide changes to the runtime."
-}}
-impl.Bind(ref.component("spec_core")) {{ code = [impl.glob("{spec_glob}")] }}
-"#
-    );
-    let app_component = match layout {
-        Layout::MixedGoLean => {
-            r#"
-ael.Component("app") {
-    title = "Application code"
-    statement = "The application component contains the Go entry point for the runtime."
-}
-impl.Bind(ref.component("app")) { code = [impl.glob("cmd/**")] }
-"#
-        }
-        Layout::LeanOnly => "",
-    };
-    format!("import ael\nimport ael.impl\nimport ael.ref\n\n{spec_component}{app_component}")
-}
-
-fn repository(layout: Layout, spec_glob: &str) -> TestRepo {
+fn repository(scenario: &Path) -> TestRepo {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec("system.k", &spec_with_glob(layout, spec_glob))
-        .write("spec/Foo.lean", "def foo := 1\n");
-    if matches!(layout, Layout::MixedGoLean) {
-        repo.write("cmd/main.go", "package main\n\nfunc main() {}\n");
-    }
+    repo.with_kcl_mod("repo", &[]).copy_dir(scenario);
     repo.commit("sample repository");
     repo
 }
@@ -84,15 +55,26 @@ fn rules(check: &Value) -> Vec<&str> {
 }
 
 #[rstest]
-#[case::mixed_correct_glob(Layout::MixedGoLean, "spec/**", false)]
-#[case::mixed_misspelled_glob(Layout::MixedGoLean, "specs/**", true)]
-#[case::lean_only_correct_glob(Layout::LeanOnly, "spec/**", false)]
+#[case::mixed_correct_glob(Layout::MixedGoLean, "shared/mixed_go_lean", "spec/**", false)]
+#[case::mixed_misspelled_glob(
+    Layout::MixedGoLean,
+    "check_rejects_only_globs_that_match_no_repository_file/mixed_misspelled_glob",
+    "specs/**",
+    true
+)]
+#[case::lean_only_correct_glob(
+    Layout::LeanOnly,
+    "check_rejects_only_globs_that_match_no_repository_file/lean_only_correct_glob",
+    "spec/**",
+    false
+)]
 fn check_rejects_only_globs_that_match_no_repository_file(
     #[case] layout: Layout,
+    #[case] scenario: &str,
     #[case] spec_glob: &str,
     #[case] broken: bool,
 ) {
-    let repo = repository(layout, spec_glob);
+    let repo = repository(&fixture_path!("repo_file_universe").join(scenario));
 
     let (success, check) = run_json(
         repo.root(),
@@ -112,7 +94,7 @@ fn check_rejects_only_globs_that_match_no_repository_file(
 
 #[test]
 fn contract_reports_the_lean_owner_that_check_now_accepts() {
-    let repo = repository(Layout::MixedGoLean, "spec/**");
+    let repo = repository(&fixture_path!("repo_file_universe/shared/mixed_go_lean"));
 
     let (_, contract) = run_json(repo.root(), &["contract", "spec/Foo.lean", "--json"]);
 
@@ -132,7 +114,7 @@ fn contract_reports_the_lean_owner_that_check_now_accepts() {
 
 #[test]
 fn non_source_assets_are_not_reported_as_unowned_files() {
-    let mut repo = repository(Layout::MixedGoLean, "spec/**");
+    let mut repo = repository(&fixture_path!("repo_file_universe/shared/mixed_go_lean"));
     repo.write("kernels/k.cu", "__global__ void k() {}\n")
         .write("ci/build.yml", "name: ci\n")
         .write("db/schema.sql", "create table t(x int);\n");

@@ -6,6 +6,8 @@ use std::process::Command;
 
 use ael_engine::{Engine, EngineConfig, VetOptions};
 
+use crate::fixture_path;
+
 /// The arguments a POSIX shell would pass for `command`, without running the program.
 fn shell_words(command: &str) -> Vec<String> {
     let script = format!("set -- {command}; printf '%s\\n' \"$@\"");
@@ -25,29 +27,12 @@ fn shell_words(command: &str) -> Vec<String> {
         .collect()
 }
 
-/// A repository whose source tree has a directory with a space in its name.
-fn repo_with_spaced_dir() -> ael_testkit::TestRepo {
-    let repo = ael_testkit::TestRepo::non_git();
-    for (rel, body) in [
-        ("src/spec dir/a.ts", "export const a = 1;\n"),
-        ("src/spec dir/b.ts", "export const b = 2;\n"),
-        ("src/spec dir/c.ts", "export const c = 3;\n"),
-        ("src/plain/d.ts", "export const d = 4;\n"),
-        ("src/plain/e.ts", "export const e = 5;\n"),
-    ] {
-        repo.write(rel, body);
-    }
-    repo
-}
-
 #[test]
 fn vet_continuation_command_round_trips_through_a_shell() {
-    let repo = repo_with_spaced_dir();
-    repo.with_kcl_mod("paging", &[])
-        .spec(
-            "system.k",
-            "ael.Component(\"plain\") {\n    title = \"Plain\"\n    statement = \"Plain sources.\"\n}\n",
-        );
+    let repo = ael_testkit::TestRepo::non_git();
+    repo.with_kcl_mod("paging", &[]).copy_dir(fixture_path(
+        "continuation_commands/vet_continuation_command_round_trips_through_a_shell",
+    ));
     let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
     let report = engine
         .vet(&VetOptions {
@@ -84,60 +69,9 @@ fn vet_suppresses_sole_file_evidence_only_for_purposed_non_ast_verifiers() {
     use ael_engine::Question;
 
     let repo = ael_testkit::TestRepo::non_git();
-    repo.write("src/server.c", "void serve(void) {}\n")
-        .write("tests/unit/expire.tcl", "test {active expiry} {}\n")
-        .write("tests/unit/raw.tcl", "test {unexplained} {}\n")
-        .write(
-            "tests/unit/ast_suite.c",
-            "void test_ast_suite(void) {}\n",
-        )
-        .with_kcl_mod("redis_like", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("server") {
-    title = "Server"
-    statement = "Serves commands."
-}
-
-ael.Invariant("purposed_tcl") {
-    title = "Purposed Tcl"
-    statement = "Expired keys disappear before reads."
-    scope = [ref.component("server")]
-}
-
-ael.Invariant("unpurposed_tcl") {
-    title = "Unpurposed Tcl"
-    statement = "Replica DEL propagates on expiry."
-    scope = [ref.component("server")]
-}
-
-ael.Invariant("purposed_c") {
-    title = "Purposed C"
-    statement = "C unit suite checks timer wheel bounds."
-    scope = [ref.component("server")]
-}
-
-impl.Bind(ref.component("server")) {
-    code = [impl.glob("src/**")]
-}
-
-impl.Bind(ref.invariant("purposed_tcl")) {
-    verifiers = [impl.file("tests/unit/expire.tcl", purpose = "Asserts GET returns nil after PEXPIRE elapses.")]
-}
-
-impl.Bind(ref.invariant("unpurposed_tcl")) {
-    verifiers = [impl.file("tests/unit/raw.tcl")]
-}
-
-impl.Bind(ref.invariant("purposed_c")) {
-    verifiers = [impl.file("tests/unit/ast_suite.c", purpose = "Runs all timer wheel assertions.")]
-}
-"#,
-        );
+    repo.with_kcl_mod("redis_like", &[]).copy_dir(fixture_path(
+        "continuation_commands/vet_suppresses_sole_file_evidence_only_for_purposed_non_ast_verifiers",
+    ));
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
     let report = engine

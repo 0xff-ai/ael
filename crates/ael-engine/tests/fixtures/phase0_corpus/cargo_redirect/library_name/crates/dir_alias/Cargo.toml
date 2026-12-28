@@ -1,0 +1,5 @@
+[package]
+name='real-crate'
+version='0.1.0'
+[lib]
+name='real_lib'

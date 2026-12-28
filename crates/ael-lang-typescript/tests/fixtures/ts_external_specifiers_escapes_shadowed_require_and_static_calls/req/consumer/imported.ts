@@ -1,0 +1,1 @@
+import { load as require } from 'loader'; require('../private/api');

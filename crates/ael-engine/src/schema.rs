@@ -411,27 +411,10 @@ mod tests {
         };
 
         let mut repo = TestRepo::new();
-        repo.with_kcl_mod("repo", &[])
-            .spec(
-                "system.k",
-                r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("store") {
-    title = "Fixture", statement = "Stores records."
-}
-
-impl.Bind(ref.component("store")) {
-    code = [impl.glob("src/lib.rs"), impl.symbol("store", file = "src/lib.rs")]
-}
-"#,
-            )
-            .write(
-                "src/lib.rs",
-                "pub fn store() {}
-",
-            );
+        repo.with_kcl_mod("repo", &[]);
+        repo.copy_dir(ael_testkit::fixture_path!(
+            "unit_schema/schemas_match_live_workbench_reports"
+        ));
         let base = GitRev::parse(repo.commit("add store")).unwrap();
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 

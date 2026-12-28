@@ -1,14 +1,20 @@
 use std::collections::BTreeSet;
 
 use ael_ast::resolve::Role;
+use ael_testkit::fixture_str;
 
 #[test]
 fn rust_classification_respects_cargo_crate_root_and_preserves_src_docs() {
     let mut index = ael_langs::builtins().new_index();
-    index.insert("Cargo.toml", "[workspace]\nmembers = [\"crates/app\"]\n");
+    index.insert(
+        "Cargo.toml",
+        fixture_str!(
+            "pack_classification/rust_classification_respects_cargo_crate_root_and_preserves_src_docs/Cargo.toml"
+        ),
+    );
     index.insert(
         "crates/app/Cargo.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[test]]\nname = \"custom\"\npath = \"it/custom.rs\"\n",
+        fixture_str!("pack_classification/rust_classification_respects_cargo_crate_root_and_preserves_src_docs/crates/app/Cargo.toml"),
     );
 
     // Production paths: src/docs, src/examples, top-level docs, nested tools/tests without Cargo.toml
@@ -84,14 +90,14 @@ fn rust_classification_respects_cargo_crate_root_and_preserves_src_docs() {
     );
 
     // Updating Cargo.toml dynamically refreshes roles for existing indexed files.
-    index.insert("crates/app/extra/check.rs", "pub fn check() {}");
+    index.insert("crates/app/extra/check.rs", fixture_str!("pack_classification/rust_classification_respects_cargo_crate_root_and_preserves_src_docs/updated/crates/app/extra/check.rs"));
     assert_eq!(
         index.role("crates/app/extra/check.rs"),
         Some(Role::Production)
     );
     index.insert(
         "crates/app/Cargo.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[test]]\nname = \"custom\"\npath = \"it/custom.rs\"\n\n[[test]]\nname = \"extra\"\npath = \"extra/check.rs\"\n",
+        fixture_str!("pack_classification/rust_classification_respects_cargo_crate_root_and_preserves_src_docs/updated/crates/app/Cargo.toml"),
     );
     assert_eq!(index.role("crates/app/extra/check.rs"), Some(Role::Test));
 }
@@ -112,7 +118,7 @@ fn foundry_classification_uses_manifest_dirs() {
     let mut index = ael_langs::builtins().new_index();
     index.insert(
         "foundry.toml",
-        "[profile.default]\nsrc = \"contracts\"\ntest = \"verify\"\nscript = \"deploy\"\n",
+        fixture_str!("pack_classification/foundry_classification_uses_manifest_dirs/foundry.toml"),
     );
     assert_eq!(index.classify_path("contracts/Vault.sol"), Role::Production);
     assert_eq!(index.classify_path("contracts/Vault.t.sol"), Role::Test);
@@ -182,7 +188,9 @@ fn foundry_scripts_and_hardhat_config_are_irrelevant() {
     let mut index = ael_langs::builtins().new_index();
     index.insert(
         "foundry.toml",
-        "[profile.default]\nsrc = \"contracts\"\ntest = \"verify\"\nscript = \"deploy\"\n",
+        fixture_str!(
+            "pack_classification/foundry_scripts_and_hardhat_config_are_irrelevant/foundry.toml"
+        ),
     );
     assert_eq!(index.classify_path("contracts/Vault.sol"), Role::Production);
     assert_eq!(index.classify_path("verify/VaultTest.sol"), Role::Test);
@@ -200,10 +208,17 @@ fn foundry_scripts_and_hardhat_config_are_irrelevant() {
 #[test]
 fn production_files_carry_per_symbol_test_roles_for_declarations_and_imports() {
     let mut index = ael_langs::builtins().new_index();
-    index.insert("src/tx.rs", "pub struct Tx;\n");
+    index.insert(
+        "src/tx.rs",
+        fixture_str!(
+            "pack_classification/production_files_carry_per_symbol_test_roles_for_declarations_and_imports/src/tx.rs"
+        ),
+    );
     index.insert(
         "src/db.rs",
-        "use crate::tx::Tx;\npub fn open() {}\n#[cfg(test)]\nuse crate::tx::Tx as DirectTestImport;\n#[cfg(test)]\nmod tests {\n    use crate::tx::Tx;\n    pub fn helper() {}\n    #[test]\n    fn opens_with_tx() {}\n}\n",
+        fixture_str!(
+            "pack_classification/production_files_carry_per_symbol_test_roles_for_declarations_and_imports/src/db.rs"
+        ),
     );
     assert_eq!(index.classify_path("src/db.rs"), Role::Production);
     assert!(index.contains_file("src/db.rs"));
@@ -272,26 +287,9 @@ fn byte_spans_disambiguate_same_line_declarations() {
 #[test]
 fn rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites() {
     let index = index_with![
-        "Cargo.toml" => "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        "src/lib.rs" => r#"
-#[contest]
-pub fn not_a_test() {}
-
-#[cfg(test)]
-mod tests {
-    fn helper_setup() {}
-    #[test] fn unit_ok() { helper_setup(); }
-    #[bench] fn bench_ok() {}
-    #[test_case(1)] fn case_ok() {}
-    #[rstest] fn rstest_ok() {}
-}
-"#,
-        "tests/macro_only.rs" => r#"
-macro_rules! rgtest {
-    ($name:ident, $body:block) => { #[test] fn $name() $body };
-}
-rgtest!(generated_case, { assert_eq!(1, 1); });
-"#,
+        "Cargo.toml" => fixture_str!("pack_classification/rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites/Cargo.toml"),
+        "src/lib.rs" => fixture_str!("pack_classification/rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites/src/lib.rs"),
+        "tests/macro_only.rs" => fixture_str!("pack_classification/rust_test_entry_distinguishes_helpers_explicit_attrs_and_macro_suites/tests/macro_only.rs"),
     ];
 
     assert!(

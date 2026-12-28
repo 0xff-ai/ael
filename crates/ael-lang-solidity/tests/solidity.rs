@@ -16,7 +16,7 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     b.build()
 });
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_str};
 
 fn extract_symbols(path: &Path, source: &str) -> Vec<SymbolSpan> {
     REGISTRY.extract_symbols(path, source)
@@ -129,11 +129,7 @@ uint public constant V=1; uint private constant SALT=42; modifier onlyOwner(){re
 constructor(address a){owner=a;} function hook() internal virtual;}",
 &[(Class,true,"Base"),(Static,true,"Base::owner"),(Static,false,"Base::total Base::nonce"),
 (Const,true,"Base::V"),(Const,false,"Base::SALT"),(Method,false,"Base::onlyOwner Base::constructor Base::hook")])]
-#[case("Vault","contract Vault is Base,I {struct Snapshot {uint timestamp;} enum State{Active,Frozen}
-type Shares is uint256; event Withdrawn(address indexed user); error Insufficient();
-constructor(address a) Base(a) {} receive() external payable {} fallback() external payable {}
-function deposit(uint a) external override {total+=a;} function preview() public pure returns(uint){return 1;}
-function debit() internal {} function secret() private pure {} function hook() internal override {}}",
+#[case("Vault",fixture_str!("declarations/case_5/src/VaultExample.sol"),
 &[(Class,true,"Vault"),(Struct,true,"Vault::Snapshot"),(Enum,true,"Vault::State"),(TypeAlias,true,"Vault::Shares"),
 (Const,true,"Vault::Withdrawn Vault::Insufficient"),(Method,true,"Vault::constructor Vault::receive Vault::fallback Vault::deposit Vault::preview"),
 (Method,false,"Vault::debit Vault::secret Vault::hook")])]
@@ -162,18 +158,7 @@ fn declarations(
 #[test]
 fn overloads() {
     let path = Path::new("Token.sol");
-    let src = "contract Token {
-event Transfer(address indexed from,address to,uint amount);
-event Transfer(address to,uint amount);
-function transfer(address to, uint256 amount) external returns (bool) {
- emit Transfer(msg.sender,to,amount);
- return true;
-}
-function transfer(address to) external returns (bool) {
- emit Transfer(to,1);
- return true;
-}
-}";
+    let src = fixture_str!("overloads/Token.sol");
     let spans = extract_symbols(path, src);
     let find = |name: &str| {
         let mut hits = spans.iter().filter(|s| s.qualified == name);
@@ -230,29 +215,7 @@ function transfer(address to) external returns (bool) {
 #[test]
 fn callable_scopes() {
     let path = Path::new("Vault.sol");
-    let src = r#"library Math { function add(uint x,uint y) internal pure returns(uint){return x+y;} }
-contract Vault {
- using Math for uint;
- constructor(){ // @ael-label init
-   owner=msg.sender;
- }
- modifier guard(){ /// @ael-label check
-   require(msg.sender==owner,"// @ael-label decoy"); _;
- }
- receive() external payable { /* @ael-label receive */ }
- fallback() external payable { // @ael-label fallback
- }
- function deposit(uint x,uint y) external guard {
-   // @ael-label entry
-   string memory decoy="/* @ael-label fake */";
-   uint sum=x.add(y);
-   (uint a,uint b)=(sum,y);
-   assembly { // @ael-label yul
-     function plus(lhs,rhs) -> out { let tmp := add(lhs,rhs) out := tmp }
-     result := plus(a,b)
-   }
- }
-}"#;
+    let src = fixture_str!("callable_scopes/Vault.sol");
     let snapshot = |src: &str| {
         let syms = extract_symbols(path, src);
         let names = syms
@@ -285,18 +248,9 @@ contract Vault {
 
 #[test]
 fn extracts_all_four_solidity_import_syntaxes_with_single_and_double_quotes() {
-    let source = r#"// SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
-
-import "./A.sol";
-import './B.sol';
-import "./C.sol" as CMod;
-import './D.sol' as DMod;
-import * as EMod from "./E.sol";
-import * as FMod from './F.sol';
-import {Alpha, Beta as Gamma} from "./G.sol";
-import {Delta as Epsilon} from './H.sol';
-"#;
+    let source = fixture_str!(
+        "extracts_all_four_solidity_import_syntaxes_with_single_and_double_quotes/src/Importer.sol"
+    );
 
     let spans = extract_symbols(Path::new("src/Importer.sol"), source);
     let mut imports = spans.iter().filter(|s| s.is_import());

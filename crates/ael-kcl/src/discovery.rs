@@ -452,6 +452,7 @@ fn find_config_value<'a>(expr: &'a Expr, key_name: &str) -> Option<&'a Expr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ael_testkit::fixture_str;
 
     #[test]
     fn discover_impl_binds_resolves_direct_scoped_alias_and_list_refs() {
@@ -460,24 +461,16 @@ mod tests {
         std::fs::create_dir_all(&ael_dir).unwrap();
         std::fs::write(
             ael_dir.join("kcl.mod"),
-            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\nael = { path = \".gen/ael\" }\n",
+            fixture_str!(
+                "discovery/discover_impl_binds_resolves_direct_scoped_alias_and_list_refs/kcl.mod"
+            ),
         )
         .unwrap();
         std::fs::write(
             ael_dir.join("system.k"),
-            r#"import ael
-import ael.impl
-import ael.ref
-
-core = ref.component("core")
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(core, "run") { title = "Run", statement = "Run." }
-ael.Operation(core, "stop") { title = "Stop", statement = "Stop." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] }
-impl.Bind(core.operation("stop")) { code = [impl.symbol("stop")] }
-extra = [impl.Bind(core) { code = [impl.file("src/extra.rs")] }]
-"#,
+            fixture_str!(
+                "discovery/discover_impl_binds_resolves_direct_scoped_alias_and_list_refs/system.k"
+            ),
         )
         .unwrap();
         let ws = crate::load_workspace(dir.path()).unwrap();
@@ -506,16 +499,7 @@ extra = [impl.Bind(core) { code = [impl.file("src/extra.rs")] }]
         .unwrap();
         std::fs::write(
             dir.path().join(".ael/system.k"),
-            r#"import ael
-import ael.ref
-import packs.security as security
-
-components = [
-    ael.Component("alpha") { title = "Alpha", statement = "Alpha." }
-    ael.Component("beta") { title = "Beta", statement = "Beta." }
-]
-security.Label(ref.component("missing")) { privilege = "privileged" }
-"#,
+            fixture_str!("discovery/discover_list_entities_and_security_label_locs/system.k"),
         )
         .unwrap();
         let ws = crate::load_workspace(dir.path()).unwrap();

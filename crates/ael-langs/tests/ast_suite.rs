@@ -2,6 +2,7 @@ pub mod support;
 use std::collections::BTreeSet;
 
 use ael_ast::{AnchorTarget, SymbolIndex, SymbolSpan};
+use ael_testkit::fixture_str;
 use support::TestRepo;
 
 macro_rules! pairs {
@@ -137,13 +138,35 @@ fn language_import_resolution_precedence_and_disambiguation() {
 
     // A sibling wins over ambiguous suffixes. System headers stay external.
     let index = index_with(&[
-        ("a/helper.h", ""),
-        ("z/helper.h", ""),
-        ("include/unique.h", ""),
-        ("z/work.c", "#include \"helper.h\"\n"),
+        (
+            "a/helper.h",
+            fixture_str!(
+                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/a/helper.h"
+            ),
+        ),
+        (
+            "z/helper.h",
+            fixture_str!(
+                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/z/helper.h"
+            ),
+        ),
+        (
+            "include/unique.h",
+            fixture_str!(
+                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/include/unique.h"
+            ),
+        ),
+        (
+            "z/work.c",
+            fixture_str!(
+                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/z/work.c"
+            ),
+        ),
         (
             "x/work.c",
-            "#include \"helper.h\"\n#include \"unique.h\"\n#include <stdint.h>\n",
+            fixture_str!(
+                "ast_suite/language_import_resolution_precedence_and_disambiguation/sibling/x/work.c"
+            ),
         ),
     ]);
     assert_imports(&index, "z/work.c", "z/helper.h");
@@ -207,14 +230,14 @@ fn anchor_suffix_and_dot_alias_matrix() {
         );
     }
     let files = pairs![
-        "app/auth.py" => "class Service:\n def verify(self): pass\n def handle(self): pass",
-        "internal/pkg.go" => "package pkg\ntype Server struct{}\nfunc Handle() {}\nfunc (s *Server) Handle() {}\nfunc (s *Server) Serve() {}",
-        "src/api.ts" => "export class Router { dispatch(): void {} }",
-        "src/c_mod.c" => "int c_func(void) { return 0; }",
-        "src/crate_mod.rs" => "pub fn foo() {} pub struct Service; impl Service { pub fn handle(&self) {} }",
-        "src/storage/pager.rs" => "pub fn flush() {} pub struct Pager; impl Pager { pub fn flush_page(&self) {} }",
-        "src/storage/wal.rs" => "pub fn flush() {} pub struct Wal; impl Wal { pub fn append(&mut self) {} }",
-        "tests/test_auth.py" => "def test_helper(): pass",
+        "app/auth.py" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/app/auth.py"),
+        "internal/pkg.go" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/internal/pkg.go"),
+        "src/api.ts" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/api.ts"),
+        "src/c_mod.c" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/c_mod.c"),
+        "src/crate_mod.rs" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/crate_mod.rs"),
+        "src/storage/pager.rs" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/storage/pager.rs"),
+        "src/storage/wal.rs" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/src/storage/wal.rs"),
+        "tests/test_auth.py" => fixture_str!("ast_suite/anchor_suffix_and_dot_alias_matrix/tests/test_auth.py"),
     ];
     let i = index_with(files);
     let owned = files.map(|(file, _)| file.to_owned()).into();

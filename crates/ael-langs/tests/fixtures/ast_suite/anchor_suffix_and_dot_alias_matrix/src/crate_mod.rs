@@ -1,0 +1,1 @@
+pub fn foo() {} pub struct Service; impl Service { pub fn handle(&self) {} }

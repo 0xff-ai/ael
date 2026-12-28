@@ -1,0 +1,1 @@
+type Api<T extends string> = "a  b" | `x  ${T}`;

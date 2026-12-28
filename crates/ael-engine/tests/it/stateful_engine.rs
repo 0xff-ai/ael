@@ -235,16 +235,8 @@ fn setup_repo() -> (TestRepo, GitRev) {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
         .spec("system.k", &SpecState::default().render());
-    fixture!(
-        repo,
-        "Cargo.toml" => "[workspace]\nmembers = [\"crates/*\"]\n",
-        "crates/api/Cargo.toml" => "[package]\nname = \"api\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\npublic = { path = \"../public\" }\nsecret = { path = \"../secret\" }\n",
-        "crates/public/Cargo.toml" => "[package]\nname = \"public\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        "crates/secret/Cargo.toml" => "[package]\nname = \"secret\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        API_FILE => &ApiState::default().render(),
-        PUBLIC_FILE => "pub fn format_ok(x: i32) -> i32 { x }\n",
-        SECRET_FILE => "pub fn read_secret() -> i32 { 7 }\n",
-    );
+    repo.copy_dir(crate::fixture_path("stateful_engine/shared/workspace"));
+    fixture!(repo, API_FILE => &ApiState::default().render());
     open_engine(&repo).pin().expect("initial pin succeeds");
     let base = GitRev::parse(repo.commit("initial baseline")).unwrap();
     (repo, base)

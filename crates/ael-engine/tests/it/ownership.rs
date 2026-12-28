@@ -576,18 +576,10 @@ fn private_orphans_remain_in_anchor_ownership_findings() {
 #[test]
 fn sibling_hint_respects_boundaries_and_literal_directories() {
     let repo = ael_testkit::TestRepo::non_git();
+    let scenario =
+        fixture_path("ownership/sibling_hint_respects_boundaries_and_literal_directories");
     repo.with_kcl_mod("demo", &[])
-        .write("src/[core]/owned.ts", "export const owned = 1;")
-        .write("src/cli.ts", "export const cli = 1;")
-        .write("src/[core]/new.ts", "export const x = 1;");
-    let spec = r#"import ael
-import ael.impl
-import ael.ref
-ael.Component("core") { title = "Core", statement = "Core.", forbids = [ref.component("cli")] }
-ael.Component("cli") { title = "Cli", statement = "Cli." }
-impl.Bind(ref.component("core")) { code = [impl.file("src/[core]/owned.ts")] }
-impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
-"#;
+        .copy_dir(scenario.join("base"));
     let message = || {
         let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
         check
@@ -598,7 +590,6 @@ impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
             .message
             .clone()
     };
-    repo.spec("system.k", spec);
     assert!(message().contains(r#"impl.glob("src/[[]core[]]/*")"#));
     repo.write(
         "src/[core]/new.ts",
@@ -606,12 +597,7 @@ impl.Bind(ref.component("cli")) { code = [impl.file("src/cli.ts")] }
     );
     assert!(!message().contains("component.core"));
     repo.write("src/[core]/new.ts", "export const x = 1;");
-    repo.spec(
-        "system.k",
-        &format!(
-            "{spec}\nimpl.Bind(ref.component(\"cli\")) {{ code = [impl.glob(\"**/special.ts\")] }}"
-        ),
-    );
+    repo.copy_dir(scenario.join("with_special_glob"));
     repo.write("src/special.ts", "export const special = 1;");
     assert!(!message().contains("component.core"));
 }

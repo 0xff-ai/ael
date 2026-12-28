@@ -2252,7 +2252,7 @@ mod tests {
         assert_eq!(after, BTreeSet::from([2]));
     }
 
-    use ael_testkit::git_cmd;
+    use ael_testkit::{fixture_path, git_cmd};
 
     #[test]
     fn crlf_worktree_normalization_ignores_line_ending_only_diffs() {
@@ -2260,9 +2260,11 @@ mod tests {
         let root = dir.path();
         git_cmd(root, &["init", "-b", "main"]);
         fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(
+        fs::copy(
+            fixture_path!(
+                "unit_git/crlf_worktree_normalization_ignores_line_ending_only_diffs/base/src/lib.rs"
+            ),
             root.join("src/lib.rs"),
-            b"pub fn one() -> i32 { 1 }\npub fn two() -> i32 { 2 }\npub fn three() -> i32 { 3 }\n",
         )
         .unwrap();
         git_cmd(root, &["add", "."]);

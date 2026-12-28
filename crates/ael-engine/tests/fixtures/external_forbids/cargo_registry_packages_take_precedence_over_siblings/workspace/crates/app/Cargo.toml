@@ -1,0 +1,5 @@
+[package]
+name = 'app'
+[dependencies]
+http_util = { workspace = true }
+my_serde = { package = 'serde', version = '1' }

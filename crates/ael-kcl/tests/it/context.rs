@@ -6,24 +6,14 @@ use std::path::Path;
 
 use ael_kcl::{load_ontology_reference, load_workspace};
 use ael_model::{Rule, Severity};
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path};
 
 #[test]
 fn standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly() {
     let sys_repo = TestRepo::non_git();
-    sys_repo.with_kcl_mod("gorilla_mux", &[]).spec(
-        "system.k",
-        r#"import ael
-
-ael.System {
-    title = "Gorilla Mux"
-    statement = "HTTP request router and URL matcher for Go net/http services."
-    description = """
-    Matches incoming requests against ordered routes using path templates.
-    """
-}
-"#,
-    );
+    sys_repo.with_kcl_mod("gorilla_mux", &[]).copy_dir(fixture_path!(
+        "context/standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly/system_only"
+    ));
 
     let ws = load_workspace(sys_repo.root()).expect("system-only workspace compiles");
     assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
@@ -43,23 +33,11 @@ ael.System {
     );
 
     let terms_repo = TestRepo::non_git();
-    terms_repo.with_kcl_mod("vocab_only", &[]).spec(
-        "terms.k",
-        r#"import ael
-
-ael.Term {
-    title = "Customer"
-    statement = "External billing account owner."
-    avoid = ["client"]
-}
-
-ael.Term {
-    title = "Client"
-    statement = "Outbound HTTP transport handle."
-    avoid = ["consumer", "caller"]
-}
-"#,
-    );
+    terms_repo
+        .with_kcl_mod("vocab_only", &[])
+        .copy_dir(fixture_path!(
+            "context/standalone_system_only_and_terms_only_greenfield_workspaces_compile_cleanly/terms_only"
+        ));
 
     let ws = load_workspace(terms_repo.root()).expect("terms-only workspace compiles");
     assert!(
@@ -85,37 +63,7 @@ ael.Term {
 fn duplicate_system_and_duplicate_or_conflicting_terms_produce_deterministic_diagnostics() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("dups", &[])
-        .spec(
-            "a_context.k",
-            r#"import ael
-
-ael.System {
-    title = "Primary System"
-    statement = "First system declaration."
-}
-
-ael.Term {
-    title = "Reverse routing"
-    statement = "Build concrete URLs from named routes."
-    avoid = ["link generation"]
-}
-"#,
-        )
-        .spec(
-            "sub/b_context.k",
-            r#"import ael
-
-ael.System {
-    title = "Second System"
-    statement = "Conflicting system declaration in another directory."
-}
-
-ael.Term {
-    title = "reverse   routing"
-    statement = "Duplicate canonical term across directories."
-}
-"#,
-        );
+        .copy_dir(fixture_path!("context/duplicate_system_and_duplicate_or_conflicting_terms_produce_deterministic_diagnostics"));
 
     let ws = load_workspace(repo.root()).expect("workspace compiles with diagnostics");
     assert!(ws.graph.has_errors());
@@ -147,34 +95,15 @@ ael.Term {
 
 #[test]
 fn malformed_blank_context_fields_fail_schema_checks() {
-    for (name, snippet) in [
-        (
-            "blank_system_title",
-            r#"import ael
-ael.System { title = "   ", statement = "Valid statement." }
-"#,
-        ),
-        (
-            "blank_term_avoid",
-            r#"import ael
-ael.Term { title = "Route", statement = "Valid.", avoid = ["  "] }
-"#,
-        ),
-        (
-            "term_rejects_description",
-            r#"import ael
-ael.Term { title = "Route", statement = "Valid.", description = "Not allowed on Term." }
-"#,
-        ),
-        (
-            "system_missing_title",
-            r#"import ael
-ael.System { statement = "Missing title." }
-"#,
-        ),
+    let scenarios = fixture_path!("context/malformed_blank_context_fields_fail_schema_checks");
+    for name in [
+        "blank_system_title",
+        "blank_term_avoid",
+        "term_rejects_description",
+        "system_missing_title",
     ] {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod(name, &[]).spec("context.k", snippet);
+        repo.with_kcl_mod(name, &[]).copy_dir(scenarios.join(name));
         let ws = load_workspace(repo.root()).expect("compile returns diagnostics");
         assert!(
             ws.graph
@@ -191,31 +120,9 @@ ael.System { statement = "Missing title." }
 fn partial_compilation_preserves_context_from_healthy_directories() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("partial_ctx", &[])
-        .spec(
-            "context.k",
-            r#"import ael
-
-ael.System {
-    title = "Healthy Context"
-    statement = "Survives broken sibling directories."
-}
-
-ael.Term {
-    title = "Route"
-    statement = "Request predicate paired with a handler."
-}
-"#,
-        )
-        .spec(
-            "broken/bad.k",
-            r#"import ael
-
-ael.Component("broken") {
-    title = ""
-    statement = "Broken entity in sibling dir."
-}
-"#,
-        );
+        .copy_dir(fixture_path!(
+            "context/partial_compilation_preserves_context_from_healthy_directories"
+        ));
 
     let ws = load_workspace(repo.root()).expect("partial compile succeeds");
     assert!(!ws.compile_errors().is_empty());
@@ -227,38 +134,9 @@ ael.Component("broken") {
 #[test]
 fn context_survives_extension_subclasses_and_cache_round_trip() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("ext_ctx", &[])
-        .spec(
-            "ext/glossary.k",
-            r#"import ael
-
-schema DomainTerm(ael.Term):
-    owner?: str
-"#,
-        )
-        .spec(
-            "system.k",
-            r#"import ael
-import ext
-
-ael.System {
-    title = "Cached Service"
-    statement = "Verifies persistent compile cache round-trip."
-}
-
-ext.DomainTerm {
-    title = "Lease"
-    statement = "Time-bounded ownership grant."
-    avoid = ["lock"]
-    owner = "consensus"
-}
-
-ael.Component("core") {
-    title = "Core"
-    statement = "Core runtime."
-}
-"#,
-        );
+    repo.with_kcl_mod("ext_ctx", &[]).copy_dir(fixture_path!(
+        "context/context_survives_extension_subclasses_and_cache_round_trip"
+    ));
 
     // Cold compile followed by a warm compile hitting the persistent cache (v7).
     let first = load_workspace(repo.root()).expect("cold compile");

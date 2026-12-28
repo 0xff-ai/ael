@@ -1,6 +1,6 @@
 use crate::render;
 use ael_engine::{CheckOptions, ContextOptions, Engine, EngineConfig, ShowQuery};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_path};
 
 #[test]
 fn partial_reports_warn_and_keep_healthy_entities() {
@@ -32,21 +32,9 @@ fn partial_reports_warn_and_keep_healthy_entities() {
 #[test]
 fn check_reports_resolved_verifiers_and_actionable_guidance() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("demo", &[])
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") { title = "Fixture", statement = "Core service." }
-ael.Invariant("safe") { category = "safety", title = "Fixture", statement = "Safety invariant.", scope = [ref.component("core")] }
-ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run work.", preserves = [ref.invariant("safe")] }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run_work")] }
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("test_present"), impl.symbol("test_missing")] }
-"#),
-        )
-        .write("src/core/mod.rs", "pub fn run_work() -> i32 { 1 }\n")
-        .write("src/lib.rs", "pub mod core;\n")
-        .write("tests/core_tests.rs", "#[test]\nfn test_present() {}\n");
+    repo.with_kcl_mod("demo", &[]).copy_dir(fixture_path!(
+        "render_check/check_banner_doc_hints_resolved_verifiers_and_pin_delta_rendering"
+    ));
     repo.commit("baseline");
 
     let report = Engine::new(EngineConfig::new(repo.root()))

@@ -1,0 +1,1 @@
+pub fn flush() {} pub struct Wal; impl Wal { pub fn append(&mut self) {} }

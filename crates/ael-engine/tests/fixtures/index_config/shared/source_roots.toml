@@ -1,0 +1,4 @@
+[ael.source_roots]
+unknown=[]
+rust=['lib']
+python=['','/etc','../outside','src/*','private','./private/']

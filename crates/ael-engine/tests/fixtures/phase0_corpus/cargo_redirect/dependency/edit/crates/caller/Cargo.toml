@@ -1,0 +1,4 @@
+[package]
+name='caller'
+[dependencies]
+sneaky={package='real-secret',path='../secret'}

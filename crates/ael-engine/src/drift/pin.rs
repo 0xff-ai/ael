@@ -1216,22 +1216,12 @@ impl BoundWorkspace<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ael_testkit::{TestRepo, kcl};
+    use ael_testkit::TestRepo;
 
     fn verifier_repo() -> TestRepo {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("repo", &[])
-            .spec(
-                "system.k",
-                &kcl(r#"
-ael.Component("api") { title = "API", statement = "Serves requests." }
-ael.Invariant("safe") {
-    category = "safety", title = "Safe", statement = "Safe.", scope = [ref.component("api")]
-}
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proof.txt")] }
-"#),
-            )
-            .write("proof.txt", "original");
+        repo.with_kcl_mod("repo", &[]);
+        repo.copy_dir(ael_testkit::fixture_path!("unit_pin/shared/verifier_repo"));
         repo
     }
 

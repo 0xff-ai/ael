@@ -1,0 +1,1 @@
+pub struct GlobItem; pub struct Shadowed;

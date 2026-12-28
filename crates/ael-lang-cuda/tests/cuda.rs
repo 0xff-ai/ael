@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::{Registry, RegistryBuilder};
+use ael_testkit::fixture_str;
 use rstest::rstest;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -27,12 +28,7 @@ fn cuda_sibling_signatures_isolate_changes(#[case] file: &str, #[case] pair: (&s
 
 #[test]
 fn cuda_member_access() {
-    let source = "namespace n {
-static __device__ void local();
-class C { __device__ void hidden(); public: static __device__ void exposed();
-protected: __device__ void derived(); };
-struct S { __device__ void visible(); private: __device__ void secret(); };
-}";
+    let source = fixture_str!("cuda/cuda_member_access/app.cu");
     let spans = REGISTRY.extract_symbols("app.cu".as_ref(), source);
     let public = "n::C::exposed n::S::visible";
     let hidden = "n::local n::C::hidden n::C::derived n::S::secret";
@@ -46,20 +42,7 @@ struct S { __device__ void visible(); private: __device__ void secret(); };
 
 #[rstest]
 fn cuda_symbols_and_labels(#[values("example.cu", "example.cuh")] file: &str) {
-    let source = r#"// @ael-label entry
-namespace ops {
-template<class T> __global__ void add(T* x) { x[0]++; }
-static __host__ __device__ __forceinline__ float score(float x) { return x; }
-__device__ int *ptr(int n);
-__device__ int data;
-__device__ void (*callback)(int);
-}
-extern "C" __global__ void __launch_bounds__(128) run() {}
-struct V { __device__ float operator[](int k) const { return k; } };
-void launch() { ops::add<<<1,32>>>(nullptr); }
-// __global__ void fake() {}
-const char *s = "__device__ int bogus(); // @ael-label bogus";
-"#;
+    let source = fixture_str!("cuda/cuda_symbols_and_labels/source.cu");
     let path = Path::new(file);
     assert_eq!(
         REGISTRY.language_for_path(path).unwrap().id.as_str(),

@@ -1,0 +1,1 @@
+{ "name": "@scf99/engine", "exports": { ".": "./src/index.ts" } }

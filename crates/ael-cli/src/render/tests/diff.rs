@@ -3,7 +3,7 @@ use ael_engine::{
     BreakingChange, CheckOptions, CheckReport, DiffReport, DiffTarget, Engine, EngineConfig, GitRev,
 };
 use ael_model::{Rule, Severity};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_path};
 
 pub(super) fn engine(repo: &TestRepo) -> Engine {
     Engine::new(EngineConfig::new(repo.root())).unwrap()
@@ -44,82 +44,9 @@ fn has_diagnostic(report: &CheckReport, rule: Rule, text: &str) -> bool {
         .any(|d| d.rule == rule && d.severity == Severity::Error && d.message.contains(text))
 }
 
-const INVALID_WAIVER_SPEC: &str = r#"import ael.change
-import ael.ref
-
-change.Change("bad_waiver") {
-    title = "Fixture", statement = "Try to waive verifier-modified."
-    rationale = "Should be rejected."
-    base = "HEAD"
-    waivers = [
-        change.Waiver { rule = "drift/verifier-modified", scope = [ref.invariant("checked")], reason = "Not allowed." }
-    ]
-}"#;
-const VALID_WAIVER_SPEC: &str = r#"import ael.change
-import ael.ref
-
-change.Change("mig_dep") {
-    title = "Fixture", statement = "Temporary forbidden import waiver."
-    rationale = "Migration in flight."
-    base = "HEAD"
-    waivers = [
-        change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("a")], reason = "Temporary call during split." }
-        change.Waiver { rule = "drift/signature-changed", scope = [ref.component("b")], reason = "Unused placeholder." }
-    ]
-}"#;
-
-fn ledger_source(transfer_increment: u64, zero_result: u64) -> String {
-    format!(
-        r#"pub struct Ledger;
-
-impl Ledger {{
-    pub fn transfer_count(&self, n: u64) -> u64 {{
-        n + {transfer_increment}
-    }}
-
-    pub fn guard_wal(&self, n: u64) -> u64 {{
-        // @ael-label wal_barrier
-        if n == 0 {{
-            return {zero_result};
-        }}
-        n
-    }}
-}}
-"#
-    )
-}
-
-fn kcl_mod(ignore: &str) -> String {
-    format!(
-        "[package]\nname = \"repo\"\n\n[dependencies]\nael = {{ path = \".gen/ael\" }}\n\n[ael]\nignore = [{ignore}]\n"
-    )
-}
-
 fn requirement(text: &str) -> String {
     format!(
         "import ael\nael.Requirement(\"store\") {{ title = \"Store\", statement = \"{text}\" }}\n"
-    )
-}
-
-fn ledger_spec() -> String {
-    kcl(
-        r#"ael.Component("ledger") { title = "Fixture", statement = "Ledger component." }
-ael.Invariant("wal_before_balance") { category = "safety", title = "Fixture", statement = "WAL must flush before balance update.", scope = [ref.component("ledger")] }
-ael.Operation(ref.component("ledger"), "transfer") { title = "Fixture", statement = "Transfer funds.", preserves = [ref.invariant("wal_before_balance")] }
-impl.Bind(ref.component("ledger")) { code = [impl.glob("src/ledger/**")] }
-impl.Bind(ref.component("ledger").operation("transfer")) { code = [impl.symbol("Ledger::transfer_count")] }
-impl.Bind(ref.invariant("wal_before_balance")) { verifiers = [impl.symbol("test_wal_before_balance"), impl.label("wal_barrier")] }"#,
-    )
-}
-
-fn waiver_fixture_spec() -> String {
-    kcl(
-        r#"ael.Component("a") { title = "Fixture", statement = "Component A.", forbids = [ref.component("b")], preserves = [ref.invariant("checked")] }
-ael.Component("b") { title = "Fixture", statement = "Component B." }
-ael.Invariant("checked") { category = "safety", title = "Fixture", statement = "Checked invariant.", scope = [ref.component("a")] }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
-impl.Bind(ref.invariant("checked")) { verifiers = [impl.symbol("test_checked")] }"#,
     )
 }
 
@@ -153,20 +80,18 @@ ael.Component("extra_comp") { title = "Fixture", statement = "Pure structural ad
 
 #[test]
 fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_banner() {
+    let scenario = fixture_path!(
+        "render_diff/diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_banner"
+    );
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("ledger_repo", &[])
-        .spec("system.k", &ledger_spec())
-        .write("src/ledger/mod.rs", &ledger_source(1, 0))
-        .write(
-            "tests/ledger_tests.rs",
-            "#[test]\nfn test_wal_before_balance() {\n    assert_eq!(1, 1);\n}\n",
-        );
+        .copy_dir(scenario.join("base"));
 
     let mut engine = engine(&repo);
     engine.pin().expect("write baseline pin");
     let v1 = repo.commit("v1 baseline with pin");
 
-    repo.write("src/ledger/mod.rs", &ledger_source(2, 0));
+    repo.copy_dir(scenario.join("transfer_increment"));
     let warning_diff = diff_since(&mut engine, &v1);
     assert!(
         !warning_diff
@@ -195,7 +120,7 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
     let pass_md = render::diff(&warning_diff, Some(FailOn::Breaking));
     assert!(pass_md.contains("**Gate:** PASS (warnings do not fail the gate)"));
 
-    repo.write("src/ledger/mod.rs", &ledger_source(2, 42));
+    repo.copy_dir(scenario.join("zero_result"));
     let unpinned_diff = diff_since(&mut engine, &v1);
     assert!(drift_error(
         &unpinned_diff,
@@ -228,18 +153,18 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
 
 #[test]
 fn non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_applies_in_both() {
+    let scenario = fixture_path!(
+        "render_diff/non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_applies_in_both"
+    );
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec("system.k", &waiver_fixture_spec())
-        .write("src/a.rs", "pub fn alpha() {}\n")
-        .write("src/b.rs", "pub fn beta() {}\n")
-        .write("tests/check_test.rs", "#[test]\nfn test_checked() {}\n");
+        .copy_dir(scenario.join("base"));
 
     let mut engine = engine(&repo);
     engine.pin().expect("pin baseline");
     let v1 = repo.commit("v1");
 
-    repo.spec("changes/bad_waiver.k", INVALID_WAIVER_SPEC);
+    repo.copy_dir(scenario.join("invalid_waiver"));
     let rule = Rule::SpecInvalidWaiver;
     let forbidden = "drift/verifier-modified";
     let checked = check(&mut engine);
@@ -249,7 +174,7 @@ fn non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_appl
     assert!(diff.has_breaking_changes());
     assert!(drift_error(&diff, rule, forbidden));
 
-    repo.spec("changes/bad_waiver.k", VALID_WAIVER_SPEC);
+    repo.copy_dir(scenario.join("valid_waiver"));
     repo.write(
         "src/a.rs",
         "use crate::b::beta;\npub fn alpha() { beta(); }\n",
@@ -275,22 +200,14 @@ fn non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_appl
 
 #[test]
 fn diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breaking() {
+    let scenario = fixture_path!(
+        "render_diff/diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breaking"
+    );
     let mut repo = TestRepo::new();
-    repo.write(".ael/kcl.mod", &kcl_mod("\"legacy/**\""))
-        .spec(
-            "system.k",
-            &kcl(
-                r#"ael.Component("engine") { title = "Engine", statement = "Engine." }
-impl.Bind(ref.component("engine")) { code = [impl.glob("packages/engine/src/**")] }"#,
-            ),
-        )
-        .write("packages/engine/src/index.ts", "export const x = 1;\n");
+    repo.copy_dir(scenario.join("base"));
     let base = GitRev::parse(repo.commit("base")).unwrap();
 
-    repo.write(
-        ".ael/kcl.mod",
-        &kcl_mod("\"legacy/**\", \"packages/unowned/**\""),
-    );
+    repo.copy_dir(scenario.join("ignore_added"));
     let mid = GitRev::parse(repo.commit("add ignore pattern")).unwrap();
     let mut engine = engine(&repo);
     let report = engine
@@ -312,7 +229,7 @@ impl.Bind(ref.component("engine")) { code = [impl.glob("packages/engine/src/**")
             && md.contains("packages/unowned/**")
     );
 
-    repo.write(".ael/kcl.mod", &kcl_mod("\"legacy/**\""));
+    repo.copy_dir(scenario.join("ignore_removed"));
     let head_removed =
         DiffTarget::Revision(GitRev::parse(repo.commit("remove ignore pattern")).unwrap());
     let report_removed = engine.diff(&mid, &head_removed).unwrap();

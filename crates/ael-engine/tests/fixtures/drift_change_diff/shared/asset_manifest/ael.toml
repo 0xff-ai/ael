@@ -1,0 +1,4 @@
+
+[ael]
+track_assets = ["**/*.sql", "**/*.svelte", "**/*.ts"]
+ignore = ["migrations/ignored.sql"]

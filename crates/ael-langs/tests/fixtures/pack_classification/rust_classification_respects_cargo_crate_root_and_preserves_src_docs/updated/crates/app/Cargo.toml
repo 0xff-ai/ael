@@ -1,0 +1,11 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+[[test]]
+name = "custom"
+path = "it/custom.rs"
+
+[[test]]
+name = "extra"
+path = "extra/check.rs"

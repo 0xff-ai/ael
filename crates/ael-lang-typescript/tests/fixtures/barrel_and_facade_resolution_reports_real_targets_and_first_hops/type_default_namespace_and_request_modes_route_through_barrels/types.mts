@@ -1,0 +1,1 @@
+export type { T as PublicType } from './impl.cts';

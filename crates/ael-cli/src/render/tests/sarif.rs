@@ -1,7 +1,7 @@
 use crate::render::{render_check_sarif, render_check_sarif_string};
 use ael_engine::{CheckOutcome::*, *};
 use ael_model::{Diagnostic, Rule::*, SourceLoc};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_path};
 use serde_json::{Value, json};
 
 const SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
@@ -62,32 +62,18 @@ fn validate(report: &CheckReport, repo: &TestRepo) -> Vec<Value> {
 #[test]
 fn sarif_findings_across_commits() {
     let mut repo = TestRepo::new();
-    let spec = kcl(r#"ael.Constraint("portable_core") {
-    title="Core", statement="Portable types.", category="platform", scope=[ref.component("middleware")]
-}
-ael.Component("middleware") { title="Middleware", statement="Portable.", forbids=[ref.component("adapter")] }
-ael.Component("adapter") { title="Adapter", statement="Host." }
-ael.Decision("adapter_boundary") {
-    title="Boundary", statement="Host types stay in adapters."
-    rationale="Middleware should run on every host."
-    motivated_by=[ref.constraint("portable_core")], affects = [ref.component("adapter")]
-}
-impl.Bind(ref.component("middleware")) { code = [impl.glob("src/middleware.ts")] }
-impl.Bind(ref.component("adapter")) { code = [impl.glob("src/adapter.ts")] }
-"#);
-    repo.with_kcl_mod("repo", &[])
-        .spec("system.k", &spec)
-        .write(FILE, "export function auth() {}\n")
-        .write("src/adapter.ts", "export function adapt() {}\n");
+
+    repo.with_kcl_mod("repo", &[]).copy_dir(fixture_path!(
+        "render_sarif/sarif_findings_across_commits/base"
+    ));
     repo.commit("initial architecture");
     let engine = |r: &TestRepo| Engine::new(EngineConfig::new(r.root())).unwrap();
     let clean = engine(&repo).check(&Default::default()).unwrap();
     assert!(matches!(clean.outcome, Evaluated(_)));
     assert!(validate(&clean, &repo).is_empty());
 
-    let [first, moved] = [("", 1), ("// Header.\n\n", 3)].map(|(prefix, line)| {
-        let src = format!("{prefix}import './adapter';\nexport function auth() {{}}\n");
-        repo.write(FILE, &src);
+    let [first, moved] = [("plain", 1), ("header", 3)].map(|(step, line)| {
+        repo.copy_dir(fixture_path!("render_sarif/sarif_findings_across_commits").join(step));
         repo.commit("forbidden import");
         let report = engine(&repo).check(&Default::default()).unwrap();
         let results = validate(&report, &repo);

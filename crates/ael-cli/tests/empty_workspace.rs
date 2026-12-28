@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path};
 use rstest::rstest;
 use tempfile::TempDir;
 
@@ -18,14 +18,6 @@ enum BaseModel {
     /// `.ael/kcl.mod` and `.ael/.gitignore` with no `.k` file, as `ael init` writes.
     Empty,
 }
-
-const SPEC: &str = r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("fixture") { title = "Fixture", statement = "Owns the source." }
-impl.Bind(ref.component("fixture")) { code = [impl.glob("src/**")] }
-"#;
 
 struct Fixture {
     repo: TestRepo,
@@ -50,7 +42,9 @@ impl Fixture {
 
     /// Commit a one-file spec on top of the base.
     fn add_spec(&mut self) {
-        self.repo.with_kcl_mod("demo", &[]).spec("system.k", SPEC);
+        self.repo
+            .with_kcl_mod("demo", &[])
+            .copy_dir(fixture_path!("empty_workspace/shared/spec"));
         self.repo.commit("spec");
     }
 
@@ -204,7 +198,9 @@ fn check_guidance_depends_on_whether_init_has_run() {
 #[test]
 fn first_spec_on_an_initialized_base_is_writable() {
     let fixture = Fixture::new(BaseModel::Empty);
-    fixture.repo.spec("system.k", SPEC);
+    fixture
+        .repo
+        .copy_dir(fixture_path!("empty_workspace/shared/spec"));
     let out = fixture.run(&["check", "--base", &fixture.base]);
     assert!(out.status.success(), "{out:?}");
 }

@@ -1,0 +1,4 @@
+[package]
+name='outer'
+[dependencies]
+wire={package='api',path='api'}

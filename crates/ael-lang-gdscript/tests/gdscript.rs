@@ -93,7 +93,7 @@ fn local_imports_class_name_and_relative_paths() {
 #[test]
 fn gdscript_function_locals_are_not_file_anchors() {
     let source =
-        "func outer():\n    const helper = 1\n    var f = func():\n        const helper = 2\n";
+        include_str!("fixtures/gdscript/gdscript_function_locals_are_not_file_anchors/app.gd");
     let spans = REGISTRY.extract_symbols("app.gd".as_ref(), source);
     assert!(spans.iter().any(|s| s.name == "outer"));
     assert!(!spans.iter().any(|s| s.name == "helper"));

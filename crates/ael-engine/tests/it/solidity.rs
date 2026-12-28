@@ -1,7 +1,7 @@
 use crate::{assert_diag, assert_no_rule, index_config::configure, open_engine};
 use ael_engine::{DiffTarget::Worktree, GitRev, ScanOptions, collect_auto_ignores};
 use ael_model::Rule::*;
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_str};
 use rstest::rstest;
 use std::path::Path;
 
@@ -18,49 +18,16 @@ const CORE: &str = "src/core/Vault.sol";
 const APP: &str = "src/app/Router.sol";
 
 #[rstest]
-#[case::adjacent("")]
-#[case::unrelated_method("function setAdmin(address a) external { owner = a; }")]
-fn vault(#[case] gap: &str) -> anyhow::Result<()> {
+#[case::adjacent(fixture_str!("solidity/vault/adjacent/src/core/Vault.sol"))]
+#[case::unrelated_method(fixture_str!("solidity/vault/unrelated_method/src/core/Vault.sol"))]
+fn vault(#[case] vault_src: &str) -> anyhow::Result<()> {
     let mut r = project("");
-    let spec = kcl(r#"
-ael.Component("core") { title="Vault", statement="Vault", forbids=[ref.component("app"),ref.component("forge")] }
-ael.Component("app") { title="App", statement="App", forbids=[ref.component("oz")] }
-ael.Component("oz") { title="Oz", statement="Contracts", external=True }
-ael.Component("forge") { title="Forge", statement="Test", external=True }
-ael.Operation(ref.component("core"),"deposit") { title="Deposit", statement="Deposit", preserves=[ref.invariant("owner")] }
-ael.Invariant("owner") { title="Owner", category="safety", statement="Owner only", scope=[ref.component("core").operation("deposit")] }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("oz")) { code = [impl.package("@openzeppelin/contracts")] }
-impl.Bind(ref.component("forge")) { code = [impl.package("forge-std")] }
-impl.Bind(ref.component("core").operation("deposit")) {
-    code=[impl.symbol(name,file="src/core/Vault.sol") for name in ["Vault::deposit","Vault.deposit","Vault::onlyOwner","Vault::Deposit"]]
-}
-impl.Bind(ref.invariant("owner")) { verifiers=[impl.symbol("VaultTest::test_Deposit",file="test/Vault.t.sol")] }
-"#);
-    let vault = r#"interface IVault { function deposit(uint256 n) external; }
-contract Vault is IVault {
-    address owner;
-    event Deposit(uint256 n);
-    modifier onlyOwner() { require(msg.sender==owner); _; }
-    function deposit(uint256 n) external override onlyOwner { emit Deposit(n); }
-    GAP
-    function deposit() external { emit Deposit(1); }
-    function _debit(uint256 n) internal {}
-    function _secret() private pure {}
-}"#
-    .replace("GAP", gap);
+    r.copy_dir(crate::fixture_path("solidity/shared/vault"));
+    let vault = vault_src;
+    r.write(CORE, vault);
     let router = "import '@core/Vault.sol';\ncontract Router { function run(Vault v) external { v.deposit(); } }";
     let test = "test/Vault.t.sol";
     let sibling = "src/core/Vault.t.sol";
-    let suite = "import 'forge-std/Test.sol';\nimport '@core/Vault.sol';\ncontract VaultTest is Test { function test_Deposit() public {} }";
-    r.spec("system.k", &spec).write(TOML, PROFILE);
-    r.write(MAP, "@core/=src/core/\n@app/=src/app/");
-    r.write(CORE, &vault).write(APP, router).write(test, suite);
-    r.write(
-        sibling,
-        "contract SiblingTest { function test_Debit() public {} }",
-    );
     let mut e = open_engine(&r);
     let clean = e.check(&Default::default())?;
     assert_eq!(clean.error_count(), 0, "{clean:?}");
@@ -139,9 +106,8 @@ contract Vault is IVault {
         assert_diag(report.diagnostics(), DriftSignatureChanged, None, "", CORE);
     }
     let bad = "// vault\nimport '@app/Router.sol';\nimport 'forge-std/console2.sol';";
-    let oz = "// router\n\n\nimport '@openzeppelin/contracts/token/ERC20/ERC20.sol';";
-    r.write(CORE, &format!("{bad}\n{vault}"))
-        .write(APP, &format!("{oz}\n{router}"));
+    r.write(CORE, &format!("{bad}\n{vault}"));
+    r.copy_dir(crate::fixture_path("solidity/shared/vault_app_with_oz"));
     let report = e.check(&Default::default())?;
     edges(&report, &[(CORE, "app"), (CORE, "forge"), (APP, "oz")]);
     let toml = |dir: &str| format!("{PROFILE}\nremappings=['@dep/=src/{dir}/']");
@@ -212,12 +178,7 @@ fn boundaries(
     let installed = maps.starts_with("@openzeppelin");
     let app = "packages/app/contracts/R.sol";
     let caller = if installed { CORE } else { app };
-    let mut spec = kcl(r#"
-ael.Component("core") { title="Core", statement="Core" }
-ael.Component("app") { title="App", statement="App", forbids=[ref.component(n) for n in ["core","hardhat","npm","sub","alias","forge","solmate","uni"]] }
-impl.Bind(ref.component("core")) { code = [impl.glob("packages/core/**")] }
-impl.Bind(ref.component("app")) { code = [impl.glob("packages/app/contracts/**"),impl.glob("src/core/**")] }
-"#);
+    let mut spec = fixture_str!("solidity/shared/boundaries/.ael/system.k").to_owned();
     let deps = "hardhat:hardhat npm:@openzeppelin/contracts sub:openzeppelin-contracts alias:@oz-alias forge:forge-std solmate:solmate-6.0 uni:v3-core";
     for dep in deps.split_whitespace() {
         let (id, pkg) = dep.split_once(':').unwrap();

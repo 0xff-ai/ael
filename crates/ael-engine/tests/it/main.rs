@@ -152,30 +152,7 @@ pub fn graph(entities: Vec<Entity>, binds: Vec<ImplBinding>) -> Graph {
 
 pub fn write_minimal_workspace(repo: &TestRepo) {
     repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") {
-    title = "Fixture", statement = "Core service."
-}
-
-ael.Operation(ref.component("core"), "run") {
-    title = "Fixture", statement = "Run primary logic."
-}
-
-impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/**")]
-}
-
-impl.Bind(ref.component("core").operation("run")) {
-    code = [impl.symbol("alpha", file = "src/lib.rs")]
-}
-"#,
-        )
-        .write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");
+        .copy_dir(fixture_path("main/shared/minimal_workspace"));
 }
 
 pub fn strict_opts() -> CheckOptions {

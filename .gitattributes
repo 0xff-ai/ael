@@ -1,0 +1,3 @@
+# Tests compare fixture bytes, hashes and line numbers, so check fixtures out unconverted.
+crates/*/tests/fixtures/** -text
+crates/ael-testkit/fixtures/** -text

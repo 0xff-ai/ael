@@ -1309,17 +1309,9 @@ mod tests {
     fn shared_engine_cache_reuses_workspace_index_and_propagates_edits() {
         let mut repo = ael_testkit::TestRepo::new();
         repo.with_kcl_mod("shared", &[]);
-        repo.spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") { title = "Core", statement = "Core module." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-"#,
-        );
-        repo.write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");
+        repo.copy_dir(ael_testkit::fixture_path!(
+            "unit_session_cache/shared_engine_cache_reuses_workspace_index_and_propagates_edits"
+        ));
         repo.commit("baseline");
 
         let shared = SharedEngineCache::new();
@@ -1383,28 +1375,7 @@ impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
     #[test]
     fn shared_cache_advances_workspace_generation_and_invalidates_clean_sources() {
         let mut repo = ael_testkit::TestRepo::new();
-        repo.write(
-            "Cargo.toml",
-            "[package]\nname = \"ws_gen\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        )
-        .with_kcl_mod("ws_gen", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("a") { title = "A", statement = "A.", uses = [ref.component("b")] }
-ael.Component("b") { title = "B", statement = "B." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs"), impl.file("src/lib.rs")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
-"#,
-            ),
-        )
-        .write("src/lib.rs", "pub mod a;\npub mod b;\n")
-        .write(
-            "src/a.rs",
-            "use crate::b::helper;\npub fn run() { helper(); }\n",
-        )
-        .write("src/b.rs", "pub fn helper() {}\n");
+        repo.copy_dir(ael_testkit::fixture_path!("unit_session_cache/shared_cache_advances_workspace_generation_and_invalidates_clean_sources/base")).with_kcl_mod("ws_gen", &[]);
         repo.commit("baseline");
 
         let shared = SharedEngineCache::new();
@@ -1420,32 +1391,12 @@ impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
         let gen1 = checker.live.workspace_generation;
 
         // Reader compiles an intermediate workspace W2 while checker still holds W1.
-        repo.spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("a") { title = "A", statement = "A v2.", uses = [ref.component("b")] }
-ael.Component("b") { title = "B", statement = "B." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs"), impl.file("src/lib.rs")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
-"#,
-            ),
-        );
+        repo.copy_dir(ael_testkit::fixture_path!("unit_session_cache/shared_cache_advances_workspace_generation_and_invalidates_clean_sources/v2"));
         let _ = reader.map().unwrap();
 
         // Now add a `forbids` violation in W3 with zero source edits. Checker must invalidate
         // `clean_sources` via monotonic `workspace_generation` (never raw pointer identity).
-        repo.spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("a") { title = "A", statement = "A v3.", forbids = [ref.component("b")] }
-ael.Component("b") { title = "B", statement = "B." }
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a.rs"), impl.file("src/lib.rs")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
-"#,
-            ),
-        );
+        repo.copy_dir(ael_testkit::fixture_path!("unit_session_cache/shared_cache_advances_workspace_generation_and_invalidates_clean_sources/v3"));
         let after = checker
             .check(&crate::CheckOptions {
                 allow_spec_edit: true,
@@ -1466,21 +1417,10 @@ impl.Bind(ref.component("b")) { code = [impl.glob("src/b.rs")] }
     #[test]
     fn concurrent_vet_and_map_with_spec_toggling_never_panics() {
         let mut repo = ael_testkit::TestRepo::new();
-        repo.write(
-            "Cargo.toml",
-            "[package]\nname = \"vet_race\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        )
-        .with_kcl_mod("vet_race", &[])
-        .spec(
-            "system.k",
-            &ael_testkit::kcl(
-                r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-"#,
-            ),
-        )
-        .write("src/lib.rs", "pub fn run() {}\n");
+        repo.copy_dir(ael_testkit::fixture_path!(
+            "unit_session_cache/concurrent_vet_and_map_with_spec_toggling_never_panics"
+        ))
+        .with_kcl_mod("vet_race", &[]);
         repo.commit("baseline");
 
         let shared = SharedEngineCache::new();

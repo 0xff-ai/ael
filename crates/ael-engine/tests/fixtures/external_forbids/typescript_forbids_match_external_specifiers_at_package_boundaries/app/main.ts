@@ -1,0 +1,27 @@
+import fs from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import 'fs';
+import 'fs/promises';
+import('node:child_process');
+import(`node:fs`);
+export * from 'node:crypto';
+import '@scope/secret/sub';
+require('fs');
+import '@aws-sdk/client-s3';
+import '@aws-sdk/client-s3/subpath';
+import 'express';
+import 'hono/utils';
+import 'zod';
+import 'fs-extra';
+import 'node:fs-extra';
+import '@scope/secret-extra/sub';
+import type { Stats } from 'node:fs';
+import { type ReadStream } from 'fs';
+type Crypto = typeof import('node:crypto');
+export type { Stats } from 'node:fs';
+function f(require: (s: string) => void) { require('fs'); }
+import './fs';
+import '/fs';
+import '../../fs';
+import { secret } from '../private/secret';
+import 'former_fs';

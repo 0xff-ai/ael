@@ -1,0 +1,4 @@
+[package]
+name='parser'
+[dependencies]
+paths={path='../paths'}

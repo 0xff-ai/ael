@@ -1,0 +1,3 @@
+---- MODULE inv ----
+Inv == TRUE
+====

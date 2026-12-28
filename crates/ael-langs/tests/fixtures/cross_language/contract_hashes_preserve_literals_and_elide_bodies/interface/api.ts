@@ -1,0 +1,1 @@
+export interface Api<T> { readonly x: "a  b"; get(t:T): T; }

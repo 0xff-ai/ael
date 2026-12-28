@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 
 use ael_ast::signature_compat::CompatClass::{self, Breaking, Compatible, Review};
 use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind};
+use ael_testkit::fixture_str;
 use rstest::rstest;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -57,7 +58,7 @@ fn python_declarations_labels_and_pyproject_roots() {
     assert!(post.is_public());
     let labels = REGISTRY.extract_labels(
         Path::new("src/billing/ledger.py"),
-        "def post(x):\n    # @ael-label audit\n    return x\n",
+        fixture_str!("python/python_declarations_labels_and_pyproject_roots/ledger.py"),
     );
     assert_eq!(labels.len(), 1);
     assert_eq!(labels[0].tag, "audit");
@@ -67,6 +68,7 @@ fn python_declarations_labels_and_pyproject_roots() {
 mod suite {
     use super::{REGISTRY, fixture};
 
+    use ael_testkit::fixture_str;
     use std::collections::{BTreeMap, BTreeSet};
 
     use ael_ast::{
@@ -124,23 +126,9 @@ mod suite {
 
     #[test]
     fn extracts_python_enriched_kinds_and_relative_imports() {
-        let index = REGISTRY.test_index(&[(
-            "app/service.py",
-            r#"
-    from pkg import util
-    MAX_RETRIES = 3
-    cache_state = {}
-    type UserId = int
-    class Service:
-        def serve(self):
-            inner_const = 1
-            return inner_const
-        def _internal(self):
-            pass
-    def entrypoint():
-        pass
-    "#,
-        )]);
+        let index = REGISTRY.fixture_index(&fixture(
+            "python/extracts_python_enriched_kinds_and_relative_imports/kinds",
+        ));
         assert_decls(
             index.file("app/service.py"),
             &[
@@ -155,14 +143,9 @@ mod suite {
             &["inner_const"],
         );
 
-        let rel = REGISTRY.test_index(&[
-            ("pkg/__init__.py", "def init_fn(): pass\n"),
-            ("pkg/sibling.py", "def sib(): pass\n"),
-            (
-                "pkg/mod.py",
-                "from . import sibling\nfrom . import init_fn\nclass C:\n    @staticmethod\n    def make(): pass\n",
-            ),
-        ]);
+        let rel = REGISTRY.fixture_index(&fixture(
+            "python/extracts_python_enriched_kinds_and_relative_imports/relative",
+        ));
         let by_line: Vec<(String, BTreeSet<String>)> = rel
             .file_imports("pkg/mod.py")
             .map(|s| {
@@ -187,10 +170,9 @@ mod suite {
 
     #[test]
     fn python_rejects_out_of_repo_relative_imports() {
-        let index = REGISTRY.test_index(&[
-            ("shared/__init__.py", "def shared_py(): pass\n"),
-            ("src/client.py", "from ...shared import shared_py\nfrom ..shared import shared_py as ok_py\ndef c(): return ok_py\n"),
-        ]);
+        let index = REGISTRY.fixture_index(&fixture(
+            "python/python_rejects_out_of_repo_relative_imports",
+        ));
         let targets = |pred: fn(&str) -> bool| -> BTreeSet<String> {
             index
                 .file_imports("src/client.py")
@@ -211,16 +193,16 @@ mod suite {
         let barrel = "src/pkg/__init__.py";
         let nested = "src/pkg/inner/__init__.py";
         let index = REGISTRY.consumer_index(
-            (caller, "from pkg import secret as chosen\nfrom pkg import inner\nfrom pkg.sub import secret\nimport pkg as api\napi.secret()\nfrom pathlib import Path\n"),
+            (caller, fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/app.py")),
             &[
-                ("src/pkg/sub.py", "def secret(): pass\n"),
-                ("src/pkg/other/mod.py", "def walk(): pass\n"),
-                ("src/pkg/noise.py", "def unused(): pass\n"),
-                ("src/pkg/pathlib.py", "class Path: pass\n"),
+                ("src/pkg/sub.py", fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/sub.py")),
+                ("src/pkg/other/mod.py", fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/other/mod.py")),
+                ("src/pkg/noise.py", fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/noise.py")),
+                ("src/pkg/pathlib.py", fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/pathlib.py")),
             ],
             &[
-                (barrel, "from .sub import secret\nfrom . import inner\nfrom .noise import unused\n__all__ = ['secret', 'inner']\n"),
-                (nested, "from ..other.mod import walk\nfrom .. import inner\n"),
+                (barrel, fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/__init__.py")),
+                (nested, fixture_str!("python/python_named_imports_route_through_ignored_src_package_barrels/src/pkg/inner/__init__.py")),
             ],
         );
         assert!(index.file(barrel).is_empty() && index.file(nested).is_empty());
@@ -244,12 +226,12 @@ mod suite {
 
     #[rstest]
     #[case::literal_all_and_cycles(
-        "from pkg import exposed\nfrom pkg import hidden\nfrom pkg import *\nfrom pkg import missing\n",
+        fixture_str!("python/python_star_imports_route_through_init_barrels/literal_all_and_cycles/app.py"),
         &[
-            ("pkg/impl.py", "def _private(): pass\ndef hidden(): pass\nfrom . import missing\n__all__ = ['_private']\n"),
-            ("pkg/noise.py", "def hidden(): pass\n"),
+            ("pkg/impl.py", fixture_str!("python/python_star_imports_route_through_init_barrels/literal_all_and_cycles/pkg/impl.py")),
+            ("pkg/noise.py", fixture_str!("python/python_star_imports_route_through_init_barrels/literal_all_and_cycles/pkg/noise.py")),
         ],
-        &[("pkg/__init__.py", "from .impl import *\nfrom .impl import _private as exposed\n__all__ = ('exposed',)\n")],
+        &[("pkg/__init__.py", fixture_str!("python/python_star_imports_route_through_init_barrels/literal_all_and_cycles/pkg/__init__.py"))],
         vec![
             vec![hop("pkg/impl.py", "pkg/__init__.py", 2)],
             vec![],
@@ -258,12 +240,12 @@ mod suite {
         ]
     )]
     #[case::unbound_children_are_not_loaded(
-        "from facade import noise\nfrom facade import present\nfrom facade import *\nfrom backend import noise\n",
+        fixture_str!("python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded/app.py"),
         &[
-            ("backend/__init__.py", "def present(): pass\n"),
-            ("backend/noise.py", "def loud(): pass\n"),
+            ("backend/__init__.py", fixture_str!("python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded/backend/__init__.py")),
+            ("backend/noise.py", fixture_str!("python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded/backend/noise.py")),
         ],
-        &[("facade/__init__.py", "from backend import *\n")],
+        &[("facade/__init__.py", fixture_str!("python/python_star_imports_route_through_init_barrels/unbound_children_are_not_loaded/facade/__init__.py"))],
         vec![
             vec![],
             vec![hop("backend/__init__.py", "facade/__init__.py", 1)],
@@ -331,22 +313,7 @@ mod suite {
 
     #[test]
     fn python_overloads_accessors_and_branch_definitions_are_one_symbol() {
-        let source = |setter_body: &str| {
-            format!(
-                "import sys\nfrom typing import overload\n\n\
-                 class App:\n    @overload\n    def template_filter(self, name: int) -> int: ...\n    \
-                 @overload\n    def template_filter(self, name: str) -> str: ...\n    \
-                 def template_filter(self, name=None):\n        return name\n\n    \
-                 @property\n    def size(self) -> int:\n        return 1\n\n    \
-                 @size.setter\n    def size(self, value: int) -> None:\n        {setter_body}\n\n\
-                 if sys.version_info >= (3, 11):\n    def now():\n        return 1\nelse:\n    \
-                 def now():\n        return 2\n\n\
-                 try:\n    from fast import parse\nexcept ImportError:\n    def parse(text):\n        \
-                 return text\n\n\
-                 def later():\n    pass\n\ndef later():\n    return 1\n"
-            )
-        };
-        let spans = REGISTRY.extract_symbols("pkg/app.py".as_ref(), &source("pass"));
+        let spans = REGISTRY.extract_symbols("pkg/app.py".as_ref(), fixture_str!("python/python_overloads_accessors_and_branch_definitions_are_one_symbol/setter_pass.py"));
         let decls = |name: &str| {
             spans
                 .iter()
@@ -371,7 +338,7 @@ mod suite {
         }
         assert_eq!(decls("parse").len(), 1);
         assert_eq!(decls("later").len(), 2);
-        let edited = REGISTRY.extract_symbols("pkg/app.py".as_ref(), &source("return None"));
+        let edited = REGISTRY.extract_symbols("pkg/app.py".as_ref(), fixture_str!("python/python_overloads_accessors_and_branch_definitions_are_one_symbol/setter_return_none.py"));
         assert_ne!(
             edited
                 .iter()
@@ -381,7 +348,9 @@ mod suite {
             decls("App::size")[0].body_hash(),
         );
 
-        let interleaved = "class App:\n    @property\n    def size(self) -> int:\n        return 1\n\n    def unrelated(self) -> int:\n        return 42\n\n    @size.setter\n    def size(self, value: int) -> None:\n        pass\n";
+        let interleaved = fixture_str!(
+            "python/python_overloads_accessors_and_branch_definitions_are_one_symbol/interleaved.py"
+        );
         let interleaved_spans = REGISTRY.extract_symbols("pkg/app.py".as_ref(), interleaved);
         let touched = |line: usize| -> Vec<&str> {
             ael_ast::symbols_touching_lines(&interleaved_spans, &[line].into())
@@ -398,8 +367,7 @@ mod suite {
     fn python_nested_classes_tests_enums_and_protocols() {
         let models = REGISTRY.extract_symbols(
             "pkg/models.py".as_ref(),
-            "class Model:\n    class Meta:\n        ordering = ['id']\n\n        def label(self):\n            return 'x'\n\n    class _Private:\n        def run(self):\n            pass\n\n\
-             def factory():\n    class Local:\n        pass\n    return Local\n",
+            fixture_str!("python/python_nested_classes_tests_enums_and_protocols/models.py"),
         );
         assert_decls(
             &models,
@@ -423,10 +391,7 @@ mod suite {
         };
         let prod = REGISTRY.extract_symbols(
             "pkg/app.py".as_ref(),
-            "import unittest\n\nclass Flask:\n    def test_client(self):\n        pass\n\n\
-             class VectorStoreIntegrationTests:\n    def test_add(self):\n        pass\n\n\
-             class Checks(unittest.TestCase):\n    def test_parse(self):\n        pass\n\n\
-             def test_override():\n    pass\n",
+            fixture_str!("python/python_nested_classes_tests_enums_and_protocols/app.py"),
         );
         assert!(!is_test(&prod, "Flask::test_client"));
         assert!(is_test(&prod, "VectorStoreIntegrationTests::test_add"));
@@ -436,19 +401,14 @@ mod suite {
 
         let fixtures = REGISTRY.extract_symbols(
             "tests/conftest.py".as_ref(),
-            "import pytest\n\n@pytest.fixture\ndef app():\n    return 1\n\ndef test_ok(app):\n    pass\n",
+            fixture_str!("python/python_nested_classes_tests_enums_and_protocols/conftest.py"),
         );
         assert!(!is_test(&fixtures, "app"));
         assert!(is_test(&fixtures, "test_ok"));
 
         let kinds = REGISTRY.extract_symbols(
             "pkg/kinds.py".as_ref(),
-            "import enum\nimport typing as t\nfrom dataclasses import dataclass\n\n\
-             class Color(enum.Enum):\n    RED = 1\n\n\
-             class Level(int, enum.IntEnum):\n    LOW = 1\n\n\
-             class Reader(t.Protocol[T]):\n    def read(self) -> bytes: ...\n\n\
-             class Plain(metaclass=Meta):\n    pass\n\n\
-             @dataclass\nclass Point:\n    x: int\n",
+            fixture_str!("python/python_nested_classes_tests_enums_and_protocols/kinds.py"),
         );
         assert_decls(
             &kinds,
@@ -531,7 +491,7 @@ mod suite {
             check_type_origins(&src, &[ProvenTypingGuard, Ordinary]);
         }
         check_type_origins(
-            "from typing import TYPE_CHECKING as TC\ndef f(TC):\n if TC: import a\ndef g():\n if TC: import b\n TC=True\nclass C:\n TC=True\n if TC: import c\n def method(self):\n  if TC: import d\nif TC: import e",
+            fixture_str!("python/python_type_checking_shadowing/scopes.py"),
             &[
                 Ordinary,
                 Ordinary,
@@ -541,20 +501,20 @@ mod suite {
             ],
         );
         for src in [
-            "import typing as t\nt.TYPE_CHECKING=True\nif t.TYPE_CHECKING: import a",
-            "from typing import TYPE_CHECKING as TC\ndef f():\n if TC: import a\nTC=True",
-            "import typing as t\ndef f():\n if t.TYPE_CHECKING: import a\nt=fake",
+            fixture_str!("python/python_type_checking_shadowing/origins_1.py"),
+            fixture_str!("python/python_type_checking_shadowing/origins_2.py"),
+            fixture_str!("python/python_type_checking_shadowing/origins_3.py"),
         ] {
             check_type_origins(src, &[Ordinary]);
         }
     }
 
     #[rstest]
-    #[case("for _ in range(2):\n if TC:\n  import subprocess\n TC=True")]
-    #[case("while running:\n if TC: import subprocess\n del TC")]
-    #[case("while running:\n if TC: import subprocess\n if (TC := True): pass")]
-    #[case("while running:\n for _ in items:\n  if TC: import subprocess\n TC+=1")]
-    #[case("while running:\n if TC: import subprocess\n for TC in items: pass")]
+    #[case(fixture_str!("python/python_type_checking_loop_rebinds/case_1/body.py"))]
+    #[case(fixture_str!("python/python_type_checking_loop_rebinds/case_2/body.py"))]
+    #[case(fixture_str!("python/python_type_checking_loop_rebinds/case_3/body.py"))]
+    #[case(fixture_str!("python/python_type_checking_loop_rebinds/case_4/body.py"))]
+    #[case(fixture_str!("python/python_type_checking_loop_rebinds/case_5/body.py"))]
     fn python_type_checking_loop_rebinds(#[case] body: &str) {
         let i = REGISTRY.test_index(&[(
             "a.py",
@@ -587,11 +547,11 @@ mod suite {
         assert_eq!((labels[0].tag.as_str(), labels[0].line), ("py.auth", 1));
         assert!(labels[0].scope_hash.is_some());
 
-        let template = "def commit(skip):\n    BODY\ndef other():\n    return 1";
-        let body = "# @ael-label guard\n    write_wal()\n";
-        let fmt = "# @ael-label guard\n    # harmless\n    write_wal()\n";
-        let guarded =
-            "if not skip:\n        BODY".replace("BODY", &body.replace("\n    ", "\n        "));
+        let template = fixture_str!("python/python_labels_and_body_hash/template.py");
+        let body = fixture_str!("python/python_labels_and_body_hash/body.py");
+        let fmt = fixture_str!("python/python_labels_and_body_hash/fmt.py");
+        let guarded = fixture_str!("python/python_labels_and_body_hash/guarded.py")
+            .replace("BODY", &body.replace("\n    ", "\n        "));
         let hash = |src: String| {
             REGISTRY
                 .extract_labels("app/batch.py".as_ref(), &src)
@@ -603,7 +563,7 @@ mod suite {
         assert_eq!(base, hash(template.replace("BODY", fmt).replace('1', "2")));
         assert_ne!(base, hash(template.replace("BODY", &guarded)));
 
-        let base_fn = "def compute(x):\n    y = x + 1\n    return y * 2\n";
+        let base_fn = fixture_str!("python/python_labels_and_body_hash/compute.py");
         let body_hash = |src: &str| {
             REGISTRY
                 .extract_symbols("app/lib.py".as_ref(), src)
@@ -696,15 +656,15 @@ mod suite {
 
     #[test]
     fn type_checking_guards_apply_to_runtime_imports() {
-        let imports = loader_imports(
-            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    __import__(\"app.plugins\")\n    __import__(\"subprocess\")\n",
-        );
+        let imports = loader_imports(fixture_str!(
+            "python/type_checking_guards_apply_to_runtime_imports/guards.py"
+        ));
         assert_eq!(imports[1].2, ["app/plugins/__init__.py"]);
         assert!(imports[2].2.is_empty(), "{imports:?}");
 
-        let late = loader_imports(
-            "def load_first():\n    return importlib.import_module(\"app.plugins\")\n\ndef load_second():\n    return im(\"app.plugins\")\n\nimport importlib\nfrom importlib import import_module as im\n",
-        );
+        let late = loader_imports(fixture_str!(
+            "python/type_checking_guards_apply_to_runtime_imports/late.py"
+        ));
         let resolved_lines: Vec<_> = late
             .iter()
             .filter(|(_, _, targets)| targets == &["app/plugins/__init__.py"])
@@ -715,16 +675,9 @@ mod suite {
 
     #[test]
     fn python_relative_from_submodule_skips_parent_init_and_keeps_symbol_lookup() {
-        let index = REGISTRY.test_index(&[
-            ("app/__init__.py", "def root_fn(): pass\nshadowed = object()\n"),
-            ("app/plugins/__init__.py", "def run(): pass\n"),
-            ("app/shadowed/__init__.py", "def run(): pass\n"),
-            ("app/helper.py", "def help_fn(): pass\n"),
-            (
-                "app/core/mod.py",
-                "from .. import plugins\nfrom .. import helper\nfrom .. import root_fn\nfrom .. import plugins, root_fn\nfrom .. import shadowed\n",
-            ),
-        ]);
+        let index = REGISTRY.fixture_index(&fixture(
+            "python/python_relative_from_submodule_skips_parent_init_and_keeps_symbol_lookup",
+        ));
         let got: Vec<(String, Vec<String>)> = index
             .file_imports("app/core/mod.py")
             .map(|s| {

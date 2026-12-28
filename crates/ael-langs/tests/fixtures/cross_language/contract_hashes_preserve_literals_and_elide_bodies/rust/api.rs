@@ -1,0 +1,1 @@
+trait Api<T> { type A: Send = T; const S: &str = r#"a  b"#; fn get(x: T) -> (T,) { (x,) } }

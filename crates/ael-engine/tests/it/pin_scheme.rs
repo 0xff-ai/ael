@@ -1,18 +1,20 @@
 use super::index_config::{commit, configure, contracts};
-use crate::{accepted_opts, assert_diag, assert_no_rule, open_engine, snapshot_diffs};
+use crate::{
+    accepted_opts, assert_diag, assert_no_rule, fixture_path, open_engine, snapshot_diffs,
+};
 use DiffTarget::{Revision, Worktree};
 use EngineError::InvalidInput;
 use PINS_REL_PATH as PINS;
 use PinnedChangeStatus::*;
 use ael_engine::*;
 use ael_model::{Rule::*, Severity::Error, views::PinState::*};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::{TestRepo, fixture_str, kcl};
 use itertools::Itertools;
 use rstest::rstest;
 use serde_json::{Value, json};
 
 const API: &str = "src/api.rs";
-const SERVICE: &str = "pub trait Service {\n type Item: Send;\n const SIZE: usize = 1;\n fn handle(&self, x: u8) -> u32;\n fn count() -> u32 { 1 }\n}\n";
+const SERVICE: &str = fixture_str!("pin_scheme/shared/service/api.rs");
 const SYMBOL: &str = "impl.symbol('Service')";
 const MEMBER: &str = "impl.symbol('Service'),impl.symbol('Service::handle')";
 const SPLIT: &str = "ael.Operation(ref.component('api'),'call') { title='Call', statement='Handle a request.' }\nimpl.Bind(ref.component('api').operation('call')) { code=[impl.symbol('Service::handle')] }";
@@ -126,12 +128,7 @@ fn member_span(
     r.write(file, &edit);
     changed(&mut e, lines);
     if extra == SPLIT {
-        r.spec("changes/handle.k",r#"import ael.change
-import ael.ref
-change.Change("handle") {
- title="Handle", statement="Migrate the method.", base="HEAD", rationale="Widen the argument."
- waivers=[change.Waiver { rule="drift/signature-changed", scope=[ref.component("api").operation("call")], reason="Accept the wider argument." }]
-}"#);
+        r.copy_dir(fixture_path("pin_scheme/member_span/handle_change"));
         changed(&mut e, &[1]);
     }
 }

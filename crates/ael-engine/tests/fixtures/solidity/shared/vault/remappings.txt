@@ -1,0 +1,2 @@
+@core/=src/core/
+@app/=src/app/

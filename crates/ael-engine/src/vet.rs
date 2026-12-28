@@ -1025,7 +1025,7 @@ impl VetReport {
 
 #[cfg(test)]
 mod tests {
-    use ael_testkit::{TestRepo, kcl, kcl_change};
+    use ael_testkit::{TestRepo, fixture_path};
 
     use crate::{Engine, EngineConfig, VetOptions, init_workspace_with_auto_ignores};
 
@@ -1034,34 +1034,9 @@ mod tests {
         let repo = TestRepo::non_git();
         // `app/main.c` includes `umbrella/server.h`, which includes `base/ae.h`.
         // So `app -> umbrella` is DIRECT, while `app -> base` is TRANSITIVE only!
-        repo.write("src/base/ae.h", "void ae(void);\n")
-            .write("src/umbrella/server.h", "#include \"../base/ae.h\"\n")
-            .write("src/app/main.c", "#include \"../umbrella/server.h\"\n");
+        repo.copy_dir(fixture_path!("unit_vet/vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity/files"));
         init_workspace_with_auto_ignores(repo.root(), Some("c_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App"
-    statement = "Application entrypoint."
-    uses = [ref.component("umbrella")]
-    forbids = [ref.component("base")]
-}
-ael.Component("umbrella") {
-    title = "Umbrella"
-    statement = "Shared umbrella header."
-    uses = [ref.component("base")]
-}
-ael.Component("base") {
-    title = "Base"
-    statement = "Low-level base."
-}
-
-impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/umbrella/**")] }
-impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
-"#),
-        );
+        repo.copy_dir(fixture_path!("unit_vet/vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity/spec"));
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine.vet(&VetOptions::default()).unwrap();
@@ -1086,30 +1061,7 @@ impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
         assert_eq!(report.failing_forbids.items[0].to, "base");
 
         // Iterative re-vet after a `.ael/` edit keeps SymbolIndex warm.
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App"
-    statement = "Updated statement."
-    uses = [ref.component("umbrella")]
-    forbids = [ref.component("base")]
-}
-ael.Component("umbrella") {
-    title = "Umbrella"
-    statement = "Shared umbrella header."
-    uses = [ref.component("base")]
-}
-ael.Component("base") {
-    title = "Base"
-    statement = "Low-level base."
-}
-
-impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/umbrella/**")] }
-impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
-"#),
-        );
+        repo.copy_dir(fixture_path!("unit_vet/vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity/updated"));
         let second = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(second.agreements.items.len(), 2);
     }
@@ -1117,29 +1069,13 @@ impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
     #[test]
     fn vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges() {
         let repo = TestRepo::non_git();
-        repo.write(
-            "src/a/main.ts",
-            "import { b } from '../b/b';\nimport { c } from '../c/c';\nexport const a = b + c;\n",
-        )
-        .write("src/b/b.ts", "export const b = 1;\n")
-        .write("src/c/c.ts", "export const c = 2;\n");
+        repo.copy_dir(fixture_path!(
+            "unit_vet/vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges/files"
+        ));
         init_workspace_with_auto_ignores(repo.root(), Some("oneway_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("a") {
-    title = "A"
-    statement = "Declares use of B only."
-    uses = [ref.component("b")]
-}
-ael.Component("b") { title = "B", statement = "B module." }
-ael.Component("c") { title = "C", statement = "C module." }
-
-impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
-impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
-impl.Bind(ref.component("c")) { code = [impl.glob("src/c/**")] }
-"#),
-        );
+        repo.copy_dir(fixture_path!(
+            "unit_vet/vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges/spec"
+        ));
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine
@@ -1183,26 +1119,13 @@ impl.Bind(ref.component("c")) { code = [impl.glob("src/c/**")] }
     #[test]
     fn vet_supports_partial_draft_component_focus_and_section_paging() {
         let repo = TestRepo::non_git();
-        repo.write(
-            "src/api/a.ts",
-            "import { b } from '../core/b';\nimport { c } from '../util/c';\nexport const a = b + c;\n",
-        )
-        .write("src/core/b.ts", "export const b = 1;\n")
-        .write("src/util/c.ts", "export const c = 2;\n")
-        .write("src/extra/d.ts", "export const d = 3;\n");
+        repo.copy_dir(fixture_path!(
+            "unit_vet/vet_supports_partial_draft_component_focus_and_section_paging/files"
+        ));
         init_workspace_with_auto_ignores(repo.root(), Some("partial_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("api") { title = "API", statement = "HTTP layer." }
-ael.Component("core") { title = "Core", statement = "Core domain." }
-ael.Component("util") { title = "Util", statement = "Helpers." }
-
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("util")) { code = [impl.glob("src/util/**")] }
-"#),
-        );
+        repo.copy_dir(fixture_path!(
+            "unit_vet/vet_supports_partial_draft_component_focus_and_section_paging/spec"
+        ));
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let full = engine.vet(&VetOptions::default()).unwrap();
@@ -1238,29 +1161,13 @@ impl.Bind(ref.component("util")) { code = [impl.glob("src/util/**")] }
     #[test]
     fn vet_honors_active_change_waivers_on_failing_forbids() {
         let mut repo = TestRepo::new();
-        repo.write(
-            "src/app/main.ts",
-            "import { secret } from '../db/secret';\nexport const x = secret;\n",
-        )
-        .write("src/db/secret.ts", "export const secret = 1;\n");
+        repo.copy_dir(fixture_path!(
+            "unit_vet/vet_honors_active_change_waivers_on_failing_forbids/files"
+        ));
         init_workspace_with_auto_ignores(repo.root(), Some("waiver_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App"
-    statement = "Application layer."
-    forbids = [ref.component("db")]
-}
-ael.Component("db") {
-    title = "DB"
-    statement = "Database layer."
-}
-
-impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("db")) { code = [impl.glob("src/db/**")] }
-"#),
-        );
+        repo.copy_dir(fixture_path!(
+            "unit_vet/vet_honors_active_change_waivers_on_failing_forbids/spec"
+        ));
         repo.commit("initial");
 
         // Without waiver: Failing forbids reports `app -> db`.
@@ -1269,26 +1176,9 @@ impl.Bind(ref.component("db")) { code = [impl.glob("src/db/**")] }
         assert_eq!(before.failing_forbids.total, 1);
 
         // With active Change waiver: Failing forbids is empty (matching `ael check`).
-        repo.spec(
-            "changes/migrate_db.k",
-            &kcl_change(
-                r#"
-change.Change("migrate_db") {
-    title = "Migrate DB boundary"
-    statement = "Temporarily waive legacy app -> db import while migrating."
-    rationale = "Tracked DB boundary migration."
-    base = "HEAD"
-    waivers = [
-        change.Waiver {
-            rule = "arch/forbidden-dep"
-            scope = [ref.component("app")]
-            reason = "Tracked migration"
-        }
-    ]
-}
-"#,
-            ),
-        );
+        repo.copy_dir(fixture_path!(
+            "unit_vet/vet_honors_active_change_waivers_on_failing_forbids/change"
+        ));
         let after = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(
             after.failing_forbids.total, 0,
@@ -1301,32 +1191,9 @@ change.Change("migrate_db") {
     fn vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision() {
         let repo = TestRepo::new();
         repo.with_kcl_mod("mixed_repo", &[]);
-        repo.write("src/core/a.ts", "export const a = 1;\n");
-        repo.write(
-            "src/api/index.ts",
-            "import { a } from '../core/a';\nexport const v = a;\n",
-        );
-        repo.write("native/b.h", "int b(void);\n");
-        repo.write(
-            "native/a.c",
-            "#include \"b.h\"\nint a(void) { return b(); }\n",
-        );
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Core TS." }
-ael.Component("api") { title = "API", statement = "API TS." }
-ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall." }
-ael.Component("native_a") { title = "Native A", statement = "C caller." }
-ael.Component("native_b") { title = "Native B", statement = "C callee." }
-
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
-impl.Bind(ref.component("catchall")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("native_a")) { code = [impl.glob("native/a.c")] }
-impl.Bind(ref.component("native_b")) { code = [impl.glob("native/b.h")] }
-"#),
-        );
+        repo.copy_dir(fixture_path!(
+            "unit_vet/vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision"
+        ));
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine
@@ -1383,13 +1250,9 @@ impl.Bind(ref.component("native_b")) { code = [impl.glob("native/b.h")] }
             format!("{kcl_mod}\n[ael]\nignore = [\"src/other.c\"]\n"),
         )
         .unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("comp_a") { title = "A", statement = "A component." }
-impl.Bind(ref.component("comp_a")) { code = [impl.glob("src/a.c")] }
-"#),
-        );
+        repo.copy_dir(fixture_path!(
+            "unit_vet/vet_and_anchors_exclude_ignored_prod_files_and_include_non_indexed_tcl_tests"
+        ));
         for i in 0..6 {
             repo.write("src/a.c", &format!("int a(void) {{ return {i}; }}\n"));
             repo.write(

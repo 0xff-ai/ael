@@ -1,3 +1,4 @@
+use crate::fixture_path;
 use ael_engine::{
     AnchorScanOptions, AnchorTargetStatus, Engine, EngineConfig, RefPrecision, RefRouteKind,
     RefTargetKind, RefsDirection, RefsScanOptions, ScanOptions, render_refs_markdown,
@@ -130,16 +131,7 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
     assert!(names[..2].contains(&"request") && names[..2].contains(&"fetch"));
 
     let repo = rust_repo("anchors");
-    repo.write(
-        "src/lib.rs",
-        "pub fn recall() {}\npub struct Client;\nimpl Client { pub fn call(&self) {} }\npub fn call() {}\npub fn run() {}\npub(crate) fn hidden() {}\nfn private() {}\npub fn add_routes() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn inline_ok() { super::run(); }\n}\n",
-    )
-    .write("src/alt.rs", "pub fn run() {}\npub fn add_route() {}\n")
-    .write("src/jobs.ts", "export class Job { start() {} }\n")
-    .write("src/hono.ts", "export class Hono { #dispatch() {} }\n")
-    .write("jobs/store.go", "package storage\nfunc Open() {}\n")
-    .write("notes.txt", "doc\n")
-    .write("tests/suite.rs", "use anchors::run;\npub fn setup() {}\n#[test]\nfn external() { run(); }\n");
+    repo.copy_dir(fixture_path("repository_queries/anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets"));
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
     let scoped = engine
@@ -332,20 +324,7 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
 #[test]
 fn refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity() {
     let repo = rust_repo("svc");
-    repo.write(
-        "src/config/inner.rs",
-        "pub fn reload() -> bool { true }\n#[cfg(test)] mod t { #[test] fn reload_unit() { assert!(super::reload()); } }\n",
-    )
-    .write("src/config/mod.rs", "mod inner;\npub use inner::reload;\n")
-    .write(
-        "src/admin.rs",
-        "use crate::config::reload as reload_cfg;\npub fn handle() -> bool { reload_cfg() }\n#[cfg(test)] mod t { use crate::config::reload; #[test] fn admin_check() { assert!(reload()); } }\n",
-    )
-    .write("src/lib.rs", "pub mod config;\npub mod admin;\n")
-    .write(
-        "tests/it_reload.rs",
-        "use svc::config::reload;\n#[test] fn it_works() { assert!(reload()); }\n",
-    );
+    repo.copy_dir(fixture_path("repository_queries/refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity/rust"));
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine
         .scan_refs_report(&RefsScanOptions {
@@ -423,30 +402,7 @@ fn refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity() {
 
     // TypeScript barrels, enclosing types, file leads, and ambiguity/missing errors.
     let ts = TestRepo::non_git();
-    ts.write("package.json", "{\"name\":\"web\"}\n")
-        .write(
-            "src/host.ts",
-            "export interface Host { id: string }\nexport class Hono { request() {} }\nexport function request() {}\n",
-        )
-        .write("src/index.ts", "export { type Host } from './host';\n")
-        .write(
-            "src/consumer.ts",
-            "import type { Host } from './index';\nexport type H = Host;\n",
-        )
-        .write(
-            "src/app.ts",
-            "import { Hono } from './host';\nnew Hono().request();\n",
-        )
-        .write(
-            "src/other.ts",
-            "import { request } from './host';\nrequest();\n",
-        )
-        .write(
-            "src/ns.ts",
-            "import * as api from './host';\nnew api.Hono().request();\n",
-        )
-        .write("src/dup_a.ts", "export function collide() { return 1; }\n")
-        .write("src/dup_b.ts", "export function collide() { return 2; }\n");
+    ts.copy_dir(fixture_path("repository_queries/refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity/typescript"));
     let mut ts_engine = Engine::new(EngineConfig::new(ts.root())).unwrap();
     let host = ts_engine
         .scan_refs_report(&RefsScanOptions {
@@ -506,15 +462,7 @@ fn refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity() {
 
     // Go honesty limits.
     let go = TestRepo::non_git();
-    go.write("go.mod", "module example.com/app\n\ngo 1.22\n")
-        .write(
-            "pkg/store/client.go",
-            "package store\ntype Client struct{}\nfunc (c Client) Get() int { return 1 }\n",
-        )
-        .write(
-            "pkg/app/app.go",
-            "package app\nimport \"example.com/app/store\"\nfunc Use() int { return store.Get() }\n",
-        );
+    go.copy_dir(fixture_path("repository_queries/refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity/go"));
     let mut go_engine = Engine::new(EngineConfig::new(go.root())).unwrap();
     let go_rep = go_engine
         .scan_refs_report(&RefsScanOptions {
@@ -585,18 +533,9 @@ fn refs_report_handles_rust_ts_go_c_cuda_directions_honesty_and_ambiguity() {
 #[test]
 fn rust_trait_members_inherit_visibility() {
     let repo = rust_repo("traits");
-    repo.write(
-        "src/lib.rs",
-        "
-pub trait Api { fn required(); fn provided() {} const LIMIT: usize; type Item; }
-trait Local { fn required(); }
-pub(crate) trait Shared { fn required(); }
-mod sealed { pub mod nested { pub trait Sealed { fn seal(); type Token; const ID: u8; } } }
-pub(crate) mod inner { pub trait Internal { fn call(); } }
-struct Impl;
-impl Impl { fn helper() {} }
-",
-    );
+    repo.copy_dir(fixture_path(
+        "repository_queries/rust_trait_members_inherit_visibility",
+    ));
     let report = Engine::new(EngineConfig::new(repo.root()))
         .unwrap()
         .scan_anchors_report(&AnchorScanOptions {

@@ -2,7 +2,7 @@
 
 use std::process::{Command, Output};
 
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, fixture_path};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -32,31 +32,7 @@ enum Decision {
 fn boundary_repo() -> TestRepo {
     let repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
-        .write(CALLER, CLEAN)
-        .write("src/legacy/index.ts", "export const legacy = true;\n")
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("caller") {
-    title = "Fixture", statement = "Independent caller."
-    forbids = [ael.Forbid(ref.component("legacy")) {
-        per = [ref.constraint("standalone")]
-        reason = "Keep the caller independent."
-    }]
-}
-ael.Component("legacy") { title = "Fixture", statement = "Legacy services." }
-ael.Constraint("standalone") {
-    category = "platform"
-    title = "Fixture", statement = "Use standalone services."
-    scope = [ref.component("caller")]
-}
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller/**")] }
-impl.Bind(ref.component("legacy")) { code = [impl.glob("src/legacy/**")] }
-"#,
-        );
+        .copy_dir(fixture_path!("pi_hook/shared/boundary_repo"));
     repo
 }
 

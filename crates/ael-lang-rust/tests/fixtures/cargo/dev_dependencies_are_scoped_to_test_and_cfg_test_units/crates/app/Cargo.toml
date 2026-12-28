@@ -1,0 +1,4 @@
+[package]
+name='app'
+[dev-dependencies]
+secret={path='../secret'}

@@ -3,16 +3,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use ael_testkit::TestRepo;
-
-const SYSTEM_K: &str = r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("ledger") { title = "Ledger", statement = "Keeps balances." }
-ael.Invariant("safe") { title = "Safe", statement = "Stays positive.", scope = [ref.component("ledger")] }
-impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proof.txt")] }
-"#;
+use ael_testkit::{TestRepo, fixture_path};
 
 fn run_ael(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ael"))
@@ -32,8 +23,7 @@ fn exit_code(root: &Path, args: &[&str]) -> Option<i32> {
 fn pinned_repo() -> TestRepo {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
-        .write("proof.txt", "ok")
-        .spec("system.k", SYSTEM_K);
+        .copy_dir(fixture_path!("diff_review_gate/shared/pinned_repo"));
     assert_eq!(exit_code(repo.root(), &["pin"]), Some(0));
     repo.commit("pinned fixture");
     repo
@@ -63,9 +53,9 @@ fn each_level_fails_its_own_changes() {
 #[test]
 fn review_required_lists_an_added_gap() {
     let repo = pinned_repo();
-    let gap =
-        r#"impl.Bind(ref.invariant("safe")) { gaps = [impl.Gap { reason = "Crash recovery" }] }"#;
-    repo.spec("system.k", &format!("{SYSTEM_K}{gap}\n"));
+    repo.copy_dir(fixture_path!(
+        "diff_review_gate/review_required_lists_an_added_gap/gapped"
+    ));
 
     let output = run_ael(repo.root(), &["diff", "--fail-on=review-required"]);
 

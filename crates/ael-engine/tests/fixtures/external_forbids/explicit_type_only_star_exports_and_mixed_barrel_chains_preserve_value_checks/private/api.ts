@@ -1,0 +1,1 @@
+export type Secret = string; export const value = 1;

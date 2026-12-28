@@ -1,0 +1,4 @@
+[package]
+name='macros'
+[dependencies]
+hir-ty={path='../hir-ty'}

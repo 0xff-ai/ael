@@ -1,0 +1,1 @@
+void local(void);

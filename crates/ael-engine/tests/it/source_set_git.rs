@@ -1,8 +1,8 @@
-use crate::{accepted_opts, open_engine, write_minimal_workspace};
+use crate::{accepted_opts, fixture_path, open_engine, write_minimal_workspace};
 use ael_ast::{LoweringCache, RepoPath, resolve::ProbeStatus::*};
 use ael_engine::{DiffTarget::*, GitRepo, GitRev};
 use ael_model::{Rule::*, Severity::Warning};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::TestRepo;
 use rstest::rstest;
 use std::{fs, path::Path};
 
@@ -278,18 +278,9 @@ fn rejected_manifests_and_lossy_sources() -> anyhow::Result<()> {
 fn unavailable_probe() -> anyhow::Result<()> {
     let mut r = TestRepo::new();
     let p = "private/hidden.ts";
-    let spec = kcl(r#"
-ael.Component("caller") { title="Caller", statement="Caller", forbids=[ref.component("private")] }
-ael.Component("private") { title="Private", statement="Private" }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
-"#);
-    r.with_kcl_mod("repo", &[]).spec("system.k", &spec);
-    fixture!(r,
-        "src/main.ts" => "import '../private/hidden';",
-        "private/known.ts" => "",
-        ".gitignore" => p,
-    );
+    r.with_kcl_mod("repo", &[])
+        .copy_dir(fixture_path("source_set_git/unavailable_probe"))
+        .write(".gitignore", p);
     let base = GitRev::parse(r.commit("base"))?;
     let out = TestRepo::non_git();
     out.write("secret.ts", "export {};");
