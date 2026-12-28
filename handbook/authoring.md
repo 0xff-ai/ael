@@ -73,7 +73,7 @@ A `parent` does not restrict who may use its children. A component may use any o
 
 Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.Extern("etcd")`, and bind its packages with `impl.Package`.
 
-Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, its lifecycle or what its readers can count on affects a correct edit.
+Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, its lifecycle or what its readers can count on affects a correct edit. Both name the component they belong to in `owner`, which decides what they may call and access, whose waivers and `Change` scopes cover them, and which files their symbols are looked up in first. To move one to another component, change `owner`. Its ID stays the same, and `ael diff` lists the move as breaking.
 
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
@@ -311,7 +311,7 @@ ael.Operation(ref.Component("accounts"), "apply_posting") {
     title = "Apply posting"
     statement = "Applies a committed zero-sum ledger entry's leg deltas to the in-memory balance cache."
     writes = [ref.Component("accounts").state("balance_cache")]
-    pre = ["Entry has already been appended to ledger::journal."]
+    pre = ["Entry has already been appended to `journal`."]
     post = ["Cached balances reflect every leg of the committed entry."]
     preserves = [ref.Invariant("balanced_double_entry")]
 }
@@ -385,14 +385,13 @@ Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.ledger:
 
 Use `.ael/ext/*.k` for rules specific to your repository. Subclass a core kind, add typed fields and constrain them with a `check:` block. For example, an idempotent endpoint must name its retry header.
 
-A top-level kind takes `[slug: str]` and sets `id = slug`. A kind owned by a component (`State`, `Operation`) takes `[comp: ael.ComponentRef, slug: str]` and sets both `id` and `component`. Save this schema in `.ael/ext/endpoint.k`.
+The new kind takes its ID as the parameter `_id` and sets `id = _id`, because KCL does not allow a parameter with the name of a field. A subclass of `State` or `Operation` inherits the required field `owner`. Save this schema in `.ael/ext/endpoint.k`.
 
 ```kcl
 import ael
 
-schema Endpoint[comp: ael.ComponentRef, slug: str](ael.Operation):
-    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
-    component: ael.ComponentRef = comp
+schema Endpoint[_id: str](ael.Operation):
+    id = _id
     subtype = "endpoint"
     idempotent: bool = False
     idempotency_header?: str

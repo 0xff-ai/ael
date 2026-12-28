@@ -881,15 +881,10 @@ fn validate_entity_key(value: &str) -> Result<(), ApiRejection> {
     let ok = value.split_once('.').is_some_and(|(kind, rest)| {
         !kind.is_empty()
             && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-            && match rest.split_once("::") {
-                Some((owner, slug)) => !slug.contains("::") && valid_seg(owner) && valid_seg(slug),
-                None => valid_seg(rest),
-            }
+            && valid_seg(rest)
     });
     if !ok {
-        return Err(ApiRejection::bad_request(
-            "key must be `<kind>.<id>` or `<kind>.<component>::<id>`",
-        ));
+        return Err(ApiRejection::bad_request("key must be `<kind>.<id>`"));
     }
     Ok(())
 }

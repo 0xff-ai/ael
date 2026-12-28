@@ -1791,7 +1791,16 @@ impl Engine {
             .filter(|old| old.scheme != pin.scheme)
             .map(|old| bound.reproject_pins(&pin, old.scheme));
         let snapshot = recorded.as_ref().unwrap_or(&pin);
-        let mut delta = PinDelta::between(prior, snapshot);
+        let renames =
+            prior.map_or_else(BTreeMap::new, |old| old.owner_qualified_keys(bound.graph()));
+        // Under the new keys the delta lists only hashes that differ.
+        let renamed = prior.map(|old| old.clone().with_renamed_entities(&renames));
+        let mut delta = PinDelta::between(renamed.as_ref(), snapshot);
+        delta.items.extend(
+            renames
+                .iter()
+                .map(|(old, new)| format!("entity `{old}` (renamed to `{new}`)")),
+        );
         if mode == PinMode::Migrate && prior != Some(snapshot) {
             if delta.items.is_empty() {
                 delta.items.push("pinfile contains empty entries".into());

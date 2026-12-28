@@ -4,7 +4,7 @@ import { fixture } from '../testing/live';
 import { historySummary, provenanceRows, shortDate } from './provenance';
 
 const report = (path: string) => fixture(path, HistoryReport);
-const runCheck = report('self/history/operation.ael_engine.run_check.json');
+const runCheck = report('self/history/operation.run_check.json');
 
 const history = (r: typeof runCheck) => {
   if (r.git.status !== 'history') throw new Error('fixture has history');
@@ -33,9 +33,9 @@ describe('provenanceRows', () => {
       commit(seed, 3, '2026-12-02T10:00:00Z'),
       commit(seed, 4, '2026-12-04T10:00:00Z'),
     ];
-    const rows = provenanceRows({ ...git, value: [...value].reverse() }, 'ael_engine::run_check');
+    const rows = provenanceRows({ ...git, value: [...value].reverse() }, 'run_check');
     expect(rows.map((r) => r.commit.hash)).toEqual(
-      provenanceRows({ ...git, value }, 'ael_engine::run_check').map((r) => r.commit.hash),
+      provenanceRows({ ...git, value }, 'run_check').map((r) => r.commit.hash),
     );
     expect(rows.map((r) => r.date)).toEqual([
       '2026-12-04',
@@ -49,8 +49,8 @@ describe('provenanceRows', () => {
     const git = history(runCheck);
     const seed = git.value[0];
     if (seed === undefined) throw new Error('expected at least one commit');
-    const current = 'ael_engine::run_check';
-    const prior = 'ael_engine::check_drift';
+    const current = 'run_check';
+    const prior = 'check_drift';
     const value = [{ ...seed, event: 'renamed' as const, matched_names: [current, prior] }];
     expect(provenanceRows({ ...git, value }, current).map((row) => row.formerly)).toEqual([prior]);
   });
@@ -70,7 +70,7 @@ describe('shortDate and historySummary', () => {
     expect(shortDate('garbage', 2026)).toBe('garbage');
   });
   it('says how many changes, the latest and by whom, and tallies the events', () => {
-    const rows = provenanceRows(history(runCheck), 'ael_engine::run_check');
+    const rows = provenanceRows(history(runCheck), 'run_check');
     const year = Number(rows[0]?.date.slice(0, 4));
     const s = historySummary(rows, year);
     expect(s.count).toBe(rows.length === 1 ? '1 change' : `${rows.length} changes`);
@@ -86,7 +86,7 @@ describe('shortDate and historySummary', () => {
   });
 
   it('says one change in the singular, and nothing latest without commits', () => {
-    const rows = provenanceRows(history(runCheck), 'ael_engine::run_check').slice(0, 1);
+    const rows = provenanceRows(history(runCheck), 'run_check').slice(0, 1);
     expect(historySummary(rows, 2026).count).toBe('1 change');
     expect(historySummary([], 2026)).toEqual({ count: '0 changes', events: [] });
   });

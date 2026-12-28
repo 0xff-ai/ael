@@ -233,7 +233,7 @@ define_rules! {
         slug: "security/taint",
         category: Security,
         statement: "Fires when `[ael] packs` enables `security` and untrusted input reaches a privileged operation or is written to `validated` or `trusted` state, or an untrusted component reaches `secret` state or interfaces, without passing an operation that `sanitizes` an in-scope `security` or `safety` invariant.",
-        fix: "Insert or route through a sanitizer operation declaring `security.Label(ref.Component(\"<comp>\").operation(\"<op>\")) { sanitizes = [ref.Invariant(\"<id>\")] }` on an in-scope `security` or `safety` invariant before privileged execution or trusted state writes, and keep secrets out of untrusted components.",
+        fix: "Insert or route through a sanitizer operation declaring `security.Label(ref.Operation(\"<id>\")) { sanitizes = [ref.Invariant(\"<id>\")] }` on an in-scope `security` or `safety` invariant before privileged execution or trusted state writes, and keep secrets out of untrusted components.",
         escalate: "Ask for a security review if `security.Label` privilege, integrity, confidentiality, or sanitizer assignments are wrong.",
     },
     ArchForbiddenEffect => {
@@ -316,7 +316,7 @@ define_rules! {
     PinNeedsUpdate => {
         slug: "pin/needs-update",
         category: Pin,
-        statement: "Fires when `.ael/ael.pins` is missing, when a bound code signature, verifier, or label is not pinned, when a pinned code symbol moved to another file, or when the pin file records a binding the spec no longer has; it is a warning and cannot be waived.",
+        statement: "Fires when `.ael/ael.pins` is missing, when a bound code signature, verifier, or label is not pinned, when a pinned code symbol moved to another file, when the pin file records a binding the spec no longer has, or when it names an operation or state by its old ID, `<component>::<id>`; it is a warning and cannot be waived.",
         fix: "No code change is needed. The pins do not match the current bindings.",
         escalate: "For a first spec, review the bindings and run `ael pin`. For an existing spec, ask the user to review the bindings and update the pins. This rule cannot be waived.",
     },

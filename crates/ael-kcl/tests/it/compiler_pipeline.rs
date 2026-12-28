@@ -2109,6 +2109,6 @@ fn removed_operation_interface_is_reported_at_the_authored_line() {
     let loc = diag.loc.as_ref().unwrap();
     assert_eq!(
         (loc.file.as_path(), loc.line),
-        (Path::new(".ael/system.k"), 9)
+        (Path::new(".ael/system.k"), 10)
     );
 }

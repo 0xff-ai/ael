@@ -8,7 +8,6 @@ import {
   fixtureWorkspaceArgs,
   repoRoot,
 } from '../../scripts/engine.ts';
-import { fixtureName } from '../../scripts/fixture-name.ts';
 import { runAllScenarios } from '../../scripts/scenarios.ts';
 
 /** The workspaces whose live captures every test reads. */
@@ -125,11 +124,10 @@ export default async function setup() {
     }
     for (const [ws, keys] of Object.entries(REASONED)) {
       for (const key of keys) {
-        const name = fixtureName(key);
         const encoded = encodeURIComponent(key);
         endpoints.push(
-          { endpoint: `/api/w/${ws}/history/${encoded}`, out: `${ws}/history/${name}.json` },
-          { endpoint: `/api/w/${ws}/context/${encoded}`, out: `${ws}/context/${name}.json` },
+          { endpoint: `/api/w/${ws}/history/${encoded}`, out: `${ws}/history/${key}.json` },
+          { endpoint: `/api/w/${ws}/context/${encoded}`, out: `${ws}/context/${key}.json` },
         );
       }
     }

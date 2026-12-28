@@ -223,10 +223,10 @@ describe('layoutTradeoffBeam', () => {
 
 const footprints = new Map<string, OperationFootprint>(
   [
-    'redis/context/operation.rdb.bgsave_cmd.json',
-    'self/context/operation.ael_engine.run_check.json',
+    'redis/context/operation.bgsave_cmd.json',
+    'self/context/operation.run_check.json',
     'self/context/component.ael_engine.json',
-    'self/context/state.ael_engine.engine_session.json',
+    'self/context/state.engine_session.json',
   ].flatMap((path) =>
     (fixture(path, ContextEnvelope).operation_footprints ?? []).map(
       (f) => [`${path.split('/')[0]} ${keyOf(f.operation)}`, f] as const,

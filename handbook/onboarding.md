@@ -31,7 +31,7 @@ For a flat package, run `ael scan --group-by file` and partition ownership by re
 
 ## Build references
 
-A reference is the declaration with `ael` replaced by `ref`: `ael.Decision("log_first")` is `ref.Decision("log_first")`, and `ael.Extern("etcd")` is `ref.Extern("etcd")`. `ael check` rejects `ref.Component` for a target declared with `ael.Extern`, and the reverse. Chain operations and state from the owning component.
+A reference is the declaration with `ael` replaced by `ref`: `ael.Decision("log_first")` is `ref.Decision("log_first")`, and `ael.Extern("etcd")` is `ref.Extern("etcd")`. `ael check` rejects `ref.Component` for a target declared with `ael.Extern`, and the reverse. An ID is unique within its kind across the whole spec, so give two components' operations different names, such as `append_entry` and `append_frame`.
 
     import ael.ref
     ref.Component("c").operation("op")

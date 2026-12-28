@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Fragment, type ReactNode } from 'react';
 import { z } from 'zod';
 import { historyQuery } from '../ael/api';
-import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
+import { type EntityKey, keyOf } from '../ael/keys';
 import {
   bodyOf,
   ComponentForbid,
@@ -96,17 +96,15 @@ function Labelled({
 }
 
 function RefsField({
-  d,
   name,
   keys,
   tone,
 }: {
-  d: ShowEntityDetail;
   name: string;
   keys: readonly EntityKey[];
   tone?: 'forbid';
 }) {
-  const verb = cap(activeLabel(name, d.entity.key.kind));
+  const verb = cap(activeLabel(name));
   return (
     <p className="t-body">
       {tone === 'forbid' && (
@@ -148,7 +146,7 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
     const uses = z.array(ComponentUse).safeParse(value);
     if (uses.success) {
       if (uses.data.every((u) => u.purpose === undefined)) {
-        return <RefsField d={d} name={name} keys={uses.data.map(useTarget)} />;
+        return <RefsField name={name} keys={uses.data.map(useTarget)} />;
       }
       return (
         <Labelled label={label} inline={false}>
@@ -162,7 +160,7 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
     if (forbids.success) {
       if (!forbids.data.some(isExplained)) {
         const keys = forbids.data.map(forbidTarget);
-        return <RefsField d={d} name={name} keys={keys} tone="forbid" />;
+        return <RefsField name={name} keys={keys} tone="forbid" />;
       }
       return (
         <Labelled label={label} inline={false}>
@@ -185,7 +183,7 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   const one = RefValue.safeParse(value);
   if (refs.success || one.success) {
     const keys = refs.success ? refs.data : one.success ? [one.data] : [];
-    return <RefsField d={d} name={name} keys={keys} />;
+    return <RefsField name={name} keys={keys} />;
   }
   const strings = Strings.safeParse(value);
   if (strings.success) {
@@ -240,9 +238,8 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
 /** Fields that read differently from the relation of the same name. */
 const FIELD_VERB: Readonly<Record<string, string>> = { scope: 'scoped to' };
 
-/** "reads", "runs in": the verb a reference field reads with. */
-const activeLabel = (name: string, kind: EntityKind): string =>
-  FIELD_VERB[name] ?? activeVerb(name, kind);
+/** "reads", "owned by": the verb a reference field reads with. */
+const activeLabel = (name: string): string => FIELD_VERB[name] ?? activeVerb(name);
 
 /** Facts: several one-value fields on one line, label then value. */
 export function Facts({ d, fields }: { d: ShowEntityDetail; fields: readonly FieldId[] }) {

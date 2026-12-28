@@ -71,6 +71,7 @@ In `.ael/<subsystem>.k` (or a second file), model the mechanisms identified in S
 
   Declare the phases of a lifecycle with `ael.Phase("<name>")` and connect them with `ael.Transition`, whose `from` and `to` are `ref.Phase("<name>")`. Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it, such as `ael.Phase("sealed") {statement = "Accepts no more entries."}`. Leave it out when the name is enough, and never restate the name.
 - **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`, `effects`), `Flow` (multi-step sequences or crash recovery).
+  Every `Operation` and `State` names its component in `owner`. Its ID is unique within its kind across the whole spec, so pick a name that says what it acts on: `append_entry`, not `append`.
 - **Reasoning:** `Decision` (`rationale`, `affects`, `rejected_alternatives`), `Tradeoff` (competing commitments), `Assumption` (`if_broken` stating what fails if the premise breaks).
 
 Follow five rules while reading the code:

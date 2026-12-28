@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ael_model::{Diagnostic, EntityId, EntityKey, EntityKind, Rule, SourceLoc};
 use kcl_ast::ast::{CallExpr, ConfigExpr, Expr, SchemaExpr, Stmt};
 
+use crate::edge_args::callee_name;
 use crate::layout::ParsedModule;
 
 /// Inheritance index mapping repo-local extension schemas (from `.ael/ext/*.k` or local files)
@@ -141,8 +142,8 @@ impl SchemaHierarchy {
     }
 
     /// Scan parsed KCL modules for entity declarations, resolving repo-local extension subclasses
-    /// through `self` and emitting [`Rule::SpecDuplicateId`] diagnostics for duplicate
-    /// `id` within an [`EntityKind`].
+    /// through `self`. A second literal `id` within an [`EntityKind`] is a
+    /// [`Rule::SpecDuplicateId`] at its own location that names the location of the first.
     #[must_use]
     pub fn discover_entities(
         &self,
@@ -150,7 +151,7 @@ impl SchemaHierarchy {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<DiscoveredEntity> {
         let mut out = Vec::new();
-        let mut seen_ids: BTreeSet<EntityKey> = BTreeSet::new();
+        let mut first_locs: BTreeMap<EntityKey, SourceLoc> = BTreeMap::new();
 
         for parsed in modules {
             for stmt in &parsed.module.body {
@@ -159,7 +160,7 @@ impl SchemaHierarchy {
                     let Some(kind) = self.resolve(&name) else {
                         continue;
                     };
-                    let Some(raw_id) = extract_entity_id(kind, schema_expr) else {
+                    let Some(raw_id) = extract_entity_id(schema_expr) else {
                         continue;
                     };
                     let Ok(id) = EntityId::try_from(raw_id) else {
@@ -171,15 +172,22 @@ impl SchemaHierarchy {
                     };
 
                     let key = EntityKey::from_id(kind, id);
-                    if !seen_ids.insert(key.clone()) {
+                    if let Some(first) = first_locs.get(&key) {
                         diagnostics.push(
                             Diagnostic::new(
                                 Rule::SpecDuplicateId,
-                                format!("duplicate entity id `{}` for kind `{kind}`", key.id),
+                                format!(
+                                    "duplicate entity id `{}` for kind `{kind}`, first declared at {}:{}",
+                                    key.id,
+                                    first.file.display(),
+                                    first.line
+                                ),
                             )
                             .with_entity(key.clone())
                             .with_loc(Some(loc.clone())),
                         );
+                    } else {
+                        first_locs.insert(key.clone(), loc.clone());
                     }
 
                     out.push(DiscoveredEntity { key, loc });
@@ -328,40 +336,14 @@ fn collect_schema_exprs<'a>(expr: &'a Expr, line: u64, out: &mut Vec<(&'a Schema
     }
 }
 
-fn extract_entity_id(kind: EntityKind, schema_expr: &SchemaExpr) -> Option<String> {
-    if matches!(kind, EntityKind::State | EntityKind::Operation) {
-        let comp_expr = schema_expr.args.first().map(|a| &a.node).or_else(|| {
-            schema_expr.kwargs.iter().find_map(|kw| {
-                (kw.node.arg.node.get_name() == "comp")
-                    .then(|| kw.node.value.as_ref().map(|v| &v.node))
-                    .flatten()
-            })
-        })?;
-        let slug_expr = schema_expr.args.get(1).map(|a| &a.node).or_else(|| {
-            schema_expr.kwargs.iter().find_map(|kw| {
-                (kw.node.arg.node.get_name() == "slug")
-                    .then(|| kw.node.value.as_ref().map(|v| &v.node))
-                    .flatten()
-            })
-        })?;
-        let comp = extract_ref_entity_key(comp_expr, &BTreeMap::new())
-            .filter(|key| key.kind == EntityKind::Component)?;
-        let Expr::StringLit(slug_lit) = slug_expr else {
-            return None;
-        };
-        if slug_lit.value.is_empty() {
-            return None;
-        }
-        return Some(format!("{}::{}", comp.id, slug_lit.value));
-    }
-
+fn extract_entity_id(schema_expr: &SchemaExpr) -> Option<String> {
     if let Some(first_arg) = schema_expr.args.first()
         && let Expr::StringLit(lit) = &first_arg.node
     {
         return Some(lit.value.clone());
     }
     for kw in &schema_expr.kwargs {
-        if kw.node.arg.node.get_name() == "slug"
+        if matches!(kw.node.arg.node.get_name().as_str(), "slug" | "_id")
             && let Some(val) = &kw.node.value
             && let Expr::StringLit(lit) = &val.node
         {
@@ -398,53 +380,14 @@ fn extract_ref_entity_key(
     match expr {
         Expr::Identifier(ident) => ref_vars.get(&ident.get_name()).cloned(),
         Expr::Call(call) => {
-            let arg_slug = call_string_arg(call)?;
-            if arg_slug.is_empty() {
+            let id = call_string_arg(call)?;
+            if id.is_empty() {
                 return None;
             }
-            let scoped_kind = |attr: &str| match attr {
-                "operation" => Some(EntityKind::Operation),
-                "state" => Some(EntityKind::State),
-                _ => None,
-            };
-            match &call.func.node {
-                Expr::Selector(sel) => {
-                    let attr = sel
-                        .attr
-                        .node
-                        .names
-                        .last()
-                        .map(|n| n.node.as_str())
-                        .unwrap_or("");
-                    if let Some(kind) = scoped_kind(attr) {
-                        let comp = extract_ref_entity_key(&sel.value.node, ref_vars)
-                            .filter(|key| key.kind == EntityKind::Component)?;
-                        let id = EntityId::try_from(format!("{}::{arg_slug}", comp.id)).ok()?;
-                        Some(EntityKey::from_id(kind, id))
-                    } else {
-                        let kind = EntityKind::from_schema_name(attr)?;
-                        let id = EntityId::try_from(arg_slug.to_owned()).ok()?;
-                        Some(EntityKey::from_id(kind, id))
-                    }
-                }
-                Expr::Identifier(ident) => {
-                    let full = ident.get_name();
-                    if let Some((prefix, attr)) = full.rsplit_once('.')
-                        && let Some(kind) = scoped_kind(attr)
-                        && let Some(comp) = ref_vars
-                            .get(prefix)
-                            .filter(|key| key.kind == EntityKind::Component)
-                    {
-                        let id = EntityId::try_from(format!("{}::{arg_slug}", comp.id)).ok()?;
-                        return Some(EntityKey::from_id(kind, id));
-                    }
-                    let leaf = full.rsplit('.').next().unwrap_or(&full);
-                    let kind = EntityKind::from_schema_name(leaf)?;
-                    let id = EntityId::try_from(arg_slug.to_owned()).ok()?;
-                    Some(EntityKey::from_id(kind, id))
-                }
-                _ => None,
-            }
+            let callee = callee_name(call)?;
+            let kind = EntityKind::from_schema_name(&callee)?;
+            let id = EntityId::try_from(id.to_owned()).ok()?;
+            Some(EntityKey::from_id(kind, id))
         }
         Expr::Schema(schema) => {
             let name = schema.name.node.get_name();

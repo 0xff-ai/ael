@@ -1310,7 +1310,7 @@ fn collect_touched_entities(
                     | EdgeRel::Satisfies
                     | EdgeRel::Preserves
                     | EdgeRel::Sanitizes
-                    | EdgeRel::Component
+                    | EdgeRel::Owner
             ) {
                 queue.push(edge.dst.clone());
             }
@@ -1457,8 +1457,8 @@ impl.Bind(ref.Component("core").operation("beta")) { code = [impl.Label("beta")]
             .into_iter()
             .map(|r| r.entity.id.to_string())
             .collect();
-        assert!(ids.iter().any(|id| id == "core::alpha"), "{ids:?}");
-        assert!(!ids.iter().any(|id| id == "core::beta"), "{ids:?}");
+        assert!(ids.iter().any(|id| id == "alpha"), "{ids:?}");
+        assert!(!ids.iter().any(|id| id == "beta"), "{ids:?}");
     }
 
     #[test]

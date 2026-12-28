@@ -10,5 +10,6 @@ mod edge_arguments;
 mod extern_refs;
 mod fixture_specs;
 mod ontology_parity;
+mod owner;
 mod phases;
 mod schema_doc;

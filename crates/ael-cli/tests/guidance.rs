@@ -239,7 +239,7 @@ fn setup_explains_empty_ignores() {
 fn inspect_follows_reverse_edges_without_expanding_neighbors() {
     let repo = portable_repo();
     let compact = run(&repo, &["inspect", "component.fixture"]);
-    assert!(compact.contains("operation.fixture::tick") && compact.contains("- hosts: "));
+    assert!(compact.contains("operation.tick") && compact.contains("- owns: "));
     assert!(compact.contains("Fixture") && !compact.contains("Run a tick."));
     assert!(compact.contains("ael inspect component.fixture --full"));
     let full = run(&repo, &["inspect", "component.fixture", "--full"]);
@@ -316,4 +316,32 @@ impl.Bind(ref.Invariant("once")) {
         .unwrap();
     assert_contains(test, &["operation.fixture::tick", "invariant.once"]);
     assert_contains(test, &["Exercises tick.", "Checks timing."]);
+}
+
+#[test]
+fn reports_name_the_owner_that_the_id_of_an_operation_does_not() {
+    let repo = portable_repo();
+    repo.write("src/lib.rs", "pub fn tick() {}\npub fn tock() {}");
+    let tock = r#"
+ael.Operation("tock") {
+    owner = ref.Component("fixture")
+    title = "Tock", statement = "Runs after a tick."
+}
+impl.Bind(ref.Operation("tock")) { code = [impl.Symbol("tock")] }
+"#;
+    repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{tock}"));
+
+    let list = run(&repo, &["inspect", "--kind", "operation"]);
+    assert_contains(&list, &["`operation.tock` [owner: fixture]"]);
+    let contract = run(&repo, &["contract", "src/lib.rs"]);
+    assert_contains(&contract, &["`operation.tock` [fixture]"]);
+    let diff = run(&repo, &["diff"]);
+    assert_contains(
+        &diff,
+        &["**ADDED** `operation.tock` in `component.fixture`"],
+    );
+
+    // The owner is a search term, as it was while the ID held it.
+    let map = run(&repo, &["map", "fixture"]);
+    assert_contains(&map, &["`operation.tick`", "`operation.tock`"]);
 }

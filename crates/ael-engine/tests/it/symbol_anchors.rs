@@ -27,15 +27,15 @@ fn operation_key() -> EntityKey {
     EntityKey::new(EntityKind::Operation, "a::run")
 }
 
-/// Component `a` owns `src/a/**`, `b` owns `src/b/**`, and operation `a::run` anchors `symbol`.
+/// Component `a` owns `src/a/**`, `b` owns `src/b/**`, and operation `run` anchors `symbol`.
 fn two_components(symbol: &str) -> Graph {
     graph(
         vec![
             component("a"),
             component("b"),
             entity(json!({
-                "kind": "operation", "id": "a::run", "statement": "Runs.",
-                "component": {"kind": "component", "id": "a"}
+                "kind": "operation", "id": "run", "statement": "Runs.",
+                "owner": {"kind": "component", "id": "a"}
             })),
         ],
         vec![
@@ -46,7 +46,7 @@ fn two_components(symbol: &str) -> Graph {
     )
 }
 
-/// The file `symbol` resolves to for `a::run`, or the broken-anchor message.
+/// The file `symbol` resolves to for `run`, or the broken-anchor message.
 fn anchor(files: &[(&str, &str)], symbol: &str) -> Result<String, String> {
     let index = index(files);
     let graph = two_components(symbol);

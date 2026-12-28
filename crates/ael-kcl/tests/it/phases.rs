@@ -14,7 +14,7 @@ ael.Operation(ref.Component("store"), "append") { title = "Append", statement = 
 const KCL_MOD: &str =
     "[package]\nname = \"phases\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\n";
 
-/// A state whose phases start at line 5 of the declaration.
+/// A state whose phases start at line 6 of the declaration.
 fn state(phases: &str, transitions: &str) -> String {
     format!(
         r#"ael.State(ref.Component("store"), "log") {{
@@ -102,49 +102,49 @@ fn invalid_phases_and_references_fail_at_the_authored_line() {
         (
             r#""open", "sealed""#,
             valid.clone(),
-            4,
+            5,
             "expected [Phase], got [str(open) | str(sealed)]",
         ),
         (
             two,
             transition(r#""open""#, sealed),
-            8,
+            9,
             "expected PhaseRef, got str(open)",
         ),
         (
             two,
             transition(r#"ael.Phase("open")"#, sealed),
-            8,
+            9,
             "expected PhaseRef, got Phase",
         ),
         (
             two,
             transition(open, r#"ref.Phase("seald")"#),
-            8,
-            "`state.store::log` has a transition to the phase `seald`, which it does not declare. Its phases are `open`, `sealed`",
+            9,
+            "`state.log` has a transition to the phase `seald`, which it does not declare. Its phases are `open`, `sealed`",
         ),
         (
             "ael.Phase(\"open\")\n        ael.Phase(\"open\")",
             transition(open, open),
-            6,
-            "`state.store::log` declares the phase `open` more than once",
+            7,
+            "`state.log` declares the phase `open` more than once",
         ),
         (
             "ael.Phase(\"open\")\n        ael.Phase(\" \")",
             transition(open, open),
-            6,
-            "`state.store::log` declares a phase without a name",
+            7,
+            "`state.log` declares a phase without a name",
         ),
         (
             "ael.Phase(\"open\")\n        ael.Phase(\"sealed\") { statement = \" \" }",
             valid.clone(),
-            6,
+            7,
             "Phase `sealed` has an empty statement",
         ),
         (
             "ael.Phase(\"open\") { title = \"Open\" }\n        ael.Phase(\"sealed\")",
             valid.clone(),
-            5,
+            6,
             "Cannot add member 'title' to schema 'Phase'",
         ),
         (
@@ -209,5 +209,5 @@ computed = [ael.State(ref.Component("store"), "shard_${n}") {
     let mut errors = schema_errors(&compile(spec));
     errors.sort();
     let lines: Vec<_> = errors.iter().map(|(line, _)| *line).collect();
-    assert_eq!(lines, [3, 16, 24], "{errors:?}");
+    assert_eq!(lines, [3, 18, 27], "{errors:?}");
 }

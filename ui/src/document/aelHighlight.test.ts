@@ -36,6 +36,8 @@ describe('reference colours', () => {
       'Component',
       'Extern',
       'Interface',
+      'State',
+      'Operation',
       'Invariant',
       'Flow',
       'Phase',
@@ -50,10 +52,10 @@ describe('reference colours', () => {
 });
 
 describe('analyzeAelLines', () => {
-  it('detects block headers, forbid lines, and clickable links for every segment of a ref chain', () => {
+  it('detects block headers, forbid lines, and clickable links to referenced entities', () => {
     const lines = [
       'ael.Component("vdbe") {',
-      '    calls = [ref.Component("pager").operation("get_page")]',
+      '    calls = [ref.Operation("get_page")]',
       '    forbids = [ref.Component("wal")]',
       '}',
       'impl.Bind(ref.Component("vdbe")) {',
@@ -65,8 +67,7 @@ describe('analyzeAelLines', () => {
     expect(meta[4]?.blockStart).toBe(true);
     expect(meta[2]?.forbid).toBe(true);
     expect([...(meta[1]?.links.values() ?? [])]).toEqual([
-      { kind: 'entity', key: 'component.pager' },
-      { kind: 'entity', key: 'operation.pager::get_page' },
+      { kind: 'entity', key: 'operation.get_page' },
     ]);
     expect([...(meta[2]?.links.values() ?? [])]).toEqual([
       { kind: 'entity', key: 'component.wal' },
@@ -77,12 +78,25 @@ describe('analyzeAelLines', () => {
 
   it('links the operation of a transition but not its phases', () => {
     const [meta] = analyzeAelLines([
-      'ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Component("log").operation("seal")]}',
+      'ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Operation("seal")]}',
     ]);
-    expect([...(meta?.links.values() ?? [])]).toEqual([
-      { kind: 'entity', key: 'component.log' },
-      { kind: 'entity', key: 'operation.log::seal' },
-    ]);
+    expect([...(meta?.links.values() ?? [])]).toEqual([{ kind: 'entity', key: 'operation.seal' }]);
+  });
+
+  it('links the owner of a state and the state itself', () => {
+    const line = '    owner = ref.Component("log"), derived_from = ref.State("journal")';
+    const [meta] = analyzeAelLines([line]);
+    expect(meta?.links).toEqual(
+      new Map([
+        [line.indexOf('"log"'), { kind: 'entity', key: 'component.log' }],
+        [line.indexOf('"journal"'), { kind: 'entity', key: 'state.journal' }],
+      ]),
+    );
+    // The ID has the colour of the constructor before it.
+    const tokens = tokenizeAel(line)[0] ?? [];
+    const colorOf = (content: string) => tokens.find((t) => t.content === content)?.color;
+    expect(colorOf('"journal"')).toBe(colorOf('State'));
+    expect(colorOf('State')).not.toBe(colorOf('ref'));
   });
 
   it('keeps links and forbid marks on references with arguments', () => {

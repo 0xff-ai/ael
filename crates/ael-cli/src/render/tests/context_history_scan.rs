@@ -739,50 +739,6 @@ impl.Bind(ref.Component("{name}")) {{
 }
 
 #[test]
-fn history_follows_an_operation_across_the_spelling_of_its_references() {
-    let spec = |leaf: &str, statement: &str| {
-        kcl(&format!(
-            r#"
-ael.Component("store") {{ title = "Store", statement = "Persists records." }}
-ael.Operation(ref.Component("store"), "{leaf}") {{ title = "Write", statement = "{statement}" }}
-impl.Bind(ref.Component("store").operation("{leaf}")) {{ code = [impl.Symbol("write_record")] }}
-"#
-        ))
-    };
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]);
-    // Revisions written before `ref.Component` used a lowercase constructor.
-    let lowercase = spec("append", "Adds one entry.").replace("ref.C", "ref.c");
-    assert!(lowercase.contains(").operation(") && !lowercase.contains("ref.C"));
-    repo.spec("system.k", &lowercase);
-    repo.commit("lowercase");
-    // Only the anchor that both revisions bind connects the two names.
-    repo.spec(
-        "system.k",
-        &spec("write", "Syncs a record before it returns."),
-    );
-    repo.commit("rename");
-
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let report = engine
-        .history("operation.store::write", DEFAULT_HISTORY_COMMIT_LIMIT)
-        .unwrap();
-    let events: Vec<_> = report
-        .git
-        .commits()
-        .iter()
-        .map(|c| (c.subject.as_str(), c.event))
-        .collect();
-    assert_eq!(
-        events,
-        [
-            ("rename", ProvenanceEvent::Renamed),
-            ("lowercase", ProvenanceEvent::Introduced)
-        ]
-    );
-}
-
-#[test]
 fn history_leaves_ambiguous_replacements_unmatched() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[]).spec(

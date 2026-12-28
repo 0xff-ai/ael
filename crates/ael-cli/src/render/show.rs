@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use crate::render::{
     format_component_forbid_context, format_component_use_context, holds_in_detail, kind_label,
-    write_compile_warning_banner, write_tradeoff_bullet,
+    owner_tag, write_compile_warning_banner, write_tradeoff_bullet,
 };
 use ael_engine::ShowReport;
 use ael_model::{ComponentForbid, ComponentUse, EdgeRel, EntityKey};
@@ -19,8 +19,9 @@ pub fn show(report: &ShowReport) -> String {
             for entity in entities {
                 let _ = writeln!(
                     out,
-                    "- `{}` — {}",
+                    "- `{}`{} — {}",
                     entity.key,
+                    owner_tag(entity),
                     entity.headline().unwrap_or("")
                 );
                 if let Some(condition) = holds_in_detail(entity.holds_in()) {

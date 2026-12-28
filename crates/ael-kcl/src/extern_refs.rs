@@ -9,26 +9,18 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ael_model::{Diagnostic, EntityKind, Rule, SourceLoc};
-use kcl_ast::ast::{
-    CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, Expr, NodeRef, SchemaExpr,
-};
+use kcl_ast::ast::{CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, NodeRef};
 use kcl_ast::walker::MutSelfWalker;
 use serde_json::Value;
 
-use crate::discovery::SchemaHierarchy;
-use crate::edge_args::{
-    Declaration, builder_receiver, config_key, keyword, ref_constructor, string_literal,
-};
+use crate::edge_args::{Declaration, config_key, keyword, ref_constructor, string_literal};
 use crate::layout::ParsedModule;
 
 /// Field of an `ExternRef` that a `ComponentRef` lacks. Never part of the compiled graph.
 const MARKER: &str = "external";
 
 /// Entity fields that hold a `ComponentRef` and accept no `ExternRef`.
-const OWNED_FIELDS: [&str; 2] = ["parent", OWNER_FIELD];
-
-/// Entity field that holds the first argument of `ael.Operation` and `ael.State`.
-const OWNER_FIELD: &str = "component";
+const COMPONENT_FIELDS: [&str; 2] = ["parent", "owner"];
 
 /// Schema that declares an entity of kind `component`, and the `ref` constructor of the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,8 +82,6 @@ struct ReferenceSite {
     target: Option<String>,
     /// Innermost field around the call, such as `uses`.
     field: Option<String>,
-    /// The call is the receiver of `.operation()` or `.state()`.
-    is_receiver: bool,
     loc: SourceLoc,
 }
 
@@ -105,7 +95,6 @@ pub(crate) struct ExternRefIndex {
 impl ExternRefIndex {
     pub(crate) fn from_modules<'a>(
         modules: impl IntoIterator<Item = &'a ParsedModule>,
-        hierarchy: &SchemaHierarchy,
         declared: BTreeMap<String, DependencySchema>,
     ) -> Self {
         let mut sites = Vec::new();
@@ -113,9 +102,7 @@ impl ExternRefIndex {
             let mut walker = SiteWalker {
                 file: &parsed.path,
                 ref_modules: parsed.names_of_import("ael.ref"),
-                hierarchy,
                 field: None,
-                is_receiver: false,
                 sites: &mut sites,
             };
             walker.walk_module(&parsed.module);
@@ -128,8 +115,7 @@ impl ExternRefIndex {
         self.sites.iter().filter_map(|site| {
             let target = site.target.as_deref()?;
             let declared = self.mismatch(target, site.schema)?;
-            let message =
-                mismatch_message(target, declared, site.field.as_deref(), site.is_receiver);
+            let message = mismatch_message(target, declared, site.field.as_deref());
             Some(Diagnostic::new(Rule::SpecSchema, message).with_loc(Some(site.loc.clone())))
         })
     }
@@ -170,7 +156,7 @@ impl ExternRefIndex {
                         let loc = self
                             .locate_computed(schema, field, declaration.loc)
                             .unwrap_or(declaration.loc);
-                        let message = mismatch_message(target, declared, Some(field), false);
+                        let message = mismatch_message(target, declared, Some(field));
                         let mut diagnostic =
                             Diagnostic::new(Rule::SpecSchema, message).with_loc(Some(loc.clone()));
                         if let Some(key) = declaration.entity {
@@ -232,21 +218,13 @@ impl ExternRefIndex {
 
 /// Names the schema that declares `target`, and the reference to write, unless the position accepts
 /// only a `Component`.
-fn mismatch_message(
-    target: &str,
-    declared: DependencySchema,
-    field: Option<&str>,
-    is_receiver: bool,
-) -> String {
+fn mismatch_message(target: &str, declared: DependencySchema, field: Option<&str>) -> String {
     let name = declared.name();
     let cause = format!("`{target}` is declared with `ael.{name}`");
-    if declared == DependencySchema::Extern {
-        if is_receiver || field == Some(OWNER_FIELD) {
-            return format!("{cause}: only an `ael.Component` has operations and states");
-        }
-        if let Some(field) = field.filter(|field| OWNED_FIELDS.contains(field)) {
-            return format!("{cause}: `{field}` accepts only an `ael.Component`");
-        }
+    if declared == DependencySchema::Extern
+        && let Some(field) = field.filter(|field| COMPONENT_FIELDS.contains(field))
+    {
+        return format!("{cause}: `{field}` accepts only an `ael.Component`");
     }
     format!("{cause}: write `ref.{name}(\"{target}\")`")
 }
@@ -255,49 +233,24 @@ struct SiteWalker<'a> {
     file: &'a Path,
     /// Names under which the module imports `ael.ref`.
     ref_modules: Vec<String>,
-    hierarchy: &'a SchemaHierarchy,
     field: Option<String>,
-    is_receiver: bool,
     sites: &'a mut Vec<ReferenceSite>,
 }
 
 impl SiteWalker<'_> {
-    fn walk_in_field(&mut self, field: Option<String>, expr: &Expr) {
-        let outer = self.field.clone();
-        if field.is_some() {
-            self.field = field;
-        }
-        self.walk_expr(expr);
-        self.field = outer;
-    }
-
     fn walk_entries(&mut self, items: &[NodeRef<ConfigEntry>]) {
         for item in items {
-            self.walk_in_field(config_key(&item.node), &item.node.value.node);
+            let outer = self.field.clone();
+            if let Some(key) = config_key(&item.node) {
+                self.field = Some(key);
+            }
+            self.walk_expr(&item.node.value.node);
+            self.field = outer;
         }
     }
 }
 
 impl MutSelfWalker for SiteWalker<'_> {
-    fn walk_schema_expr(&mut self, schema: &SchemaExpr) {
-        let owned = matches!(
-            self.hierarchy.resolve(&schema.name.node.get_name()),
-            Some(EntityKind::Operation | EntityKind::State)
-        );
-        for (index, arg) in schema.args.iter().enumerate() {
-            let field = (owned && index == 0).then(|| OWNER_FIELD.to_owned());
-            self.walk_in_field(field, &arg.node);
-        }
-        for kwarg in &schema.kwargs {
-            let field =
-                (owned && kwarg.node.arg.node.get_name() == "comp").then(|| OWNER_FIELD.to_owned());
-            if let Some(value) = &kwarg.node.value {
-                self.walk_in_field(field, &value.node);
-            }
-        }
-        self.walk_expr(&schema.config.node);
-    }
-
     fn walk_config_expr(&mut self, config: &ConfigExpr) {
         self.walk_entries(&config.items);
     }
@@ -311,7 +264,6 @@ impl MutSelfWalker for SiteWalker<'_> {
     }
 
     fn walk_call_expr(&mut self, call: &CallExpr) {
-        let is_receiver = std::mem::take(&mut self.is_receiver);
         if let Some(schema) =
             ref_constructor(call, &self.ref_modules).and_then(DependencySchema::from_constructor)
         {
@@ -320,16 +272,13 @@ impl MutSelfWalker for SiteWalker<'_> {
                 schema,
                 target: target.and_then(|expr| string_literal(&expr.node)),
                 field: self.field.clone(),
-                is_receiver,
                 loc: SourceLoc {
                     file: self.file.to_path_buf(),
                     line: target.map_or(call.func.line, |expr| expr.line),
                 },
             });
         }
-        self.is_receiver = builder_receiver(call).is_some();
         self.walk_expr(&call.func.node);
-        self.is_receiver = false;
         for arg in &call.args {
             self.walk_expr(&arg.node);
         }

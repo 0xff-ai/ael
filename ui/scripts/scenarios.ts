@@ -20,7 +20,6 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { aelBin, engineJson, fixtureSpec, repoRoot, runAel } from './engine.ts';
-import { fixtureName } from './fixture-name.ts';
 
 type Edit =
   | { op: 'write'; file: string; text: string }
@@ -66,13 +65,13 @@ const graph: Step = { op: 'capture', name: 'graph', args: ['inspect', '--all', '
 const pin = { op: 'run', args: ['pin'] } as const;
 const history = (key: string): Step => ({
   op: 'capture',
-  name: `history-${fixtureName(key)}`,
+  name: `history-${key}`,
   args: ['history', key, '--json'],
   select: (batch) => batch.items[0].history,
 });
 const context = (key: string): Step => ({
   op: 'capture',
-  name: `context-${fixtureName(key)}`,
+  name: `context-${key}`,
   args: ['inspect', key, '--snippets', '--json'],
 });
 
@@ -410,7 +409,7 @@ security.Label(ref.Component("keyspace").state("keyspace")) {
       context(KEY_WRITE_CMD),
     ],
     expect: (o) => {
-      const anchors = o[`context-${fixtureName(KEY_WRITE_CMD)}`].resolved_anchors ?? [];
+      const anchors = o[`context-${KEY_WRITE_CMD}`].resolved_anchors ?? [];
       return [
         ...wantRules(o, ['bind/unbound-file', 'bind/broken-anchor', 'drift/signature-changed']),
         ...(anchors.some((a: Json) => a.dirty) ? [] : ['context has no dirty resolved anchor']),

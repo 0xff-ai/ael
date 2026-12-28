@@ -112,11 +112,11 @@ fn forbidding(id: &str, forbidden: &str) -> Entity {
     entity(raw)
 }
 
-/// An `Operation` of `component`, keyed `<component>::<id>`.
+/// An `Operation` that `component` owns.
 fn operation(component: &str, id: &str) -> Entity {
     let owner = json!({"kind": "component", "id": component});
-    let raw = json!({"kind": "operation", "id": format!("{component}::{id}"),
-        "component": owner, "statement": "Operation."});
+    let raw = json!({"kind": "operation", "id": id,
+        "owner": owner, "statement": "Operation."});
     entity(raw)
 }
 
@@ -252,7 +252,7 @@ fn signature_drift_severity_and_frozen_spec_files() {
         vec![component("core"), operation("core", "sealed_op"), check_inv],
         vec![
             bind_code("core", &["src/core/**"]),
-            bind_operation("core::sealed_op", &["sealed_op"]),
+            bind_operation("sealed_op", &["sealed_op"]),
             bind_verified(EntityKind::Invariant, "check_inv", missing_verifier()),
         ],
     );
@@ -262,7 +262,7 @@ fn signature_drift_severity_and_frozen_spec_files() {
     // file that does not exist is a missing verifier.
     let signature = only_owned(&diags, Rule::DriftSignatureChanged);
     assert_eq!(signature.severity, Severity::Error);
-    assert_eq!(signature.entity, Some(op_key("core::sealed_op")));
+    assert_eq!(signature.entity, Some(op_key("sealed_op")));
     let missing = only_owned(&diags, Rule::BindMissingVerifier);
     let cites_verifier = missing.message.contains("missing.tla");
     assert!(cites_verifier, "{}", missing.message);
@@ -864,7 +864,7 @@ fn pin_anchor_relocation_respelling_and_unrecorded_table() {
     let unrecorded = fixture.check(&accepted_opts());
     let hit = only(unrecorded.diagnostics(), Rule::PinNeedsUpdate);
     assert_eq!(hit.severity, Severity::Warning);
-    assert_eq!(hit.entity, Some(op_key("core::work")));
+    assert_eq!(hit.entity, Some(op_key("work")));
     assert!(cites(hit.loc.as_ref(), "src/a.rs"), "{hit:?}");
 
     // Moving `do_work` unchanged into another file warns on the new file and cites the old one.
@@ -929,7 +929,7 @@ fn workspace_drift_in_monorepo_subdirectory_uses_relative_git_paths() {
         vec![component("svc"), operation("svc", "work")],
         vec![
             bind_code("svc", &["src/**"]),
-            bind_operation("svc::work", &["work"]),
+            bind_operation("work", &["work"]),
         ],
     );
 
@@ -942,7 +942,7 @@ fn workspace_drift_in_monorepo_subdirectory_uses_relative_git_paths() {
 
     // The drift cites the subdirectory checkout, not repository-root paths.
     let signature = only_owned(&diags, Rule::DriftSignatureChanged);
-    assert_eq!(signature.entity, Some(op_key("svc::work")));
+    assert_eq!(signature.entity, Some(op_key("work")));
     assert!(cites(signature.loc.as_ref(), "src/lib.rs"), "{signature:?}");
 }
 
@@ -976,7 +976,7 @@ impl.Bind(ref.Invariant("gate_inv")) { verifiers = [impl.Label("safety_gate")] }
         vec![
             component("core"),
             operation("core", "guard_a"),
-            flow("guarded_flow", "core::guard_a"),
+            flow("guarded_flow", "guard_a"),
             invariant("gate_inv", "flow", "guarded_flow"),
         ],
         vec![bind_code("core", &["src/**"]), gate_bind],
@@ -1389,7 +1389,7 @@ fn scoped_governing_decisions_include_direct_and_leaf_governance_once() {
 
     let index = ael_langs::builtins().new_index();
     let bound = BoundWorkspace::in_memory(&graph, &index);
-    let decisions = bound.scoped_governing_decisions(&op_key("auth::bearer"));
+    let decisions = bound.scoped_governing_decisions(&op_key("bearer"));
     let keys: Vec<_> = decisions.iter().map(|d| d.key.to_string()).collect();
     let expected = [
         "decision.auth_headers",
@@ -1399,7 +1399,7 @@ fn scoped_governing_decisions_include_direct_and_leaf_governance_once() {
     assert_eq!(keys, expected);
 }
 
-/// Change waiving `drift/signature-changed` for `core.first` only.
+/// Change waiving `drift/signature-changed` for `operation.first` only.
 const WAIVE_FIRST_OPERATION_CHANGE: &str = r#"import ael.change
 import ael.ref
 
@@ -1427,7 +1427,7 @@ impl.Bind(ref.Component("core").operation("second")) { code = [impl.Symbol("run"
     fixture.write(".ael/changes/waive_first.k", WAIVE_FIRST_OPERATION_CHANGE);
     fixture.pin();
 
-    // The spec scopes the waiver to `core::first` with or without a pin file.
+    // The spec scopes the waiver to `first` with or without a pin file.
     let pin = SpecDir::new(fixture.repo.root()).read_pins().unwrap();
     for (pinned, pin) in [("none", None), ("full", pin.as_ref())] {
         fixture.write("src/lib.rs", RUN_U32);
@@ -1445,13 +1445,13 @@ impl.Bind(ref.Component("core").operation("second")) { code = [impl.Symbol("run"
         let report = cold.check(&frozen_head_opts()).unwrap();
         let signature = only(report.diagnostics(), Rule::DriftSignatureChanged);
         let owner = signature.entity.as_ref().unwrap().id.as_str();
-        assert_eq!(owner, "core::second", "{pinned}");
+        assert_eq!(owner, "second", "{pinned}");
 
         // The same scoped waiver holds for a two-revision diff.
         let head = DiffTarget::Revision(fixture.commit("change signature"));
         let diff = cold.diff(&base, &head).unwrap();
         let diffed = only_owned(&diff.drift_findings, Rule::DriftSignatureChanged);
-        assert_eq!(diffed.entity.as_ref().unwrap().id.as_str(), "core::second");
+        assert_eq!(diffed.entity.as_ref().unwrap().id.as_str(), "second");
         assert_eq!(diff.waived_drift.len(), 1, "{pinned}");
         assert_eq!(diff.waived_drift[0].change_id, "change.waive_first");
         assert!(diff.unmatched_waivers.is_empty(), "{pinned}");

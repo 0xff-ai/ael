@@ -36,6 +36,8 @@ struct Declaration {
     file: String,
     line: usize,
     statement: String,
+    /// Component named by the `owner` field of an operation or state.
+    owner: Option<String>,
     block: String,
 }
 
@@ -98,12 +100,16 @@ impl Snapshot {
                     .and_then(quoted)
                     .unwrap_or_default()
                     .to_owned();
+                let owner = field_value(body, "owner")
+                    .and_then(|value| quoted(value.split_once('(')?.1.trim()))
+                    .map(str::to_owned);
                 self.declarations.insert(
                     name,
                     Declaration {
                         file: file.to_owned(),
                         line: i,
                         statement,
+                        owner,
                         block,
                     },
                 );
@@ -132,13 +138,25 @@ impl Snapshot {
         }
     }
 
-    // A rename must be unique among both removed and added declarations.
+    /// The declaration that `name` replaces in this commit, or `None` if none or several match.
+    ///
+    /// Operations and states once had the ID `<owner>::<name>`, so a removed declaration with that
+    /// ID is the predecessor. Any other rename must be unique among both removed and added
+    /// declarations.
     fn predecessor<'a>(
         &'a self,
         after: &Self,
         name: &str,
         current: &Declaration,
     ) -> Option<(&'a String, &'a Declaration)> {
+        if let Some(owner) = &current.owner {
+            let qualified = format!("{owner}::{name}");
+            if !after.declarations.contains_key(&qualified)
+                && let Some(prev) = self.declarations.get_key_value(&qualified)
+            {
+                return Some(prev);
+            }
+        }
         let matches = |old: &str, prev: &Declaration, new: &str, decl: &Declaration| {
             decl.continues(prev)
                 || self
@@ -457,11 +475,13 @@ impl<'a> EntityProvenanceTracer<'a> {
 
     fn line_mentions_name(&self, line: &str) -> bool {
         let name = &self.name;
-        let double_q = format!("\"{name}\"");
-        let single_q = format!("'{name}'");
         let ref_pat = format!("{}.{name}", self.kind.as_str());
-        if line.contains(&double_q) || line.contains(&single_q) {
-            return true;
+        for literal in [format!("\"{name}\""), format!("'{name}'")] {
+            let mut literals = line.match_indices(&literal);
+            // Entities of different kinds can share an ID.
+            if literals.any(|(idx, _)| callee_kind(&line[..idx]).is_none_or(|k| k == self.kind)) {
+                return true;
+            }
         }
         if let Some((comp, leaf)) = name.split_once("::") {
             let scoped_ref = format!("\"{comp}\").{}(\"{leaf}\")", self.kind.as_str());
@@ -504,11 +524,23 @@ fn field_value<'a>(body: &'a str, field: &str) -> Option<&'a str> {
     })
 }
 
+/// Kind of the reference or declaration whose argument list opens at the end of `text`, such as
+/// `ref.Component(` or `ael.Operation(`.
+fn callee_kind(text: &str) -> Option<EntityKind> {
+    let callee = text.trim_end().strip_suffix('(')?;
+    let name = callee
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()?;
+    EntityKind::from_schema_name(name).or_else(|| name.parse().ok())
+}
+
 fn quoted(value: &str) -> Option<&str> {
     let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
     value[1..].split_once(quote).map(|(body, _)| body)
 }
 
+/// Id of a declaration, from its arguments. An operation or state that takes its component as the
+/// first argument has the ID `<component>::<name>`.
 fn declaration_id(args: &str) -> Option<String> {
     if let Some((owner, leaf)) = args.rsplit_once(',') {
         let comp = quoted(owner.split_once('(')?.1.trim())?;

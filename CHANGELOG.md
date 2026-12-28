@@ -59,6 +59,23 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** an `ael.Operation` or `ael.State` has its own ID and names its
+  component in the new required field `owner`:
+  `ael.Operation("append") {owner = ref.Component("wal"), ...}` replaces
+  `ael.Operation(ref.component("wal"), "append")`, and `ref.Operation("append")` and
+  `ref.State("wal_file")` replace `ref.component("wal").operation("append")` and
+  `ref.component("wal").state("wal_file")`. The entity is `operation.append` instead
+  of `operation.wal::append`, so its name must be unique among the operations of
+  the whole spec. `ael check` rejects the old notation at its line and reports a
+  duplicate name with both locations. An extension of either kind takes
+  `[_id: str]` and sets `id = _id`. Run `ael pin` after the change: it renames the entries
+  of `.ael/ael.pins`, keeps their hashes, and lists any that differ. Until
+  then `ael check` warns that it does not compare the old entries with the code.
+  `ael history` follows an entity across the change. Moving an operation to another component
+  no longer changes its ID, and `ael diff` lists it as a breaking change of `owner`.
+  JSON reports use `owner` for the field and the relation, and operations in
+  `ael contract` and added or removed entities in `ael diff` name it too. `ael diff`
+  cannot compare against a revision with the old notation.
 - **Breaking:** a reference is spelled like the declaration it refers to, with `ael`
   replaced by `ref`: `ref.Component("wal")` for `ael.Component("wal")`,
   `ref.Decision("log_first")`, `ref.Phase("open")`. The lowercase constructors, such

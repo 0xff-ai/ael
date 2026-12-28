@@ -497,6 +497,9 @@ fn search_haystack(graph: &Graph, entity: &Entity) -> String {
     if let Some(rationale) = entity.rationale.as_deref() {
         push(rationale);
     }
+    if let Some(owner) = entity.owner() {
+        push(&owner.key().id);
+    }
     match &entity.body {
         EntityBody::Component(spec) => {
             for forbid in &spec.forbids {
@@ -662,7 +665,7 @@ mod tests {
                 Some((".ael/intent.k", 6)),
             ),
             entity(
-                json!({"kind": "operation", "id": "poll_tasks", "component": comp("scheduler"), "statement": "Poll scheduler tasks.", "effects": {"forbids": ["io"]}}),
+                json!({"kind": "operation", "id": "poll_tasks", "owner": comp("scheduler"), "statement": "Poll scheduler tasks.", "effects": {"forbids": ["io"]}}),
                 Some((".ael/behavior.k", 42)),
             ),
             entity(

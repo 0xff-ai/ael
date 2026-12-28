@@ -55,7 +55,7 @@ describe('codeAnchors', () => {
   });
 
   it('resolves only this entity’s anchors from the envelope', () => {
-    const env = fixture('self/context/operation.ael_engine.run_check.json', ContextEnvelope);
+    const env = fixture('self/context/operation.run_check.json', ContextEnvelope);
     const out = codeAnchors(runCheck, code, env);
     expect(out.map((a) => a.state)).toEqual(symbols.map(() => 'clean'));
     const own = env.resolved_anchors.filter((a) => keyOf(a.entity) === keyOf(runCheck));
@@ -65,10 +65,7 @@ describe('codeAnchors', () => {
   });
 
   it('marks dirty and unresolved anchors', () => {
-    const drift = fixture(
-      'scenarios/drift/context-operation.command_table.key_write_cmd.json',
-      ContextEnvelope,
-    );
+    const drift = fixture('scenarios/drift/context-operation.key_write_cmd.json', ContextEnvelope);
     const write = { kind: 'operation', id: 'command_table::key_write_cmd' } as const;
     const symbol = (name: string): CodeRef => ({ kind: 'symbol', name });
     expect(
@@ -76,8 +73,8 @@ describe('codeAnchors', () => {
         (a) => a.state,
       ),
     ).toEqual(['clean', 'dirty']);
-    const redis = fixture('redis/context/operation.rdb.bgsave_cmd.json', ContextEnvelope);
-    const bgsave = { kind: 'operation', id: 'rdb::bgsave_cmd' } as const;
+    const redis = fixture('redis/context/operation.bgsave_cmd.json', ContextEnvelope);
+    const bgsave = { kind: 'operation', id: 'bgsave_cmd' } as const;
     expect(
       codeAnchors(bgsave, [symbol('rdb::bgsaveCommand'), symbol('rdb::rdbSaveBackground')], redis),
     ).toEqual([

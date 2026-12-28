@@ -314,8 +314,8 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
         })),
         entity(json!({
             "kind": "state",
-            "id": "dispatch::dispatch_state",
-            "component": { "kind": "component", "id": "dispatch" },
+            "id": "dispatch_state",
+            "owner": { "kind": "component", "id": "dispatch" },
             "guarantees": {
                 "durability": "None. Rebuilt when the process starts.",
                 "isolation": "Readers see only complete entries."
@@ -517,8 +517,8 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
             entity(json!({"kind": "component", "id": "core", "statement": "Core component."})),
             entity(json!({
                 "kind": "operation",
-                "id": "core::demo",
-                "component": {"kind": "component", "id": "core"},
+                "id": "demo",
+                "owner": {"kind": "component", "id": "core"},
                 "statement": "Demo op."
             })),
         ],

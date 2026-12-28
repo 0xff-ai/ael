@@ -5599,7 +5599,7 @@ ael.State(ref.Component("fixture"), "derived") {
         .iter()
         .map(|q| q["entity"]["id"].as_str().unwrap())
         .collect();
-    assert_eq!(subjects, ["fixture::free"], "{report}");
+    assert_eq!(subjects, ["free"], "{report}");
 }
 
 #[test]
@@ -6534,7 +6534,7 @@ fn diff_impact_classifies_edits_edges_renames_and_daemon_parity() {
     let ids = diff_impact_touched_ids(&body);
     assert!(
         ids.iter().any(|id| id == "req_handle")
-            && ids.iter().any(|id| id == "app::handle")
+            && ids.iter().any(|id| id == "handle")
             && !ids.iter().any(|id| id == "req_other")
     );
 
@@ -6731,14 +6731,8 @@ fn diff_impact_keeps_obligations_and_uncovered_paths_advisory() {
         ),
     );
     let spec_ids = diff_impact_touched_ids(&impact(repo.root()));
-    assert!(
-        spec_ids.iter().any(|id| id == "app::handle"),
-        "{spec_ids:?}"
-    );
-    assert!(
-        !spec_ids.iter().any(|id| id == "other::work"),
-        "{spec_ids:?}"
-    );
+    assert!(spec_ids.iter().any(|id| id == "handle"), "{spec_ids:?}");
+    assert!(!spec_ids.iter().any(|id| id == "work"), "{spec_ids:?}");
     repo.git(&["checkout", "--", ".ael/system.k"]);
 
     // Body edit + uncovered path, path filter, and committed revision parity.
@@ -6747,8 +6741,8 @@ fn diff_impact_keeps_obligations_and_uncovered_paths_advisory() {
     let report = impact(repo.root());
     let summary = &report["changed_obligations"];
     let rows = summary["touched"].as_array().unwrap();
-    assert!(rows.iter().any(|r| r["entity"]["id"] == "app::handle"));
-    assert!(!rows.iter().any(|r| r["entity"]["id"] == "other::work"));
+    assert!(rows.iter().any(|r| r["entity"]["id"] == "handle"));
+    assert!(!rows.iter().any(|r| r["entity"]["id"] == "work"));
     for count in ["status_counts", "precision_counts"] {
         assert_eq!(
             summary[count]
@@ -7117,7 +7111,7 @@ impl.Bind(ref.Component("a").operation("tick")) { gaps = [impl.Gap { reason = "C
 
     let findings = ael!(&repo, "vet").ok().into_stdout();
     for subject in [
-        "a::dead_state",
+        "dead_state",
         "no_evidence",
         "broken_verifier",
         "Crash recovery",

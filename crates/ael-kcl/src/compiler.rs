@@ -382,10 +382,8 @@ impl WorkspaceLayout {
 
         let edge_arguments =
             EdgeArgumentIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
-        diagnostics.extend(edge_arguments.dropped_by_builders());
         let extern_refs = ExternRefIndex::from_modules(
             live_and_ext.modules.iter().chain(&changes.modules),
-            &hierarchy,
             declared_schemas(&bundle.entities),
         );
         diagnostics.extend(extern_refs.literal_mismatches());

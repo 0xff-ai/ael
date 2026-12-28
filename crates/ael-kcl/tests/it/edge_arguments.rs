@@ -165,11 +165,7 @@ ael.Component("core") {
 }
 ael.Component("root") { title = "Root", statement = "Owns the rest.", uses = [_shared] }
 ael.Component("leaf") { title = "Leaf", statement = "Ends the chain.", uses = [_explained("core", "Through a helper.")] }
-ael.Operation(ref.Component("core", reason = "Owner."), "write") { title = "Write", statement = "Appends an entry." }
-ael.Flow("ingest") {
-    title = "Ingest", statement = "Moves entries.", mode = "pipeline"
-    steps = [ref.Component("core", reason = "Dropped.").operation("write")]
-}
+ael.Operation("write") { owner = ref.Component("core", reason = "Owner."), title = "Write", statement = "Appends an entry." }
 impl.Bind(ref.Component("api", reason = "Bound.")) {code = [impl.Glob("src/**")]}
 "#,
     );
@@ -187,12 +183,8 @@ impl.Bind(ref.Component("api", reason = "Bound.")) {code = [impl.Glob("src/**")]
             (3, not_in("reason", "core", "uses", "component.leaf")),
             (7, not_in("per", "root", "parent", "component.core")),
             (11, not_in("reason", "api", "uses", "component.core")),
-            (18, not_in("reason", "core", "component", "operation.core::write")),
-            (
-                21,
-                "`reason` describes a component reference in `Component.forbids`; `.operation()` does not carry it over".into()
-            ),
-            (23, not_in("reason", "api", "target", "impl.Bind")),
+            (18, not_in("reason", "core", "owner", "operation.write")),
+            (19, not_in("reason", "api", "target", "impl.Bind")),
         ]
     );
 
@@ -203,7 +195,7 @@ impl.Bind(ref.Component("api", reason = "Bound.")) {code = [impl.Glob("src/**")]
         .unwrap()
         .forbids;
     assert_eq!(forbids[0].reason.as_deref(), Some("Through a helper."));
-    assert_eq!(workspace.graph.entities.len(), 9);
+    assert_eq!(workspace.graph.entities.len(), 8);
 }
 
 #[test]
@@ -263,12 +255,11 @@ ael.Component("leaf") {
     title = "Leaf", statement = "Ends the chain."
     implements = [_explained("sql", "Through a helper.")]
 }
-ael.Operation(ref.Component("core"), "write") {
+ael.Operation("write") {
+    owner = ref.Component("core", purpose = "Runs it.")
     title = "Write", statement = "Appends an entry."
     exposed_on = ref.Interface("sql", "By position.")
-    calls = [ref.Component("leaf", purpose = "Dropped.").operation("read")]
 }
-ael.Operation(ref.Component("leaf"), "read") { title = "Read", statement = "Reads an entry." }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**") {purpose = "Another argument."}] }
 "#
     ));
@@ -295,16 +286,12 @@ impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**") {purpose = "Anoth
                 not_in("Component(\"api\")", "forbids", "component.core")
             ),
             (
-                21,
-                not_in(
-                    "Interface(\"sql\")",
-                    "exposed_on",
-                    "operation.core::write"
-                )
+                20,
+                not_in("Component(\"core\")", "owner", "operation.write")
             ),
             (
                 22,
-                "`purpose` describes a component reference in `Component.uses`; `.operation()` does not carry it over".into()
+                not_in("Interface(\"sql\")", "exposed_on", "operation.write")
             ),
         ]
     );
@@ -333,16 +320,8 @@ fn unusable_use_forms_fail_at_the_authored_line() {
             r#"ref.Component("api", reason = "Calls it.")"#,
             "`reason` on `ref.Component(\"api\")` is valid only in `Component.forbids`, not in `uses`",
         ),
-        (
-            "uses",
-            r#"ref.Component("api").operation("serve")"#,
-            "got [OperationRef]",
-        ),
-        (
-            "uses",
-            r#"ref.Component("api").state("sessions")"#,
-            "got [StateRef]",
-        ),
+        ("uses", r#"ref.Operation("serve")"#, "got [OperationRef]"),
+        ("uses", r#"ref.State("sessions")"#, "got [StateRef]"),
         ("consumes", r#"ref.Interface("sql")"#, "consumes"),
     ] {
         let (_repo, workspace) = compile(&format!(

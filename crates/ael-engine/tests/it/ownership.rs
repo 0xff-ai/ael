@@ -334,8 +334,8 @@ fn operation_on_auth_resolves_symbol_owned_in_gateway_default_file() {
     let entities = vec![component("gateway"), component("auth"), {
         entity(json!({
             "kind": "operation",
-            "id": "auth::verify_jwt",
-            "component": {"kind": "component", "id": "auth"},
+            "id": "verify_jwt",
+            "owner": {"kind": "component", "id": "auth"},
             "statement": "Verify a bearer token."
         }))
     }];
