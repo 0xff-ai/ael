@@ -14,8 +14,8 @@ This repository dogfoods AEL. Use `ael` itself rather than relying on prose for 
 
 ## How to work here
 
-1. **Orient:** Run `ael map` to see the repository's components and boundaries, its system invariants, and the IDs of its requirements, decisions, and flows.
-2. **Before editing a file:** Run `ael contract <file>` to see its owner, the invariants and decisions that govern it, its bound tests, and its forbidden imports. Run `ael history <id>` for the rationale, rejected alternatives, and commits behind a decision, and `ael inspect <id>` for its relations.
+1. **Before editing a file:** Run `ael contract <file>` to see its owner, the invariants and decisions that govern it, its bound tests, and its forbidden imports. Run `ael history <id>` for the rationale, rejected alternatives, and commits behind a decision, and `ael inspect <id>` for its relations.
+2. **When you do not know which file:** Search with keywords, synonyms, and likely identifiers, not a question: `ael map pin refuse write missing verifier`. Each match says where to look. Run `ael map <component>` for one component's neighborhood, or `ael map` for a short system overview.
 3. **When your change alters a decision, invariant, behavior, or boundary:** Update `.ael/` in the same change and record why. Then read `ael diff` as the person who will review it: it should tell them what changed without opening the code.
 4. **After editing:** Run `ael check`.
 5. **Never weaken `.ael/` or bound tests just to silence a failure**, but nothing in this repository is locked. Because we are actively building AEL itself, when a task intentionally changes architecture, schemas, packs, or public contracts, update `.ael/`, bound tests, and `.ael/ael.pins` together (using `--allow-spec-edit` / `ael pin` as needed) and call out the spec or pin change in the PR.

@@ -826,12 +826,11 @@ impl Engine {
         }
     }
 
-    /// Build the [`crate::map::MapReport`] optionally filtered by a case-insensitive keyword
-    /// query, from the compiled spec without scanning source files.
+    /// Build the [`crate::map::MapReport`] from the compiled spec without scanning source files.
     ///
     /// # Errors
     /// Returns an error if `.ael/` is missing or fails to compile.
-    pub fn map(&mut self, query: Option<&str>) -> EngineResult<crate::map::MapReport> {
+    pub fn map(&mut self) -> EngineResult<crate::map::MapReport> {
         let ws = self
             .live
             .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
@@ -840,8 +839,27 @@ impl Engine {
             Ok(None) => crate::map::MapPinStatus::Missing,
             Err(_) => crate::map::MapPinStatus::Unreadable,
         };
-        Ok(crate::map::MapReport::from_workspace_filtered(
-            ws, pin_status, query,
+        Ok(crate::map::MapReport::from_workspace(ws, pin_status))
+    }
+
+    /// Look up a component ID or keywords in the compiled spec without scanning source files.
+    /// Bound symbols get the file recorded in `.ael/ael.pins`; an unreadable pin file counts as
+    /// missing.
+    ///
+    /// # Errors
+    /// Returns an error if `.ael/` is missing or fails to compile.
+    pub fn map_lookup(&mut self, query: &str) -> EngineResult<crate::map::MapLookup> {
+        let ws = self
+            .live
+            .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
+        let pins = SpecDir::new(&self.config.repo_root)
+            .read_pins()
+            .ok()
+            .flatten();
+        Ok(crate::map::MapLookup::from_workspace(
+            ws,
+            pins.as_ref(),
+            query,
         ))
     }
 

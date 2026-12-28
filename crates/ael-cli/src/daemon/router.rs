@@ -28,8 +28,9 @@ use tokio::sync::{Mutex, Notify};
 
 use super::protocol::{
     ApiErrorEnvelope, CliAnchorScanRequest, CliContextRequest, CliContractsRequest,
-    CliDiffImpactRequest, CliDiffRequest, CliHistoryRequest, CliMapRequest, CliPinRequest,
-    CliRefsScanRequest, CliRpc, CliScanJsonlRequest, CliScanRequest, CliShowRequest, DaemonInfo,
+    CliDiffImpactRequest, CliDiffRequest, CliHistoryRequest, CliMapLookupRequest, CliMapRequest,
+    CliPinRequest, CliRefsScanRequest, CliRpc, CliScanJsonlRequest, CliScanRequest, CliShowRequest,
+    DaemonInfo,
 };
 
 type EngineSlot = Arc<Mutex<Option<Engine>>>;
@@ -262,6 +263,10 @@ pub(crate) fn build_uds_router(state: Arc<DaemonState>) -> Router {
         .route(CliShowRequest::PATH, post(cli_rpc::<CliShowRequest>))
         .route(CliMapRequest::PATH, post(cli_rpc::<CliMapRequest>))
         .route(
+            CliMapLookupRequest::PATH,
+            post(cli_rpc::<CliMapLookupRequest>),
+        )
+        .route(
             CliContractsRequest::PATH,
             post(cli_rpc::<CliContractsRequest>),
         )
@@ -460,9 +465,7 @@ async fn api_map(
     State(state): State<Arc<DaemonState>>,
     AxumPath(ws): AxumPath<String>,
 ) -> Result<Response, ApiRejection> {
-    let map = state
-        .run_shared_read(&ws, |engine| engine.map(None))
-        .await?;
+    let map = state.run_shared_read(&ws, Engine::map).await?;
     Ok(json_response(StatusCode::OK, map))
 }
 

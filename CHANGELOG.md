@@ -185,9 +185,20 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ([#254](https://github.com/0xff-ai/ael/issues/254)).
 - `ael diff --json` names the edited `field` of each contract text change, and the
   text output shows it.
-- `ael map` lists the ID of every requirement, decision and flow, instead of the
-  first 12 of each in alphabetical order. `ael map --json` no longer has an
-  `omitted` count beside `ids`.
+- **Breaking:** `ael map` answers the task at hand instead of printing the whole
+  spec. `ael map write busy lock timeout` ranks entities of every kind by those
+  words and prints up to ten, each with its statement and the code bound to it. It
+  takes keywords, not a question: a keyword that matches nothing is reported and
+  costs nothing. `ael map wal`, with the ID of a component, prints its files, what
+  it uses, what uses it, what it must not import, and the IDs of its flows,
+  invariants and decisions. Without arguments it prints a few lines: what the
+  system is, its top-level components and how to search.
+- `ael map --json` without keywords still prints the whole map. It lists the ID of
+  every requirement, decision and flow instead of the first 12 of each, without an
+  `omitted` count. `ael map <keyword>... --json` prints the matches, and no longer
+  a filtered map with `query` and `matched_entities`.
+- The agent hooks and skills point to `ael contract <file>` for a known file and to
+  a keyword search otherwise.
 - **Breaking:** `ael.Extern("etcd")` declares a dependency outside the repository
   and replaces `external = True` on `ael.Component`, which no longer compiles. It
   accepts `implements` besides the shared entity fields. Refer to

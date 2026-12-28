@@ -36,7 +36,8 @@ pub use history::{
     ProvenanceEvent,
 };
 pub use map::{
-    CorpusStatus, MapComponent, MapMatchedEntity, MapPinStatus, MapReport, MapRule, one_line,
+    CodeLocation, ComponentLocation, ComponentNeighborhood, CorpusStatus, MapComponent, MapLookup,
+    MapMatch, MapPinStatus, MapReport, MapRule, MapSearch, one_line,
 };
 pub use reports::{
     CheckOutcome, CheckReport, CheckReview, EvaluatedCheck, KnownFindings, ReviewedGap,

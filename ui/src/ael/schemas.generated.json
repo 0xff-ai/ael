@@ -7451,27 +7451,311 @@
     "title": "HistoryReport",
     "type": "object"
   },
-  "MapReport": {
+  "MapLookup": {
     "$defs": {
+      "CodeLocation": {
+        "additionalProperties": false,
+        "description": "Code bound to an entity, grouped by file.",
+        "properties": {
+          "anchors": {
+            "description": "Symbols and packages. Empty when the whole path is bound.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "File or glob. A symbol has the file recorded when it was last pinned, and none before that.",
+            "type": ["string", "null"]
+          }
+        },
+        "type": "object"
+      },
+      "ComponentLocation": {
+        "additionalProperties": false,
+        "description": "A component and the files it owns.",
+        "properties": {
+          "id": {
+            "description": "Component ID, without `component.`.",
+            "type": "string"
+          },
+          "owns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["id"],
+        "type": "object"
+      },
       "CorpusStatus": {
         "description": "Whether all available spec directories compiled successfully.",
         "enum": ["complete", "partial"],
         "type": "string"
       },
-      "EntityKind": {
-        "description": "The 10 canonical entity kinds in AEL.",
-        "enum": [
-          "requirement",
-          "invariant",
-          "component",
-          "interface",
-          "state",
-          "operation",
-          "flow",
-          "decision",
-          "tradeoff",
-          "assumption"
-        ],
+      "MapMatch": {
+        "additionalProperties": false,
+        "description": "An entity that matches, and where to look for it.",
+        "properties": {
+          "code": {
+            "description": "Code bound to the entity itself. Empty for kinds that bind none, such as decisions.",
+            "items": {
+              "$ref": "#/$defs/CodeLocation"
+            },
+            "type": "array"
+          },
+          "components": {
+            "description": "The components it belongs to or applies to, when `code` names no file.",
+            "items": {
+              "$ref": "#/$defs/ComponentLocation"
+            },
+            "type": "array"
+          },
+          "entity": {
+            "description": "Qualified entity key.",
+            "type": "string"
+          },
+          "holds_in": {
+            "description": "Regimes in which an invariant holds; any one is enough. Empty means it always holds.",
+            "items": {
+              "$ref": "#/$defs/Regime"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "statement": {
+            "description": "The statement on one line.",
+            "type": "string"
+          }
+        },
+        "required": ["entity", "statement"],
+        "type": "object"
+      },
+      "Regime": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": "Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`\n(`schema/ael/intent.k`).\n\nMaps each field to its accepted values. A system is in the regime if, for every field, its\nvalue is one of those listed. A field that is not in the map is unconstrained. Field names are\ndata because each repository declares its own.\n\nHolds at least one field, and at least one value per field: an empty regime would match every\nsystem and an empty field none. Both levels are sorted sets, so declaration order affects\nneither equality nor output.",
+        "type": "object"
+      },
+      "SourceLoc": {
+        "additionalProperties": false,
+        "description": "Source file and 1-based line location of an entity declaration or diagnostic.",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "format": "uint64",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["file", "line"],
+        "type": "object"
+      },
+      "Term": {
+        "additionalProperties": false,
+        "description": "Canonical domain concept (`ael.Term`, repeatable; `title` is canonical).",
+        "properties": {
+          "avoid": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "loc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SourceLoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statement": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["title", "statement"],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "A component by exact ID, or a ranked search.",
+    "oneOf": [
+      {
+        "additionalProperties": false,
+        "description": "One component with the IDs of everything directly related to it.",
+        "properties": {
+          "contains": {
+            "description": "Child components.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "corpus_status": {
+            "$ref": "#/$defs/CorpusStatus"
+          },
+          "decisions": {
+            "description": "Decisions that affect the component or one of its ancestors.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "flows": {
+            "description": "Flows with a step in, or triggered by, the component or one of its operations or states.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "forbids": {
+            "description": "Components it must not import, including those its ancestors forbid.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "id": {
+            "description": "Component ID, without `component.`. The component lists below use the same form.",
+            "type": "string"
+          },
+          "invariants": {
+            "description": "Invariants scoped to the component or one of its ancestors.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "operations": {
+            "description": "IDs of operations, without `operation.`. The lists below drop their kind the same way.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "owns": {
+            "description": "Globs of the files the component owns.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parent": {
+            "type": ["string", "null"]
+          },
+          "statement": {
+            "description": "The statement on one line.",
+            "type": "string"
+          },
+          "states": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "used_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "uses": {
+            "description": "Component IDs, and qualified keys of interfaces.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "view": {
+            "const": "component",
+            "type": "string"
+          }
+        },
+        "required": ["view", "id", "title", "statement", "corpus_status"],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "description": "The entities that match a list of keywords, best first.",
+        "properties": {
+          "corpus_status": {
+            "$ref": "#/$defs/CorpusStatus"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/$defs/MapMatch"
+            },
+            "type": "array"
+          },
+          "omitted": {
+            "description": "How many weaker matches were left out.",
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terms": {
+            "description": "Glossary terms whose title or `avoid` list contains a keyword.",
+            "items": {
+              "$ref": "#/$defs/Term"
+            },
+            "type": "array"
+          },
+          "unmatched": {
+            "description": "Keywords that occur in no entity and no term.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "view": {
+            "const": "search",
+            "type": "string"
+          }
+        },
+        "required": ["view", "keywords", "matches", "omitted", "corpus_status"],
+        "type": "object"
+      }
+    ],
+    "title": "MapLookup"
+  },
+  "MapReport": {
+    "$defs": {
+      "CorpusStatus": {
+        "description": "Whether all available spec directories compiled successfully.",
+        "enum": ["complete", "partial"],
         "type": "string"
       },
       "MapComponent": {
@@ -7510,7 +7794,7 @@
       },
       "MapFacets": {
         "additionalProperties": false,
-        "description": "Counts and IDs over all compiled entities, independent of the keyword filter.",
+        "description": "Counts and IDs over all compiled entities.",
         "properties": {
           "architecture": {
             "format": "uint",
@@ -7569,35 +7853,6 @@
           }
         },
         "required": ["ids"],
-        "type": "object"
-      },
-      "MapMatchedEntity": {
-        "additionalProperties": false,
-        "description": "A matched entity that is not already rendered as a component or invariant.",
-        "properties": {
-          "entity": {
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/$defs/EntityKind"
-          },
-          "loc": {
-            "description": "Declaration source location formatted as `file:line`.",
-            "type": ["string", "null"]
-          },
-          "owner": {
-            "description": "Owning component ID, without `component.`.",
-            "type": ["string", "null"]
-          },
-          "statement": {
-            "description": "The statement on one line.",
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          }
-        },
-        "required": ["entity", "kind", "title", "statement"],
         "type": "object"
       },
       "MapPinStatus": {
@@ -7802,19 +8057,8 @@
         "minimum": 0,
         "type": "integer"
       },
-      "matched_entities": {
-        "description": "Matched entities not already rendered as components or invariants.",
-        "items": {
-          "$ref": "#/$defs/MapMatchedEntity"
-        },
-        "type": "array"
-      },
       "pin_status": {
         "$ref": "#/$defs/MapPinStatus"
-      },
-      "query": {
-        "description": "The trimmed keyword filter, when the map is filtered.",
-        "type": ["string", "null"]
       },
       "system": {
         "description": "`ael.System.title` when declared; otherwise the single root component's ID or `Repository`.",

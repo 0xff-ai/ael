@@ -1394,7 +1394,7 @@ mod tests {
                 ael.Component("b") { title = "B", statement = "B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
             "#,
         );
-        let _ = reader.map(None).unwrap();
+        let _ = reader.map().unwrap();
 
         // Now add a `forbids` violation in W3 with zero source edits. Checker must invalidate
         // `clean_sources` via monotonic `workspace_generation` (never raw pointer identity).
@@ -1474,7 +1474,7 @@ mod tests {
                 } else {
                     let _ = fs::write(&system_k, &saved);
                 }
-                let _ = eng.map(None);
+                let _ = eng.map();
             }
         });
         t1.join().expect("vet thread must not panic");

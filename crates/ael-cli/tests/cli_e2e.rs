@@ -2049,10 +2049,10 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
         ael!(&live).args(invalid).exits(2);
     }
 
-    let filtered_map = ael!(&live, "map", "tick").ok().into_stdout();
+    let search = ael!(&live, "map", "tick").ok().into_stdout();
     assert!(
-        filtered_map.contains("(filter: tick)") && filtered_map.contains("operation.tick"),
-        "expected filtered map to surface matching operation: {filtered_map}"
+        search.starts_with("# Matches: tick\n") && search.contains("operation.tick"),
+        "expected the search to surface the matching operation: {search}"
     );
 }
 
@@ -6094,7 +6094,7 @@ fn sqlite_fixture_shows_when_a_commit_is_durable() {
         &["inspect", "component.wal"],
         &["inspect", "--kind", "invariant"],
         &["history", durable],
-        &["map"],
+        &["map", "commit", "durable"],
     ] {
         assert!(
             ael_stdout(repo.root(), args).contains(condition),
@@ -6341,10 +6341,11 @@ fn context_greenfield_mixed_hooks_and_doctor_e2e() {
     assert_eq!(check_json["diagnostics"], json!([]));
     let map_md = ael!(&sys_repo, "map").ok().into_stdout();
     assert!(
-        map_md.starts_with("# System map: Gorilla Mux\n\n## Context\n"),
+        map_md.starts_with(
+            "# System map: Gorilla Mux\n\nHTTP request router and URL matcher for Go net/http services.\n\n0 entities"
+        ),
         "{map_md}"
     );
-    assert!(map_md.find("## Context").unwrap() < map_md.find("0 entities").unwrap());
     ael!(&sys_repo, "vet").ok();
     let doc_json: Value = ael!(&sys_repo, "doctor", "--json").ok().json();
     assert_eq!(doc_json["ok"], true);
@@ -6397,11 +6398,20 @@ fn context_greenfield_mixed_hooks_and_doctor_e2e() {
     ael!(&mixed, "check", "--strict").ok();
     let mixed_map = ael!(&mixed, "map").ok().into_stdout();
     assert!(
-        mixed_map.starts_with("# System map: Gorilla Mux\n\n## Context\n"),
+        mixed_map
+            .starts_with("# System map: Gorilla Mux\n\nHTTP request router and URL matcher.\n"),
         "{mixed_map}"
     );
-    assert!(mixed_map.contains("- **Reverse routing**:"), "{mixed_map}");
-    assert!(mixed_map.find("## Context").unwrap() < mixed_map.find("## Components").unwrap());
+    assert!(
+        mixed_map.contains("Top-level components: mux\nTerms: Reverse routing\n"),
+        "{mixed_map}"
+    );
+    let by_synonym = ael!(&mixed, "map", "formatting").ok().into_stdout();
+    assert!(
+        by_synonym.contains("- **Reverse routing**: ")
+            && by_synonym.contains("(avoid: URL formatting)"),
+        "{by_synonym}"
+    );
 
     // 4. Hooks deliver Context on compaction (Claude) and session-start (Pi) when opted in.
     let mut child = ael(mixed.root())
@@ -6430,8 +6440,7 @@ fn context_greenfield_mixed_hooks_and_doctor_e2e() {
     let claude_ctx = claude_json["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert!(claude_ctx.starts_with("# System map: Gorilla Mux\n\n## Context\n"));
-    assert!(claude_ctx.contains("(avoid: URL formatting)"));
+    assert_eq!(claude_ctx.trim_end(), mixed_map.trim_end());
 
     let pi_json: Value = ael!(
         &mixed,
@@ -6445,11 +6454,9 @@ fn context_greenfield_mixed_hooks_and_doctor_e2e() {
     .ok()
     .json();
     assert_eq!(pi_json["decision"], "context");
-    assert!(
-        pi_json["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("# System map: Gorilla Mux\n\n## Context\n")
+    assert_eq!(
+        pi_json["message"].as_str().unwrap().trim_end(),
+        mixed_map.trim_end()
     );
 
     // 5. Editing committed `.ael/context.k` trips `spec/readonly` (exit 3).

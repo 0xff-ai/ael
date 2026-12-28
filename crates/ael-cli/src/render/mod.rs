@@ -23,7 +23,7 @@ pub use contract::contract;
 pub use diff::{diff, pr_comment};
 pub use features::features;
 pub use history::history;
-pub use map::map;
+pub use map::{map, map_lookup};
 pub use mermaid::{MermaidOptions, render_architecture_mermaid};
 pub use pin::pin;
 #[cfg(test)]

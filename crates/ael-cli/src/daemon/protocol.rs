@@ -5,8 +5,9 @@ use std::{fmt, path::PathBuf};
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
     CheckOptions, CheckReport, ContextOptions, ContextScope, DiffImpactReport, DiffReport,
-    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport,
-    PinReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
+    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapLookup,
+    MapReport, PinReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions,
+    VetReport,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -138,10 +139,7 @@ impl CliRpc for CliPinRequest {
 
 /// Request body for `POST /_cli/map`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct CliMapRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) query: Option<String>,
-}
+pub(crate) struct CliMapRequest {}
 
 impl CliRpc for CliMapRequest {
     const PATH: &'static str = "/_cli/map";
@@ -150,7 +148,24 @@ impl CliRpc for CliMapRequest {
     type Response = MapReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<MapReport> {
-        engine.map(self.query.as_deref())
+        engine.map()
+    }
+}
+
+/// Request body for `POST /_cli/map-lookup`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CliMapLookupRequest {
+    pub(crate) query: String,
+}
+
+impl CliRpc for CliMapLookupRequest {
+    const PATH: &'static str = "/_cli/map-lookup";
+    const INDEXES_CODE: bool = false;
+    const READ_ONLY_SHARED: bool = true;
+    type Response = MapLookup;
+
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<MapLookup> {
+        engine.map_lookup(&self.query)
     }
 }
 

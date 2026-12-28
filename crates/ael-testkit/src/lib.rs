@@ -125,7 +125,16 @@ impl TestRepo {
 
     /// Recursively copy all files from `src` into this repository's root, creating parent dirs.
     pub fn copy_dir(&self, src: impl AsRef<Path>) -> &Self {
-        let src = src.as_ref();
+        self.copy_dir_to(src.as_ref(), "")
+    }
+
+    /// Copy the `.ael/` directory `src` into this repository, so that compiling it writes `.gen/`
+    /// here instead of next to the original.
+    pub fn copy_spec_dir(&self, src: impl AsRef<Path>) -> &Self {
+        self.copy_dir_to(src.as_ref(), ".ael")
+    }
+
+    fn copy_dir_to(&self, src: &Path, prefix: &str) -> &Self {
         let mut stack = vec![src.to_path_buf()];
         while let Some(dir) = stack.pop() {
             for entry in fs::read_dir(&dir).expect("read fixture dir") {
@@ -136,7 +145,7 @@ impl TestRepo {
                     stack.push(path);
                 } else if kind.is_file() {
                     let rel = path.strip_prefix(src).expect("strip fixture root");
-                    let dest = self.root.join(rel);
+                    let dest = self.root.join(prefix).join(rel);
                     if let Some(parent) = dest.parent() {
                         fs::create_dir_all(parent).expect("create parent dirs");
                     }

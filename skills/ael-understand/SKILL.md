@@ -11,11 +11,11 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
 ## Find the entities that answer the question
 
-1. Run `ael map` from the repository root for ownership, forbidden dependencies and system invariants. It lists every requirement, decision and flow by ID only.
+1. From the repository root, search for the subject of the question with keywords, synonyms and likely identifiers: `ael map write busy lock timeout`. It ranks entities of every kind and says where their code is. Pick from the matches yourself, and try other words for a keyword it reports as unmatched. `ael map <component>` shows what a component uses, what uses it, what it must not import, and the IDs of its flows, invariants and decisions. `ael map` alone names the top-level components.
 
    If there's no `.k` spec yet, report that. Stop there for a spec audit. For a first-spec proposal, follow `ael skill show init` read-only. Answer questions and review code using `ael scan` and primary sources (docs, code, tests, history) without initializing `.ael/`.
 
-2. Use `ael inspect --kind <kind>` to find starting IDs.
+2. To read every entity of one kind instead, use `ael inspect --kind <kind>`.
 
    | Question | Facet | Kinds |
    | --- | --- | --- |

@@ -1340,12 +1340,8 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
         &[],
     );
 
-    let map_md = render::map(&engine.map(None).unwrap());
-    assert_md(
-        &map_md,
-        &["## Components\n\n! marks forbidden imports"],
-        &[],
-    );
+    let map_md = render::map(&engine.map().unwrap());
+    assert_md(&map_md, &["\nTop-level components: "], &["## Components"]);
 
     let scan_md = render::scan(&engine.scan(&ael_engine::ScanOptions::default()).unwrap());
     assert_md(
