@@ -33,48 +33,43 @@ impl GlobRef {
     }
 }
 
-/// Reference to an AST symbol, optionally disambiguated by repository-relative file path
-/// (`impl.symbol("wal::Wal::append")` or `impl.symbol("append", file = "src/wal.rs")`).
+/// Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified
+/// name when the short one is ambiguous (`impl.symbol("append")`, `impl.symbol("wal::append")`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
 pub struct SymbolRef {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub file: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
 }
 
 impl SymbolRef {
-    /// Construct an unscoped symbol reference.
+    /// Construct a symbol reference.
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            file: None,
             purpose: None,
         }
     }
 
-    /// Construct a file-disambiguated symbol reference.
+    /// Whether this name is a `::`-aligned suffix of `canonical`, reading `.` as `::`.
+    ///
+    /// For names recorded without their source, such as pin keys. It knows neither which
+    /// languages accept `.` nor package aliases (`gin.Context`), so an alias never matches.
     #[must_use]
-    pub fn in_file(name: impl Into<String>, file: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            file: Some(file.into()),
-            purpose: None,
-        }
+    pub fn matches_canonical(&self, canonical: &str) -> bool {
+        let name = self.name.replace('.', "::");
+        canonical
+            .strip_suffix(name.as_str())
+            .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with("::"))
     }
 }
 
 impl fmt::Display for SymbolRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.file {
-            Some(file) => write!(f, "{file}#{}", self.name),
-            None => f.write_str(&self.name),
-        }
+        f.write_str(&self.name)
     }
 }
 
@@ -198,8 +193,7 @@ impl SourceAnchor {
     pub fn file_path(&self) -> Option<&str> {
         match self {
             Self::File(file) => Some(&file.path),
-            Self::Symbol(sym) => sym.file.as_deref(),
-            Self::Label(_) => None,
+            Self::Symbol(_) | Self::Label(_) => None,
         }
     }
 
@@ -213,7 +207,7 @@ impl SourceAnchor {
         }
     }
 
-    /// Declared target without a kind prefix. Qualified symbols retain `file#name`.
+    /// Declared target without a kind prefix.
     #[must_use]
     pub fn display_target(&self) -> String {
         match self {
@@ -271,8 +265,7 @@ impl CodeRef {
     pub fn file_path(&self) -> Option<&str> {
         match self {
             Self::File(file) => Some(&file.path),
-            Self::Symbol(sym) => sym.file.as_deref(),
-            Self::Label(_) | Self::Glob(_) | Self::Package(_) => None,
+            Self::Symbol(_) | Self::Label(_) | Self::Glob(_) | Self::Package(_) => None,
         }
     }
 }

@@ -38,7 +38,7 @@ use crate::discovery::{
     ContextKind, DiscoveredContext, DiscoveredEntity, DiscoveredOverlays, RegimeField,
     SchemaHierarchy,
 };
-use crate::edge_args::{Declaration, EdgeArgumentIndex};
+use crate::edge_args::{Declaration, EdgeArgumentIndex, symbol_file_arguments};
 use crate::isolation::{KCL_STDLIB_PACKAGES, KclImportPath};
 use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
@@ -380,6 +380,13 @@ impl WorkspaceLayout {
         let edge_arguments =
             EdgeArgumentIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
         diagnostics.extend(edge_arguments.dropped_by_builders());
+        diagnostics.extend(
+            live_and_ext
+                .modules
+                .iter()
+                .chain(&changes.modules)
+                .flat_map(symbol_file_arguments),
+        );
         bundle.check_edge_arguments(
             &edge_arguments,
             &discovered,

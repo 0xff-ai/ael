@@ -684,7 +684,6 @@ export type CodeOwnerRule = z.infer<typeof CodeOwnerRule>;
 
 export const CodeRef = z.discriminatedUnion('kind', [
   z.strictObject({
-    file: z.string().optional(),
     kind: z.literal('symbol'),
     name: z.string(),
     purpose: z.string().nullable().optional(),
@@ -1042,7 +1041,6 @@ export type Gap = z.infer<typeof Gap>;
 
 export const SourceAnchor = z.discriminatedUnion('kind', [
   z.strictObject({
-    file: z.string().optional(),
     kind: z.literal('symbol'),
     name: z.string(),
     purpose: z.string().nullable().optional(),

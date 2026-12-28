@@ -72,15 +72,22 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and boundaries do not change, and `ael inspect` names the owner next to the
   location.
 - `ael check` and `ael scan --anchors` suggest the shortest name that is unique,
-  such as `impl.symbol("wal::init")`, instead of adding `file`. This now works in
-  C too. For an ambiguous name, `ael check` lists each candidate with its longer
-  name and location, and no longer presents the first one as the fix.
+  such as `impl.symbol("wal::init")`. This now works in C too. For an ambiguous
+  name, `ael check` lists each candidate with its longer name and location, and
+  no longer presents the first one as the fix.
 - `ael diff` lists added verification gaps and waivers that need review, and no
   longer reports a diff with only those as having no breaking changes
   ([#109](https://github.com/0xff-ai/ael/issues/109)).
 
 ### Removed
 
+- **Breaking:** `impl.symbol` no longer takes a `file`. Delete the argument, and
+  add the qualifiers that `ael check` lists if it then reports an ambiguity.
+  `ael check` rejects a leftover `file` at its line. When no name is unique,
+  such as for the same function in `view.ts` and `view.tsx`, bind `impl.file` or
+  an `impl.label`. JSON reports name the symbol without `file#`. The Workbench
+  in the browser locates symbols from `.ael/ael.pins`, so it leaves out unpinned
+  ones. `ael diff` cannot compare against a revision that still passes a `file`.
 - **Breaking:** `ael.Forbid` is gone. `forbids` is a list of references, and
   the explanation is an argument: `ref.component("api", per = ref.decision("log_first"))`
   or `ref.component("ui", reason = "...")`. `per` takes one reference, not a

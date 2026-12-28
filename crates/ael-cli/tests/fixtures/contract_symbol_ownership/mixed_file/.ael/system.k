@@ -23,6 +23,6 @@ ael.Decision("auth_choice") {
 }
 impl.Bind(ref.component("gateway")) { code = [impl.glob("src/server/**")] }
 impl.Bind(ref.component("auth")) {
-    code = [impl.symbol("verify_jwt", file = "src/server/middleware.ts", purpose = "Verifies bearer tokens.")]
+    code = [impl.symbol("verify_jwt", purpose = "Verifies bearer tokens.")]
 }
 impl.Bind(ref.component("secret")) { code = [impl.glob("src/secret/**")] }

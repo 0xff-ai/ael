@@ -191,14 +191,12 @@ fn entities_bound_to_file(bound: &BoundWorkspace<'_>, file: &str) -> BTreeSet<En
         .iter()
         .filter(|(entity_key, binding)| {
             binding.symbol_refs().any(|symbol| {
-                symbol
-                    .file
-                    .as_deref()
-                    .is_some_and(|path| normalize_repo_path(path).as_ref() == file)
-                    || matches!(
-                        bound.resolve_symbol_for(entity_key, symbol).0,
-                        AnchorResolution::Unique(span) if span.file.as_str() == file
-                    )
+                match bound.resolve_symbol_for(entity_key, symbol).0 {
+                    AnchorResolution::Unique(span) => span.file.as_str() == file,
+                    AnchorResolution::Missing | AnchorResolution::Ambiguous => {
+                        bound.pinned_code_file(entity_key, symbol) == Some(file)
+                    }
+                }
             }) || binding
                 .file_refs()
                 .any(|file_ref| normalize_repo_path(&file_ref.path).as_ref() == file)

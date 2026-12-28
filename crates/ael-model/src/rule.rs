@@ -282,14 +282,14 @@ define_rules! {
         slug: "bind/broken-anchor",
         category: Bind,
         statement: "Fires when a `code` glob matches no source file, or a `code` anchor (`impl.symbol`, `impl.file` or `impl.label`) matches nothing or, for a symbol, more than one declaration, looked up in the owning component's files first and in every production file when nothing matches there.",
-        fix: "Restore the expected file, symbol or label. If a symbol name is ambiguous, use the longer name that the message lists for the declaration you mean.",
+        fix: "Restore the expected file, symbol or label. If a symbol name is ambiguous, use the longer name that the message lists for the declaration you mean, or bind its file or an `@ael-label` when it has none.",
         escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `code = [...]` binding if the target intentionally moved.",
     },
     BindMissingVerifier => {
         slug: "bind/missing-verifier",
         category: Bind,
         statement: "Fires when a `verifiers` entry (`impl.symbol`, `impl.label` or `impl.file`) matches no test, label or file, or a symbol matches more than one declaration.",
-        fix: "Restore the missing test, label or proof file. If a test name is ambiguous, use the longer name that the message lists for the test you mean.",
+        fix: "Restore the missing test, label or proof file. If a test name is ambiguous, use the longer name that the message lists for the test you mean, or bind its file when it has none.",
         escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `verifiers` binding if the verification strategy changed.",
     },
     DriftSignatureChanged => {

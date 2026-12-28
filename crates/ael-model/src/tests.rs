@@ -638,7 +638,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
     // Verification anchors and code refs share one tagged `{kind,..}` shape.
     for anchor in [
         json!({ "kind": "symbol", "name": "write" }),
-        json!({ "kind": "symbol", "name": "write", "file": "src/storage.rs" }),
+        json!({ "kind": "symbol", "name": "write", "purpose": "Appends a record." }),
         json!({ "kind": "label", "tag": "append" }),
         json!({ "kind": "file", "path": "src/storage.rs" }),
     ] {
@@ -1497,11 +1497,11 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
             { "kind": "file", "path": "src/payments/mod.rs" },
             { "kind": "file", "path": "src/payments/confirm.rs" },
             { "kind": "symbol", "name": "A" },
-            { "kind": "symbol", "name": "B", "file": "src/b.rs" },
+            { "kind": "symbol", "name": "B" },
         ],
         "verifiers": [
             { "kind": "symbol", "name": "t1" },
-            { "kind": "symbol", "name": "bench_confirm", "file": "benches/confirm.rs" },
+            { "kind": "symbol", "name": "bench_confirm" },
             { "kind": "label", "tag": "g1" },
             { "kind": "label", "tag": "g2" },
             { "kind": "file", "path": "fuzz/f.rs" },
@@ -1547,7 +1547,7 @@ fn impl_binding_deserializes_unified_slots_kcl_json() {
     );
     assert_eq!(
         g.symbol_refs(&k),
-        vec![&SymbolRef::new("A"), &SymbolRef::in_file("B", "src/b.rs")]
+        vec![&SymbolRef::new("A"), &SymbolRef::new("B")]
     );
     assert_eq!(
         g.label_refs(&k),

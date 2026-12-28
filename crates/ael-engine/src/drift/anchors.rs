@@ -2,15 +2,15 @@
 //! [`BoundWorkspace`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ael_ast::{LabelSpan, normalize_repo_path};
 use ael_model::{
-    CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Graph, Rule, SymbolRef,
+    CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Graph, Rule,
     VerifierRef,
 };
 
-use crate::anchor_recipe::{AnchorScope, file_recipe, near_labels};
+use crate::anchor_recipe::{AnchorScope, near_labels};
 use crate::bound::{AnchorLoc, BoundWorkspace, ResolvedCodeAnchor, ResolvedVerifier};
 use crate::spec_fs::SpecDir;
 
@@ -173,7 +173,7 @@ impl BoundWorkspace<'_> {
                                 AnchorLoc::Unique(_) => continue,
                                 AnchorLoc::Missing => format!(
                                     "matches no production declaration{}",
-                                    self.symbol_guidance(scope, sym, canon_root.as_ref())
+                                    scope.near_symbols(index, sym).guidance()
                                 ),
                                 AnchorLoc::Ambiguous => {
                                     scope.format_ambiguity(index, &self.spans_at(matches))
@@ -210,7 +210,7 @@ impl BoundWorkspace<'_> {
                                 AnchorLoc::Unique(_) => continue,
                                 AnchorLoc::Missing => format!(
                                     "matches no declaration{}",
-                                    self.symbol_guidance(scope, sym, canon_root.as_ref())
+                                    scope.near_symbols(index, sym).guidance()
                                 ),
                                 AnchorLoc::Ambiguous => {
                                     scope.format_ambiguity(index, &self.spans_at(matches))
@@ -276,7 +276,6 @@ impl BoundWorkspace<'_> {
             if !entity_bindings.verifiers.is_empty() {
                 let scoped_files = self.verifier_scoped_files(&entity.key);
                 for detail in self.evaluate_binding_checks(
-                    canon_root.as_ref(),
                     &scoped_files,
                     &bind.verifiers,
                     &entity_bindings.verifiers,
@@ -367,12 +366,12 @@ impl BoundWorkspace<'_> {
 
     fn evaluate_binding_checks(
         &self,
-        canon_root: Option<&Result<PathBuf, String>>,
         scoped_files: &BTreeSet<String>,
         raw_verifiers: &[VerifierRef],
         verifiers: &[ResolvedVerifier],
         expect_source: bool,
     ) -> Vec<String> {
+        let index = self.index();
         let mut missing = Vec::new();
 
         for (raw, item) in raw_verifiers.iter().zip(verifiers) {
@@ -392,25 +391,24 @@ impl BoundWorkspace<'_> {
                         AnchorLoc::Unique(_) => continue,
                         AnchorLoc::Missing => format!(
                             "missing `verifiers` symbol `{sym}`{}",
-                            self.symbol_guidance(scope, sym, canon_root)
+                            scope.near_symbols(index, sym).guidance()
                         ),
                         AnchorLoc::Ambiguous => format!(
                             "ambiguous `verifiers` symbol `{sym}` ({})",
-                            scope.format_ambiguity(self.index(), &self.spans_at(matches))
+                            scope.format_ambiguity(index, &self.spans_at(matches))
                         ),
                     });
                 }
                 (VerifierRef::Label(label), ResolvedVerifier::Label { matches })
                     if expect_source && matches.is_empty() =>
                 {
-                    let guidance =
-                        near_labels(self.index(), scoped_files, label.as_str()).guidance();
+                    let guidance = near_labels(index, scoped_files, label.as_str()).guidance();
                     missing.push(format!("missing `verifiers` label `{label}`{guidance}"));
                 }
                 (VerifierRef::File(file), ResolvedVerifier::File { .. }) => {
                     if let Err(detail) = self.check_verifier_file(&file.path) {
                         let guidance = AnchorScope::Verification
-                            .near_files(self.index(), &file.path)
+                            .near_files(index, &file.path)
                             .guidance();
                         missing.push(format!(
                             "`verifiers` file `{}`: {detail}{guidance}",
@@ -423,23 +421,6 @@ impl BoundWorkspace<'_> {
         }
 
         missing
-    }
-
-    fn symbol_guidance(
-        &self,
-        scope: AnchorScope<'_>,
-        symbol: &SymbolRef,
-        canon_root: Option<&Result<PathBuf, String>>,
-    ) -> String {
-        if let Some(file) = &symbol.file
-            && ael_langs::builtins()
-                .language_for_path(Path::new(file))
-                .is_none()
-            && self.check_local_file(canon_root, file).is_ok()
-        {
-            return format!("\n    fix: {}", file_recipe(file));
-        }
-        scope.near_symbols(self.index(), symbol).guidance()
     }
 }
 

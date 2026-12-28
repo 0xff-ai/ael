@@ -551,7 +551,8 @@ impl Engine {
             .revision_check_snapshot(&repo, &root_tree, repo_files, &ws.graph, &index)
             .map_err(EngineError::Git)?;
         let pins = GitRepo::read_check_pins_in_tree(&ael_tree);
-        let bound = BoundWorkspace::for_revision_check(&ws.graph, &index, snapshot);
+        let bound = BoundWorkspace::for_revision_check(&ws.graph, &index, snapshot)
+            .with_pins(pins.as_ref().ok().cloned().flatten());
 
         let (base_report, _) = Self::evaluate_check_bound(
             repo_root,
@@ -1113,7 +1114,8 @@ impl Engine {
             .expect("base repo files loaded")
             .clone();
         let before_bound =
-            BoundWorkspace::for_revision_snapshot(&ws_a.graph, before_index, before_files);
+            BoundWorkspace::for_revision_snapshot(&ws_a.graph, before_index, before_files)
+                .with_pins(pins.base.clone());
         let after_bound = match &pinned_head {
             DiffTarget::Revision(rev) => {
                 let after_files = self
@@ -1122,6 +1124,7 @@ impl Engine {
                     .expect("head repo files loaded")
                     .clone();
                 BoundWorkspace::for_revision_snapshot(&ws_b.graph, after_index, after_files)
+                    .with_pins(pins.head.clone())
             }
             DiffTarget::Worktree => BoundWorkspace::for_worktree(
                 &self.config.repo_root,
@@ -2086,7 +2089,8 @@ impl LoadedImpactSide {
                 &self.workspace.graph,
                 &self.index,
                 files.clone(),
-            ),
+            )
+            .with_pins(self.pin.clone()),
             ImpactBoundSource::Worktree(snapshot) => BoundWorkspace::for_worktree(
                 repo_root,
                 &self.workspace.graph,
@@ -2303,7 +2307,7 @@ import ael.ref
 ael.Component("core") { title = "Core", statement = "Core module." }
 ael.Operation(ref.component("core"), "run") { title = "Run", statement = "Run primary logic." }
 impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
+impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("alpha")] }
 "#;
 
     fn cache_repo() -> ael_testkit::TestRepo {

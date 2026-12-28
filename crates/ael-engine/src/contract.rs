@@ -844,9 +844,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                                 locations.extend(matches.iter().map(location));
                             }
                             _ => locations.push((
-                                sym.file
-                                    .as_deref()
-                                    .map(|file| normalize_repo_path(file).into_owned()),
+                                self.bound.pinned_verifier_file(key, sym).map(str::to_owned),
                                 None,
                                 None,
                             )),

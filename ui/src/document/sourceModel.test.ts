@@ -14,7 +14,7 @@ import {
 } from './sourceModel';
 
 const resolved = (over: Partial<ResolvedAnchor> = {}): ResolvedAnchor => ({
-  anchor: 'src/pager.c#Pager',
+  anchor: 'Pager',
   dirty: false,
   start_line: 10,
   end_line: 20,
@@ -110,7 +110,7 @@ describe('sourceAnchors', () => {
   it('a label is a label, and a verifier pin or a binding under verifiers makes a verifier', () => {
     const detail: Pick<ShowEntityDetail, 'impl_binding'> = {
       impl_binding: {
-        verifiers: [{ kind: 'symbol', name: 'writeListSync', file: 'src/test6.c' }],
+        verifiers: [{ kind: 'symbol', name: 'writeListSync' }],
       },
     };
     const out = sourceAnchors(
@@ -125,14 +125,14 @@ describe('sourceAnchors', () => {
           pinned: undefined,
         }),
         resolved({
-          anchor: 'src/test6.c#writeListSync',
+          anchor: 'writeListSync',
           qualified: 'src::test6::writeListSync',
           file: 'src/test6.c',
           entity: { kind: 'invariant', id: 'crash_atomic_commit' },
           pinned: undefined,
         }),
         resolved({
-          anchor: 'src/test6.c#other',
+          anchor: 'other',
           qualified: 'src::test6::other',
           file: 'src/test6.c',
           pinned: 'verifier',

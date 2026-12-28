@@ -101,18 +101,8 @@ fn context_builds_transitive_footprints_snippets() {
         ],
         vec![
             impl_bind(EntityKind::Component, "core", &["src/lib.rs"], &[]),
-            impl_bind(
-                EntityKind::Operation,
-                "core::leaf",
-                &[],
-                &["src/lib.rs#leaf_fn"],
-            ),
-            impl_bind(
-                EntityKind::Operation,
-                "core::entry",
-                &[],
-                &["src/lib.rs#entry_fn", "entry_fn"],
-            ),
+            impl_bind(EntityKind::Operation, "core::leaf", &[], &["leaf_fn"]),
+            impl_bind(EntityKind::Operation, "core::entry", &[], &["entry_fn"]),
         ],
         Vec::new(),
         BTreeSet::new(),
@@ -531,12 +521,7 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
         ],
         vec![
             impl_bind(EntityKind::Component, "core", &["src/lib.rs"], &[]),
-            impl_bind(
-                EntityKind::Operation,
-                "core::demo",
-                &[],
-                &["src/lib.rs#demo"],
-            ),
+            impl_bind(EntityKind::Operation, "core::demo", &[], &["demo"]),
         ],
     );
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);

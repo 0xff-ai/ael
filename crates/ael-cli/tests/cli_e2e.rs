@@ -34,7 +34,7 @@ impl.Bind(ref.component("fixture")) {
 impl.Bind(ref.component("fixture").operation("tick")) {
     code = [
         impl.file("src/lib.rs")
-        impl.symbol("tick", file = "src/lib.rs")
+        impl.symbol("tick")
     ]
 }
 "#;
@@ -2173,7 +2173,7 @@ fn inspect_names_the_owner_of_code_anchored_in_another_components_file() {
         .write("engine/clock.rs", "pub fn tick() {}\n")
         .spec(
             "system.k",
-            &(PORTABLE_SYSTEM_K.replace(r#", file = "src/lib.rs""#, "")
+            &(PORTABLE_SYSTEM_K.to_owned()
                 + r#"
 ael.Component("engine") { title = "Engine", statement = "Owns the clock." }
 impl.Bind(ref.component("engine")) { code = [impl.glob("engine/**")] }
@@ -2199,11 +2199,10 @@ fn check_binding_suggestions_are_capped_and_respect_anchor_scope() {
         "other/verify.rs",
         "pub fn ticks() {}\npub fn verifies() {}\n",
     )
-    .write("tests/scenario.tcl", "puts {test}\n")
     .spec(
         "system.k",
         &(PORTABLE_SYSTEM_K
-            .replace("impl.symbol(\"tick\",", "impl.symbol(\"ticks\",")
+            .replace("impl.symbol(\"tick\")", "impl.symbol(\"tickz\")")
             .replace(
                 "statement = \"Portable fixture.\"",
                 "statement = \"Portable fixture.\"\n    preserves = [ref.invariant(\"verified\")]",
@@ -2218,7 +2217,6 @@ ael.Invariant("verified") {
 impl.Bind(ref.invariant("verified")) {
     verifiers = [
         impl.symbol("verifys")
-        impl.symbol("scenario", file="tests/scenario.tcl")
         impl.file("other/verfy.rs")
     ]
 }
@@ -2246,17 +2244,11 @@ impl.Bind(ref.invariant("verified")) {
         .filter(|d| d["rule"] == "bind/missing-verifier")
         .map(|d| d["message"].as_str().unwrap())
         .collect();
-    assert_eq!(missing.len(), 3, "{missing:?}");
+    assert_eq!(missing.len(), 2, "{missing:?}");
     assert!(
         missing
             .iter()
             .any(|d| d.contains(r#"fix: impl.symbol("verifies"#)),
-        "{missing:?}"
-    );
-    assert!(
-        missing
-            .iter()
-            .any(|d| d.contains(r#"fix: impl.file("tests/scenario.tcl")"#)),
         "{missing:?}"
     );
     assert!(
@@ -2492,13 +2484,13 @@ ael.Operation(ref.component("fixture"), "tick") {
     preserves = [ref.invariant("tick_sound")]
 }
 impl.Bind(ref.component("fixture")) {
-    code = [impl.glob("src/lib.rs", purpose = "Entrypoint and tick assertions."), impl.symbol("assert_tick", "src/lib.rs", purpose = "Cross-checks tick state in debug builds.")]
+    code = [impl.glob("src/lib.rs", purpose = "Entrypoint and tick assertions."), impl.symbol("assert_tick", purpose = "Cross-checks tick state in debug builds.")]
 }
 impl.Bind(ref.component("fixture").operation("tick")) {
-    code = [impl.symbol("tick", "src/lib.rs", purpose = "Primary public tick entrypoint.")]
+    code = [impl.symbol("tick", purpose = "Primary public tick entrypoint.")]
 }
 impl.Bind(ref.invariant("tick_sound")) {
-    verifiers = [impl.symbol("checks_tick", "src/lib.rs", purpose = "Regression test for tick safety.")]
+    verifiers = [impl.symbol("checks_tick", purpose = "Regression test for tick safety.")]
 }
 "#,
     );
@@ -4766,7 +4758,7 @@ ael.Invariant("monotonic") {
 }
 impl.Bind(ref.component("fixture")) { code = [impl.glob("src/**")] }
 impl.Bind(ref.component("fixture").operation("tick")) {
-    code = [impl.symbol("tick", file = "src/lib.rs")]
+    code = [impl.symbol("tick")]
 }
 impl.Bind(ref.invariant("monotonic")) { verifiers = [impl.file("src/lib.rs")] }
 "#;
@@ -5719,7 +5711,7 @@ fn legacy_lock_fails_closed_across_check_pin_and_doctor() {
         .spec(
             "system.k",
             &format!(
-                "{PORTABLE_SYSTEM_K}\nimpl.Bind(ref.component(\"fixture\").operation(\"tick\")) {{ verifiers = [impl.symbol(\"ok\", \"tests/proof.rs\")] }}\n"
+                "{PORTABLE_SYSTEM_K}\nimpl.Bind(ref.component(\"fixture\").operation(\"tick\")) {{ verifiers = [impl.symbol(\"ok\")] }}\n"
             ),
         );
     repo.commit("add verifier");
@@ -6334,11 +6326,11 @@ ael.Operation(ref.component("core"), "beta") {
 }
 impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 impl.Bind(ref.requirement("valid")) {
-    verifiers = [impl.symbol("check_both", file = "src/lib.rs")]
+    verifiers = [impl.symbol("check_both")]
     gaps = [impl.Gap { reason = "Empty inputs are untested." }]
 }
-impl.Bind(ref.component("core").operation("alpha")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
-impl.Bind(ref.component("core").operation("beta")) { code = [impl.symbol("beta", file = "src/lib.rs")] }
+impl.Bind(ref.component("core").operation("alpha")) { code = [impl.symbol("alpha")] }
+impl.Bind(ref.component("core").operation("beta")) { code = [impl.symbol("beta")] }
 "#,
             ),
         );
@@ -6363,7 +6355,7 @@ impl.Bind(ref.component("core").operation("beta")) { code = [impl.symbol("beta",
         assert_eq!(c["target_symbol"]["symbol"], format!("crate::{name}"));
         assert_eq!(c["operations"].as_object().unwrap().len(), 1);
         assert_eq!(c["requirements"][0]["entity"], "requirement.valid");
-        assert_eq!(c["verifiers"][0]["target"], "src/lib.rs#check_both");
+        assert_eq!(c["verifiers"][0]["target"], "check_both");
     }
 
     // Unindexed symbol fallback (exit 0) vs missing symbol/file (exit 2).
@@ -6503,10 +6495,10 @@ impl.Bind(ref.component("util")) { code = [impl.file("src/util.rs")] }
 impl.Bind(ref.component("other")) { code = [impl.file("src/other.rs")] }
 impl.Bind(ref.requirement("req_handle")) { verifiers = [impl.symbol("test_handle")] }
 impl.Bind(ref.component("app").operation("handle")) {
-    code = [impl.symbol("handle", file = "src/app.rs")]
+    code = [impl.symbol("handle")]
     verifiers = [impl.symbol("test_handle")]
 }
-impl.Bind(ref.component("other").operation("work")) { code = [impl.symbol("work", file = "src/other.rs")] }
+impl.Bind(ref.component("other").operation("work")) { code = [impl.symbol("work")] }
 "#,
         ),
     );
@@ -6829,7 +6821,7 @@ impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 impl.Bind(ref.requirement("req_alpha")) { verifiers = [impl.symbol("test_alpha")] }
 impl.Bind(ref.invariant("inv_core")) { verifiers = [impl.symbol("test_alpha")] }
 impl.Bind(ref.component("core").operation("alpha")) {
-    code = [impl.symbol("alpha", file = "src/lib.rs")]
+    code = [impl.symbol("alpha")]
     verifiers = [impl.symbol("test_alpha")]
 }
 "#,
@@ -6934,7 +6926,7 @@ impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 impl.Bind(ref.requirement("r1")) { verifiers = [impl.file("tests/suite.rs")] }
 impl.Bind(ref.requirement("r2")) { verifiers = [impl.file("tests/suite.rs")] }
 impl.Bind(ref.requirement("r3")) { verifiers = [impl.file("tests/suite.rs")] }
-impl.Bind(ref.component("core").operation("alpha")) { code = [impl.symbol("alpha", file = "src/lib.rs")] }
+impl.Bind(ref.component("core").operation("alpha")) { code = [impl.symbol("alpha")] }
 "#,
         &[
             ("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n"),
@@ -7000,8 +6992,8 @@ fn readonly_spec_edit_review_exits_3_and_surfaces_additional_diagnostics() {
     fs::write(
         &spec_path,
         orig.replace(
-            r#"code = [impl.symbol("alpha", file = "src/lib.rs")]"#,
-            r#"code = [impl.symbol("alpha", file = "src/lib.rs"), impl.symbol("beta", file = "src/lib.rs")]"#,
+            r#"code = [impl.symbol("alpha")]"#,
+            r#"code = [impl.symbol("alpha"), impl.symbol("beta")]"#,
         ),
     )
     .unwrap();

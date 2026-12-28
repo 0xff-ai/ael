@@ -1472,44 +1472,31 @@ impl SymbolIndex {
         }
     }
 
+    /// Resolve a `file#name` target in that file only, or a bare name with
+    /// [`Self::resolve_scoped_in`].
     pub fn resolve_scoped(&self, owned_files: &BTreeSet<String>, anchor: &str) -> Vec<&SymbolSpan> {
         match AnchorTarget::parse(anchor) {
-            AnchorTarget::FileScoped { file, name } => {
-                self.resolve_scoped_in(owned_files, Some(file), name)
-            }
-            AnchorTarget::Unscoped(sym) => self.resolve_scoped_in(owned_files, None, sym),
+            AnchorTarget::FileScoped { file, name } => matching_anchor(self.file(file), name),
+            AnchorTarget::Unscoped(name) => self.resolve_scoped_in(owned_files, name),
         }
     }
 
     /// Resolve `sym` in `owned_files`, falling back to every production declaration.
     ///
-    /// Tiers, first non-empty wins:
-    /// 1. `file`, when given. It takes precedence over ownership scope and never falls back.
-    /// 2. Declarations in `owned_files`.
-    /// 3. Production declarations in the whole index.
-    ///
     /// An empty `owned_files` scopes nothing: every indexed declaration is searched at once.
-    /// Several results from one tier are an ambiguity for the caller to report. A lower tier
+    /// Several results from one tier are an ambiguity for the caller to report. The fallback
     /// is never consulted to break it.
-    pub fn resolve_scoped_in(
-        &self,
-        owned_files: &BTreeSet<String>,
-        file: Option<&str>,
-        sym: &str,
-    ) -> Vec<&SymbolSpan> {
-        if let Some(file) = file {
-            return matching_anchor(self.file(file).iter(), sym);
+    pub fn resolve_scoped_in(&self, owned_files: &BTreeSet<String>, sym: &str) -> Vec<&SymbolSpan> {
+        if owned_files.is_empty() {
+            return self.spans.resolve(sym);
         }
-        if !owned_files.is_empty() {
-            let owned = self
-                .spans
-                .resolve_where(sym, |span| owned_files.contains(span.file.as_str()));
-            if !owned.is_empty() {
-                return owned;
-            }
-            return self.spans.resolve_where(sym, SymbolSpan::is_production);
+        let owned = self
+            .spans
+            .resolve_where(sym, |span| owned_files.contains(span.file.as_str()));
+        if !owned.is_empty() {
+            return owned;
         }
-        self.spans.resolve(sym)
+        self.spans.resolve_where(sym, SymbolSpan::is_production)
     }
 
     pub fn import_type_only_origin(&self, span: &SymbolSpan) -> TypeOnlyOrigin {

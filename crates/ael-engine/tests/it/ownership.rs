@@ -49,11 +49,7 @@ fn file(path: &str) -> CodeRef {
     CodeRef::File(FileRef::new(path))
 }
 
-fn symbol(name: &str, path: &str) -> CodeRef {
-    CodeRef::Symbol(SymbolRef::in_file(name, path))
-}
-
-fn unscoped_symbol(name: &str) -> CodeRef {
+fn symbol(name: &str) -> CodeRef {
     CodeRef::Symbol(SymbolRef::new(name))
 }
 
@@ -121,7 +117,7 @@ fn ownership_precedence_ties_and_file_queries() {
 
     // Stage 3: explicit component `impl.symbol` outranks `impl.file` and globs.
     components.push(component("exact_symbol"));
-    binds.push(comp_bind("exact_symbol", vec![symbol("target", path)]));
+    binds.push(comp_bind("exact_symbol", vec![symbol("target")]));
     let g = graph(components.clone(), binds.clone());
     let bound = BoundWorkspace::in_memory(&g, &index);
     assert_eq!(ids(bound.symbol_owners(&span)), ["component.exact_symbol"]);
@@ -151,7 +147,7 @@ fn ownership_precedence_ties_and_file_queries() {
     components.push(component("file_tie"));
     components.push(component("symbol_tie"));
     binds.push(comp_bind("file_tie", vec![file(path)]));
-    binds.push(comp_bind("symbol_tie", vec![symbol("target", path)]));
+    binds.push(comp_bind("symbol_tie", vec![symbol("target")]));
     let g = graph(components, binds);
     let bound = BoundWorkspace::in_memory(&g, &index);
     assert_eq!(
@@ -182,7 +178,7 @@ fn component_inheritance_checks_file_and_symbol_code_entries() {
     ];
     let binds = vec![
         comp_bind("parent_file", vec![file(path)]),
-        comp_bind("parent_symbol", vec![symbol("alpha", path)]),
+        comp_bind("parent_symbol", vec![symbol("alpha")]),
     ];
     let g = graph(components, binds);
     let bound = BoundWorkspace::in_memory(&g, &index);
@@ -220,11 +216,8 @@ fn claimed_class_symbol_owns_nested_members_until_overridden() {
     let g = graph(
         vec![component("auth"), component("override_member")],
         vec![
-            comp_bind("auth", vec![symbol("AuthMiddleware", path)]),
-            comp_bind(
-                "override_member",
-                vec![symbol("AuthMiddleware.verify", path)],
-            ),
+            comp_bind("auth", vec![symbol("AuthMiddleware")]),
+            comp_bind("override_member", vec![symbol("AuthMiddleware.verify")]),
         ],
     );
     let bound = BoundWorkspace::in_memory(&g, &index);
@@ -236,7 +229,7 @@ fn claimed_class_symbol_owns_nested_members_until_overridden() {
 
     let g = graph(
         vec![component("auth")],
-        vec![comp_bind("auth", vec![symbol("AuthMiddleware", path)])],
+        vec![comp_bind("auth", vec![symbol("AuthMiddleware")])],
     );
     let bound = BoundWorkspace::in_memory(&g, &index);
     assert_eq!(ids(bound.symbol_owners(&method_span)), ["component.auth"]);
@@ -292,11 +285,7 @@ fn component_file_and_symbol_anchor_errors_and_no_signature_pins() {
         vec![component("c")],
         vec![comp_bind(
             "c",
-            vec![
-                file("src/missing.txt"),
-                symbol("missing_fn", "src/lib.rs"),
-                unscoped_symbol("dup"),
-            ],
+            vec![file("src/missing.txt"), symbol("missing_fn"), symbol("dup")],
         )],
     );
     let bound = BoundWorkspace::in_memory(&g, &index);
@@ -352,15 +341,9 @@ fn operation_on_auth_resolves_symbol_owned_in_gateway_default_file() {
     }];
     let binds = vec![
         comp_bind("gateway", vec![glob("src/server/**")]),
-        comp_bind(
-            "auth",
-            vec![
-                glob("src/auth/**"),
-                symbol("verify_jwt", "src/server/middleware.ts"),
-            ],
-        ),
+        comp_bind("auth", vec![glob("src/auth/**"), symbol("verify_jwt")]),
         ImplBinding {
-            code: vec![unscoped_symbol("verify_jwt")],
+            code: vec![symbol("verify_jwt")],
             ..empty_bind(ael_model::EntityKind::Operation, "auth::verify_jwt")
         },
     ];

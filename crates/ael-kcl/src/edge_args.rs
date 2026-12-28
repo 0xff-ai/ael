@@ -1,4 +1,5 @@
-//! Placement of the `ref.component(...)` arguments that describe an edge.
+//! Placement of the `ref.component(...)` arguments that describe an edge, and positional arguments
+//! of `impl.symbol(...)`.
 //!
 //! `per` and `reason` belong to a `Component.forbids` entry, but the schema records them on
 //! `ComponentRef`, which many fields accept. KCL cannot restrict an argument to one field, and it
@@ -9,7 +10,7 @@
 use std::path::Path;
 
 use ael_model::{Diagnostic, EntityKey, EntityKind, Rule, SourceLoc};
-use kcl_ast::ast::{CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, Expr, NodeRef};
+use kcl_ast::ast::{CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, Expr, NodeRef, Stmt};
 use kcl_ast::walker::MutSelfWalker;
 use serde_json::{Map, Value};
 
@@ -217,6 +218,72 @@ impl EdgeArgumentIndex {
                 )
             })
             .map(|site| &site.loc)
+    }
+}
+
+/// Report a second positional argument of `impl.symbol(...)`, on its line.
+///
+/// That position once took a file. KCL would bind the path to `purpose`, or drop it when `purpose`
+/// is also set, and report neither. It reports a third positional argument itself.
+pub(crate) fn symbol_file_arguments(parsed: &ParsedModule) -> Vec<Diagnostic> {
+    let modules = parsed
+        .module
+        .body
+        .iter()
+        .filter_map(|stmt| match &stmt.node {
+            Stmt::Import(import) if import.path.node == "ael.impl" => Some(
+                import
+                    .asname
+                    .as_ref()
+                    .map_or_else(|| "impl".to_owned(), |name| name.node.clone()),
+            ),
+            _ => None,
+        })
+        .collect();
+    let mut walker = SymbolCallWalker {
+        file: &parsed.path,
+        modules,
+        diagnostics: Vec::new(),
+    };
+    if !walker.modules.is_empty() {
+        walker.walk_module(&parsed.module);
+    }
+    walker.diagnostics
+}
+
+struct SymbolCallWalker<'a> {
+    file: &'a Path,
+    /// Names under which the module imports `ael.impl`.
+    modules: Vec<String>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl MutSelfWalker for SymbolCallWalker<'_> {
+    fn walk_call_expr(&mut self, call: &CallExpr) {
+        if let Expr::Identifier(ident) = &call.func.node
+            && let [module, function] = ident.names.as_slice()
+            && function.node == "symbol"
+            && self.modules.contains(&module.node)
+            && let [_, second] = call.args.as_slice()
+        {
+            self.diagnostics.push(
+                Diagnostic::new(
+                    Rule::SpecSchema,
+                    "`impl.symbol` takes only the name by position: a symbol has no file, and a purpose is written `purpose = \"...\"`",
+                )
+                .with_loc(Some(SourceLoc {
+                    file: self.file.to_path_buf(),
+                    line: second.line,
+                })),
+            );
+        }
+        self.walk_expr(&call.func.node);
+        for arg in &call.args {
+            self.walk_expr(&arg.node);
+        }
+        for keyword in &call.keywords {
+            self.walk_keyword(&keyword.node);
+        }
     }
 }
 

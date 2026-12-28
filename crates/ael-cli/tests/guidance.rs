@@ -79,7 +79,7 @@ fn typescript_verifier_requires_registration_in_test_files() {
         "export function replacer() {}\nit('works', () => {});",
     );
     for (name, resolved) in [("replacer", 0), ("works", 1)] {
-        let proof = format!(r#"verifiers = [impl.symbol("{name}", "{file}")]"#);
+        let proof = format!(r#"verifiers = [impl.symbol("{name}")]"#);
         let spec = PORTABLE_SYSTEM_K.replace(
             "    code = [impl.file(\"src/lib.rs\")]",
             &format!("    {proof}\n    code = [impl.file(\"src/lib.rs\")]"),

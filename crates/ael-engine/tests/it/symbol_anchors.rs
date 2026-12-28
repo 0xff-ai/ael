@@ -3,7 +3,7 @@
 use ael_ast::SymbolIndex;
 use ael_engine::{
     AnchorResolution, AnchorResolutionStatus, AnchorScanOptions, AnchorScanReport, BoundWorkspace,
-    ContextOptions,
+    ContextOptions, Engine,
 };
 use ael_model::{Entity, EntityKey, EntityKind, Graph, Rule, SymbolRef};
 use ael_testkit::TestRepo;
@@ -125,6 +125,124 @@ fn several_matches_elsewhere_are_listed_with_no_preferred_fix() {
     assert!(message.contains("matches no declaration"), "{message}");
     assert!(message.contains(r#"near: impl.symbol("io::go"), impl.symbol("net::go")"#));
     assert!(!message.contains("fix:"), "{message}");
+}
+
+#[test]
+fn a_declaration_no_name_can_tell_apart_is_listed_with_its_file() {
+    // The module path drops the extension, and the path of the outer `cli/io.rs` is a suffix of the
+    // inner one.
+    for (files, unnameable, nameable) in [
+        (
+            [
+                ("src/b/io.c", "int go(void) { return 0; }"),
+                ("src/b/io.h", "static inline int go(void) { return 1; }"),
+            ],
+            &["src/b/io.c", "src/b/io.h"][..],
+            None,
+        ),
+        (
+            [
+                ("src/b/view.ts", "export function go() {}"),
+                ("src/b/view.tsx", "export function go() {}"),
+            ],
+            &["src/b/view.ts", "src/b/view.tsx"][..],
+            None,
+        ),
+        (
+            [
+                ("cli/io.py", "def go(): pass"),
+                ("tools/cli/io.py", "def go(): pass"),
+            ],
+            &["cli/io.py"][..],
+            Some(r#"`impl.symbol("tools::cli::io::go")` (tools/cli/io.py:1)"#),
+        ),
+    ] {
+        let [first, second] = files;
+        let files = [
+            ("src/a/io.rs", "pub fn other() {}"),
+            ("src/b/other.rs", "pub fn another() {}"),
+            first,
+            second,
+        ];
+        let message = anchor(&files, "go").unwrap_err();
+        assert!(message.contains("is ambiguous across"), "{message}");
+        for file in unnameable {
+            let entry = format!(
+                r#"({file}:1, no name is unique to it, bind `impl.file("{file}")` instead)"#
+            );
+            assert!(message.contains(&entry), "{message}");
+        }
+        assert!(
+            nameable.is_none_or(|name| message.contains(name)),
+            "{message}"
+        );
+        assert!(!message.contains("fix:"), "{message}");
+    }
+
+    // A prototype gives way to the one definition, so the pair needs no longer name.
+    let prototype = [
+        ("src/a/io.rs", "pub fn other() {}"),
+        ("src/b/io.h", "int go(void);"),
+        ("src/b/io.c", "int go(void) { return 0; }"),
+    ];
+    assert_eq!(anchor(&prototype, "go").as_deref(), Ok("src/b/io.c"));
+}
+
+#[test]
+fn a_missing_symbol_stays_with_the_file_it_was_pinned_in() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("demo", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("a") { title = "A", statement = "Owns a." }
+ael.Operation(ref.component("a"), "run") { title = "Run", statement = "Runs." }
+impl.Bind(ref.component("a")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("a").operation("run")) {
+    code = [impl.symbol("go")]
+    verifiers = [impl.symbol("goes")]
+}
+"#,
+        )
+        .write("src/io.rs", "pub fn go() {}\npub fn other() {}\n")
+        .write("tests/io.rs", "#[test]\nfn goes() {}\n");
+    let mut engine = open_engine(&repo);
+    let bound_to = |engine: &mut Engine, file: &str| -> Vec<String> {
+        let envelope = engine
+            .context(&[file.to_owned()], &ContextOptions::default())
+            .unwrap();
+        let roots = envelope.roots.iter().map(ToString::to_string);
+        roots
+            .filter(|root| root.starts_with("operation."))
+            .collect()
+    };
+    let verifier_file = |engine: &mut Engine| {
+        let [contract] = crate::index_config::contracts(engine, ["tests/io.rs"]);
+        contract
+            .verifiers
+            .first()
+            .and_then(|verifier| verifier.file.clone())
+    };
+    engine.pin().unwrap();
+
+    repo.write("src/io.rs", "pub fn other() {}\n")
+        .write("tests/io.rs", "#[test]\nfn stays() {}\n");
+    let mut engine = open_engine(&repo);
+    for file in ["src/io.rs", "tests/io.rs"] {
+        assert_eq!(bound_to(&mut engine, file), ["operation.a::run"], "{file}");
+    }
+    assert_eq!(verifier_file(&mut engine).as_deref(), Some("tests/io.rs"));
+
+    // Without pins nothing says where the symbols were.
+    std::fs::remove_file(repo.path(".ael/ael.pins")).unwrap();
+    let mut engine = open_engine(&repo);
+    for file in ["src/io.rs", "tests/io.rs"] {
+        assert!(bound_to(&mut engine, file).is_empty(), "{file}");
+    }
+    assert_eq!(verifier_file(&mut engine), None);
 }
 
 fn scan(repo: &TestRepo, name: &str) -> AnchorScanReport {

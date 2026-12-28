@@ -252,14 +252,11 @@ fn anchor_suffix_and_dot_alias_matrix() {
             }
         }
     }
-    for (file, name, want) in [
-        ("src/api.ts", "Router.dispatch", dispatch),
-        ("src/crate_mod.rs", "Service.handle", ""),
+    for (target, want) in [
+        ("src/api.ts#Router.dispatch", dispatch),
+        ("src/crate_mod.rs#Service.handle", ""),
     ] {
-        assert_eq!(
-            canonicals(&i.resolve_scoped_in(&owned, Some(file), name)),
-            words(want)
-        );
+        assert_eq!(canonicals(&i.resolve_scoped(&owned, target)), words(want));
     }
     assert_eq!(
         canonicals(&i.resolve_verification_target_in(None, "tests.test_auth.test_helper")),

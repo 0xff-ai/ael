@@ -33,7 +33,7 @@ ael.State(ref.component("ael_engine"), "engine_session") {
 }
 
 impl.Bind(ref.component("ael_engine").state("engine_session")) {
-    code = [impl.symbol("Engine", file = "crates/ael-engine/src/session/mod.rs")]
+    code = [impl.symbol("Engine")]
 }
 
 ael.Operation(ref.component("ael_engine"), "refresh_inputs") {
