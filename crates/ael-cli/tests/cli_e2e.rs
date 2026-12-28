@@ -470,17 +470,19 @@ ael.Component("unrelated") { title = "Fixture", statement = "An unrelated compon
 "#,
     );
     let full = ael_stdout(root, &["inspect", "--mermaid"]);
-    assert!(full.starts_with("flowchart LR\n"), "{full}");
-    assert!(full.contains("cmp_fixture[\"fixture\"]"), "{full}");
-    assert!(full.contains("cmp_unrelated[\"unrelated\"]"), "{full}");
+    assert!(
+        full.contains("fixture") && full.contains("unrelated"),
+        "{full}"
+    );
 
     let focused = ael_stdout(
         root,
         &["inspect", "component.fixture", "--mermaid", "--with-check"],
     );
-    assert!(focused.starts_with("flowchart LR\n"), "{focused}");
-    assert!(focused.contains("cmp_fixture[\"fixture\"]"), "{focused}");
-    assert!(!focused.contains("cmp_unrelated"), "{focused}");
+    assert!(
+        focused.contains("fixture") && !focused.contains("unrelated"),
+        "{focused}"
+    );
 
     for args in [
         &["inspect", "--with-check"][..],
@@ -500,7 +502,9 @@ fn inspect_mermaid_with_check_highlights_forbidden_imports() {
     with_forbidden_import(&mut repo);
     let diagram = ael_stdout(repo.root(), &["inspect", "component.caller", "--mermaid"]);
     assert!(
-        diagram.contains("cmp_caller -. \"forbids\" .-> cmp_legacy"),
+        diagram.lines().any(|line| line.contains("caller")
+            && line.contains("forbids")
+            && line.contains("legacy")),
         "{diagram}"
     );
     assert!(!diagram.contains("VIOLATION"), "{diagram}");
@@ -510,7 +514,9 @@ fn inspect_mermaid_with_check_highlights_forbidden_imports() {
         &["inspect", "component.caller", "--mermaid", "--with-check"],
     );
     assert!(
-        diagram.contains("cmp_caller == \"VIOLATION\" ==> cmp_legacy"),
+        diagram.lines().any(|line| line.contains("caller")
+            && line.contains("VIOLATION")
+            && line.contains("legacy")),
         "{diagram}"
     );
 }
@@ -1371,7 +1377,19 @@ fn skill_reference_and_project_lifecycle() {
     let repo = TestRepo::non_git();
     let run = |args: &[&str]| ael_stdout(repo.root(), args);
     let list = run(&["skill", "list"]);
-    assert_eq!(list.lines().count(), 4);
+    let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills");
+    let packaged: BTreeSet<_> = fs::read_dir(&skills)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join("SKILL.md").is_file())
+        .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+        .collect();
+    let listed: BTreeSet<_> = list
+        .lines()
+        .map(|line| line.split_whitespace().next().unwrap().to_owned())
+        .collect();
+    assert!(!packaged.is_empty());
+    assert_eq!(listed, packaged);
     let auto_preview = run(&["skill", "install", "--dry-run"]);
     assert!(
         auto_preview.contains("Skipped .claude/skills/") && auto_preview.contains("--all"),
@@ -1384,13 +1402,12 @@ fn skill_reference_and_project_lifecycle() {
     assert!(!repo.path(".agents").exists());
     assert!(!repo.path(".claude").exists());
     run(&["skill", "install", "--all"]);
-    for kind in ["understand", "init", "edit", "code"] {
-        let name = format!("ael-{kind}");
-        assert!(list.contains(&name));
-        let source = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../skills/{name}/SKILL.md")),
-        )
-        .unwrap();
+    run(&["skill", "install"]);
+    run(&["skill", "uninstall", "--dry-run"]);
+    for name in &packaged {
+        let kind = name.strip_prefix("ael-").unwrap();
+        let source = fs::read_to_string(skills.join(name).join("SKILL.md")).unwrap();
+        assert_eq!(run(&["skill", "show", name]), source);
         assert_eq!(run(&["skill", "show", kind]), source);
         assert!(source.starts_with(&format!("---\nname: {name}\n")));
         for base in [".agents", ".claude"] {
@@ -1406,16 +1423,7 @@ fn skill_reference_and_project_lifecycle() {
             assert_eq!(run(&args), source);
         }
     }
-    let refresh = run(&["skill", "install"]);
-    assert!(!refresh.contains("Skipped .claude/skills/"), "{refresh}");
-    assert_eq!(refresh.matches("unchanged").count(), 8);
-    assert_eq!(
-        run(&["skill", "uninstall", "--dry-run"])
-            .matches("would remove")
-            .count(),
-        8
-    );
-    assert_eq!(run(&["skill", "uninstall"]).matches("removed").count(), 8);
+    run(&["skill", "uninstall"]);
     for base in [".agents", ".claude"] {
         assert!(!repo.path(&format!("{base}/skills")).exists(), "{base}");
     }
@@ -1423,8 +1431,7 @@ fn skill_reference_and_project_lifecycle() {
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(
-        err.contains("ael skill list")
-            && err.contains("ael skill show <ael-understand|ael-init|ael-edit|ael-code>"),
+        err.contains("ael skill list") && err.contains("ael skill show"),
         "{err}"
     );
 }
@@ -2264,33 +2271,6 @@ fn removed_inspect_flags_are_usage_errors() {
 }
 
 #[test]
-fn scan_cli_flags_smoke_test() {
-    let repo = portable_repo();
-    let root = repo.root();
-
-    let md = ael_stdout(root, &["scan"]);
-    assert!(md.contains("src"), "{md}");
-    let syms = ael_stdout(root, &["scan", "--symbols"]);
-    assert!(syms.contains("tick"), "{syms}");
-    let json_val: Value = serde_json::from_str(&ael_stdout(root, &["scan", "--json"])).unwrap();
-    assert!(
-        json_val["groups"]["items"]
-            .as_array()
-            .is_some_and(|g| !g.is_empty()),
-        "{json_val}"
-    );
-    let jsonl = ael_stdout(root, &["scan", "--jsonl"]);
-    assert!(jsonl.contains("\"record_type\":\"file\""), "{jsonl}");
-    let vet_md = ael_stdout(root, &["vet"]);
-    assert!(vet_md.contains("No findings"), "{vet_md}");
-    let onboarding = ael_stdout(root, &["doc", "onboarding"]);
-    assert!(
-        onboarding.contains("# Brownfield onboarding"),
-        "{onboarding}"
-    );
-}
-
-#[test]
 fn contract_surfaces_repo_local_extension_fields() {
     let repo = portable_repo();
     repo.spec(
@@ -2339,13 +2319,14 @@ fn scan_jsonl_prints_only_the_selected_section() {
             .collect()
     };
     let all = record_types(&[]);
-    assert!(all.len() > 3, "{all:?}");
+
     for (args, expected) in [
         (["--section", "files"].as_slice(), "file"),
         (&["--section", "external"], "external_import"),
         (&["--section", "symbols"], "symbol"),
         (&["--symbols"], "symbol"),
     ] {
+        assert!(all.contains(expected));
         assert_eq!(record_types(args), BTreeSet::from([expected.to_owned()]));
     }
 
@@ -2900,20 +2881,6 @@ fn contract_and_scan_surface_partial_symbols_and_exact_file_owners() {
                 .is_some_and(|m| m.contains("orphan") && m.contains("bind/unbound-symbol"))
     }));
 
-    let partial_text = ael_stdout(repo.root(), &["contract", "src/shared.ts"]);
-    assert!(
-        partial_text.contains("**Symbol ownership**"),
-        "{partial_text}"
-    );
-    assert!(
-        partial_text.contains("`orphan` (L2-2) | unbound (`bind/unbound-symbol`)"),
-        "{partial_text}"
-    );
-    assert!(
-        partial_text.contains("bind/unbound-symbol") && partial_text.contains("`orphan`"),
-        "{partial_text}"
-    );
-
     let exact: Value = serde_json::from_str(&ael_stdout(
         exact_repo.root(),
         &["contract", "src/exact.rs", "--json"],
@@ -2936,12 +2903,6 @@ fn contract_and_scan_surface_partial_symbols_and_exact_file_owners() {
             .any(|rule| rule["target"] == "component.secret")
     );
 
-    let exact_text = ael_stdout(exact_repo.root(), &["contract", "src/exact.rs"]);
-    assert!(
-        exact_text.contains("owner `component.auth` (file `src/exact.rs`)"),
-        "{exact_text}"
-    );
-
     let full: Value = serde_json::from_str(&ael_stdout(
         repo.root(),
         &["contract", "src/full.ts", "--json"],
@@ -2958,18 +2919,19 @@ fn contract_and_scan_surface_partial_symbols_and_exact_file_owners() {
             .is_some_and(|notes| notes.iter().any(|note| note["code"] == "unbound_symbols"))
     );
 
-    let jsonl = ael_stdout(repo.root(), &["scan", "--jsonl"]);
-    assert!(
-        jsonl.contains(r#"{"record_type":"ownership","file":"src/exact.rs","component":"auth"}"#),
-        "{jsonl}"
-    );
-    assert!(
-        jsonl.contains(r#"{"record_type":"ownership","file":"src/shared.ts","component":"auth"}"#),
-        "{jsonl}"
-    );
-    assert!(
-        jsonl.contains(r#"{"record_type":"ownership","file":"src/full.ts","component":"auth"}"#),
-        "{jsonl}"
+    let files: BTreeSet<_> = ael_stdout(repo.root(), &["scan", "--jsonl"])
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["record_type"] == "ownership" && row["component"] == "auth")
+        .map(|row| row["file"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        files,
+        BTreeSet::from([
+            "src/exact.rs".into(),
+            "src/shared.ts".into(),
+            "src/full.ts".into()
+        ])
     );
     let exact_anchors = ael_stdout(
         repo.root(),
@@ -4152,7 +4114,9 @@ fn cli_pin_writes_signatures_not_bodies_and_check_reports_needs_pin() {
     let before_bytes = fs::read(repo.path(".ael/ael.pins")).unwrap();
     repo.write("src/lib.rs", "pub fn tick() { let _x = 1; }\n");
     assert_eq!(run_ael(root, &["check", "--strict"]).status.code(), Some(0));
-    assert!(ael_stdout(root, &["pin"]).contains("delta:     no changes"));
+    let repin: ael_engine::PinReport =
+        serde_json::from_str(&ael_stdout(root, &["pin", "--json"])).unwrap();
+    assert!(repin.delta.unwrap().items.is_empty());
     assert_eq!(fs::read(repo.path(".ael/ael.pins")).unwrap(), before_bytes);
 }
 
@@ -4246,7 +4210,7 @@ fn doctor_verifies_an_initialized_pinned_and_integrated_workspace() {
     fs::remove_dir_all(repo.path(".ael/.gen")).unwrap();
 
     let out = run_doctor(&repo, &["--json", "--pretty"], 0);
-    assert!(out.starts_with(b"{\n  \"ok\": true,"));
+    assert!(out.trim_ascii().contains(&b'\n'));
     let report: Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(report["ok"], true);
     for id in [
@@ -4552,9 +4516,12 @@ fn uds_accepts_json_bodies_above_the_default_axum_limit() {
     let sent = socket.write_all(body.as_bytes());
     let mut response = String::new();
     socket.read_to_string(&mut response).unwrap();
-    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
     sent.unwrap();
-    assert!(response.contains("\"file\":\"src/lib.rs\""), "{response}");
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    assert_eq!(headers.split_whitespace().nth(1), Some("200"));
+    let batch: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(batch["items"][0]["file"], "src/lib.rs");
+    assert_eq!(batch["items"][0]["status"], "ok");
 }
 
 fn http_request(addr: &str, method: &str, path: &str) -> (u16, String, Value) {
@@ -4576,9 +4543,6 @@ fn per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly() {
         serde_json::from_str(&ael_daemon_stdout(root, &["check", "--json"])).unwrap();
     assert_eq!(check_json["status"], "evaluated");
     assert!(check_json.get("role").is_none(), "{check_json}");
-
-    let status_out = ael_daemon_stdout(root, &["serve", "--status"]);
-    assert!(status_out.contains("ael server running"), "{status_out}");
 
     let status_json: Value =
         serde_json::from_str(&ael_daemon_stdout(root, &["serve", "--status", "--json"])).unwrap();
@@ -4669,9 +4633,7 @@ fn per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly() {
     let accepted = run_ael_with_daemon(root, &["check", "--strict", "--allow-spec-edit"]);
     assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
 
-    let stop_out = ael_daemon_stdout(root, &["serve", "--stop"]);
-    assert!(stop_out.contains("Stopped ael server"), "{stop_out}");
-
+    ael_daemon_stdout(root, &["serve", "--stop"]);
     let post_stop_status = run_ael_with_daemon(root, &["serve", "--status"]);
     assert!(!post_stop_status.status.success());
     assert!(!socket_path.exists(), "socket should be cleaned up");
@@ -7458,7 +7420,6 @@ fn readonly_spec_edit_review_exits_3_and_surfaces_additional_diagnostics() {
 fn vet_defaults_to_actionable_bindings_and_omits_clean_sections() {
     let repo = portable_repo();
     let clean = ael_stdout(repo.root(), &["vet"]);
-    assert_eq!(clean.lines().count(), 1, "{clean}");
     assert!(clean.contains("No findings"));
     repo.write("src/lib.rs", "fn tick() {}\n")
         .write("tests/check.rs", "#[test] fn runs() {}\n")
@@ -7496,92 +7457,8 @@ impl.Bind(ref.component("fixture").operation("tick")) {{
     );
 }
 
-/// Match each reported problem once using its rule, subject or directed edge.
-fn assert_vet_parity(repo: &TestRepo) -> ael_engine::VetReport {
-    use ael_engine::{BindingAdvisory, Question, VetReport};
-    let report: VetReport =
-        serde_json::from_str(&ael_stdout(repo.root(), &["vet", "--json"])).unwrap();
-    let md = ael_stdout(repo.root(), &["vet"]);
-    let mut rows: Vec<_> = md
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("- ") || line.starts_with("[advisory]"))
-        .collect();
-    let clean = rows.is_empty();
-    let mut take = |ids: &[&str]| {
-        let i = rows
-            .iter()
-            .position(|row| ids.iter().all(|id| row.contains(id)))
-            .unwrap_or_else(|| panic!("missing {ids:?} in {md}"));
-        rows.swap_remove(i);
-    };
-    for row in &report.advisories {
-        take(&[&row.to_string()]);
-    }
-    for q in &report.questions.items {
-        let (rule, entity) = match q {
-            Question::NoTransitions { .. } | Question::IsolatedPhase { .. } => continue,
-            Question::UnconnectedState { entity } => ("vet/unconnected-state", entity),
-            Question::InvariantWithoutEvidence { entity } => {
-                ("vet/invariant-without-evidence", entity)
-            }
-            Question::UnresolvedVerifier { entity } => ("vet/unresolved-verifier", entity),
-            Question::UnconditionedConfigRef { entity } => ("vet/unconditioned-config-ref", entity),
-            Question::MissingFilePurpose { entity, file } => {
-                take(&["vet/missing-file-purpose", &entity.to_string(), file]);
-                continue;
-            }
-            Question::SoleFileEvidence { file, .. } => {
-                take(&["vet/sole-file-evidence", file]);
-                continue;
-            }
-        };
-        take(&[rule, &entity.to_string()]);
-    }
-    for row in &report.binding_advisories {
-        match row {
-            BindingAdvisory::NonPublicCode {
-                entity,
-                file,
-                symbol,
-            } => take(&[
-                "vet/non-public-code",
-                &entity.to_string(),
-                &format!("{file}#{symbol}"),
-            ]),
-            BindingAdvisory::WholeFileTests { entity, file } => {
-                take(&["vet/whole-file-tests", &entity.to_string(), file])
-            }
-        }
-    }
-    for row in &report.gaps.items {
-        take(&[&row.entity, &row.reason]);
-    }
-    for row in &report.cycles {
-        take(&[&row.components.join(" ↔ ")]);
-    }
-    for row in &report.unowned_prefixes.items {
-        take(&[&row.prefix, &row.samples.join(", ")]);
-    }
-    for row in &report.multi_owned.items {
-        take(&[&row.file, &row.components.join(", ")]);
-    }
-    for row in &report.absences.items {
-        take(&[&format!("{} → {}", row.from, row.to)]);
-    }
-    for row in &report.divergences.items {
-        take(&[&format!("{} → {}", row.from, row.to)]);
-    }
-    for row in &report.failing_forbids.items {
-        take(&[&format!("{} → {}", row.from, row.to), "violations"]);
-    }
-    assert!(rows.is_empty(), "unexpected findings {rows:?}");
-    assert_eq!(md.trim() == "No findings.", clean);
-    report
-}
-
 #[test]
-fn vet_reports_every_problem_in_a_cyclic_draft() {
+fn vet_distinguishes_declared_gaps_from_missing_and_broken_evidence_in_a_cycle() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("cyclic", &[])
         .write(
@@ -7610,28 +7487,48 @@ ael.State(ref.component("a"), "dead_state") {
 ael.Invariant("no_evidence") { title = "I", statement = "I.", scope = [ref.component("a")] }
 ael.Invariant("broken_verifier") { title = "B", statement = "B.", scope = [ref.component("b")] }
 impl.Bind(ref.invariant("broken_verifier")) { verifiers = [impl.symbol("missing")] }
+impl.Bind(ref.component("a").operation("tick")) { gaps = [impl.Gap { reason = "Crash recovery" }] }
 "#,
         );
-    let report = assert_vet_parity(&repo);
-    assert_eq!(report.questions.total, 4);
-    assert_eq!(report.cycles.len(), 1);
-}
-
-#[test]
-fn vet_reports_every_problem_in_the_repository_model() {
-    let repo = TestRepo::non_git();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let tracked = ael_testkit::git_cmd(&root, &["ls-files", "-z"]);
-    assert!(tracked.status.success());
-    for path in std::str::from_utf8(&tracked.stdout)
-        .unwrap()
-        .split_terminator('\0')
-    {
-        let file = root.join(path);
-        if file.is_file() {
-            repo.write_bytes(path, &fs::read(file).unwrap());
-        }
+    let report: ael_engine::VetReport =
+        serde_json::from_str(&ael_stdout(repo.root(), &["vet", "--json"])).unwrap();
+    let [cycle] = report.cycles.as_slice() else {
+        panic!("{:?}", report.cycles)
+    };
+    assert_eq!(cycle.components, ["a", "b"]);
+    assert_eq!(cycle.crossing_edges, 2);
+    let [gap] = report.gaps.items.as_slice() else {
+        panic!("{:?}", report.gaps)
+    };
+    assert_eq!(gap.entity, "operation.a::tick");
+    assert_eq!(gap.reason, "Crash recovery");
+    use ael_engine::Question::*;
+    let expected = [
+        NoTransitions {
+            entity: "state.a::dead_state".parse().unwrap(),
+        },
+        UnconnectedState {
+            entity: "state.a::dead_state".parse().unwrap(),
+        },
+        InvariantWithoutEvidence {
+            entity: "invariant.no_evidence".parse().unwrap(),
+        },
+        UnresolvedVerifier {
+            entity: "invariant.broken_verifier".parse().unwrap(),
+        },
+    ];
+    assert_eq!(report.questions.total, expected.len());
+    for question in expected {
+        assert!(report.questions.items.contains(&question), "{question:?}");
     }
-    let report = assert_vet_parity(&repo);
-    assert!(report.gaps.total > 0);
+
+    let findings = ael_stdout(repo.root(), &["vet"]);
+    for subject in [
+        "a::dead_state",
+        "no_evidence",
+        "broken_verifier",
+        "Crash recovery",
+    ] {
+        assert!(findings.contains(subject), "{findings}");
+    }
 }

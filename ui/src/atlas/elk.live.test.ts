@@ -235,7 +235,6 @@ describe('system view', () => {
     const uses = p.edges.filter((e) => e.rel === 'uses');
     const routedUses = uses.filter((e) => e.route);
     expect(routedUses.length).toBeGreaterThan(0);
-    expect(routedUses.length).toBeLessThanOrEqual(uses.length);
     expect(p.edges.filter((e) => e.rel === 'forbids').every((e) => !e.route)).toBe(true);
     // Every reduced use is still reachable through the routed ones.
     const next = Map.groupBy(routedUses, (e) => e.src);
