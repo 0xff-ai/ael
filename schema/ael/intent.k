@@ -46,7 +46,7 @@ schema Requirement[slug: str](Entity):
         statement = "Payment confirmation completes within 400 ms at p99 under peak load."
     }
     impl.Bind(ref.requirement("bounded_confirm_latency")) {
-        verifiers = [impl.symbol("bench_confirm_p99_peak")]
+        verifiers = [impl.Symbol("bench_confirm_p99_peak")]
     }
     ```
     """

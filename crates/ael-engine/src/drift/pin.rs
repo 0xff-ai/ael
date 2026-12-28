@@ -370,7 +370,7 @@ pub(crate) fn diff_pinned_label<'a>(
 }
 
 /// Shared pin-state comparison for a `code` symbol binding. Uses canonical names and the
-/// same relocation fallback as [`find_pinned_symbol`] so short-name bindings (`impl.symbol("reload")`)
+/// same relocation fallback as [`find_pinned_symbol`] so short-name bindings (`impl.Symbol("reload")`)
 /// compare against the canonical pin entry rather than reporting a false `Unpinned`.
 pub(crate) fn compare_code_symbol_pin(
     pin: Option<&Pinfile>,
@@ -446,7 +446,7 @@ pub(crate) fn compare_label_pin(
     })
 }
 
-/// Shared pin-state comparison for an `impl.file(...)` verifier.
+/// Shared pin-state comparison for an `impl.File(...)` verifier.
 pub(crate) fn compare_verifier_file_pin(
     bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,

@@ -2238,7 +2238,7 @@ impl.Bind(ref.invariant("verified")) {
         !broken.contains("tick_c") && !broken.contains("other/verify.rs"),
         "{broken}"
     );
-    assert!(broken.contains("fix: impl.symbol("), "{broken}");
+    assert!(broken.contains("fix: impl.Symbol("), "{broken}");
     let missing: Vec<_> = diagnostics
         .iter()
         .filter(|d| d["rule"] == "bind/missing-verifier")
@@ -2248,7 +2248,7 @@ impl.Bind(ref.invariant("verified")) {
     assert!(
         missing
             .iter()
-            .any(|d| d.contains(r#"fix: impl.symbol("verifies"#)),
+            .any(|d| d.contains(r#"fix: impl.Symbol("verifies"#)),
         "{missing:?}"
     );
     assert!(

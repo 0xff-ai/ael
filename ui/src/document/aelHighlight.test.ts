@@ -130,4 +130,16 @@ describe('structuralBreaks', () => {
       '}',
     ]);
   });
+
+  it('starts each anchor of an inline list on its own line', () => {
+    const line =
+      '    code = [impl.File("src/wal.rs") {purpose = "Appends records."}, impl.Symbol("replay") {purpose = "Reads them back."}]';
+    const [tokens] = tokenizeAel(line);
+    const breaks = structuralBreaks(tokens ?? [], line);
+    expect([...(breaks?.keys() ?? [])].map((idx) => tokens?.[idx]?.content)).toEqual([
+      'impl',
+      'impl',
+      ']',
+    ]);
+  });
 });

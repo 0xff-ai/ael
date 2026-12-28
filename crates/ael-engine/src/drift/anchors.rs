@@ -84,7 +84,7 @@ impl BoundWorkspace<'_> {
     }
 
     /// Verify component ownership globs, scoped code anchors, and typed `impl.Bind.verifiers`
-    /// anchors against this bound workspace (including source-free `impl.file(...)` verifiers when
+    /// anchors against this bound workspace (including source-free `impl.File(...)` verifiers when
     /// constructed with a `repo_root`).
     #[must_use]
     pub fn verify_anchors(&self) -> Vec<Diagnostic> {

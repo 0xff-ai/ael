@@ -885,7 +885,7 @@ struct SymbolOwnership<'a> {
     by_owner: BTreeMap<&'a EntityKey, (Vec<String>, BTreeSet<String>)>,
 }
 
-/// Per-declaration ownership of a file with explicit `impl.symbol(...)` claims, in file order.
+/// Per-declaration ownership of a file with explicit `impl.Symbol(...)` claims, in file order.
 fn collect_symbol_ownership<'a>(
     bound: &BoundWorkspace<'a>,
     file: &str,

@@ -177,7 +177,7 @@ define_rules! {
         slug: "spec/invalid-bind",
         category: Spec,
         statement: "Fires when a binding does not fit its target: `code` entries incompatible with the target schema, `sanitizes` on an invariant that is not `security` or `safety`, or two `security.Label`s giving one entity different `privilege`, `integrity` or `confidentiality`.",
-        fix: "Use `impl.glob`/`impl.file`/`impl.symbol` in `impl.Bind.code` for a `Component`, `impl.package` for an `Extern`, and `impl.symbol`/`impl.file`/`impl.label` for behavior targets. Use `sanitizes` with security or safety invariants and resolve conflicting scalar security bindings.",
+        fix: "Use `impl.Glob`/`impl.File`/`impl.Symbol` in `impl.Bind.code` for a `Component`, `impl.Package` for an `Extern`, and `impl.Symbol`/`impl.File`/`impl.Label` for behavior targets. Use `sanitizes` with security or safety invariants and resolve conflicting scalar security bindings.",
         escalate: "Escalate if the choice between `Component` and `Extern`, the invariant category, or security privilege/classification needs a design decision.",
     },
     SpecInvalidWaiver => {
@@ -274,14 +274,14 @@ define_rules! {
     BindBrokenAnchor => {
         slug: "bind/broken-anchor",
         category: Bind,
-        statement: "Fires when a `code` glob matches no source file, or a `code` anchor (`impl.symbol`, `impl.file` or `impl.label`) matches nothing or, for a symbol, more than one declaration, looked up in the owning component's files first and in every production file when nothing matches there.",
+        statement: "Fires when a `code` glob matches no source file, or a `code` anchor (`impl.Symbol`, `impl.File` or `impl.Label`) matches nothing or, for a symbol, more than one declaration, looked up in the owning component's files first and in every production file when nothing matches there.",
         fix: "Restore the expected file, symbol or label. If a symbol name is ambiguous, use the longer name that the message lists for the declaration you mean, or bind its file or an `@ael-label` when it has none.",
         escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `code = [...]` binding if the target intentionally moved.",
     },
     BindMissingVerifier => {
         slug: "bind/missing-verifier",
         category: Bind,
-        statement: "Fires when a `verifiers` entry (`impl.symbol`, `impl.label` or `impl.file`) matches no test, label or file, or a symbol matches more than one declaration.",
+        statement: "Fires when a `verifiers` entry (`impl.Symbol`, `impl.Label` or `impl.File`) matches no test, label or file, or a symbol matches more than one declaration.",
         fix: "Restore the missing test, label or proof file. If a test name is ambiguous, use the longer name that the message lists for the test you mean, or bind its file when it has none.",
         escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `verifiers` binding if the verification strategy changed.",
     },
@@ -338,7 +338,7 @@ define_rules! {
         slug: "lint/unverified-invariant",
         category: Lint,
         statement: "Fires when a `safety` or `security` invariant has neither `verifiers` nor `gaps` in any `impl.Bind`.",
-        fix: "Attach at least one verifier via `impl.Bind(ref.invariant(\"<id>\")) { verifiers = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the safety/security `Invariant`, or document the missing coverage with `gaps = [impl.Gap { reason = \"...\" }]`.",
+        fix: "Attach at least one verifier via `impl.Bind(ref.invariant(\"<id>\")) { verifiers = [impl.Symbol(\"...\")] }` (or `impl.Label`/`impl.File`) to the safety/security `Invariant`, or document the missing coverage with `gaps = [impl.Gap { reason = \"...\" }]`.",
         escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
     },
     LintChallengedAssumption => {

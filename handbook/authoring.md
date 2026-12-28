@@ -375,6 +375,8 @@ impl.Bind(ref.invariant("durable_before_ack")) {
 }
 ```
 
+An anchor takes one argument: a symbol name, glob pattern, file path, label tag or package name. Say what it does for the entity with `purpose` in its block.
+
 Write the short name of a symbol, or `Type::method` for a method. When several declarations share it, `ael check` lists a longer name for each, such as `impl.symbol("posting::Ledger")`; add those qualifiers only then. Two files that differ only in their extension can leave a declaration without a unique name. Bind such a file with `impl.file`, or mark the code with an `@ael-label` and bind `impl.label`.
 
 Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.ledger::post_entry` to see which claims are bound to code.

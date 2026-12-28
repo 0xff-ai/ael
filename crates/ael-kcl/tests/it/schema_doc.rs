@@ -86,25 +86,21 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
             && item.field.requirement == FieldRequirement::Required
     }));
 
-    for (path, names, function, signature) in [
-        (
-            "ael.ref",
-            "requirement invariant component interface flow decision tradeoff assumption phase",
-            "decision",
-            "(slug: str) -> ael.DecisionRef",
-        ),
-        (
-            "ael.impl",
-            "glob symbol file label package",
-            "symbol",
-            r#"(name: str, purpose: str = "") -> Symbol"#,
-        ),
+    let functions = &module(&reference, "ael.ref").functions;
+    let names = "requirement invariant component interface flow decision tradeoff assumption phase";
+    let actual = functions.iter().map(|f| f.name.as_str());
+    assert!(actual.eq(names.split_whitespace()));
+    let decision = functions.iter().find(|f| f.name == "decision").unwrap();
+    assert_eq!(decision.signature, "(slug: str) -> ael.DecisionRef");
+    assert!(module(&reference, "ael.impl").functions.is_empty());
+    for (name, argument) in [
+        ("Symbol", "symbol: str"),
+        ("Glob", "glob: str"),
+        ("File", "file: str"),
+        ("Label", "label: str"),
+        ("Package", "package: str"),
     ] {
-        let functions = &module(&reference, path).functions;
-        let actual = functions.iter().map(|f| f.name.as_str());
-        assert!(actual.eq(names.split_whitespace()), "{path}");
-        let item = functions.iter().find(|f| f.name == function).unwrap();
-        assert_eq!(item.signature, signature);
+        assert_eq!(schema(&reference, "ael.impl", name).args, [argument]);
     }
 
     use FieldRequirement::{Auto, Defaulted, Optional, Required};
@@ -123,7 +119,8 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         (state, "guarantees", Required),
         (state, "access", Defaulted),
         (glob, "kind", Auto),
-        (glob, "pattern", Required),
+        (glob, "pattern", Auto),
+        (glob, "purpose", Optional),
         (change, "id", Auto),
         (change, "base", Defaulted),
         (change, "deprecates", Optional),
@@ -229,12 +226,13 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
         let result = reference.filter(path).unwrap();
         assert_eq!(result.modules[0].module, format!("ael.{path}"));
     }
-    for (query, name) in [("ref.component", "component"), ("impl.symbol", "symbol")] {
-        let result = reference.filter(query).unwrap();
-        let functions = &result.modules[0].functions;
-        assert_eq!(functions.len(), 1);
-        assert_eq!(functions[0].name, name);
-    }
+    let result = reference.filter("ref.component").unwrap();
+    let functions = &result.modules[0].functions;
+    assert_eq!(functions.len(), 1);
+    assert_eq!(functions[0].name, "component");
+    let symbol = single("impl.Symbol");
+    assert_eq!(symbol.schemas.len(), 1);
+    assert_eq!(symbol.schemas[0].name, "Symbol");
     for query in [
         "",
         "   ",

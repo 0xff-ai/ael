@@ -46,7 +46,7 @@ pub static META: LanguageMeta = LanguageMeta {
     notes: &[
         "Imports follow `pub use` re-exports through `lib.rs` and `mod.rs`.",
         "An inherent method and a trait method with the same name on one type are ambiguous. Anchor the type or a method with a unique name.",
-        "Macro-generated items and tests may need an `impl.file` anchor or an indexed helper symbol.",
+        "Macro-generated items and tests may need an `impl.File` anchor or an indexed helper symbol.",
         "Imports inside `#[cfg(test)]` code do not count for `arch/forbidden-dep`.",
     ],
     capabilities: LanguageCapabilities {

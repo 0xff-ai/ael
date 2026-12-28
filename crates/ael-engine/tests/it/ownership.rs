@@ -1,5 +1,5 @@
 //! Symbol-first component ownership precedence, hierarchical unclaimed-code diagnostics, and
-//! component-level `impl.file` / `impl.symbol` validation.
+//! component-level `impl.File` / `impl.Symbol` validation.
 
 use std::collections::BTreeSet;
 
@@ -96,7 +96,7 @@ fn ownership_precedence_ties_and_file_queries() {
         ["component.narrow"]
     );
 
-    // Stage 2: explicit component `impl.file` outranks every glob.
+    // Stage 2: explicit component `impl.File` outranks every glob.
     components.push(component("exact_file"));
     binds.push(comp_bind("exact_file", vec![file(path)]));
     let g = graph(components.clone(), binds.clone());
@@ -115,7 +115,7 @@ fn ownership_precedence_ties_and_file_queries() {
         ]
     );
 
-    // Stage 3: explicit component `impl.symbol` outranks `impl.file` and globs.
+    // Stage 3: explicit component `impl.Symbol` outranks `impl.File` and globs.
     components.push(component("exact_symbol"));
     binds.push(comp_bind("exact_symbol", vec![symbol("target")]));
     let g = graph(components.clone(), binds.clone());
@@ -526,7 +526,7 @@ fn unowned_sibling_suggests_only_unambiguous_file_owners() {
         .find(|d| d.rule == Rule::BindUnboundFile)
         .unwrap();
     assert!(finding.message.contains("component.exact"));
-    assert!(!finding.message.contains("impl.glob"));
+    assert!(!finding.message.contains("impl.Glob"));
     repo.write("src/another.rs", "fn other() {}\n");
     let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
     assert_eq!(

@@ -1094,7 +1094,7 @@ impl.Bind(ref.flow("checkout")) { code = [impl.label("tx")] }
 fn incremental_check_baseline_matches_directory_file_anchor_and_classifies_compile_errors() {
     use ael_engine::{CheckOptions, Engine, EngineConfig, ErrorCode, KnownFindings};
 
-    // 1. Pre-existing directory `impl.file("src")` error must match baseline `FindingId` and be suppressed.
+    // 1. Pre-existing directory `impl.File("src")` error must match baseline `FindingId` and be suppressed.
     let mut repo = TestRepo::new();
     repo.write(
         "Cargo.toml",
