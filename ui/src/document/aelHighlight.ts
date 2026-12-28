@@ -31,6 +31,7 @@ const KIND_COLOR: Record<string, string> = {
   Requirement: C.intent,
   Invariant: C.intent,
   Component: C.architecture,
+  Extern: C.architecture,
   Interface: C.architecture,
   State: C.architecture,
   Use: C.architecture,

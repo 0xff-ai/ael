@@ -261,7 +261,7 @@ Layers import strictly downward, keeping the core small while letting any reposi
 | --- | --- | --- |
 | **Context** | `System`, `Term` | Optional, anonymous system identity, scope, and canonical domain terms preceding the four facets. |
 | **Intent** | `Requirement`, `Invariant` | What users, platforms and policies demand, the properties the system maintains, and the regimes they hold in. |
-| **Architecture** | `Component`, `Interface`, `State` | Subsystems, dependency boundaries (`uses`, `forbids`), APIs, owned state. |
+| **Architecture** | `Component`, `Extern`, `Interface`, `State` | Subsystems, dependencies outside the repository, dependency boundaries (`uses`, `forbids`), APIs, owned state. |
 | **Behavior** | `Operation`, `Flow` | Entry points, `pre`/`post`/`errors`, runtime effects, flows. |
 | **Reasoning** | `Decision`, `Tradeoff`, `Assumption` | Why the design exists, rejected alternatives, tensions, premises. |
 

@@ -1065,7 +1065,7 @@ fn ref_constructors_and_impl_bind_slots() {
          ael.Requirement(\"req_1\") { title = \"Fixture\", statement = \"Req 1.\" }\n\
          ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.component(\"auth\")]\n}\n\
          ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.requirement(\"req_1\")]\n    preserves = [ref.invariant(\"inv_1\")]\n}\n\
-         ael.Component(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n    external = True\n}\n\
+         ael.Extern(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n}\n\
          ael.State(ref.component(\"auth\"), \"tokens\") {\n    form = \"store\"\n    title = \"Fixture\", statement = \"Token store.\"\n}\n\
          ael.Operation(ref.component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.component(\"auth\").state(\"tokens\")]\n}\n\n\
          impl.Bind(ref.component(\"auth\").operation(\"issue\")) {\n    \
@@ -1859,4 +1859,118 @@ fn unused_regime_fields_are_reported_at_their_declaration() {
     let indirect = REGIME_EXT.replace("schema Regime(ael.Regime)", "schema Base(ael.Regime)")
         + "\nschema Regime(Base):\n    page_size?: [str]\n";
     assert_eq!(unused(&indirect, wal).len(), 2);
+}
+
+const VENDOR_EXT: &str = r#"import ael
+
+schema Vendor[slug: str](ael.Extern):
+    id = slug
+    subtype = "vendor"
+    tier: str
+"#;
+
+#[test]
+fn extern_schema_marks_components_external_through_subclasses_and_loops() {
+    let compile = |etcd: &str| {
+        let repo = workspace(&[
+            (".ael/ext/vendor.k", VENDOR_EXT),
+            (
+                ".ael/system.k",
+                &format!(
+                    r#"import ael
+import ael.ref
+import ext
+
+ael.Component("api") {{ title = "API", statement = "Serves.", uses = [ref.component("etcd")] }}
+ael.{etcd}("etcd") {{ title = "etcd", statement = "Stores.", runtime = "raft" }}
+ext.Vendor("s3") {{ title = "S3", statement = "Stores.", tier = "gold" }}
+_shards = [ael.Extern("shard_${{i}}") {{ title = "Shard", statement = "Stores." }} for i in range(2)]
+"#
+                ),
+            ),
+        ]);
+        let ws = load_workspace(repo.root()).unwrap();
+        assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
+        ws.graph
+    };
+    let external = |graph: &ael_model::Graph| -> Vec<String> {
+        graph
+            .entities
+            .values()
+            .filter(|entity| entity.as_component().unwrap().is_external())
+            .map(|entity| entity.key.id.to_string())
+            .collect()
+    };
+
+    let before = compile("Component");
+    let after = compile("Extern");
+    assert_eq!(external(&before), ["s3", "shard_0", "shard_1"]);
+    assert_eq!(external(&after), ["etcd", "s3", "shard_0", "shard_1"]);
+
+    // Changing the schema of `etcd` amends that entity and no other.
+    for (base, head) in [(&before, &after), (&after, &before)] {
+        let diff = base.diff(head, &[]);
+        let changed: Vec<_> = diff.changes.iter().map(|c| c.key().to_string()).collect();
+        assert_eq!(changed, ["component.etcd"]);
+    }
+}
+
+#[test]
+fn invalid_extern_declarations_are_reported_at_the_authored_line() {
+    let flagged = |schema: &str| {
+        format!(
+            "{schema}(\"etcd\") {{\n    title = \"etcd\"\n    statement = \"Stores.\"\n    external = True\n}}"
+        )
+    };
+    let shared_id = "ael.Component(\"etcd\") { title = \"etcd\", statement = \"Stores.\" }\n\
+                     ael.Extern(\"etcd\") { title = \"etcd\", statement = \"Stores.\" }";
+    for (body, rule, message, line) in [
+        (
+            flagged("ael.Component"),
+            Rule::SpecSchema,
+            "Cannot add member 'external' to schema 'Component'",
+            8,
+        ),
+        (
+            flagged("ael.Extern"),
+            Rule::SpecSchema,
+            "Cannot add member 'external' to schema 'Extern'",
+            8,
+        ),
+        (
+            flagged("ext.Flagged"),
+            Rule::SpecSchema,
+            "`component.etcd` sets the reserved field `external`",
+            5,
+        ),
+        (
+            shared_id.to_owned(),
+            Rule::SpecDuplicateId,
+            "duplicate entity id `etcd` for kind `component`",
+            6,
+        ),
+    ] {
+        let repo = workspace(&[
+            (
+                ".ael/ext/flagged.k",
+                "import ael\n\nschema Flagged[slug: str](ael.Component):\n    id = slug\n    external: bool = False\n",
+            ),
+            (
+                ".ael/system.k",
+                &format!("import ael\nimport ael.ref\nimport ext\n\n{body}\n"),
+            ),
+        ]);
+        let ws = load_workspace(repo.root()).unwrap();
+        let [diag] = ws.graph.diagnostics.as_slice() else {
+            panic!("{body}: {:?}", ws.graph.diagnostics);
+        };
+        assert_eq!(diag.rule, rule, "{body}");
+        assert!(diag.message.contains(message), "{}", diag.message);
+        let loc = diag.loc.as_ref().unwrap();
+        assert_eq!(
+            (loc.file.as_path(), loc.line),
+            (Path::new(".ael/system.k"), line),
+            "{body}"
+        );
+    }
 }

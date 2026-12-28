@@ -68,8 +68,7 @@ ael.Invariant("authenticated_payment_request") {
 
 # --- Components, Interfaces & State ---
 
-ael.Component("card_network") {
-    external = True
+ael.Extern("card_network") {
     runtime = "external_acquirer_network"
     title = "Card network"
     statement = "External Visa, Mastercard and acquirer networks execute card authorizations that no local two-phase commit can roll back, and deliver T+1 clearing files."

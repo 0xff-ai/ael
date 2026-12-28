@@ -176,9 +176,9 @@ define_rules! {
     SpecInvalidBind => {
         slug: "spec/invalid-bind",
         category: Spec,
-        statement: "Fires when a binding does not fit its target: `code` entries incompatible with the target kind or external status, `sanitizes` on an invariant that is not `security` or `safety`, or two `security.Label`s giving one entity different `privilege`, `integrity` or `confidentiality`.",
-        fix: "Use `impl.glob`/`impl.file`/`impl.symbol` in `impl.Bind.code` for internal components, `impl.package` for external components, and `impl.symbol`/`impl.file`/`impl.label` for behavior targets. Use `sanitizes` with security or safety invariants and resolve conflicting scalar security bindings.",
-        escalate: "Escalate if the target entity's external status, invariant category, or security privilege/classification needs a design decision.",
+        statement: "Fires when a binding does not fit its target: `code` entries incompatible with the target schema, `sanitizes` on an invariant that is not `security` or `safety`, or two `security.Label`s giving one entity different `privilege`, `integrity` or `confidentiality`.",
+        fix: "Use `impl.glob`/`impl.file`/`impl.symbol` in `impl.Bind.code` for a `Component`, `impl.package` for an `Extern`, and `impl.symbol`/`impl.file`/`impl.label` for behavior targets. Use `sanitizes` with security or safety invariants and resolve conflicting scalar security bindings.",
+        escalate: "Escalate if the choice between `Component` and `Extern`, the invariant category, or security privilege/classification needs a design decision.",
     },
     SpecInvalidWaiver => {
         slug: "spec/invalid-waiver",

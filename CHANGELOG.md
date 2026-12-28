@@ -59,6 +59,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `ael.Extern("etcd")` declares a dependency outside the repository
+  and replaces `external = True` on `ael.Component`, which no longer compiles. It
+  accepts `runtime` and `implements` besides the shared entity fields. References
+  stay `ref.component("etcd")`. `ael diff` refuses a base revision that still uses
+  `external = True`.
 - A `forbids` entry can name a requirement as the reason for a boundary, besides
   an invariant or a decision.
 - `ael diff` lists added verification gaps and waivers that need review, and no

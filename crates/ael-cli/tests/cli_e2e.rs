@@ -519,10 +519,9 @@ fn check_matches_external_packages_and_rejects_internal_package_bindings() {
 import ael.impl
 import ael.ref
 
-ael.Component("node_fs") {
+ael.Extern("node_fs") {
     title = "Node filesystem"
     statement = "Node's filesystem module."
-    external = True
 }
 ael.Component("adapter") {
     title = "Adapter"
@@ -548,10 +547,9 @@ impl.Bind(ref.component("adapter")) { code = [impl.glob("src/adapter/**")] }
 import ael.impl
 import ael.ref
 
-ael.Component("standalone") {
+ael.Extern("standalone") {
     title = "Standalone"
     statement = "Third-party service."
-    external = True
 }
 impl.Bind(ref.component("adapter")) { code = [impl.package("node:fs")] }
 impl.Bind(ref.component("standalone")) { code = [impl.glob("src/**")] }

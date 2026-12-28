@@ -110,15 +110,17 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
 
     use FieldRequirement::{Auto, Defaulted, Optional, Required};
     let component = schema(&reference, "ael.arch", "Component");
+    let external = schema(&reference, "ael.arch", "Extern");
     let state = schema(&reference, "ael.arch", "State");
     let glob = schema(&reference, "ael.impl", "Glob");
     let change = schema(&reference, "ael.change", "Change");
     for (item, name, expected) in [
         (component, "id", Auto),
         (component, "kind", Auto),
-        (component, "external", Defaulted),
         (component, "visibility", Defaulted),
         (component, "parent", Optional),
+        (external, "kind", Auto),
+        (external, "runtime", Optional),
         (state, "component", Auto),
         (state, "form", Required),
         (state, "persistence", Defaulted),
@@ -261,7 +263,7 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
     let reference = load_ontology_reference();
     let index = reference.render_compact_index();
     assert_eq!(index, reference.render_compact_index());
-    assert!(index.len() < 8_192);
+    assert!(index.len() < 8_448);
     for forbidden in ["| Field | Type |", "**Inherited fields:**", "**Examples:**"] {
         assert!(!index.contains(forbidden));
     }

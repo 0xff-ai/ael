@@ -1,4 +1,4 @@
-"""Architecture Facet — Boundaries and state (`Use`, `Component`, `Interface`, `State`, `Transition`).
+"""Architecture Facet — Boundaries and state (`Use`, `Component`, `Extern`, `Interface`, `State`, `Transition`).
 
 Models static subsystems, permitted/forbidden dependency boundaries, interfaces, and shared/durable state.
 Attach file globs, symbol anchors, and security tiers separately via `impl.Bind` and `security.Label`.
@@ -45,9 +45,9 @@ schema Use[comp: ComponentRef]:
         (purpose and len(purpose.strip()) > 0) or (via and len(via) > 0) or (parts and len(parts) > 0), "Use must declare at least one of purpose, via, or parts"
 
 schema Component[slug: str](Entity):
-    """Bounded subsystem, crate, package, service, or external dependency.
+    """Bounded subsystem, crate, package, or service that this repository owns.
 
-    Bind repo files to internal components via `impl.Bind.code` globs; set `external = True` for third-party deps outside this repo and bind their packages via `impl.Bind.code`.
+    Bind repo files via `impl.Bind.code` globs. Declare a dependency outside this repository with `Extern`.
 
     `forbids` covers dependencies that exist when the program runs, for files in this repo and for external
     packages. An import that is certain to be erased never counts: TypeScript `import type` and `export type`
@@ -72,7 +72,6 @@ schema Component[slug: str](Entity):
     id = slug
     kind = "component"
     parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids` and `internal` visibility shields this subtree from outside `parent`.
-    external: bool = False # True for third-party deps/services outside this repo (external components accept `impl.package` entries in `impl.Bind.code`, not repo globs).
     visibility: Visibility = "public" # `"public"` or `"internal"` (private to `parent`'s subtree, enforced by `arch/visibility`).
     runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
     uses?: [ComponentRef | Use] # Permitted direct dependencies (bare `ComponentRef` or `ael.Use(...)`).
@@ -81,6 +80,28 @@ schema Component[slug: str](Entity):
     consumes?: [InterfaceRef] # `Interface`s called or consumed by this component.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this component.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this component.
+
+schema Extern[slug: str](Entity):
+    """Dependency outside this repository that the spec needs to name, not every third-party package.
+
+    Declare one when another entity refers to it, for example in `uses`, `forbids`, or `scope`: a database, an OS kernel, or a library behind a boundary.
+    An `Extern` is an entity of kind `component`: refer to it with `ref.component("<slug>")`, and do not reuse the slug of a `Component`.
+    Bind its packages via `impl.package` entries in `impl.Bind.code`; it cannot claim repo files.
+
+    Examples
+    --------
+    ```kcl
+    ael.Extern("etcd") {
+        title = "etcd"
+        statement = "Stores every cluster object in a Raft-replicated key-value store."
+        runtime = "distributed_raft_cluster"
+    }
+    ```
+    """
+    id = slug
+    kind = "component"
+    runtime?: str # Execution environment or integration form (e.g. `"os_kernel"`, `"distributed_raft_cluster"`).
+    implements?: [InterfaceRef] # `Interface`s this dependency provides or serves.
 
 schema Interface[slug: str](Entity):
     """Named boundary contract: API surface, wire protocol, durable format, plugin ABI, or stream."""
