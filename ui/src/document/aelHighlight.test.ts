@@ -28,6 +28,27 @@ describe('tokenizeAel', () => {
   });
 });
 
+describe('reference colours', () => {
+  it('gives a reference the colour of its declaration', () => {
+    const color = (line: string, content: string) =>
+      tokenizeAel(line)[0]?.find((token) => token.content === content)?.color;
+    for (const kind of [
+      'Component',
+      'Extern',
+      'Interface',
+      'Invariant',
+      'Flow',
+      'Phase',
+      'Decision',
+    ]) {
+      const declared = color(`ael.${kind}("x")`, kind);
+      expect(declared).toBeDefined();
+      expect(color(`ref.${kind}("x")`, kind)).toBe(declared);
+      expect(color(`ref.${kind}("x")`, '"x"')).toBe(declared);
+    }
+  });
+});
+
 describe('analyzeAelLines', () => {
   it('detects block headers, forbid lines, and clickable links for every segment of a ref chain', () => {
     const lines = [
@@ -69,7 +90,7 @@ describe('analyzeAelLines', () => {
       '    uses = [ref.component("btree")]',
       '    forbids = [',
       '        ref.component("api", per = ref.decision("log_first"))',
-      '        ref.component(',
+      '        ref.Component(',
       '            "ui", reason = "No (HTTP] layer."',
       '        )',
       '    ]',
@@ -89,6 +110,20 @@ describe('analyzeAelLines', () => {
       { kind: 'entity', key: 'component.api' },
       { kind: 'entity', key: 'decision.log_first' },
     ]);
+  });
+
+  it('links an extern to its component page, and a constructor that ael.ref lacks to nothing', () => {
+    const meta = analyzeAelLines([
+      '    forbids = [',
+      '        ref.Extern("etcd", reason = "Only the API server talks to etcd.")',
+      '    ]',
+      `    uses = [ref.${'component'}("btree")]`,
+    ]);
+    expect(meta[1]?.forbid).toBe(true);
+    expect([...(meta[1]?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.etcd' },
+    ]);
+    expect(meta[3]?.links.size).toBe(0);
   });
 
   it('detects anonymous Context blocks (ael.System and ael.Term)', () => {

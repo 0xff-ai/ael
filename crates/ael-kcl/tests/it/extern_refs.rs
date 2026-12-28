@@ -1,0 +1,266 @@
+//! `ref.Component` and `ref.Extern` agree with the schema that declares their target.
+
+use ael_kcl::load_workspace;
+use ael_model::{EntityKey, Graph, Rule, SourceLoc, Workspace};
+use ael_testkit::TestRepo;
+
+const PREAMBLE: &str = r#"import ael
+import ael.impl
+import ael.ref
+import ext
+
+ael.Extern("etcd") { title = "etcd", statement = "Stores objects." }
+ext.Vendor("s3") { title = "S3", statement = "Stores blobs." }
+ael.Component("wal") { title = "WAL", statement = "Appends entries." }
+ael.Requirement("durable") { title = "Durable", statement = "Writes survive a crash." }
+"#;
+
+const VENDOR: &str = r#"import ael
+
+schema Vendor[slug: str](ael.Extern):
+    id = slug
+    replaced_by?: ael.Ref
+"#;
+
+const KCL_MOD: &str =
+    "[package]\nname = \"extern_refs\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\n";
+
+/// Compile `PREAMBLE` followed by `spec`, and `change` as an active change unless it is empty.
+fn compile(spec: &str, change: &str) -> Workspace {
+    let repo = TestRepo::non_git();
+    repo.spec("kcl.mod", KCL_MOD);
+    repo.write(".ael/ext/vendor.k", VENDOR);
+    repo.write(".ael/system.k", &format!("{PREAMBLE}{spec}"));
+    if !change.is_empty() {
+        repo.write(".ael/changes/retire.k", change);
+    }
+    load_workspace(repo.root()).expect("workspace loads with diagnostics")
+}
+
+/// Schema errors as `(line within spec, message)`, in source order.
+fn schema_errors(workspace: &Workspace) -> Vec<(u64, String)> {
+    let offset = PREAMBLE.lines().count() as u64;
+    let mut errors: Vec<_> = workspace
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::SpecSchema)
+        .map(|d| {
+            let SourceLoc { file, line } = d.loc.clone().expect("schema errors have a location");
+            assert_eq!(file.to_str(), Some(".ael/system.k"), "{d:?}");
+            (line - offset, d.message.clone())
+        })
+        .collect();
+    errors.sort();
+    errors
+}
+
+fn write_extern(id: &str) -> String {
+    format!("`{id}` is declared with `ael.Extern`: write `ref.Extern(\"{id}\")`")
+}
+
+fn write_component(id: &str) -> String {
+    format!("`{id}` is declared with `ael.Component`: write `ref.Component(\"{id}\")`")
+}
+
+fn dependencies(graph: &Graph, id: &str) -> serde_json::Value {
+    let key: EntityKey = format!("component.{id}").parse().unwrap();
+    serde_json::to_value(graph.entities[&key].as_component().unwrap()).unwrap()
+}
+
+#[test]
+fn extern_references_carry_edge_arguments_and_compile_to_component_references() {
+    let workspace = compile(
+        r#"ael.Component("api") {
+    title = "API", statement = "Serves requests."
+    uses = [ref.Extern("etcd", purpose = "Stores cluster objects."), ref.Extern("s3")]
+    forbids = [ref.Component("wal", reason = "Local."), ref.Extern(slug = "kafka", per = ref.Requirement("durable"))]
+}
+ael.Extern("kafka") { title = "Kafka", statement = "Streams events." }
+ext.Vendor("gcs") { title = "GCS", statement = "Stores blobs.", replaced_by = ref.Extern("s3") }
+ael.Flow("sync") {
+    title = "Sync", statement = "Copies objects.", mode = "pipeline"
+    steps = [ref.Component("api"), ref.Extern("etcd"), ael.Step(ref.Extern("s3")) { action = "Stores the copy." }]
+}
+ael.Invariant("stored") {
+    title = "Stored", statement = "Objects reach etcd.", category = "safety", scope = [ref.Extern("etcd"), ref.Component("api")]
+}
+impl.Bind(ref.Extern("etcd")) { code = [impl.Package("go.etcd.io/etcd")] }
+"#,
+        "",
+    );
+    assert_eq!(schema_errors(&workspace), []);
+    let api = dependencies(&workspace.graph, "api");
+    assert_eq!(
+        api["uses"],
+        serde_json::json!([
+            { "kind": "component", "id": "etcd", "purpose": "Stores cluster objects." },
+            { "kind": "component", "id": "s3" },
+        ])
+    );
+    assert_eq!(
+        api["forbids"],
+        serde_json::json!([
+            { "kind": "component", "id": "wal", "reason": "Local." },
+            { "kind": "component", "id": "kafka", "per": { "kind": "requirement", "id": "durable" } },
+        ])
+    );
+    // Nothing in the graph tells the two constructors apart except the declarations themselves.
+    let graph =
+        serde_json::to_string(&workspace.graph.entities.values().collect::<Vec<_>>()).unwrap();
+    assert_eq!(graph.matches("\"external\":true").count(), 4, "{graph}");
+}
+
+#[test]
+fn the_wrong_constructor_fails_at_the_authored_line() {
+    let workspace = compile(
+        r#"_shared = [
+    ref.Component("s3")
+]
+ael.Component("api") {
+    title = "API", statement = "Serves requests."
+    parent = ref.Component("etcd")
+    uses = [
+        ref.Component("etcd", purpose = "Stores cluster objects.")
+        ref.Extern(
+            "wal"
+        )
+    ] + _shared
+    forbids = [ref.Component("unknown")]
+}
+ael.Operation(ref.Component("etcd"), "put") {
+    title = "Put", statement = "Stores an object."
+}
+ael.Invariant("stored") {
+    title = "Stored", statement = "Objects reach etcd.", category = "safety", scope = [ref.Component("etcd")]
+}
+ael.Flow("sync") {
+    title = "Sync", statement = "Copies objects.", mode = "pipeline"
+    steps = [ref.Component("etcd").operation("put")]
+}
+impl.Bind(ref.Component("etcd")) { code = [impl.Package("go.etcd.io/etcd")] }
+"#,
+        "",
+    );
+    let owns =
+        "`etcd` is declared with `ael.Extern`: only an `ael.Component` has operations and states";
+    assert_eq!(
+        schema_errors(&workspace),
+        [
+            (2, write_extern("s3")),
+            (
+                6,
+                "`etcd` is declared with `ael.Extern`: `parent` accepts only an `ael.Component`"
+                    .into()
+            ),
+            (8, write_extern("etcd")),
+            (10, write_component("wal")),
+            (15, owns.into()),
+            (19, write_extern("etcd")),
+            (23, owns.into()),
+            (25, write_extern("etcd")),
+        ]
+    );
+}
+
+#[test]
+fn a_computed_id_fails_at_the_call_that_builds_the_reference() {
+    let workspace = compile(
+        r#"_as_component = lambda id: str -> ael.ComponentRef {
+    ref.Component(id)
+}
+_as_extern = lambda id: str -> ael.ExternRef {
+    ref.Extern(id)
+}
+ael.Component("api") {
+    title = "API", statement = "Serves requests."
+    uses = [_as_component("wal"), _as_component("etcd")]
+    forbids = [_as_extern("wal"), _as_extern("s3")]
+}
+"#,
+        "",
+    );
+    assert_eq!(
+        schema_errors(&workspace),
+        [(2, write_extern("etcd")), (5, write_component("wal"))]
+    );
+}
+
+#[test]
+fn the_wrong_constructor_in_a_change_fails_at_the_authored_line() {
+    let workspace = compile(
+        "",
+        r#"import ael.change
+import ael.ref as r
+
+change.Change("retire") {
+    title = "Retire etcd", statement = "Move off etcd.", rationale = "Unused."
+    deprecates = [r.Component("etcd")]
+    waivers = [change.Waiver {
+        rule = "arch/forbidden-dep", reason = "Migrating.", scope = [r.Extern("etcd"), r.Component("wal")]
+    }]
+}
+"#,
+    );
+    let errors: Vec<_> = workspace
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::SpecSchema)
+        .map(|d| (d.loc.as_ref().unwrap().line, d.message.clone()))
+        .collect();
+    assert_eq!(errors, [(6, write_extern("etcd"))]);
+    assert_eq!(workspace.active_changes.len(), 1);
+}
+
+#[test]
+fn an_extern_does_not_fit_where_a_component_is_required() {
+    for (body, message) in [
+        (
+            "ael.Component(\"api\") {\n    title = \"API\", statement = \"Serves.\"\n    parent = ref.Extern(\"etcd\")\n}\n",
+            "expected ComponentRef, got ExternRef",
+        ),
+        (
+            "\n\nael.Operation(ref.Extern(\"etcd\"), \"put\") { title = \"Put\", statement = \"Stores.\" }\n",
+            "expected ComponentRef, got ExternRef",
+        ),
+        (
+            "\n\nput = ref.Extern(\"etcd\").operation(\"put\")\n",
+            "attribute 'operation' not found in 'ExternRef'",
+        ),
+    ] {
+        let errors = schema_errors(&compile(body, ""));
+        assert!(
+            matches!(errors.as_slice(), [(3, text)] if text.contains(message)),
+            "{body}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn lowercase_constructors_are_gone() {
+    for constructor in [
+        "requirement",
+        "invariant",
+        "component",
+        "extern",
+        "interface",
+        "flow",
+        "decision",
+        "tradeoff",
+        "assumption",
+        "phase",
+    ] {
+        let errors = schema_errors(&compile(
+            &format!("\ntarget = ref.{constructor}(\"wal\")\n"),
+            "",
+        ));
+        assert_eq!(
+            errors,
+            [(
+                2,
+                format!("attribute '{constructor}' not found in 'module 'ael.ref''")
+            )]
+        );
+    }
+}

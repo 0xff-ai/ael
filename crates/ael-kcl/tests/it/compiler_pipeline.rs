@@ -1428,7 +1428,7 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
         .expect("operation.auth::login from main.k");
     assert!(
         login.loc.is_some(),
-        "Pass-1 discovery must extract source location for `ref.component(slug = ...)`"
+        "Pass-1 discovery must extract source location for `ref.Component(slug = ...)`"
     );
     assert!(
         ws.graph
@@ -1714,7 +1714,7 @@ fn concurrent_compiles_of_same_ael_dir_do_not_collide_in_gen() {
 
 #[test]
 fn gap_rejects_blank_reasons_and_non_obligation_targets() {
-    for (target, reason) in [("requirement", "   "), ("component", "Untested")] {
+    for (target, reason) in [("Requirement", "   "), ("Component", "Untested")] {
         let spec = format!(
             r#"import ael
 import ael.impl
@@ -1800,9 +1800,9 @@ fn removed_measure_and_bound_names_fail_at_the_authored_line() {
         ),
         (
             "ref_measure",
-            "target = ref.measure(\"lag\")\n",
+            "target = ref.Measure(\"lag\")\n",
             4,
-            "attribute 'measure' not found",
+            "attribute 'Measure' not found in 'module 'ael.ref''",
         ),
         (
             "bounds",
@@ -1972,7 +1972,7 @@ fn extern_schema_marks_components_external_through_subclasses_and_loops() {
 import ael.ref
 import ext
 
-ael.Component("api") {{ title = "API", statement = "Serves.", uses = [ref.component("etcd")] }}
+ael.Component("api") {{ title = "API", statement = "Serves.", uses = [ref.{etcd}("etcd")] }}
 ael.{etcd}("etcd") {{ title = "etcd", statement = "Stores.", runtime = "raft" }}
 ext.Vendor("s3") {{ title = "S3", statement = "Stores.", tier = "gold" }}
 _shards = [ael.Extern("shard_${{i}}") {{ title = "Shard", statement = "Stores." }} for i in range(2)]

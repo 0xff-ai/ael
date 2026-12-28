@@ -40,7 +40,7 @@ schema Operation[comp: ComponentRef, slug: str](Entity):
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this operation.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this operation.
 
-schema Step[exec: OperationRef | FlowRef | ComponentRef]:
+schema Step[exec: OperationRef | FlowRef | ComponentRef | ExternRef]:
     """Qualified `Flow.steps` entry attaching an `action` summary and/or `on_error` recovery target.
 
     Examples
@@ -52,7 +52,7 @@ schema Step[exec: OperationRef | FlowRef | ComponentRef]:
     }
     ```
     """
-    target: OperationRef | FlowRef | ComponentRef = exec
+    target: OperationRef | FlowRef | ComponentRef | ExternRef = exec
     action?: str # Concise present-tense description of what `target` does at this step.
     on_error?: OperationRef | FlowRef # Fallback `Operation` or recovery `Flow` invoked on failure.
 
@@ -68,8 +68,8 @@ schema Flow[slug: str](Entity):
     trigger?: OperationRef | str # Entry `Operation` or external event initiating the flow.
     watches?: [StateRef] # `State` entities observed to trigger `reconcile` or `loop` iterations.
     recovers?: [Ref] # Entities restored to a safe state (required when `mode == "recovery"`).
-    steps: [OperationRef | FlowRef | ComponentRef | str | Step] # Non-empty ordered steps (bare refs, prose strings, or `ael.Step(...)`).
-    effects?: [Effect] | EffectSpec # Hazards declared or transitively forbidden across all steps and `on_error` handlers. A `ComponentRef` step is not looked inside, so its operations' effects are not checked.
+    steps: [OperationRef | FlowRef | ComponentRef | ExternRef | str | Step] # Non-empty ordered steps (bare refs, prose strings, or `ael.Step(...)`).
+    effects?: [Effect] | EffectSpec # Hazards declared or transitively forbidden across all steps and `on_error` handlers. A `ComponentRef` step is not looked inside, so its operations' effects are not checked. Neither is an `ExternRef` step.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this flow.
     preserves?: [InvariantRef] # `Invariant`s upheld by this flow's ordering or recovery semantics.
 

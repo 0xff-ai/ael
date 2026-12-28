@@ -96,7 +96,7 @@
     "refs": {
       "patterns": [
         {
-          "match": "(?:\\bref)?\\.(requirement|invariant)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\bref\\.(Requirement|Invariant)(\\()(\"[^\"]*\")(\\))",
           "captures": {
             "1": { "name": "entity.name.type.ref.intent.ael" },
             "2": { "name": "punctuation.separator.ael" },
@@ -105,7 +105,7 @@
           }
         },
         {
-          "match": "(?:\\bref)?\\.(component|interface|state)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\bref\\.(Component|Extern|Interface)(\\()(\"[^\"]*\")(\\))",
           "captures": {
             "1": { "name": "entity.name.type.ref.architecture.ael" },
             "2": { "name": "punctuation.separator.ael" },
@@ -114,7 +114,7 @@
           }
         },
         {
-          "match": "(?:\\bref)?\\.(operation|flow|phase)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\bref\\.(Flow|Phase)(\\()(\"[^\"]*\")(\\))",
           "captures": {
             "1": { "name": "entity.name.type.ref.behavior.ael" },
             "2": { "name": "punctuation.separator.ael" },
@@ -123,11 +123,29 @@
           }
         },
         {
-          "match": "(?:\\bref)?\\.(decision|tradeoff|assumption)(\\()(\"[^\"]*\")(\\))",
+          "match": "\\bref\\.(Decision|Tradeoff|Assumption)(\\()(\"[^\"]*\")(\\))",
           "captures": {
             "1": { "name": "entity.name.type.ref.reasoning.ael" },
             "2": { "name": "punctuation.separator.ael" },
             "3": { "name": "variable.other.ref.reasoning.ael" },
+            "4": { "name": "punctuation.separator.ael" }
+          }
+        },
+        {
+          "match": "\\.(state)(\\()(\"[^\"]*\")(\\))",
+          "captures": {
+            "1": { "name": "entity.name.type.ref.architecture.ael" },
+            "2": { "name": "punctuation.separator.ael" },
+            "3": { "name": "variable.other.ref.architecture.ael" },
+            "4": { "name": "punctuation.separator.ael" }
+          }
+        },
+        {
+          "match": "\\.(operation)(\\()(\"[^\"]*\")(\\))",
+          "captures": {
+            "1": { "name": "entity.name.type.ref.behavior.ael" },
+            "2": { "name": "punctuation.separator.ael" },
+            "3": { "name": "variable.other.ref.behavior.ael" },
             "4": { "name": "punctuation.separator.ael" }
           }
         }

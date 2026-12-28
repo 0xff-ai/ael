@@ -2257,8 +2257,8 @@ fn an_interface_in_uses_is_an_edge_that_permits_no_call_into_its_implementer() {
 #[test]
 fn a_target_listed_twice_in_uses_is_invalid_for_components_and_interfaces() {
     for (target, constructor) in [
-        (rc("store"), "ref.component(...)"),
-        (ri("jobs"), "ref.interface(...)"),
+        (rc("store"), "ref.Component(...)"),
+        (ri("jobs"), "ref.Interface(...)"),
     ] {
         let graph = uses_graph(&json!([rc("store"), ri("jobs"), target]));
         let invalid: Vec<_> = graph
@@ -2274,6 +2274,35 @@ fn a_target_listed_twice_in_uses_is_invalid_for_components_and_interfaces() {
         );
     }
     assert!(!Rule::SpecInvalidDependency.is_waivable());
+}
+
+#[test]
+fn a_dependency_listed_twice_names_the_constructor_of_its_declaration() {
+    for (external, constructor) in [(true, "ref.Extern(...)"), (false, "ref.Component(...)")] {
+        let twice = json!([rc("store"), rc("store")]);
+        let graph = Graph::build(
+            vec![
+                make_entity(K::Component, "store", json!({ "external": external })),
+                make_entity(
+                    K::Component,
+                    "caller",
+                    json!({ "uses": twice, "forbids": twice }),
+                ),
+            ],
+            Vec::new(),
+        );
+        let messages: Vec<_> = graph
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule == Rule::SpecInvalidDependency)
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(
+            messages.iter().all(|message| message.contains(constructor)),
+            "{messages:?}"
+        );
+    }
 }
 
 #[test]

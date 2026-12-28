@@ -22,7 +22,7 @@ impl RuleRunner<'_> {
                         Rule::SpecInvalidDependency,
                         format!(
                             "{key} declares duplicate `uses` entries targeting {target}; keep one `ref.{}(...)`",
-                            target.kind
+                            self.graph.ref_constructor(&target)
                         ),
                         entity,
                     );
@@ -36,7 +36,8 @@ impl RuleRunner<'_> {
                     self.emit(
                         Rule::SpecInvalidDependency,
                         format!(
-                            "{key} declares duplicate `forbids` entries targeting {target}; keep one `ref.component(...)` with both `per` and `reason` if needed"
+                            "{key} declares duplicate `forbids` entries targeting {target}; keep one `ref.{}(...)` with both `per` and `reason` if needed",
+                            self.graph.ref_constructor(&target)
                         ),
                         entity,
                     );

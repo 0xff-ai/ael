@@ -33,17 +33,22 @@ fn forbidden_repo(ignore: Option<&str>, caller: &[&str], targets: &[(&str, Bindi
             repo
         }
     };
-    let ids: Vec<_> = targets.iter().map(|(id, _)| id).collect();
+    let schema = |binding: &Binding| match binding {
+        Local(_) => "Component",
+        External(_) => "Extern",
+    };
+    let forbids = targets
+        .iter()
+        .map(|(id, binding)| format!("ref.{}({id:?})", schema(binding)))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut body = format!(
-        r#"ael.Component("caller") {{ title="Caller", statement="Caller.", forbids=[ref.component(n) for n in {ids:?}] }}
+        r#"ael.Component("caller") {{ title="Caller", statement="Caller.", forbids=[{forbids}] }}
 impl.Bind(ref.component("caller")) {{ code = [impl.Glob(g) for g in {caller:?}] }}
 "#
     );
     for &(id, ref binding) in targets {
-        let schema = match binding {
-            Local(_) => "Component",
-            External(_) => "Extern",
-        };
+        let schema = schema(binding);
         writeln!(
             body,
             r#"ael.{schema}("{id}") {{ title="Fixture", statement="Dependency." }}"#
@@ -61,7 +66,7 @@ impl.Bind(ref.component("caller")) {{ code = [impl.Glob(g) for g in {caller:?}] 
                     .join(", ")
             ),
         };
-        writeln!(body, "impl.Bind(ref.component({id:?})) {{ {value} }}").unwrap();
+        writeln!(body, "impl.Bind(ref.{schema}({id:?})) {{ {value} }}").unwrap();
     }
     repo.spec("system.k", &kcl(&body));
     repo

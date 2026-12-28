@@ -189,6 +189,16 @@ macro_rules! define_entities {
                 }
             }
 
+            /// Name of the KCL schema that declares this kind, and of the `ael.ref` constructor that
+            /// refers to it (e.g. `"Component"`). `Extern`, the second schema of
+            /// [`EntityKind::Component`], is not returned.
+            #[must_use]
+            pub const fn schema_name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $schema,)+
+                }
+            }
+
             /// Resolve a core KCL schema name (e.g. `"Component"`) to an [`EntityKind`].
             ///
             /// `Extern` is the second schema of [`EntityKind::Component`]; every other kind has one.

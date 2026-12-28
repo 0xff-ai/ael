@@ -31,7 +31,7 @@ For a flat package, run `ael scan --group-by file` and partition ownership by re
 
 ## Build references
 
-Use `ref.<kind>("id")` for top-level entities. Chain operations and state from the owning component.
+A reference is the declaration with `ael` replaced by `ref`: `ael.Decision("log_first")` is `ref.Decision("log_first")`, and `ael.Extern("etcd")` is `ref.Extern("etcd")`. `ael check` rejects `ref.Component` for a target declared with `ael.Extern`, and the reverse. Chain operations and state from the owning component.
 
     import ael.ref
     ref.component("c").operation("op")

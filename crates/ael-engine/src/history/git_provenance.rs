@@ -15,6 +15,10 @@ use crate::history::{HistoryGitProvenance, ProvenanceCommit, ProvenanceEvent};
 /// Cap on total commits walked so huge repositories without recent `.ael/` edits remain bounded.
 const MAX_WALK_COMMITS: usize = 20_000;
 
+/// Calls that name the owner of an operation or a state in its reference: the current constructor,
+/// and the one of revisions written before references were spelled like declarations.
+const OWNER_CONSTRUCTORS: [&str; 2] = ["Component(", "component("];
+
 struct CandidateCommit {
     timestamp: i64,
     commit: ProvenanceCommit,
@@ -460,9 +464,13 @@ impl<'a> EntityProvenanceTracer<'a> {
             return true;
         }
         if let Some((comp, leaf)) = name.split_once("::") {
-            let scoped_ref = format!("component(\"{comp}\").{}(\"{leaf}\")", self.kind.as_str());
-            let scoped_decl = format!("component(\"{comp}\"), \"{leaf}\"");
-            if line.contains(&scoped_ref) || line.contains(&scoped_decl) {
+            let scoped_ref = format!("\"{comp}\").{}(\"{leaf}\")", self.kind.as_str());
+            let scoped_decl = format!("\"{comp}\"), \"{leaf}\"");
+            if OWNER_CONSTRUCTORS.iter().any(|call| {
+                line.split(call)
+                    .skip(1)
+                    .any(|rest| rest.starts_with(&scoped_ref) || rest.starts_with(&scoped_decl))
+            }) {
                 return true;
             }
         }
@@ -509,13 +517,19 @@ fn declaration_id(args: &str) -> Option<String> {
     quoted(args.trim()).map(str::to_owned)
 }
 
+/// ID that a reference in the arguments of a binding names, when it has the kind `kind`.
+/// Accepts the lowercase constructors of older revisions, such as `component`.
 fn binding_target(args: &str, kind: EntityKind) -> Option<String> {
     let (prefix, leaf) = args.rsplit_once('(')?;
-    if prefix.rsplit('.').next()? != kind.as_str() {
+    let constructor = prefix.rsplit('.').next()?;
+    if EntityKind::from_schema_name(constructor) != Some(kind) && constructor != kind.as_str() {
         return None;
     }
     let leaf = quoted(leaf.trim())?;
-    if let Some((_, owner)) = prefix.split_once("component(") {
+    if let Some((_, owner)) = OWNER_CONSTRUCTORS
+        .iter()
+        .find_map(|call| prefix.split_once(call))
+    {
         return Some(format!("{}::{leaf}", quoted(owner.trim())?));
     }
     Some(leaf.to_owned())

@@ -214,7 +214,7 @@ fn boundaries(
     let caller = if installed { CORE } else { app };
     let mut spec = kcl(r#"
 ael.Component("core") { title="Core", statement="Core" }
-ael.Component("app") { title="App", statement="App", forbids=[ref.component(n) for n in ["core","hardhat","npm","sub","alias","forge","solmate","uni"]] }
+ael.Component("app") { title="App", statement="App", forbids=[ref.Component("core")] + [ref.Extern(n) for n in ["hardhat","npm","sub","alias","forge","solmate","uni"]] }
 impl.Bind(ref.component("core")) { code = [impl.Glob("packages/core/**")] }
 impl.Bind(ref.component("app")) { code = [impl.Glob("packages/app/contracts/**"),impl.Glob("src/core/**")] }
 "#);

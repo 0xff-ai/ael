@@ -1,4 +1,4 @@
-//! `ael.Phase` declarations and `ref.phase` references of a `State`.
+//! `ael.Phase` declarations and `ref.Phase` references of a `State`.
 
 use ael_kcl::load_workspace;
 use ael_model::{EntityKey, Rule, SourceLoc, Workspace};

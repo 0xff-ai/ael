@@ -50,8 +50,8 @@ schema Component[slug: str](Entity):
     kind = "component"
     parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids`. Does not restrict who may use the children.
     runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
-    uses?: [ComponentRef | InterfaceRef] # Direct dependencies: each `Component` or `Extern` this one may call or import, and each `Interface` it depends on. Say why with `ref.component("x", purpose = "...")` or `ref.interface("x", purpose = "...")`.
-    forbids?: [ComponentRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.component("x", per = ref.decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.
+    uses?: [ComponentRef | ExternRef | InterfaceRef] # Direct dependencies: each `Component` or `Extern` this one may call or import, and each `Interface` it depends on. Say why with `ref.component("x", purpose = "...")` or `ref.interface("x", purpose = "...")`.
+    forbids?: [ComponentRef | ExternRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.component("x", per = ref.decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.
     implements?: [InterfaceRef] # `Interface`s provided or served by this component.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this component.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this component.
@@ -60,7 +60,7 @@ schema Extern[slug: str](Entity):
     """Dependency outside this repository that the spec needs to name, not every third-party package.
 
     Declare one when another entity refers to it, for example in `uses`, `forbids`, or `scope`: a database, an OS kernel, or a library behind a boundary.
-    An `Extern` is an entity of kind `component`: refer to it with `ref.component("<slug>")`, and do not reuse the slug of a `Component`.
+    An `Extern` is an entity of kind `component`: refer to it with `ref.Extern("<slug>")`, and do not reuse the slug of a `Component`.
     Bind its packages via `impl.Package` entries in `impl.Bind.code`; it cannot claim repo files.
 
     Examples

@@ -1,4 +1,4 @@
-//! Arguments of `ref.component(...)` and `ref.interface(...)` that describe one `Component.forbids` or
+//! Arguments of `ref.Component(...)`, `ref.Extern(...)` and `ref.Interface(...)` that describe one `Component.forbids` or
 //! `Component.uses` entry.
 
 use ael_kcl::load_workspace;
@@ -150,7 +150,7 @@ fn edge_arguments_outside_forbids_fail_at_the_authored_line() {
     let (_repo, workspace) = compile(
         r#"_shared = ref.component("api", reason = "Shared.")
 _explained = lambda target: str, why: str -> ael.ComponentRef {
-    ref.component(target, reason = why)
+    ref.Component(target, reason = why)
 }
 ael.Component("core") {
     title = "Core", statement = "Stores entries.", preserves = [ref.invariant("layered")]
@@ -284,20 +284,20 @@ impl.Bind(ref.component("core")) { code = [impl.Glob("src/**") {purpose = "Anoth
         [
             (
                 3,
-                not_in("interface(\"sql\")", "implements", "component.leaf")
+                not_in("Interface(\"sql\")", "implements", "component.leaf")
             ),
             (
                 9,
-                not_in("interface(\"sql\")", "implements", "component.core")
+                not_in("Interface(\"sql\")", "implements", "component.core")
             ),
             (
                 12,
-                not_in("component(\"api\")", "forbids", "component.core")
+                not_in("Component(\"api\")", "forbids", "component.core")
             ),
             (
                 21,
                 not_in(
-                    "interface(\"sql\")",
+                    "Interface(\"sql\")",
                     "exposed_on",
                     "operation.core::write"
                 )
