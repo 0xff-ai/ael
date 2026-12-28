@@ -1,0 +1,70 @@
+name: CLI tests
+
+# Tests the CLI on every released platform. release.yml requires it, and a manual run tests any branch.
+# ci.yml calls it on main for Windows only.
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: JSON array of Rust targets. Every released target if empty.
+        type: string
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workbench:
+    name: Build Workbench
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.6
+          install_args: node bun
+      - run: mise run ui-build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workbench_cli_tests
+          path: ui/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  test:
+    name: ${{ matrix.target }}
+    needs: workbench
+    runs-on: ${{ fromJSON('{"aarch64-apple-darwin":"macos-15","x86_64-apple-darwin":"macos-15-intel","x86_64-unknown-linux-gnu":"ubuntu-22.04","aarch64-unknown-linux-gnu":"ubuntu-22.04-arm","x86_64-pc-windows-msvc":"windows-2025"}')[matrix.target] }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.targets || '["aarch64-apple-darwin","x86_64-apple-darwin","x86_64-unknown-linux-gnu","aarch64-unknown-linux-gnu","x86_64-pc-windows-msvc"]') }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: "0"
+      TARGET: ${{ matrix.target }}
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workbench_cli_tests
+          path: ui/dist/
+      - run: rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Fixed, so renaming the job keeps its cache. `platform` is the job's old name, still in the saved keys.
+          shared-key: ${{ matrix.target }}-platform
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked --target "$TARGET" -p ael-cli --test embedded_ui --test native_host
