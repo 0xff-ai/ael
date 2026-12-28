@@ -22,8 +22,8 @@ macro_rules! ael {
 /// An `ael` invocation isolated from the developer's machine and from CI.
 ///
 /// The daemon is disabled, inherited `AEL_BASE` and `AEL_ALLOW_SPEC_EDIT` are removed, system and
-/// global Git configuration is ignored, and stdin is empty. [`AelCommand::env`] overrides any of
-/// these.
+/// global Git configuration is ignored, and stdin is empty. [`AelCommand::env`] and
+/// [`AelCommand::env_remove`] override any of these.
 #[must_use = "the command does not run until `run`, `ok` or `exits`"]
 pub struct AelCommand {
     command: Command,
@@ -62,6 +62,12 @@ impl AelCommand {
 
     pub fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
         self.command.env(key, value);
+        self
+    }
+
+    /// Neither inherit nor set `key` in the child.
+    pub fn env_remove(mut self, key: impl AsRef<OsStr>) -> Self {
+        self.command.env_remove(key);
         self
     }
 
@@ -154,6 +160,16 @@ impl CliOutput {
         std::str::from_utf8(&self.output.stdout).unwrap_or_else(|err| panic!("{err}: {self}"))
     }
 
+    /// [`CliOutput::stdout`] as an owned string.
+    ///
+    /// # Panics
+    /// Panics if stdout is not UTF-8.
+    #[must_use]
+    #[track_caller]
+    pub fn into_stdout(self) -> String {
+        self.stdout().to_owned()
+    }
+
     /// # Panics
     /// Panics if stderr is not UTF-8.
     #[must_use]
@@ -193,9 +209,7 @@ impl DaemonGuard {
 
     /// `ael` in `cwd`, allowed to start or reuse the daemon.
     pub fn ael(&self, cwd: &(impl AsRef<Path> + ?Sized)) -> AelCommand {
-        let mut ael = AelCommand::new(&self.bin, cwd);
-        ael.command.env_remove("AEL_NO_DAEMON");
-        ael
+        AelCommand::new(&self.bin, cwd).env_remove("AEL_NO_DAEMON")
     }
 }
 
