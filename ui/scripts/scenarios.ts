@@ -459,7 +459,6 @@ change.Change("deprecate_keyspace") {
         file: '.ael/behavior.k',
         text: `
 ael.Flow("bgsave_snapshot") {
-    mode = "pipeline"
     title = "BGSAVE snapshot"
     statement = "Background RDB snapshot: fork a child, serialize the keyspace, swap the file in."
     trigger = ref.Operation("bgsave_cmd")

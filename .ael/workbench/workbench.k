@@ -98,7 +98,6 @@ ael.Operation("navigate") {
 
 ael.Flow("browser_compilation") {
     title = "Browse a GitHub revision"
-    mode = "pipeline"
     trigger = "A reader opens a GitHub workspace in a static deployment."
     statement = "A commit-specific workspace becomes navigable after the browser obtains and validates a spec-only bundle."
     steps = [

@@ -278,7 +278,6 @@ ael.Operation("post_ledger_journal") {
 }
 
 ael.Flow("charge_with_recovery_points") {
-    mode = "pipeline"
     title = "Charge with recovery points"
     statement = "Idempotent payment confirmation pipeline across PCI card_vault authorization, ledger posting, and webhook dispatch."
     trigger = ref.Operation("confirm_payment_intent")
@@ -298,7 +297,6 @@ ael.Flow("charge_with_recovery_points") {
 }
 
 ael.Flow("t_plus_1_settlement_reconcile") {
-    mode = "reconcile"
     title = "T plus 1 settlement reconcile"
     statement = "Daily clearing-file reconciliation matching bank settlement records against immutable ledger entries."
     trigger = "schedule: daily clearing & settlement file arrival from card_network"

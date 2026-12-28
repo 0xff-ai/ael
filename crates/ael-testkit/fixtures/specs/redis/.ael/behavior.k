@@ -104,7 +104,6 @@ ext.RedisCommand("psync_cmd") {
 }
 
 ael.Flow("command_lifecycle") {
-    mode = "pipeline"
     title = "Command lifecycle"
     statement = "End-to-end main-thread lifecycle of a mutating Redis command from RESP parse to AOF/replica propagation."
     trigger = ref.Operation("key_write_cmd")
@@ -120,7 +119,6 @@ ael.Flow("command_lifecycle") {
 }
 
 ael.Flow("before_sleep") {
-    mode = "loop"
     title = "Before sleep"
     statement = "Event-loop pre-poll hook flushing AOF buffers, unblocking clients, and fanning out I/O replies."
     trigger = "hook: aeMain beforeSleep (every event-loop iteration)"
@@ -134,7 +132,6 @@ ael.Flow("before_sleep") {
 }
 
 ael.Flow("server_cron") {
-    mode = "loop"
     title = "Server cron"
     statement = "Periodic 10Hz background maintenance loop for active key expiry, child reaping, and replication heartbeats."
     trigger = "timer: serverCron (10Hz default)"

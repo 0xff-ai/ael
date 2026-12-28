@@ -173,34 +173,6 @@ pub enum PackId {
     Security,
 }
 
-/// Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum FlowMode {
-    Pipeline,
-    Reconcile,
-    Loop,
-    Recovery,
-}
-
 /// Classification of an `Invariant` entity matching `schema/ael/intent.k`.
 #[derive(
     Debug,

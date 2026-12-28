@@ -400,7 +400,7 @@ define_entities! {
         accessor: as_flow,
         layer: Behavior,
         fields: [
-            "mode", "trigger", "watches", "recovers", "steps",
+            "trigger", "watches", "recovers", "steps",
             "satisfies", "preserves",
         ],
     },
@@ -1272,7 +1272,6 @@ pub struct OperationSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FlowSpec {
-    pub mode: FlowMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub trigger: Option<FlowTrigger>,

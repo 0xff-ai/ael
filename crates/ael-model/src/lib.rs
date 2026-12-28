@@ -28,9 +28,9 @@ pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, Gr
 pub use entity::{
     AnchorLocs, CodeRef, ComponentForbid, ComponentRef, ComponentSpec, ComponentUse,
     Confidentiality, DataIntegrity, Entity, EntityBody, EntityId, EntityKey, EntityKind, FileRef,
-    FlowMode, FlowRef, ForbidRule, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
-    Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef, PackId, PackageRef, Phase,
-    PhaseRef, Privilege, Regime, SecurityBinding, SourceAnchor, StateAccess, StateGuarantees, Step,
+    FlowRef, ForbidRule, GlobRef, ImplBinding, InvariantCategory, InvariantRef, Mechanism,
+    MergedImplBinding, MergedSecurityBinding, OperationRef, PackId, PackageRef, Phase, PhaseRef,
+    Privilege, Regime, SecurityBinding, SourceAnchor, StateAccess, StateGuarantees, Step,
     StepTarget, SymbolRef, TradeoffDirection, TradeoffSide, Transition, UseTarget, VerifierAnchor,
     VerifierKind, VerifierRef, entity_key_map,
 };

@@ -4987,7 +4987,6 @@ fn daemon_and_local_inspect_contract_and_scoped_scan_parity() {
             }
 
             ael.Flow("write_path") {
-                mode = "pipeline"
                 title = "Fixture", statement = "Main write pipeline."
                 steps = [ael.Step {run = ref.Operation("append")}]
             }
@@ -5243,7 +5242,6 @@ fn inspect_through_the_daemon_prints_what_the_in_process_run_prints() {
                     scope = [ref.Component("engine")]
                 }
                 ael.Flow("main_loop") {
-                    mode = "loop"
                     title = "Fixture", statement = "Runs ticks until shutdown."
                     steps = [ael.Step {run = ref.Operation("tick")}]
                 }

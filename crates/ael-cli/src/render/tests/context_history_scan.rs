@@ -158,7 +158,6 @@ fn context_scopes_uses_forbids_and_flow_steps_to_the_first_hop() {
             }
 
             ael.Flow("charge_flow") {
-                mode = "pipeline"
                 title = "Fixture", statement = "Authorize payment."
                 steps = [
                     ael.Step { run = ref.Component("card_vault"), action = "Detokenizes PAN inside PCI enclave." },
@@ -440,7 +439,6 @@ fn inspect_scopes_snippets_and_includes_related_anchors() {
             }
 
             ael.Flow("hot_loop") {
-                mode = "loop"
                 title = "Fixture", statement = "Latency-critical loop."
                 steps = [ael.Step {run = ref.Operation("hot_path")}]
             }
@@ -1132,7 +1130,6 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
             ael.Flow("serve_request") {
                 title = "Serve request"
                 statement = "Routes a request through cache lookup."
-                mode = "pipeline"
                 trigger = "Client connects."
                 steps = [
                     ael.Step {action = "Decode request frame."}
@@ -1198,7 +1195,6 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
             "## Components",
             "## Operations",
             "## Flows",
-            "[mode: pipeline]",
             "description: Falls back to disk on a miss.",
             "  - steps:\n    1. Decode request frame.\n    2. `operation.fetch` — Resolve record.",
             "## Rationale\n- `tradeoff.cache_vs_freshness`",
@@ -1206,7 +1202,7 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
         &["### Components", "### Operations", "### Flows", "\n\n\n"],
     );
 
-    // Single-root Flow: qualified mode tag and top-level numbered steps.
+    // Single-root Flow: qualified heading and top-level numbered steps.
     let flow_env = inspect(
         &mut engine,
         &["flow.serve_request"],
@@ -1216,7 +1212,7 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
     assert_md(
         &flow_compact,
         &[
-            "# Flow `flow.serve_request` [mode: pipeline] — Serve request\n\nRoutes a request through cache lookup.\n\n- trigger: Client connects.\n- steps:\n  1. Decode request frame.\n  2. `operation.fetch` — Resolve record.",
+            "# Flow `flow.serve_request` — Serve request\n\nRoutes a request through cache lookup.\n\n- trigger: Client connects.\n- steps:\n  1. Decode request frame.\n  2. `operation.fetch` — Resolve record.",
         ],
         &[],
     );

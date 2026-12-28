@@ -580,7 +580,6 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
         //- .ael/system.k
         ael.Component("edge") { **_doc }
         ael.Flow("bad_flow") {
-            mode = "pipeline"
             title = "Fixture", statement = "Bad flow."
             steps = [ael.Step {on_error = ref.Flow("bad_flow")}] # error: spec/schema Step must declare run or action
         }
@@ -591,7 +590,6 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
         //- .ael/system.k
         ael.Component("edge") { **_doc }
         ael.Flow("bad_flow") {
-            mode = "pipeline"
             title = "Fixture", statement = "Bad flow."
             steps = [ael.Step { run = ref.Component("edge"), action = "   " }] # error: spec/schema Step action must be non-empty when set
         }
@@ -610,7 +608,6 @@ fn a_step_that_is_not_an_ael_step_is_reported_at_its_own_line() {
             ael.Operation("save") {**_doc, owner = ref.Component("edge")}
             ael.Flow("upload") {
                 **_doc
-                mode = "pipeline"
                 steps = [
                     ael.Step {action = "Reads the request."}
                     "Checks the size." # error: spec/schema write `ael.Step {action = "..."}` around the text
@@ -633,7 +630,6 @@ fn a_computed_step_of_the_wrong_type_is_reported_at_the_field() {
             _steps = ["Reads the request."]
             ael.Flow("upload") {
                 **_doc
-                mode = "pipeline"
                 steps = _steps # error: spec/schema expected [Step]
             }
         "#,
@@ -1540,7 +1536,6 @@ fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
             }
 
             ael.Flow("request_pipeline") {
-                mode = "pipeline"
                 title = "Fixture", statement = "End-to-end request flow."
                 steps = [
                     ael.Step {
