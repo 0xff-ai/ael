@@ -1092,15 +1092,12 @@ fn base_protected_pin_handles_test_only_edits_fake_repin_stale_restore_and_remov
 import ael.impl
 import ael.ref
 
-ael.Component("core") { title = "Fixture", statement = "Core service." }
+ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
 ael.Invariant("durable") {
     category = "safety"
     title = "Fixture", statement = "Committed state survives crash."
     scope = [ref.Component("core")]
-}
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Invariant("durable")) {
-    verifiers = [impl.Symbol("test_durable")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("test_durable")]}]
 }
 "#,
         )
@@ -1168,13 +1165,12 @@ impl.Bind(ref.Invariant("durable")) {
 import ael.impl
 import ael.ref
 
-ael.Component("core") { title = "Fixture", statement = "Core service." }
+ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
 ael.Invariant("durable") {
     category = "safety"
     title = "Fixture", statement = "Committed state survives crash."
     scope = [ref.Component("core")]
 }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
 "#,
     );
     let removed_check = engine
@@ -1201,14 +1197,19 @@ impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
 #[test]
 fn shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight() {
     let spec = r#"
-ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation("run") { owner = ref.Component("core"), title = "Fixture", statement = "Run." }
-ael.Operation("run2") { owner = ref.Component("core"), title = "Fixture", statement = "Run again." }
-impl.Bind(ref.Component("core")) {
-    code = [impl.Glob("src/**"), impl.Symbol("run")]
+ael.Component("core") { title = "Fixture", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Symbol("run")]}] }
+ael.Operation("run") {
+    owner = ref.Component("core")
+    title = "Fixture"
+    statement = "Run."
+    binds = [impl.Bind {code = [impl.Symbol("run")]}]
 }
-impl.Bind(ref.Operation("run")) { code = [impl.Symbol("run")] }
-impl.Bind(ref.Operation("run2")) { code = [impl.Symbol("run")] }
+ael.Operation("run2") {
+    owner = ref.Component("core")
+    title = "Fixture"
+    statement = "Run again."
+    binds = [impl.Bind {code = [impl.Symbol("run")]}]
+}
 "#;
     let mut fixture = DriftFixture::pinned(spec, &[("src/lib.rs", "pub fn run() -> i32 { 1 }\n")]);
 

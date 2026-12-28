@@ -99,13 +99,23 @@ import ael.ref
 
 ael.Component("store") { title = "Store", statement = "Store jobs." }
 ael.Component("audit") { title = "Audit", statement = "Audit jobs." }
-ael.Component("alpha") { title = "Alpha", statement = "Save jobs.", uses = [ref.Component("store")] }
-ael.Component("beta") { title = "Beta", statement = "Log jobs.", uses = [ref.Component("audit")] }
-impl.Bind(ref.Component("alpha")) { code = [impl.Glob("src/leaf/**")] }
-impl.Bind(ref.Component("beta")) { code = [impl.Glob("src/**")] }
-ael.Operation("enqueue") { owner = ref.Component("alpha"), title = "Enqueue", statement = "Queue a job." }
-impl.Bind(ref.Operation("enqueue")) {
-    code = [impl.File("src/leaf/shared.rs") {purpose = "Queue a job."}]
+ael.Component("alpha") {
+    title = "Alpha"
+    statement = "Save jobs."
+    uses = [ref.Component("store")]
+    binds = [impl.Bind {code = [impl.Glob("src/leaf/**")]}]
+}
+ael.Component("beta") {
+    title = "Beta"
+    statement = "Log jobs."
+    uses = [ref.Component("audit")]
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+}
+ael.Operation("enqueue") {
+    owner = ref.Component("alpha")
+    title = "Enqueue"
+    statement = "Queue a job."
+    binds = [impl.Bind {code = [impl.File("src/leaf/shared.rs") {purpose = "Queue a job."}]}]
 }
 "#,
         "src/leaf/shared.rs",

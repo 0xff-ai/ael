@@ -1290,27 +1290,21 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     // Refuses overwrite cleanly.
     assert!(init_workspace_with_ignores(repo.root(), None, &[], &[]).is_err());
 
-    // 2. Two files attaching `impl.Bind` and `security.Label` to the same entities.
+    // 2. Two files whose entities have `impl.Bind` and `security.Bind`.
     repo.spec(
         "arch.k",
         "import ael\nimport ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         ael.Invariant(\"valid_input\") {\n    category = \"security\"\n    title = \"Fixture\", statement = \"Validated before priv.\"\n    scope = [ref.Component(\"edge\"), ref.Component(\"core\")]\n}\n\n\
-         ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge proxy.\", uses = [ref.Component(\"core\")], preserves = [ref.Invariant(\"valid_input\")] }\n\
-         ael.Component(\"core\") { title = \"Fixture\", statement = \"Privileged core.\", preserves = [ref.Invariant(\"valid_input\")] }\n\
-         ael.Interface(\"http\") { mechanism = \"api\", title = \"Fixture\", statement = \"Public HTTP API.\" }\n\
+         ael.Invariant(\"valid_input\") {\n    category = \"security\"\n    title = \"Fixture\", statement = \"Validated before priv.\"\n    scope = [ref.Component(\"edge\"), ref.Component(\"core\")]\n    binds = [impl.Bind {verifiers = [impl.Symbol(\"test_valid\")]}]\n}\n\n\
+         ael.Component(\"edge\") {\n    title = \"Fixture\", statement = \"Edge proxy.\"\n    uses = [ref.Component(\"core\")]\n    preserves = [ref.Invariant(\"valid_input\")]\n    binds = [impl.Bind {code = [impl.Glob(\"src/edge/**\"), impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]}]\n}\n\
+         ael.Interface(\"http\") {\n    mechanism = \"api\", title = \"Fixture\", statement = \"Public HTTP API.\"\n    binds = [security.Bind {integrity = \"untrusted\", confidentiality = \"public\"}]\n}\n\
          ael.Operation(\"ingest\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.Interface(\"http\")\n    calls = [ref.Operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
-         ael.Operation(\"sanitize\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.Operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
-         ael.Operation(\"exec\") {\n    owner = ref.Component(\"core\")\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
-         impl.Bind(ref.Component(\"edge\")) { code = [impl.Glob(\"src/edge/**\")] }\n\
-         security.Label(ref.Interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
+         ael.Operation(\"sanitize\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.Operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n    binds = [security.Bind {sanitizes = [ref.Invariant(\"valid_input\")]}]\n}\n",
     )
     .spec(
-        "bindings.k",
-        "import ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         impl.Bind(ref.Component(\"edge\")) {\n    code = [impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]\n}\n\
-         impl.Bind(ref.Invariant(\"valid_input\")) {\n    verifiers = [impl.Symbol(\"test_valid\")]\n}\n\
-         security.Label(ref.Component(\"core\")) { privilege = \"privileged\" }\n\
-         security.Label(ref.Operation(\"sanitize\")) { sanitizes = [ref.Invariant(\"valid_input\")] }\n",
+        "core.k",
+        "import ael\nimport ael.ref\nimport packs.security as security\n\n\
+         ael.Component(\"core\") {\n    title = \"Fixture\", statement = \"Privileged core.\"\n    preserves = [ref.Invariant(\"valid_input\")]\n    binds = [security.Bind {privilege = \"privileged\"}]\n}\n\
+         ael.Operation(\"exec\") {\n    owner = ref.Component(\"core\")\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n",
     );
 
     let ws = load_workspace(repo.root()).expect("compile scaffolded workspace with security pack");

@@ -11,12 +11,13 @@ ael.Operation("survey_repository") {
     effects = ["io"]
     writes = [ref.State("engine_session")]
     satisfies = [ref.Requirement("author_workspace")]
-}
-
-impl.Bind(ref.Operation("survey_repository")) {
-    code = [impl.Symbol("Engine::scan_report"), impl.Symbol("Engine::scan_anchors_report")]
-    verifiers = [impl.Symbol("scan_escapes_globs_and_emits_file_anchors")]
-    gaps = [impl.Gap {reason = "Escaped paths and suggested anchors do not establish completeness of commit history or build unit discovery."}]
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("Engine::scan_report"), impl.Symbol("Engine::scan_anchors_report")]
+            verifiers = [impl.Symbol("scan_escapes_globs_and_emits_file_anchors")]
+            gaps = [impl.Gap {reason = "Escaped paths and suggested anchors do not establish completeness of commit history or build unit discovery."}]
+        }
+    ]
 }
 
 ael.Operation("vet_boundaries") {
@@ -29,12 +30,13 @@ ael.Operation("vet_boundaries") {
     writes = [ref.State("engine_session")]
     errors = {incomplete = "Resolve package errors before interpreting draft ownership."}
     satisfies = [ref.Requirement("author_workspace")]
-}
-
-impl.Bind(ref.Operation("vet_boundaries")) {
-    code = [impl.Symbol("Engine::vet")]
-    verifiers = [impl.Symbol("vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision")]
-    gaps = [impl.Gap {reason = "Overlap and static edge precision leave the attribution of co-changed files untested."}]
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("Engine::vet")]
+            verifiers = [impl.Symbol("vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision")]
+            gaps = [impl.Gap {reason = "Overlap and static edge precision leave the attribution of co-changed files untested."}]
+        }
+    ]
 }
 
 ael.Operation("edit_contracts") {
@@ -48,16 +50,17 @@ ael.Operation("edit_contracts") {
     post = ["A partial corpus is marked as such. Valid paths remain usable even when another item fails."]
     errors = {outside_repo = "A path escaping the root produces a per-item error. Request a contained path instead."}
     satisfies = [ref.Requirement("edit_guidance")]
-}
-
-impl.Bind(ref.Operation("edit_contracts")) {
-    code = [impl.Symbol("Engine::edit_contracts"), impl.Symbol("EditContractBatch::for_paths")]
-    verifiers = [
-        impl.Symbol("contract_batch_keeps_prospective_files_and_isolates_escapes")
-        impl.Symbol("contract_keeps_only_file_local_operations_and_verifiers")
-        impl.Symbol("contract_partial_batch_warns_and_keeps_available_items")
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("Engine::edit_contracts"), impl.Symbol("EditContractBatch::for_paths")]
+            verifiers = [
+                impl.Symbol("contract_batch_keeps_prospective_files_and_isolates_escapes")
+                impl.Symbol("contract_keeps_only_file_local_operations_and_verifiers")
+                impl.Symbol("contract_partial_batch_warns_and_keeps_available_items")
+            ]
+            gaps = [impl.Gap {reason = "These projections could pass with a stale signature after a warm session sees a source edit."}]
+        }
     ]
-    gaps = [impl.Gap {reason = "These projections could pass with a stale signature after a warm session sees a source edit."}]
 }
 
 ael.Invariant("context_projection_preserves_roots_and_invariants") {
@@ -65,11 +68,12 @@ ael.Invariant("context_projection_preserves_roots_and_invariants") {
     category = "consistency"
     statement = "Both essential and full context retain resolved roots and the invariants directly scoped to those roots."
     scope = [ref.Component("ael_engine")]
-}
-
-impl.Bind(ref.Invariant("context_projection_preserves_roots_and_invariants")) {
-    verifiers = [impl.Symbol("context_projection_preserves_roots_and_invariants")]
-    gaps = [impl.Gap {reason = "A component and state fixture does not establish retention for every root kind."}]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.Symbol("context_projection_preserves_roots_and_invariants")]
+            gaps = [impl.Gap {reason = "A component and state fixture does not establish retention for every root kind."}]
+        }
+    ]
 }
 
 ael.Operation("project_context") {
@@ -82,12 +86,13 @@ ael.Operation("project_context") {
     effects = ["io"]
     preserves = [ref.Invariant("context_projection_preserves_roots_and_invariants")]
     satisfies = [ref.Requirement("edit_guidance")]
-}
-
-impl.Bind(ref.Operation("project_context")) {
-    code = [impl.Symbol("Engine::context"), impl.Symbol("ContextBuilder::build")]
-    verifiers = [impl.Symbol("context_builds_transitive_footprints_snippets")]
-    gaps = [impl.Gap {reason = "Transitive effects and snippet deduplication do not establish correct pin status for stale anchors."}]
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("Engine::context"), impl.Symbol("ContextBuilder::build")]
+            verifiers = [impl.Symbol("context_builds_transitive_footprints_snippets")]
+            gaps = [impl.Gap {reason = "Transitive effects and snippet deduplication do not establish correct pin status for stale anchors."}]
+        }
+    ]
 }
 
 ael.Operation("explain_history") {
@@ -100,16 +105,17 @@ ael.Operation("explain_history") {
     reads = [ref.State("engine_session")]
     errors = {lookup = "An unknown or ambiguous query fails independently of other batch items. Retry with a canonical key."}
     satisfies = [ref.Requirement("review_changes")]
-}
-
-impl.Bind(ref.Operation("explain_history")) {
-    code = [impl.Symbol("Engine::history_batch"), impl.Symbol("HistoryReport::build"), impl.Symbol("EntityProvenanceTracer::collect")]
-    verifiers = [
-        impl.Symbol("history_walks_renames_decisions_assumptions_and_spec_filenames")
-        impl.Symbol("history_leaves_ambiguous_replacements_unmatched")
-        impl.Symbol("history_batch_reports_partial_failure")
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("Engine::history_batch"), impl.Symbol("HistoryReport::build"), impl.Symbol("EntityProvenanceTracer::collect")]
+            verifiers = [
+                impl.Symbol("history_walks_renames_decisions_assumptions_and_spec_filenames")
+                impl.Symbol("history_leaves_ambiguous_replacements_unmatched")
+                impl.Symbol("history_batch_reports_partial_failure")
+            ]
+            gaps = [impl.Gap {reason = "A truncated clone can omit an introduction that these complete local histories always contain."}]
+        }
     ]
-    gaps = [impl.Gap {reason = "A truncated clone can omit an introduction that these complete local histories always contain."}]
 }
 
 ael.Operation("compare_revisions") {
@@ -122,15 +128,16 @@ ael.Operation("compare_revisions") {
     effects = ["io"]
     errors = {invalid_revision = "A missing revision or an uncompilable base prevents a reliable comparison. Repair the input and repeat the diff."}
     satisfies = [ref.Requirement("review_changes")]
-}
-
-impl.Bind(ref.Operation("compare_revisions")) {
-    code = [impl.Symbol("Engine::diff"), impl.Symbol("CodeDriftComparer::diff_revisions_detailed")]
-    verifiers = [
-        impl.Symbol("diff_lists_a_repinned_signature_as_review_required_and_an_unpinned_one_as_a_blocker")
-        impl.Symbol("base_protected_pin_handles_test_only_edits_fake_repin_stale_restore_and_removed_verifiers")
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("Engine::diff"), impl.Symbol("CodeDriftComparer::diff_revisions_detailed")]
+            verifiers = [
+                impl.Symbol("diff_lists_a_repinned_signature_as_review_required_and_an_unpinned_one_as_a_blocker")
+                impl.Symbol("base_protected_pin_handles_test_only_edits_fake_repin_stale_restore_and_removed_verifiers")
+            ]
+            gaps = [impl.Gap {reason = "Signature and verifier fixtures could miss incorrect handling of renames between two historical graphs."}]
+        }
     ]
-    gaps = [impl.Gap {reason = "Signature and verifier fixtures could miss incorrect handling of renames between two historical graphs."}]
 }
 
 ael.Flow("evidence_review") {

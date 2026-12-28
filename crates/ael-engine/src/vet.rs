@@ -1308,17 +1308,11 @@ change.Change("migrate_db") {
         repo.spec(
             "system.k",
             &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Core TS." }
-ael.Component("api") { title = "API", statement = "API TS." }
-ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall." }
-ael.Component("native_a") { title = "Native A", statement = "C caller." }
-ael.Component("native_b") { title = "Native B", statement = "C callee." }
-
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
-impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api/**")] }
-impl.Bind(ref.Component("catchall")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("native_a")) { code = [impl.Glob("native/a.c")] }
-impl.Bind(ref.Component("native_b")) { code = [impl.Glob("native/b.h")] }
+ael.Component("core") { title = "Core", statement = "Core TS.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+ael.Component("api") { title = "API", statement = "API TS.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
+ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Component("native_a") { title = "Native A", statement = "C caller.", binds = [impl.Bind {code = [impl.Glob("native/a.c")]}] }
+ael.Component("native_b") { title = "Native B", statement = "C callee.", binds = [impl.Bind {code = [impl.Glob("native/b.h")]}] }
 "#),
         );
 

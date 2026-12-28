@@ -195,13 +195,18 @@ fn split_invalidation_reloads_only_stale_layers() {
 import ael.impl
 import ael.ref
 
-ael.Component("core") { title = "Fixture", statement = "Core service updated." }
-ael.Operation("run") { owner = ref.Component("core"), title = "Fixture", statement = "Run primary logic." }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("run")) {
-    code = [
-        impl.Symbol("alpha")
-        impl.Symbol("beta")
+ael.Component("core") { title = "Fixture", statement = "Core service updated.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("run") {
+    owner = ref.Component("core")
+    title = "Fixture"
+    statement = "Run primary logic."
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("alpha")
+                impl.Symbol("beta")
+            ]
+        }
     ]
 }
 "#,
@@ -421,12 +426,10 @@ fn spec_fs_containment_and_spec_mutations() {
 #[test]
 fn engine_check_evaluates_active_change_freeze_and_waivers_end_to_end() {
     const LEGACY: &str = r#"
-ael.Component("legacy") { title = "Fixture", statement = "Legacy subsystem." }
-impl.Bind(ref.Component("legacy")) { code = [impl.Glob("src/legacy.rs")] }
+ael.Component("legacy") { title = "Fixture", statement = "Legacy subsystem.", binds = [impl.Bind {code = [impl.Glob("src/legacy.rs")]}] }
 "#;
     const CALLER: &str = r#"
-ael.Component("caller") { title = "Fixture", statement = "Caller subsystem." }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/caller.rs")] }
+ael.Component("caller") { title = "Fixture", statement = "Caller subsystem.", binds = [impl.Bind {code = [impl.Glob("src/caller.rs")]}] }
 "#;
     // Only the caller grows the `forbids` edge, so the frozen legacy component fires on it.
     const FROZEN_CALLER: &str = r#"
@@ -434,8 +437,8 @@ ael.Component("caller") {
     title = "Fixture", statement = "Caller subsystem."
     uses = [ref.Component("legacy")]
     forbids = [ref.Component("legacy")]
+    binds = [impl.Bind {code = [impl.Glob("src/caller.rs")]}]
 }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/caller.rs")] }
 "#;
     const FREEZE: &str = r#"
 change.Change("freeze_legacy") {
@@ -1018,13 +1021,16 @@ fn cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_det
 ael.Requirement("crate_isolation") {
     title = "Fixture", statement = "Security policy bars caller_crate from depending on forbidden_crate."
 }
-ael.Component("forbidden_crate") { title = "Fixture", statement = "Restricted internal crate." }
+ael.Component("forbidden_crate") {
+    title = "Fixture"
+    statement = "Restricted internal crate."
+    binds = [impl.Bind {code = [impl.Glob("crates/forbidden-crate/**")]}]
+}
 ael.Component("caller_crate") {
     title = "Fixture", statement = "Caller crate.", satisfies = [ref.Requirement("crate_isolation")]
     forbids = [ref.Component("forbidden_crate", per = ref.Requirement("crate_isolation"), reason = "Enforce strict workspace crate boundary.")]
+    binds = [impl.Bind {code = [impl.Glob("crates/caller-crate/**")]}]
 }
-impl.Bind(ref.Component("forbidden_crate")) { code = [impl.Glob("crates/forbidden-crate/**")] }
-impl.Bind(ref.Component("caller_crate")) { code = [impl.Glob("crates/caller-crate/**")] }
 "#,
     );
     repo.write(
@@ -1678,8 +1684,8 @@ ael.Extern("legacy") { title = "Fixture", statement = "Legacy API." }
 ael.Component("caller") {
     title = "Fixture", statement = "Existing caller."
     uses = [ref.Extern("legacy")]
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/**")] }
 "#;
     const MIGRATION: &str = r#"
 change.Change("migration") {

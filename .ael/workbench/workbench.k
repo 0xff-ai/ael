@@ -15,14 +15,15 @@ ael.Invariant("honest_snapshot") {
     category = "consistency"
     statement = "Spec-only reports mark native drift and code checks inapplicable and leave observed import evidence absent."
     scope = [ref.Component("ael_wasm")]
-}
-
-impl.Bind(ref.Invariant("honest_snapshot")) {
-    verifiers = [
-        impl.Symbol("wasm_bundle_matches_every_registered_workbench_schema")
-        impl.Symbol("file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution")
+    binds = [
+        impl.Bind {
+            verifiers = [
+                impl.Symbol("wasm_bundle_matches_every_registered_workbench_schema")
+                impl.Symbol("file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution")
+            ]
+            gaps = [impl.Gap {reason = "The schema fixture checks the drift phase explicitly but could miss an incorrect code-boundary phase value."}]
+        }
     ]
-    gaps = [impl.Gap {reason = "The schema fixture checks the drift phase explicitly but could miss an incorrect code-boundary phase value."}]
 }
 
 ael.Operation("compile_bundle") {
@@ -34,16 +35,17 @@ ael.Operation("compile_bundle") {
     errors = {load_failed = "An absent or unreadable workspace prevents bundle creation. Inspect graph diagnostics for recoverable package errors."}
     preserves = [ref.Invariant("honest_snapshot")]
     satisfies = [ref.Requirement("explore_workspace")]
-}
-
-impl.Bind(ref.Operation("compile_bundle")) {
-    code = [impl.Symbol("build_workbench_bundle"), impl.Symbol("build_bundle")]
-    verifiers = [
-        impl.Symbol("parity_unrelated_owners_contribute_both_dependencies")
-        impl.Symbol("context_matches_native_inclusive_footprints_and_gates")
-        impl.Symbol("wasm_bundle_compiles_repo_self_model_cleanly")
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("build_workbench_bundle"), impl.Symbol("build_bundle")]
+            verifiers = [
+                impl.Symbol("parity_unrelated_owners_contribute_both_dependencies")
+                impl.Symbol("context_matches_native_inclusive_footprints_and_gates")
+                impl.Symbol("wasm_bundle_compiles_repo_self_model_cleanly")
+            ]
+            gaps = [impl.Gap {reason = "Native comparisons exercise selected reports and do not exercise transfer through the browser worker."}]
+        }
     ]
-    gaps = [impl.Gap {reason = "Native comparisons exercise selected reports and do not exercise transfer through the browser worker."}]
 }
 
 ael.State("bundle_cache") {
@@ -69,12 +71,13 @@ ael.Operation("load_github_workspace") {
         worker_failure = "Reject pending requests, retire the failed worker and let a later request create a fresh worker."
     }
     satisfies = [ref.Requirement("explore_workspace")]
-}
-
-impl.Bind(ref.Operation("load_github_workspace")) {
-    code = [impl.Symbol("fetchGithubSpecFiles"), impl.Symbol("loadGithubWasmBundle")]
-    verifiers = [impl.Symbol("github_spec_tree::refuses_a_truncated_tree_even_when_it_lists_ael_kcl_mod")]
-    gaps = [impl.Gap {reason = "The fetch fixture cannot detect duplicate compilations, stale rejected promises or a failed worker reused on retry."}]
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("fetchGithubSpecFiles"), impl.Symbol("loadGithubWasmBundle")]
+            verifiers = [impl.Symbol("github_spec_tree::refuses_a_truncated_tree_even_when_it_lists_ael_kcl_mod")]
+            gaps = [impl.Gap {reason = "The fetch fixture cannot detect duplicate compilations, stale rejected promises or a failed worker reused on retry."}]
+        }
+    ]
 }
 
 ael.Operation("navigate") {
@@ -83,14 +86,15 @@ ael.Operation("navigate") {
     preserves = [ref.Invariant("selection_survives_navigation")]
     statement = "Resolves the workspace and subject from the URL and carries entity selection between system views."
     satisfies = [ref.Requirement("explore_workspace")]
-}
-
-impl.Bind(ref.Operation("navigate")) {
-    code = [impl.Symbol("createWorkbenchRouter")]
-    verifiers = [
-        impl.Symbol("workspace_switcher::derives_the_active_workspace_from_the_route_not_the_served_pathname")
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("createWorkbenchRouter")]
+            verifiers = [
+                impl.Symbol("workspace_switcher::derives_the_active_workspace_from_the_route_not_the_served_pathname")
+            ]
+            gaps = [impl.Gap {reason = "Retaining the selection in the URL does not establish that the selected entity scrolls into view."}]
+        }
     ]
-    gaps = [impl.Gap {reason = "Retaining the selection in the URL does not establish that the selected entity scrolls into view."}]
 }
 
 ael.Flow("browser_compilation") {
@@ -112,11 +116,12 @@ ael.Invariant("selection_survives_navigation") {
     category = "consistency"
     statement = "Switching between graph, document and spec views preserves the selected entity key in the URL."
     scope = [ref.Component("workbench")]
-}
-
-impl.Bind(ref.Invariant("selection_survives_navigation")) {
-    verifiers = [impl.Symbol("at_selection_survives_switching_between_system_views")]
-    gaps = [impl.Gap {reason = "The engine component journey does not cover nested operation keys or navigation through browser history."}]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.Symbol("at_selection_survives_switching_between_system_views")]
+            gaps = [impl.Gap {reason = "The engine component journey does not cover nested operation keys or navigation through browser history."}]
+        }
+    ]
 }
 
 ael.Decision("browser_report_boundary") {
