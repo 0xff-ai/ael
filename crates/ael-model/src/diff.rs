@@ -595,6 +595,15 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         },
         statement: "Rewording a state's `guarantees` is listed for review and does not fail the gate. Read whether the new text promises less.",
     },
+    ChangeRule {
+        tier: DiffTier::ReviewRequired,
+        matches: ChangeMatch::Field {
+            kinds: &[EntityKind::State],
+            fields: &["phases[*].statement"],
+            when: FieldCondition::AnyChange,
+        },
+        statement: "Rewording the `statement` of a phase that both versions declare is listed for review and does not fail the gate.",
+    },
 ];
 
 /// Widest line [`render_change_rules_help`] emits.
@@ -889,8 +898,23 @@ impl<'a> GraphDiffer<'a> {
         Self::insert_overlay_fields(self.after, after_key, &mut raw_b);
         Self::flatten_guarantees(a, &mut raw_a);
         Self::flatten_guarantees(b, &mut raw_b);
+        Self::flatten_phases(a, &mut raw_a);
+        Self::flatten_phases(b, &mut raw_b);
 
         let mut dep_changes = Vec::new();
+        if let (EntityBody::State(state_a), EntityBody::State(state_b)) = (&a.body, &b.body) {
+            for pa in &state_a.phases {
+                let Some(pb) = state_b.phases.iter().find(|pb| pb.name == pa.name) else {
+                    continue;
+                };
+                self.diff_optional_field(
+                    &format!("phases[{}].statement", pa.name),
+                    pa.statement.clone().map(Value::String),
+                    pb.statement.clone().map(Value::String),
+                    &mut dep_changes,
+                );
+            }
+        }
         if let (EntityBody::Component(cmp_a), EntityBody::Component(cmp_b)) = (&a.body, &b.body) {
             raw_a.remove("uses");
             raw_b.remove("uses");
@@ -955,6 +979,17 @@ impl<'a> GraphDiffer<'a> {
             for (field, answer) in state.guarantees.answers() {
                 out.insert(format!("guarantees.{field}"), answer.into());
             }
+        }
+    }
+
+    /// Replaces a state's `phases` with their names. A statement is compared on its own, and only
+    /// for a phase that both versions declare, so that it never hides as an added or removed phase.
+    fn flatten_phases(entity: &Entity, out: &mut Map<String, Value>) {
+        if let EntityBody::State(state) = &entity.body
+            && !state.phases.is_empty()
+        {
+            let names = state.phases.iter().map(|phase| phase.name.as_str());
+            out.insert("phases".to_owned(), names.collect());
         }
     }
 

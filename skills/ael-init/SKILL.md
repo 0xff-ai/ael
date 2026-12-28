@@ -68,6 +68,8 @@ In `.ael/<subsystem>.k` (or a second file), model the mechanisms identified in S
   - `isolation` is about what is visible. That a writer waits, or how long, goes in `description`.
   - Ordering ("delivered in the order they arrive") and retention ("deleted after two weeks") answer none of the three questions. When a reader relies on one, write it as an `Invariant` and list it in the state's `preserves`. When none does, or the `statement` already says it, add nothing.
   - Give a guarantee its own `Invariant` when it has a test, when code outside the component relies on it, or when it holds only under some settings (`holds_in`). List it in `preserves` and keep the answer short: "Acknowledged writes survive a process crash. `durable_before_ack` covers power loss."
+
+  Declare the phases of a lifecycle with `ael.Phase("<name>")` and connect them with `ael.Transition`, whose `from` and `to` are `ref.phase("<name>")`. Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it, such as `ael.Phase("sealed") {statement = "Accepts no more entries."}`. Leave it out when the name is enough, and never restate the name.
 - **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`, `effects`), `Flow` (multi-step sequences or crash recovery).
 - **Reasoning:** `Decision` (`rationale`, `affects`, `rejected_alternatives`), `Tradeoff` (competing commitments), `Assumption` (`if_broken` stating what fails if the premise breaks).
 
@@ -165,8 +167,11 @@ ael.State(ref.component("ledger"), "entry_log") {
         durability = "Accepted postings survive a crash and power loss."
         isolation = "A reader sees whole postings, never part of one."
     }
-    phases = ["open", "sealed"]
-    transitions = [ael.Transition {from = "open", to = "sealed", via = [ref.component("ledger").operation("seal_log")]}]
+    phases = [
+        ael.Phase("open")
+        ael.Phase("sealed") {statement = "Accepts no more postings."}
+    ]
+    transitions = [ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), via = [ref.component("ledger").operation("seal_log")]}]
     preserves = [ref.invariant("log_is_balanced")]
 }
 

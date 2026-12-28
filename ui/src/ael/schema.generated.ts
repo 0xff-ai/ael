@@ -873,13 +873,19 @@ export const StateGuarantees = z.strictObject({
 });
 export type StateGuarantees = z.infer<typeof StateGuarantees>;
 
+export const Phase = z.strictObject({ name: z.string(), statement: z.string().optional() });
+export type Phase = z.infer<typeof Phase>;
+
+export const PhaseRef = z.strictObject({ name: z.string() });
+export type PhaseRef = z.infer<typeof PhaseRef>;
+
 export const OperationRef = z.strictObject({ id: EntityId, kind: z.literal('operation') });
 export type OperationRef = z.infer<typeof OperationRef>;
 
 export const Transition = z.strictObject({
   condition: z.string().optional(),
-  from: z.string(),
-  to: z.string(),
+  from: PhaseRef,
+  to: PhaseRef,
   via: z.array(OperationRef),
 });
 export type Transition = z.infer<typeof Transition>;
@@ -889,7 +895,7 @@ export const StateSpec = z.strictObject({
   component: ComponentRef,
   derived_from: z.strictObject({ id: EntityId, kind: z.literal('state') }).optional(),
   guarantees: StateGuarantees,
-  phases: z.array(z.string()).optional(),
+  phases: z.array(Phase).optional(),
   preserves: z.array(InvariantRef).optional(),
   transitions: z.array(Transition).optional(),
 });

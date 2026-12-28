@@ -786,13 +786,34 @@ impl TryFrom<BTreeMap<String, Option<BTreeSet<String>>>> for Regime {
     }
 }
 
+/// Phase in the state machine of a `State`, declared in [`StateSpec::phases`].
+///
+/// A phase is not an entity: it has no [`EntityKey`], and its name is unique only within its state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Phase {
+    pub name: String,
+    /// What is allowed or guaranteed in this phase, when the name does not say so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(required))]
+    pub statement: Option<String>,
+}
+
+/// Reference to a [`Phase`] of the enclosing `State`. It is not an entity reference, so it adds no
+/// edge to the graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PhaseRef {
+    pub name: String,
+}
+
 /// Typed state-machine transition triggered by one or more `Operation`s.
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Transition {
-    pub from: String,
-    pub to: String,
+    pub from: PhaseRef,
+    pub to: PhaseRef,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub via: Vec<OperationRef>,
@@ -1284,7 +1305,7 @@ pub struct StateSpec {
     pub guarantees: StateGuarantees,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub phases: Vec<String>,
+    pub phases: Vec<Phase>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub transitions: Vec<Transition>,

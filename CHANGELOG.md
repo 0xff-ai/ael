@@ -59,6 +59,16 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** the phases of an `ael.State` are declarations, and transitions refer
+  to them: `phases = [ael.Phase("open"), ael.Phase("sealed")]` and
+  `ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), ...}`. Plain
+  strings no longer compile. A phase can have a `statement` that says what is
+  allowed or guaranteed in it, which `ael inspect` and the Workbench show and
+  `ael diff` lists for review when it is reworded. `ael check` now rejects a
+  duplicate phase, and reports an undeclared one at the line of the transition with
+  the phases the state declares. In JSON reports, a phase is an object with a
+  `name` and an optional `statement`, and `from` and `to` are objects with a `name`.
+  `ael diff` cannot compare against a revision that still uses strings.
 - **Breaking:** every `ael.State` needs a `guarantees` block that says what a
   reader can count on: `durability` (what survives a failure), `isolation` (what
   a reader sees while someone else accesses the data) and, only with

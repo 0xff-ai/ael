@@ -34,6 +34,7 @@ import { classifyFields, fieldLabel } from '../document/fields';
 import { EffectStamps } from '../document/layout';
 import { useCodeAnchors } from '../document/Margin';
 import { refText } from '../document/references';
+import { PhaseStatements } from '../document/SectionViews';
 import { ProvenanceLedger } from '../review/ProvenanceLedger';
 import { bodyLabel, type FieldId, fieldOfGroup } from './passage';
 import { activeVerb, relationGroups } from './relations';
@@ -188,18 +189,9 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   }
   const strings = Strings.safeParse(value);
   if (strings.success) {
-    const mono = name === 'phases';
     return (
       <Labelled label={label} inline={false}>
-        {mono ? (
-          <span className="flex flex-wrap gap-x-3">
-            {strings.data.map((s) => (
-              <Mono key={s}>{s}</Mono>
-            ))}
-          </span>
-        ) : (
-          <Bullets items={strings.data.map((s) => <Prose key={s} text={s} />)} />
-        )}
+        <Bullets items={strings.data.map((s) => <Prose key={s} text={s} />)} />
       </Labelled>
     );
   }
@@ -269,7 +261,12 @@ export function Facts({ d, fields }: { d: ShowEntityDetail; fields: readonly Fie
 function Diagram({ d }: { d: ShowEntityDetail }) {
   switch (d.entity.key.kind) {
     case 'state':
-      return <StateRail state={d} header={false} />;
+      return (
+        <>
+          <StateRail state={d} header={false} />
+          <PhaseStatements detail={d} />
+        </>
+      );
     case 'flow':
       return <FlowLine flow={d} header={false} />;
     case 'operation':

@@ -115,6 +115,19 @@ Give a guarantee its own `Invariant` as well when any of these is true:
 
 The state then lists the invariant in `preserves`, and the answer stays short. It names the invariant instead of repeating its conditions. In the [worked slice](#a-worked-slice), the journal survives a crash under every setting and power loss only under some, so its answer is "Acknowledged postings survive a process crash. `durable_before_ack` covers power loss."
 
+## Phases
+
+When a `State` goes through a lifecycle, declare its phases in order and the transitions between them. A transition names its two phases with `ref.phase`, which always means a phase of the same `State`.
+
+    phases = [ael.Phase("open"), ael.Phase("sealed") {statement = "Accepts no more entries."}]
+    transitions = [
+        ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), via = [ref.component("store").operation("append")]}
+    ]
+
+- Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it. `sealed` leaves open whether reads still work or writes fail, so it needs one. `open` beside it does not.
+- Say what holds during the phase. What triggers a move to the next one goes in the transition's `via` and `condition`.
+- A phase is not an entity. It has no ID, so nothing outside the `State` can refer to it. When other code relies on what a phase guarantees, write an `Invariant` and list it in the state's `preserves`.
+
 ## Conditions and failure
 
 Trace a request from acceptance through scheduling, visibility, persistence and acknowledgment. At each step ask what the caller can observe if the process stops here.
@@ -259,17 +272,20 @@ ael.State(ref.component("ledger"), "journal") {
         durability = "Acknowledged postings survive a process crash. `durable_before_ack` covers power loss."
         isolation = "A reader sees whole postings, never part of one."
     }
-    phases = ["open", "flushing"]
+    phases = [
+        ael.Phase("open")
+        ael.Phase("flushing") {statement = "Postings in the batch are not acknowledged yet."}
+    ]
     transitions = [
         ael.Transition {
-            from = "open"
-            to = "flushing"
+            from = ref.phase("open")
+            to = ref.phase("flushing")
             via = [ref.component("ledger").operation("post_entry")]
             condition = "batch debits equal credits"
         }
         ael.Transition {
-            from = "flushing"
-            to = "open"
+            from = ref.phase("flushing")
+            to = ref.phase("open")
             via = [ref.component("ledger").operation("post_entry")]
             condition = "append and optional fsync complete"
         }

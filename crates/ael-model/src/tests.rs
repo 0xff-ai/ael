@@ -401,8 +401,8 @@ fn sample_entities() -> BTreeMap<K, Entity> {
                 "isolation": "Readers see complete entries.",
                 "freshness": "Includes every acknowledged entry."
             },
-            "phases": ["open", "sealed"], "preserves": [rinv("inv_wal")],
-            "transitions": [{ "from": "open", "to": "sealed", "via": [ro("seal")], "condition": "size >= max" }]
+            "phases": [{ "name": "open" }, { "name": "sealed", "statement": "Accepts no more entries." }], "preserves": [rinv("inv_wal")],
+            "transitions": [{ "from": { "name": "open" }, "to": { "name": "sealed" }, "via": [ro("seal")], "condition": "size >= max" }]
         })),
         (K::Operation, "append", json!({
             "subtype": "redis_command", "component": rc("storage"), "exposed_on": ri("kv_api"),
@@ -1882,7 +1882,7 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
         .state_with(
             "svc::store",
             "svc",
-            json!({ "phases": ["draft", "active"] }),
+            json!({ "phases": [{ "name": "draft" }, { "name": "active" }] }),
         );
     let sec_defaults = sec_base
         .clone()
@@ -1898,7 +1898,11 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
         .sec_packs()
         .cmp("svc")
         .iface("rpc", "api")
-        .state_with("svc::store", "svc", json!({ "phases": ["active"] }))
+        .state_with(
+            "svc::store",
+            "svc",
+            json!({ "phases": [{ "name": "active" }] }),
+        )
         .priv_of("svc", Priv::Privileged)
         .data_sec(K::Interface, "rpc", Int::Validated, Conf::Internal)
         .data_sec(K::State, "svc::store", Int::Trusted, Conf::Internal);
@@ -2818,6 +2822,102 @@ fn reworded_state_guarantees_need_review_while_access_and_owner_changes_break() 
         ])
     );
     assert!(diff.contract_text_changes.is_empty());
+}
+
+#[test]
+fn a_reworded_phase_needs_review_while_only_a_removed_or_renamed_one_breaks() {
+    let graph = |phases: Value, to: &str| {
+        Scn::new()
+            .cmp("ledger")
+            .op("ledger::seal", "ledger")
+            .state_with(
+                "ledger::log",
+                "ledger",
+                json!({
+                    "phases": phases,
+                    "transitions": [{
+                        "from": { "name": "open" }, "to": { "name": to }, "via": [ro("ledger::seal")]
+                    }]
+                }),
+            )
+            .build()
+    };
+    let phase = |name: &str, statement: Option<&str>| match statement {
+        Some(statement) => json!({ "name": name, "statement": statement }),
+        None => json!({ "name": name }),
+    };
+    let open = phase("open", None);
+    let sealed = phase("sealed", Some("Accepts no entries."));
+    let base = graph(json!([open, sealed]), "sealed");
+    let summary = |after: &Graph| {
+        let diff = base.diff(after, &[]);
+        let changed: Vec<String> = diff
+            .changes
+            .iter()
+            .flat_map(|change| match change {
+                EntityChange::Amended { fields, .. } => fields.iter().map(|f| f.field.clone()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let review: Vec<_> = diff
+            .contract_text_changes
+            .iter()
+            .map(|c| (c.field.clone(), c.before.clone(), c.after.clone()))
+            .collect();
+        (changed, breaking_field_set(&diff), review)
+    };
+    let broken = BTreeSet::from([("state.ledger::log".to_string(), "phases".to_string())]);
+
+    let reworded = graph(
+        json!([
+            phase("open", Some("Accepts entries.")),
+            phase("sealed", Some("Read-only."))
+        ]),
+        "sealed",
+    );
+    let (changed, breaking, review) = summary(&reworded);
+    assert_eq!(
+        changed,
+        ["phases[open].statement", "phases[sealed].statement"]
+    );
+    assert!(breaking.is_empty(), "{breaking:?}");
+    assert_eq!(
+        review,
+        [
+            (
+                "phases[open].statement".into(),
+                String::new(),
+                "Accepts entries.".into()
+            ),
+            (
+                "phases[sealed].statement".into(),
+                "Accepts no entries.".into(),
+                "Read-only.".into()
+            ),
+        ]
+    );
+
+    let added = graph(
+        json!([
+            open,
+            sealed,
+            phase("archived", Some("Moved to cold storage."))
+        ]),
+        "sealed",
+    );
+    assert_eq!(
+        summary(&added),
+        (vec!["phases".into()], BTreeSet::new(), vec![])
+    );
+
+    let renamed = graph(
+        json!([open, phase("closed", Some("Accepts no entries."))]),
+        "closed",
+    );
+    assert_eq!(
+        summary(&renamed),
+        (vec!["phases".into(), "transitions".into()], broken, vec![])
+    );
 }
 
 #[test]

@@ -486,10 +486,20 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                         .answers()
                         .map(|(field, answer)| DetailItem::line(format!("{field}: {answer}"))),
                 );
-                if !spec.phases.is_empty() {
+                if spec.phases.iter().any(|phase| phase.statement.is_some()) {
+                    let phases = spec
+                        .phases
+                        .iter()
+                        .map(|phase| match &phase.statement {
+                            Some(statement) => format!("`{}` — {statement}", phase.name),
+                            None => format!("`{}`", phase.name),
+                        })
+                        .collect();
+                    details.push(DetailItem::unordered("phases:", phases));
+                } else if !spec.phases.is_empty() {
                     details.push(DetailItem::line(format!(
                         "phases: [{}]",
-                        spec.phases.join(", ")
+                        spec.phases.iter().map(|phase| &phase.name).join(", ")
                     )));
                 }
                 if !spec.transitions.is_empty() {
@@ -504,8 +514,8 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                                 .unwrap_or_default();
                             format!(
                                 "`{} -> {}` via [{}]{condition}",
-                                t.from,
-                                t.to,
+                                t.from.name,
+                                t.to.name,
                                 code_list(&t.via)
                             )
                         })
