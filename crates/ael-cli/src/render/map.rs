@@ -349,7 +349,12 @@ mod tests {
             MapPinStatus::Present,
         ));
         let tail = markdown.trim_end().lines().last().unwrap();
-        for command in ["`ael contract <file>`", "`ael inspect <id>`", "`ael check`"] {
+        for command in [
+            "`ael contract <file>`",
+            "`ael inspect --kind <kind>`",
+            "`ael inspect <id>`",
+            "`ael check`",
+        ] {
             assert!(tail.contains(command), "missing {command} in: {tail}");
         }
         for retired in ["--path", "--per-path", "Architecture Card", "brief"] {
