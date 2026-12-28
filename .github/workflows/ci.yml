@@ -19,7 +19,7 @@ jobs:
     name: Build and test
     env:
       AEL_NO_DAEMON: "1"
-      # Line-table debuginfo preserves file:line backtraces while shrinking the cache and link time.
+      # Line-table debuginfo preserves file:line backtraces while shrinking rust-cache and link time.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     runs-on: namespace-profile-ael-ci
     steps:
@@ -61,18 +61,6 @@ jobs:
           echo "AEL_BASE=$TRUSTED_BASE" >> "$GITHUB_ENV"
           echo "Resolved base: $TRUSTED_BASE"
 
-      # The cache volume is a local disk that outlives the run. Only main's changes to it are kept, which the
-      # runner profile enforces, so a pull request can't alter what later runs read.
-      - name: Mount the cache volume
-        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
-        with:
-          cache: |
-            rust
-            mise
-          path: |
-            ~/.rustup
-            ~/.bun/install/cache
-
       - name: Install the pinned Rust toolchain
         # rustup reads rust-toolchain.toml (Rust 1.100.1 with rustfmt, clippy, and wasm32-wasip1).
         run: rustup show
@@ -81,7 +69,14 @@ jobs:
         with:
           # Pins mise itself. mise.toml supplies Node, Bun, cargo-nextest, cargo-mutants, shellcheck and actionlint.
           version: 2026.12.6
-          cache: false # On the cache volume instead.
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          # GitHub's cache rather than a Namespace volume: volumes live on single machines, and this repository runs
+          # too few jobs for one to be found there.
+          # Pull requests restore main's cache but don't save their own, so they can't evict it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check Rust, scripts and the AEL spec
         env:
@@ -147,27 +142,12 @@ jobs:
     env:
       AEL_NO_DAEMON: "1"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-    # Its own cache volume: the last job to finish overwrites a volume, so sharing one with `checks` would keep
-    # dropping one job's builds.
-    runs-on: namespace-profile-ael-ci;overrides.cache-tag=ael-ci-workbench
+    runs-on: namespace-profile-ael-ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      # The cache volume is a local disk that outlives the run. Only main's changes to it are kept, which the
-      # runner profile enforces, so a pull request can't alter what later runs read.
-      - name: Mount the cache volume
-        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
-        with:
-          cache: |
-            rust
-            mise
-          path: |
-            ~/.rustup
-            ~/.bun/install/cache
-            ~/.cache/ms-playwright
 
       - name: Install the pinned Rust toolchain
         # rustup reads rust-toolchain.toml (Rust 1.100.1 with rustfmt, clippy, and wasm32-wasip1).
@@ -177,7 +157,11 @@ jobs:
         with:
           # Pins mise itself. mise.toml supplies Node, Bun, cargo-nextest, cargo-mutants, shellcheck and actionlint.
           version: 2026.12.6
-          cache: false # On the cache volume instead.
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build the ael binary the UI tests run
         run: mise run build-ael
@@ -188,7 +172,7 @@ jobs:
       - name: Build AEL for the browser
         env:
           RUSTFLAGS: -Cpanic=abort -Cllvm-args=-wasm-use-legacy-eh=false
-          # Use thin LTO + parallel codegen in CI (identical on main and PRs for cache reuse);
+          # Use thin LTO + parallel codegen in CI (identical on main and PRs for rust-cache reuse);
           # release.yml and pages.yml keep full fat LTO from Cargo.toml.
           CARGO_PROFILE_WASM_RELEASE_LTO: thin
           CARGO_PROFILE_WASM_RELEASE_CODEGEN_UNITS: "16"
