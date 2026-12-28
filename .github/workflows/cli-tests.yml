@@ -1,6 +1,6 @@
 name: CLI tests
 
-# Tests the CLI on hosts other than Linux. ci.yml calls it for Windows and release.yml for macOS.
+# Tests the CLI on hosts other than Linux. ci.yml calls it on main for Windows and release.yml for macOS.
 # A manual run tests macOS on any branch.
 on:
   workflow_call:
@@ -10,11 +10,6 @@ on:
         type: string
         required: true
   workflow_dispatch:
-    inputs:
-      targets:
-        description: JSON array of Rust targets
-        type: string
-        default: '["aarch64-apple-darwin","x86_64-apple-darwin"]'
 
 permissions:
   contents: read
@@ -50,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.targets) }}
+        target: ${{ fromJSON(inputs.targets || '["aarch64-apple-darwin","x86_64-apple-darwin"]') }}
     defaults:
       run:
         shell: bash

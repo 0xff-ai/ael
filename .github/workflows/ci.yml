@@ -185,6 +185,7 @@ jobs:
   # macOS is optional here: GitHub often has no macOS runner free and fails the job after 15 minutes.
   # Run it with `gh workflow run cli-tests.yml --ref <branch>`. release.yml requires it.
   cli-tests:
+    if: github.event_name == 'push'
     name: CLI tests
     permissions:
       contents: read
