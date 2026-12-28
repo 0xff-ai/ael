@@ -10,7 +10,7 @@ import type { FieldOf } from './fields';
 import {
   DecisionSection,
   FlowSection,
-  OperationSection,
+  OperationContract,
   StateSection,
   TradeoffSection,
 } from './SectionViews';
@@ -30,7 +30,7 @@ interface SectionRenderer<K extends EntityKind = EntityKind> {
 
 export type Sections = { readonly [K in EntityKind]?: SectionRenderer<K> };
 
-/** What `OperationContract` draws: the operation's contract without its effects. */
+/** What `OperationContract` draws. */
 export const OPERATION_CONTRACT_FIELDS = [
   'pre',
   'post',
@@ -43,8 +43,8 @@ export const sections: Sections = {
     render: (detail) => createElement(BoundaryChart, { detail }),
   },
   operation: {
-    owns: [...OPERATION_CONTRACT_FIELDS, 'effects'],
-    render: (detail) => createElement(OperationSection, { detail }),
+    owns: OPERATION_CONTRACT_FIELDS,
+    render: (detail) => createElement(OperationContract, { detail }),
   },
   flow: {
     owns: ['trigger', 'watches', 'recovers', 'steps'],

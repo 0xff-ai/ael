@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import type { EntityKey } from '../ael/keys';
-import { KindIcon, Ref, Stamp } from '../atoms';
+import { KindIcon, Ref } from '../atoms';
 import type { Box, Drawing, Label, Paint, Rect, Stroke } from './geometry';
 import { STROKE } from './geometry';
 import { ROLE_CLASS } from './measure';
@@ -116,12 +116,6 @@ function LabelView({ label }: { label: Label }) {
       return (
         <div style={place(box)} className="flex items-center whitespace-nowrap">
           <Ref entityKey={content.key} />
-        </div>
-      );
-    case 'stamp':
-      return (
-        <div style={place(box)} className="flex whitespace-nowrap">
-          <Stamp tone={content.tone}>{content.text}</Stamp>
         </div>
       );
     case 'plate':

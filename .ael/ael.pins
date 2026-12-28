@@ -15,7 +15,7 @@
         "crates::ael-wasm::src::snapshot::tests::file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "6daa2bfcef82de0e61efae660a1b3c030876ca47018cdee212f77c3622a86639",
-          "body_hash": "cd8d8f68ae4a4696e316010ff1f3ecd271218ed05a00aa0cd2721bf7890a6096"
+          "body_hash": "98e866aac8a70d7ff857b8aab35fc228b0cec7e6b047df785d394ba9d39907ec"
         },
         "crates::ael-wasm::src::snapshot::tests::wasm_bundle_matches_every_registered_workbench_schema": {
           "file": "crates/ael-wasm/src/snapshot.rs",
@@ -103,10 +103,10 @@
     },
     "interface.workspace_format": {
       "verifier_symbols": {
-        "crates::ael-kcl::tests::it::compiler_pipeline::multi_bind_security_pack_effects_and_init_workspace_e2e": {
+        "crates::ael-kcl::tests::it::compiler_pipeline::multi_bind_security_pack_and_init_workspace_e2e": {
           "file": "crates/ael-kcl/tests/it/compiler_pipeline.rs",
-          "signature_hash": "13f5631981689d4ed8f6838e0274de15295b0eb120edf6bf91da5cff7b01848c",
-          "body_hash": "a0209f59ac8fd06f0529d1633326baf43209606263c2901da38cc04d145580ca"
+          "signature_hash": "bf070c946e55d753251c4c6f2f58b7316609032b5b3078a96b778844820dd122",
+          "body_hash": "f92c41b451266fb4d5c5d101d82ae9ab3461a4de6aa263bc2c2ceabacd05198a"
         }
       }
     },
@@ -138,7 +138,7 @@
         "crates::ael-model::src::tests::static_checks_and_agent_diagnostics_fire_accurately": {
           "file": "crates/ael-model/src/tests.rs",
           "signature_hash": "fbeda227a75b6947193b6d7ccdb6df1d9c2fe7adc1cc49d492db154de595908c",
-          "body_hash": "e629663c4c541d2e94f59d6a24fdd11ac27081c3e4bf1ea58a55d5e542f3d0a6"
+          "body_hash": "73288f12a4814d76d07a6749c451ac624bd89dd4fcd73177d6ec9c7ea67a11a6"
         }
       }
     },
@@ -243,7 +243,7 @@
         "crates::ael-engine::src::contract::tests::contract_keeps_only_file_local_operations_and_verifiers": {
           "file": "crates/ael-engine/src/contract/tests.rs",
           "signature_hash": "b4d0b73b4315cc4e6ae7775db27197aa42c36c03c0ef8d30b24d4808d208bd9d",
-          "body_hash": "2cddd419d5b6455a219ae5cd3951a8ba6548f6b912ea51aa0d35646a1305bd46"
+          "body_hash": "8540f9430efa6347c88a73ee0e2244e85b6458abc989d3b4067705dd8224f8f7"
         },
         "crates::ael-engine::src::contract::tests::contract_partial_batch_warns_and_keeps_available_items": {
           "file": "crates/ael-engine/src/contract/tests.rs",
@@ -427,7 +427,7 @@
         "crates::ael-engine::tests::it::context_history_scan::context_builds_transitive_footprints_snippets": {
           "file": "crates/ael-engine/tests/it/context_history_scan.rs",
           "signature_hash": "f6634fd2f5e22101d7fc1d3340b2ac54b47a7426891d500ea2c4983b4cd99b3a",
-          "body_hash": "3539ea8b65a9bb3a014f271437a59efcffcf6321148d440b155c4244ea5ab67e"
+          "body_hash": "81e069f70574b587117771a7f3633c85c0e0da1413b2471a2d39a873fb07abe7"
         }
       }
     },

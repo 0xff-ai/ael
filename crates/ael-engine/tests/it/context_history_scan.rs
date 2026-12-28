@@ -6,7 +6,7 @@ use ael_engine::{
     SnippetOptions, UnresolvedAnchor, init_workspace_with_auto_ignores,
 };
 use ael_model::{
-    CodeRef, Effect, EntityKey, EntityKind, FileRef, GlobRef, Graph, ImplBinding, Privilege,
+    CodeRef, EntityKey, EntityKind, FileRef, GlobRef, Graph, ImplBinding, Privilege,
     SecurityBinding, VerifierRef,
 };
 use ael_testkit::TestRepo;
@@ -80,16 +80,14 @@ fn context_builds_transitive_footprints_snippets() {
                 "id": "leaf",
                 "owner": {"kind": "component", "id": "core"},
                 "statement": "Leaf operation.",
-                "writes": [{"kind": "state", "id": "ledger"}],
-                "effects": ["blocking"]
+                "writes": [{"kind": "state", "id": "ledger"}]
             })),
             entity(json!({
                 "kind": "operation",
                 "id": "entry",
                 "owner": {"kind": "component", "id": "core"},
                 "statement": "Entry operation.",
-                "calls": [{"kind": "operation", "id": "leaf"}],
-                "effects": ["allocates"]
+                "calls": [{"kind": "operation", "id": "leaf"}]
             })),
             entity(json!({
                 "kind": "invariant",
@@ -130,8 +128,6 @@ fn context_builds_transitive_footprints_snippets() {
             .transitive_writes
             .contains(&EntityKey::new(EntityKind::State, "ledger"))
     );
-    assert!(entry_fp.transitive_effects.contains(&Effect::Blocking));
-    assert!(entry_fp.transitive_effects.contains(&Effect::Allocates));
 
     // A callee's invariant is transitive for the caller.
     let essential = ctx_with(

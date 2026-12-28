@@ -18,7 +18,7 @@ change.Change("migration") {
     title = "Fixture", statement = "Migrate core."
     rationale = "Test active waivers."
     waivers = [change.Waiver {
-        rule = "arch/forbidden-effect"
+        rule = "arch/forbidden-dep"
         scope = [ref.Component("core")]
         reason = "During migration"
     }]

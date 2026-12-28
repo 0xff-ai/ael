@@ -5,34 +5,7 @@
 import { keyOf } from '../ael/keys';
 import { bodyOf, type FlowStep, type ShowEntityDetail, type TradeoffSide } from '../ael/schema';
 import { Note, Ref } from '../atoms';
-import {
-  EffectStamps,
-  Group,
-  NamedRows,
-  PhaseList,
-  RefList,
-  Row,
-  Rows,
-  Statements,
-} from './layout';
-
-/** An operation's contract and, under it, its effects. */
-export function OperationSection({ detail }: { detail: ShowEntityDetail }) {
-  const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'operation') return null;
-  const { effects } = body.spec;
-  const hasEffects = (effects?.has?.length ?? 0) + (effects?.forbids?.length ?? 0) > 0;
-  return (
-    <>
-      <OperationContract detail={detail} />
-      {effects !== undefined && hasEffects && (
-        <Group label="effects">
-          <EffectStamps effects={effects} />
-        </Group>
-      )}
-    </>
-  );
-}
+import { Group, NamedRows, PhaseList, RefList, Row, Rows, Statements } from './layout';
 
 /** Preconditions, postconditions and errors: what the operation promises. */
 export function OperationContract({ detail }: { detail: ShowEntityDetail }) {

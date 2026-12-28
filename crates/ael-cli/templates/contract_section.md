@@ -4,9 +4,6 @@
 **Operations**
 {%- for (id, operation) in section.operations.iter() %}
 - `{{ id }}` [{{ operation.owner }}]{{ self.cue(id) }} — {% if full %}{{ operation.title }} — {% endif %}{{ operation.statement }}
-    {%- if !operation.direct_effects.is_empty() %}
-  - effects {{ operation.direct_effects|join(", ") }}
-    {%- endif %}
     {{- facts::references("satisfies", operation.satisfies) }}
     {{- facts::references("preserves", operation.preserves) }}
     {%- if let Some(description) = operation.description %}

@@ -8,7 +8,6 @@ import {
   bodyOf,
   ComponentForbid,
   ComponentUse,
-  EffectSpec,
   forbidTarget,
   guaranteeAnswers,
   isExplained,
@@ -31,7 +30,6 @@ import {
 import { BlastRadius, FlowLine, StateRail, TradeoffBeam } from '../diagrams';
 import { FieldValue, RefValue, Scalar } from '../document/FieldValue';
 import { classifyFields, fieldLabel } from '../document/fields';
-import { EffectStamps } from '../document/layout';
 import { useCodeAnchors } from '../document/Margin';
 import { refText } from '../document/references';
 import { PhaseStatements } from '../document/SectionViews';
@@ -211,18 +209,6 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
         />
       </Labelled>
     );
-  }
-  if (name === 'effects') {
-    const effects = EffectSpec.safeParse(value);
-    if (effects.success) {
-      return (
-        <Labelled label="effects">
-          <span className="inline-flex translate-y-[-1px] align-middle">
-            <EffectStamps effects={effects.data} />
-          </span>
-        </Labelled>
-      );
-    }
   }
   if (name === 'holds_in') {
     const regimes = z.array(Regime).safeParse(value);

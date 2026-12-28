@@ -9,7 +9,7 @@ Only create or edit files when asked to write the spec; for questions, audits, r
 
 AEL (Agentic Engineering Language) stores a typed KCL specification in `.ael/` that links a system's intent, architecture, behavior, and reasoning to source files, symbols, and tests. `ael check` verifies structure, dependency boundaries, code anchors, and pinned signatures deterministically; it does not run tests or verify whether prose is true.
 
-**Write for an engineer who already has the source code.** Do not paraphrase what a function or file visibly does. Capture what reading a single file—or watching tests pass—cannot tell you: what the system is organised around, how separate mechanisms couple across boundaries, which dependencies or effects are forbidden, why tempting alternatives were rejected, and where guarantees have exceptions or untested gaps. Leave internal implementation choices free to change.
+**Write for an engineer who already has the source code.** Do not paraphrase what a function or file visibly does. Capture what reading a single file—or watching tests pass—cannot tell you: what the system is organised around, how separate mechanisms couple across boundaries, which dependencies are forbidden, why tempting alternatives were rejected, and where guarantees have exceptions or untested gaps. Leave internal implementation choices free to change.
 
 Judge every line against six properties:
 
@@ -70,7 +70,7 @@ In `.ael/<subsystem>.k` (or a second file), model the mechanisms identified in S
   - Give a guarantee its own `Invariant` when it has a test, when code outside the component relies on it, or when it holds only under some settings (`holds_in`). List it in `preserves` and keep the answer short: "Acknowledged writes survive a process crash. `durable_before_ack` covers power loss."
 
   Declare the phases of a lifecycle with `ael.Phase("<name>")` and connect them with `ael.Transition`, whose `from` and `to` are `ref.Phase("<name>")`. Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it, such as `ael.Phase("sealed") {statement = "Accepts no more entries."}`. Leave it out when the name is enough, and never restate the name.
-- **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`, `effects`), `Flow` (multi-step sequences or crash recovery).
+- **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`), `Flow` (multi-step sequences or crash recovery).
   Every `Operation` and `State` names its component in `owner`. Its ID is unique within its kind across the whole spec, so pick a name that says what it acts on: `append_entry`, not `append`.
 - **Reasoning:** `Decision` (`rationale`, `affects`, `rejected_alternatives`), `Tradeoff` (competing commitments), `Assumption` (`if_broken` stating what fails if the premise breaks).
 
@@ -193,7 +193,6 @@ ael.Operation("post_entry") {
     statement = "Appends one balanced posting to an open log, or rejects it and writes nothing."
     description = "Sums debit and credit sides before writing. Unbalanced postings and writes to a sealed log fail without mutating the log."
     writes = [ref.State("entry_log")]
-    effects = ael.EffectSpec {has = ["io"], forbids = ["unsafe"]}
     errors = {
         unbalanced = "Writes nothing; caller may correct and retry."
         log_sealed = "Writes nothing; caller must open a new epoch."

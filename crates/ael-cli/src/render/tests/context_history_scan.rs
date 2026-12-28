@@ -426,7 +426,7 @@ fn context_test_file_checks_reverse_lookup_and_pinned_badges() {
 }
 
 #[test]
-fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
+fn inspect_scopes_snippets_and_includes_related_anchors() {
     let (_repo, mut engine) = engine_with(
         &kcl(r#"
             import ext.ops
@@ -440,7 +440,6 @@ fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
                 owner = ref.Component("core")
                 title = "Fixture", statement = "Hot request path."
                 sla_tier = "tier0"
-                effects = { forbids = ["blocking"] }
                 binds = [impl.Bind {code = [impl.Symbol("hot_fn")]}]
             }
             ael.Invariant("no_blocking") {
@@ -454,7 +453,6 @@ fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
                 mode = "loop"
                 title = "Fixture", statement = "Latency-critical loop."
                 steps = [ael.Step {run = ref.Operation("hot_path")}]
-                effects = ael.EffectSpec { forbids = ["io"] }
             }
         "#),
         &[
@@ -489,7 +487,6 @@ fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
         &[
             "## Must not violate",
             "## Anchors & behavior",
-            "forbids effects: [blocking]",
             "sla_tier: tier0",
         ],
         &[],
@@ -501,8 +498,6 @@ fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
     };
     let tight = inspect(&mut engine, &["flow.hot_loop"], opts);
     assert!(present(&tight).contains(&key(EntityKind::Flow, "hot_loop")));
-    let md = render::context(&tight);
-    assert_md(&md, &["`flow.hot_loop` forbids effects: [io]"], &[]);
 }
 
 #[test]
@@ -1054,7 +1049,7 @@ fn scan_shows_declarations_only_with_symbols() {
 }
 
 #[test]
-fn transitive_footprints_show_effects_and_the_condition_of_a_guarantee() {
+fn transitive_footprints_show_writes_and_the_condition_of_a_guarantee() {
     let (_repo, mut engine) = engine_with(
         &kcl(r#"
             ael.Component("core") { title = "Core", statement = "Core component." }
@@ -1064,13 +1059,17 @@ fn transitive_footprints_show_effects_and_the_condition_of_a_guarantee() {
             ael.Operation("leaf") {
                 owner = ref.Component("core")
                 title = "Leaf", statement = "Leaf operation."
-                effects = ["blocking"]
+                writes = [ref.State("ledger")]
+            }
+            ael.State("ledger") {
+                owner = ref.Component("core")
+                title = "Ledger", statement = "Accepted entries."
+                guarantees = {durability = "Survives a crash.", isolation = "Whole entries."}
             }
             ael.Operation("entry") {
                 owner = ref.Component("core")
                 title = "Entry", statement = "Entry operation."
                 calls = [ref.Operation("leaf")]
-                effects = ["allocates"]
             }
             ael.Invariant("durability") {
                 title = "Durability", statement = "Ledger writes must flush before ack."
@@ -1085,7 +1084,7 @@ fn transitive_footprints_show_effects_and_the_condition_of_a_guarantee() {
     assert_md(
         &render::context(&env),
         &[
-            "blocking (transitive)",
+            "`state.ledger` (transitive)",
             "invariant.durability",
             "holds only when `sync_mode` is `strict`",
         ],

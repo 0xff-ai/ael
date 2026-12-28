@@ -1,13 +1,13 @@
 //! Semantic neighborhood expansion and memoized transitive operation footprints on
 //! [`ContextBuilder`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use ael_ast::{SymbolSpan, normalize_repo_path};
 use ael_model::views::ContextScope;
 use ael_model::views::context::ContextNeighborhood;
-use ael_model::{Effect, EntityKey, EntityKind, Graph, OpTransitiveClosure};
+use ael_model::{EntityKey, EntityKind};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::context::{ContextBuilder, ContextEnvelope};
@@ -109,30 +109,12 @@ impl ContextBuilder<'_> {
         let direct_invariants = neighborhood.direct_invariants;
         let entity_distance = neighborhood.entity_distance;
 
-        // Retain compact forbidden-effect obligations for any `Flow` whose governed execution path
-        // reaches a locus operation (matching `arch/forbidden-effect`), even when the flow entity
-        // itself lies outside the selected scope.
-        let locus_ops: BTreeSet<EntityKey> = entity_distance
-            .keys()
-            .filter(|k| {
-                k.kind == EntityKind::Operation
-                    && (root_keys.contains(*k)
-                        || graph
-                            .owning_component(k)
-                            .is_some_and(|owner| root_keys.contains(&owner)))
-            })
-            .cloned()
-            .collect();
-        let enforced_flow_forbids: BTreeMap<EntityKey, Vec<Effect>> =
-            enforced_flow_forbids(graph, &locus_ops, &mut neighborhood.closures);
-
         let envelope = ContextEnvelope {
             inner,
             root_edges,
             full_neighbor_count,
             direct_invariants,
             entity_distance,
-            enforced_flow_forbids,
         };
 
         (root_keys, envelope)
@@ -203,48 +185,4 @@ fn entities_bound_to_file(bound: &BoundWorkspace<'_>, file: &str) -> BTreeSet<En
         })
         .map(|(entity_key, _)| entity_key.clone())
         .collect()
-}
-
-/// Flows whose governed execution path reaches any operation in `locus_ops` and that forbid effects.
-fn enforced_flow_forbids(
-    graph: &Graph,
-    locus_ops: &BTreeSet<EntityKey>,
-    closure_cache: &mut BTreeMap<EntityKey, OpTransitiveClosure>,
-) -> BTreeMap<EntityKey, Vec<Effect>> {
-    let mut out = BTreeMap::new();
-    if locus_ops.is_empty() {
-        return out;
-    }
-    for (flow_key, flow_entity) in &graph.entities {
-        let Some(flow) = flow_entity.as_flow() else {
-            continue;
-        };
-        if flow.effects.forbids.is_empty() {
-            continue;
-        }
-        let traversal = ael_model::FlowTraversal::from_flow(graph, flow_key);
-        let touches_locus = traversal
-            .targets
-            .iter()
-            .filter(|target| target.kind == EntityKind::Operation)
-            .any(|op_key| {
-                if locus_ops.contains(op_key) {
-                    return true;
-                }
-                let closure = closure_cache
-                    .entry(op_key.clone())
-                    .or_insert_with(|| graph.transitive_closure_for_op(op_key));
-                closure
-                    .called_ops
-                    .iter()
-                    .any(|called| locus_ops.contains(called))
-            });
-        if touches_locus {
-            out.insert(
-                flow_key.clone(),
-                flow.effects.forbids.iter().copied().collect(),
-            );
-        }
-    }
-    out
 }

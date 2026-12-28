@@ -269,8 +269,6 @@ fn contract_keeps_only_file_local_operations_and_verifiers() {
     assert_eq!(contract.tests, ["src/middleware/bearer-auth/extra.test.ts"]);
     assert_eq!(contract.decisions.len(), 1);
     assert_eq!(contract.decisions[0].entity, "decision.auth_tokens");
-    assert_eq!(contract.forbidden_effects.len(), 1);
-    assert_eq!(contract.forbidden_effects[0].entity, "flow.request");
 
     let test = EditContract::for_path(&bound, None, AUTH_TEST).unwrap();
     assert!(matches!(test.kind, FileKind::Test));
@@ -392,7 +390,6 @@ fn contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner() {
                     description = "Retries reuse the same ticket."
                     rationale = "Clients can lose a reply."
                     satisfies = [ref.Requirement("ticket")]
-                    effects = { has = ["io", "blocking"], forbids = ["unsafe"] }
                     post = ["Return a ticket."]
                     binds = [
                         impl.Bind {
@@ -434,16 +431,10 @@ fn contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner() {
     assert_eq!(data["operations"][inspect]["title"], "Inspect");
     assert_eq!(data["operations"][enqueue]["post"][0], "Return a ticket.");
     assert_eq!(
-        data["operations"][enqueue]["direct_effects"],
-        serde_json::json!(["blocking", "io"])
-    );
-    assert_eq!(
         data["operations"][enqueue]["satisfies"],
         serde_json::json!(["requirement.ticket"])
     );
-    assert!(data["operations"][inspect].get("direct_effects").is_none());
     assert!(data["operations"][inspect].get("satisfies").is_none());
-    assert_eq!(data["forbidden_effects"][0]["effects"][0], "unsafe");
     assert!(contract.verifiers.is_empty());
     assert_eq!(
         data["anchors"][0]["purposes"][enqueue],

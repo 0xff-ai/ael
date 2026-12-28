@@ -4956,7 +4956,6 @@ fn daemon_and_local_inspect_contract_and_scoped_scan_parity() {
             ael.Operation("append") {
                 owner = ref.Component("journal")
                 title = "Fixture", statement = "Appends a batch."
-                effects = ael.EffectSpec { forbids = ["unsafe"] }
                 binds = [
                     impl.Bind {
                         code = [impl.Symbol("journal::writer::append")]
@@ -4992,7 +4991,6 @@ fn daemon_and_local_inspect_contract_and_scoped_scan_parity() {
                 mode = "pipeline"
                 title = "Fixture", statement = "Main write pipeline."
                 steps = [ael.Step {run = ref.Operation("append")}]
-                effects = ael.EffectSpec { forbids = ["io"] }
             }
         "#,
     );
@@ -5012,14 +5010,6 @@ fn daemon_and_local_inspect_contract_and_scoped_scan_parity() {
     assert_eq!(
         daemon_inspect_md, local_inspect_md,
         "daemon and local `inspect` Markdown must match byte-for-byte"
-    );
-    assert!(
-        daemon_inspect_md.contains("`operation.append` forbids effects: [unsafe]"),
-        "daemon context must retain operation forbidden effects:\n{daemon_inspect_md}"
-    );
-    assert!(
-        daemon_inspect_md.contains("`flow.write_path` forbids effects: [io]"),
-        "daemon context must retain enforced flow forbidden effects:\n{daemon_inspect_md}"
     );
     assert!(
         daemon_inspect_md.contains("chk_11"),
@@ -5253,11 +5243,10 @@ fn inspect_through_the_daemon_prints_what_the_in_process_run_prints() {
                     title = "Fixture", statement = "One engine runs per process."
                     scope = [ref.Component("engine")]
                 }
-                ael.Flow("hot_loop") {
+                ael.Flow("main_loop") {
                     mode = "loop"
-                    title = "Fixture", statement = "Latency-critical main tick loop."
+                    title = "Fixture", statement = "Runs ticks until shutdown."
                     steps = [ael.Step {run = ref.Operation("tick")}]
-                    effects = ael.EffectSpec { forbids = ["io"] }
                 }
             "#,
         );
@@ -5273,13 +5262,9 @@ fn inspect_through_the_daemon_prints_what_the_in_process_run_prints() {
         "essential",
     ];
     let printed = ael!(root).args(args).ok().into_stdout();
-    // The enforcing flow is outside essential scope, but its obligations still apply.
+    // The flow is outside essential scope.
     assert!(!printed.contains("### Flows"), "{printed}");
-    for expected in [
-        "invariant.tick_bounded",
-        "invariant.engine_single",
-        "`flow.hot_loop` forbids effects: [io]",
-    ] {
+    for expected in ["invariant.tick_bounded", "invariant.engine_single"] {
         assert!(printed.contains(expected), "{printed}");
     }
     assert_eq!(guard.ael(root).args(args).ok().stdout(), printed);

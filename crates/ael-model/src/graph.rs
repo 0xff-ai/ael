@@ -9,10 +9,10 @@ use serde_with::{DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as}
 
 use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
 use crate::entity::{
-    AnchorLocs, CodeRef, ComponentForbid, Confidentiality, DataIntegrity, Effect, Entity,
-    EntityBody, EntityKey, EntityKind, FileRef, Gap, GlobRef, ImplBinding, InvariantCategory,
-    InvariantRef, LabelRef, MergedImplBinding, MergedSecurityBinding, PackId, PackageRef,
-    Privilege, SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
+    AnchorLocs, CodeRef, ComponentForbid, Confidentiality, DataIntegrity, Entity, EntityBody,
+    EntityKey, EntityKind, FileRef, Gap, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
+    LabelRef, MergedImplBinding, MergedSecurityBinding, PackId, PackageRef, Privilege,
+    SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
 };
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
@@ -327,7 +327,7 @@ pub struct Edge {
     pub dst: EntityKey,
 }
 
-/// Transitive call, state read/write, and effect closure for an `Operation`.
+/// Transitive call and state read/write closure for an `Operation`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpTransitiveClosure {
     pub called_ops: BTreeSet<EntityKey>,
@@ -335,8 +335,6 @@ pub struct OpTransitiveClosure {
     pub reads: BTreeSet<EntityKey>,
     pub direct_writes: BTreeSet<EntityKey>,
     pub writes: BTreeSet<EntityKey>,
-    pub direct_effects: BTreeSet<Effect>,
-    pub effects: BTreeSet<Effect>,
     pub has_cycle: bool,
 }
 
@@ -1255,7 +1253,7 @@ impl Graph {
         tradeoffs
     }
 
-    /// Compute the cycle-safe transitive call, state read/write, and effect closure
+    /// Compute the cycle-safe transitive call and state read/write closure
     /// for an `Operation`.
     #[must_use]
     pub fn transitive_closure_for_op(&self, op_key: &EntityKey) -> OpTransitiveClosure {
@@ -1267,7 +1265,6 @@ impl Graph {
             op.reads.iter().map(super::entity::TypedRef::key).collect();
         let direct_writes: BTreeSet<EntityKey> =
             op.writes.iter().map(super::entity::TypedRef::key).collect();
-        let direct_effects = op.effects.has.clone();
 
         struct CallDfs<'a> {
             graph: &'a Graph,
@@ -1309,13 +1306,11 @@ impl Graph {
 
         let mut reads = direct_reads.clone();
         let mut writes = direct_writes.clone();
-        let mut effects = direct_effects.clone();
 
         for callee in &dfs.called_ops {
             if let Some(callee_op) = self.entities.get(callee).and_then(Entity::as_operation) {
                 reads.extend(callee_op.reads.iter().map(super::entity::TypedRef::key));
                 writes.extend(callee_op.writes.iter().map(super::entity::TypedRef::key));
-                effects.extend(callee_op.effects.has.iter().copied());
             }
         }
 
@@ -1325,8 +1320,6 @@ impl Graph {
             reads,
             direct_writes,
             writes,
-            direct_effects,
-            effects,
             has_cycle: dfs.has_cycle,
         }
     }

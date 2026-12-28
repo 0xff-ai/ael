@@ -121,20 +121,14 @@ fn holds_in_detail(regimes: &BTreeSet<Regime>) -> Option<DetailItem> {
 fn format_direct_and_transitive<T: Ord + fmt::Display>(
     direct: &BTreeSet<T>,
     all: &BTreeSet<T>,
-    backtick: bool,
 ) -> String {
     let formatted: Vec<String> = all
         .iter()
         .map(|item| {
-            let base = if backtick {
+            if direct.contains(item) {
                 format!("`{item}`")
             } else {
-                item.to_string()
-            };
-            if direct.contains(item) {
-                base
-            } else {
-                format!("{base} (transitive)")
+                format!("`{item}` (transitive)")
             }
         })
         .collect();

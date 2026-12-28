@@ -55,7 +55,6 @@ describe('jumpResults', () => {
   it('matches rule codes after entities', () => {
     const results = labels(self, 'forbidden');
     expect(results).toContain('rule:arch/forbidden-dep');
-    expect(results).toContain('rule:arch/forbidden-effect');
     const firstRule = results.findIndex((r) => r.startsWith('rule:'));
     expect(results.slice(firstRule).every((r) => r.startsWith('rule:'))).toBe(true);
   });

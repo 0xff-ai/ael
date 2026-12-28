@@ -152,14 +152,12 @@ mod tests {
             entity(json!({
                 "kind": "operation",
                 "id": "match_route",
-                "owner": component_ref("router"),
-                "effects": {"forbids": ["io"]}
+                "owner": component_ref("router")
             })),
             entity(json!({
                 "kind": "flow",
                 "id": "dispatch",
-                "mode": "pipeline",
-                "effects": {"forbids": ["blocking"]}
+                "mode": "pipeline"
             })),
             entity(json!({"kind": "requirement", "id": "routing"})),
             entity(json!({"kind": "decision", "id": "trie"})),
@@ -406,13 +404,6 @@ mod tests {
             ["invariant.app_dispatch", "invariant.request_isolation"]
         );
         assert_eq!(map.local_invariants, 22);
-        assert_eq!(
-            serde_json::to_value(&map.forbidden_effects).unwrap(),
-            json!([
-                {"entity": "operation.match_route", "effects": ["io"]},
-                {"entity": "flow.dispatch", "effects": ["blocking"]}
-            ])
-        );
         let json_bytes = serde_json::to_vec(&map).unwrap().len();
         let markdown = super::map(&map);
         assert!(
@@ -421,7 +412,6 @@ mod tests {
         );
         assert!(!markdown.contains("scope:"));
         assert!(markdown.contains("Flows: dispatch"));
-        assert!(markdown.contains("Forbidden effects on 2"));
         assert!(markdown.len() < 5_000, "{} Markdown bytes", markdown.len());
         assert!(json_bytes < 5_000, "{json_bytes} JSON bytes");
     }

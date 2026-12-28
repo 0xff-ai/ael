@@ -7,7 +7,6 @@ import { keyOf } from '../ael/keys';
 import {
   ComponentForbid,
   ComponentUse,
-  EffectSpec,
   EntityKindSchema,
   forbidTarget,
   guaranteeAnswers,
@@ -17,7 +16,7 @@ import {
   useTarget,
 } from '../ael/schema';
 import { Prose, Ref } from '../atoms';
-import { EffectStamps, MonoList, NamedRows, PhaseList, RefList } from './layout';
+import { MonoList, NamedRows, PhaseList, RefList } from './layout';
 
 /** A reference anywhere in engine data; extension values may carry extra keys (`subtype`). */
 export const RefValue = z.object({ kind: EntityKindSchema, id: z.string() });
@@ -78,10 +77,6 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
   phases: (value) => {
     const phases = z.array(Phase).safeParse(value);
     return phases.success ? <PhaseList phases={phases.data} /> : undefined;
-  },
-  effects: (value) => {
-    const effects = EffectSpec.safeParse(value);
-    return effects.success ? <EffectStamps effects={effects.data} /> : undefined;
   },
 };
 

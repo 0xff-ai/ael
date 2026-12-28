@@ -632,7 +632,6 @@ fn read_pins(root: &Path) -> Option<Pinfile> {
 mod tests {
     use super::*;
     use ael_engine::schema::schema_by_name;
-    use ael_model::Effect;
     use ael_testkit::TestRepo;
     use ael_testkit::matches_schema;
 
@@ -785,7 +784,7 @@ mod tests {
                 ael.Component("store") { title = "Store", statement = "Store jobs." }
                 ael.Operation("put") {
                     owner = ref.Component("store")
-                    title = "Put", statement = "Save a job.", effects = ["io"]
+                    title = "Put", statement = "Save a job."
                 }
                 ael.Requirement("receipt") {
                     title = "Receipt"
@@ -826,7 +825,6 @@ mod tests {
                     title = "Enqueue", statement = "Queue a job."
                     preserves = [ref.Invariant("durable")]
                     satisfies = [ref.Requirement("receipt")]
-                    effects = ["blocking"]
                     calls = [ref.Operation("put")]
                     binds = [
                         impl.Bind {
@@ -837,12 +835,10 @@ mod tests {
                 ael.Flow("submit") {
                     title = "Submit", statement = "Submit a job.", mode = "pipeline"
                     steps = [ael.Step {run = ref.Operation("enqueue")}]
-                    effects = { forbids = ["unsafe"] }
                 }
                 ael.Operation("unrelated") {
                     owner = ref.Component("queue")
                     title = "Poll", statement = "Check an in-memory counter."
-                    effects = { forbids = ["io"] }
                     binds = [
                         impl.Bind {
                             code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}, impl.Label("counter")]
@@ -916,13 +912,7 @@ mod tests {
         assert_eq!(anchor.pin_state, ael_model::PinState::Unavailable);
         assert_eq!(anchor.entities, ["operation.enqueue", "operation.inspect"]);
         let wire = serde_json::to_value(contract).unwrap();
-        let [forbid] = contract.forbidden_effects.as_slice() else {
-            panic!("only the calling flow restricts this file");
-        };
-        assert_eq!(forbid.entity, "flow.submit");
-        assert_eq!(forbid.effects, [Effect::Unsafe]);
         let enqueue = &wire["operations"]["operation.enqueue"];
-        assert_eq!(enqueue["direct_effects"], serde_json::json!(["blocking"]));
         assert_eq!(enqueue["satisfies"][0], "requirement.receipt");
         let store = &wire["dependencies"][0];
         assert_eq!(store["to"], "component.store");

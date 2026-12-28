@@ -337,7 +337,7 @@ enum Commands {
     },
     /// Print the edit contract of each file: what to obey before you edit it.
     ///
-    /// A contract names the owning components, the imports and effects they forbid, the pinned
+    /// A contract names the owning components, the imports they forbid, the pinned
     /// code in the file, the requirements and invariants in scope, and the verifiers to run after
     /// editing.
     /// When no verifier covers the file, it lists the verifiers of its component. "Also in

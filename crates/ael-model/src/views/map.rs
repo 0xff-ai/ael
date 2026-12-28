@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::reference_ids;
 use crate::context::WorkspaceContext;
 use crate::entity::{
-    CodeRef, ComponentSpec, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind,
-    EntityLayer, Regime,
+    CodeRef, ComponentSpec, Entity, EntityBody, EntityKey, EntityKind, EntityLayer, Regime,
 };
 use crate::graph::Graph;
 use crate::workspace::Workspace;
@@ -85,15 +84,6 @@ pub struct MapRule {
     pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
-}
-
-/// Effects an operation or flow forbids.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MapEffectForbid {
-    pub entity: String,
-    pub effects: Vec<Effect>,
 }
 
 /// A matched entity that is not already rendered as a component or invariant.
@@ -181,8 +171,6 @@ pub struct MapReport {
     pub invariants: Vec<MapRule>,
     /// How many invariants are scoped below the system and left out of `invariants`.
     pub local_invariants: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forbidden_effects: Vec<MapEffectForbid>,
     /// The trimmed keyword filter, when the map is filtered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
@@ -298,7 +286,6 @@ impl MapReport {
             external_components: Vec::new(),
             invariants: Vec::new(),
             local_invariants: 0,
-            forbidden_effects: Vec::new(),
             query: if filtered {
                 trimmed.map(str::to_owned)
             } else {
@@ -337,12 +324,6 @@ impl MapReport {
                         ));
                     }
                 }
-                EntityBody::Operation(spec) if included => {
-                    map.record_forbidden_effects(entity, &spec.effects);
-                }
-                EntityBody::Flow(spec) if included => {
-                    map.record_forbidden_effects(entity, &spec.effects);
-                }
                 _ => {}
             }
         }
@@ -352,15 +333,6 @@ impl MapReport {
         }
         order_components(&mut map.components);
         map
-    }
-
-    fn record_forbidden_effects(&mut self, entity: &Entity, spec: &EffectSpec) {
-        if !spec.forbids.is_empty() {
-            self.forbidden_effects.push(MapEffectForbid {
-                entity: entity.key.to_string(),
-                effects: spec.forbids.iter().copied().collect(),
-            });
-        }
     }
 }
 
@@ -665,7 +637,7 @@ mod tests {
                 Some((".ael/intent.k", 6)),
             ),
             entity(
-                json!({"kind": "operation", "id": "poll_tasks", "owner": comp("scheduler"), "statement": "Poll scheduler tasks.", "effects": {"forbids": ["io"]}}),
+                json!({"kind": "operation", "id": "poll_tasks", "owner": comp("scheduler"), "statement": "Poll scheduler tasks."}),
                 Some((".ael/behavior.k", 42)),
             ),
             entity(
@@ -772,10 +744,6 @@ mod tests {
                     Some(".ael/reasoning.k:17")
                 ),
             ]
-        );
-        assert_eq!(
-            serde_json::to_value(&map.forbidden_effects).unwrap(),
-            json!([{"entity": "operation.poll_tasks", "effects": ["io"]}])
         );
 
         let by_term = filtered(&ws, "starvation");
