@@ -3,11 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::path::PathBuf;
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_with::{DefaultOnNull, DeserializeFromStr, SerializeDisplay, serde_as};
+use serde_with::{DefaultOnNull, DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as};
 
 use crate::context::WorkspaceContext;
 use crate::diagnostics::{Diagnostic, Severity, SourceLoc};
@@ -125,8 +124,50 @@ pub struct Change {
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub waivers: Vec<Waiver>,
+    /// Provenance only: no wire format has it.
     #[serde(skip)]
-    pub source_file: Option<PathBuf>,
+    pub locs: ChangeLocs,
+}
+
+/// Authored lines of one [`Change`], for diagnostics.
+///
+/// A reference without an entry falls back to the declaration.
+#[serde_as]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeLocs {
+    pub declaration: Option<SourceLoc>,
+    #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
+    pub motivated_by: BTreeMap<EntityKey, SourceLoc>,
+    #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
+    pub deprecates: BTreeMap<EntityKey, SourceLoc>,
+    /// Parallel to [`Change::waivers`], or empty.
+    pub waivers: Vec<WaiverLocs>,
+}
+
+/// Authored lines of one [`Waiver`], for diagnostics.
+#[serde_as]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaiverLocs {
+    pub declaration: Option<SourceLoc>,
+    #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
+    pub scope: BTreeMap<EntityKey, SourceLoc>,
+}
+
+impl ChangeLocs {
+    /// Every recorded location, for path rewriting.
+    pub fn locs_mut(&mut self) -> impl Iterator<Item = &mut SourceLoc> {
+        let waivers = self.waivers.iter_mut().flat_map(|waiver| {
+            waiver
+                .declaration
+                .iter_mut()
+                .chain(waiver.scope.values_mut())
+        });
+        self.declaration
+            .iter_mut()
+            .chain(self.motivated_by.values_mut())
+            .chain(self.deprecates.values_mut())
+            .chain(waivers)
+    }
 }
 
 /// Portable, unvalidated indexing settings parsed from `.ael/kcl.mod`.
@@ -265,7 +306,7 @@ mod tests {
     fn compile_errors_filters_schema_and_import_isolation_errors_only() {
         let diags = vec![
             Diagnostic::new(Rule::SpecSchema, "bad schema").with_loc(Some(SourceLoc {
-                file: PathBuf::from(".ael/broken/bad.k"),
+                file: ".ael/broken/bad.k".into(),
                 line: 12,
             })),
             Diagnostic::new(Rule::SpecImportIsolation, "disallowed import"),

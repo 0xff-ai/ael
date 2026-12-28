@@ -35,7 +35,8 @@ pub use entity::{
     TradeoffSide, Transition, UseTarget, VerifierAnchor, VerifierKind, VerifierRef, entity_key_map,
 };
 pub use graph::{
-    Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedTradeoff, ResolveEntityError,
+    AuthoredLocs, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedTradeoff,
+    ResolveEntityError,
 };
 pub use pin::{
     CURRENT_PIN_SCHEME, LEGACY_PIN_SCHEME, PinScheme, Pinfile, PinnedEntity, PinnedFile,
@@ -58,4 +59,4 @@ pub use views::{
     ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail, SymbolContractFocusDto,
     SymbolOwnerDto, TestFileProtectionDto, TestFileProtectionKind, UnresolvedAnchor,
 };
-pub use workspace::{Change, IndexSettings, Waiver, WaiverRule, Workspace};
+pub use workspace::{Change, ChangeLocs, IndexSettings, Waiver, WaiverLocs, WaiverRule, Workspace};

@@ -401,6 +401,17 @@ pub struct Graph {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Authored lines that are finer than the one of a declaration, for diagnostics.
+///
+/// Whatever has no entry is reported at its declaration.
+#[derive(Debug, Clone, Default)]
+pub struct AuthoredLocs {
+    /// Anchors of the `impl.Bind` of each entity.
+    pub anchors: BTreeMap<EntityKey, AnchorLocs>,
+    /// References whose target is not declared.
+    pub references: BTreeMap<Edge, SourceLoc>,
+}
+
 impl Graph {
     /// Build a validated graph from evaluated entities and pre-existing diagnostics.
     #[must_use]
@@ -427,27 +438,31 @@ impl Graph {
         enabled_packs: BTreeSet<PackId>,
         diagnostics: Vec<Diagnostic>,
     ) -> Self {
-        Self::build_with_anchor_locs(
+        Self::build_with_locs(
             entities,
             impl_binds,
             security_binds,
-            BTreeMap::new(),
+            AuthoredLocs::default(),
             enabled_packs,
             diagnostics,
         )
     }
 
-    /// Like [`Self::build_with_overlays`], with the authored line of each `impl.Bind` anchor, so
-    /// that a diagnostic about an anchor points to it.
+    /// Like [`Self::build_with_overlays`], with the authored lines of anchors and references, so
+    /// that a diagnostic about one points to it.
     #[must_use]
-    pub fn build_with_anchor_locs(
+    pub fn build_with_locs(
         entities: Vec<Entity>,
         impl_binds: Vec<ImplBinding>,
         security_binds: Vec<SecurityBinding>,
-        anchor_locs: BTreeMap<EntityKey, AnchorLocs>,
+        locs: AuthoredLocs,
         enabled_packs: BTreeSet<PackId>,
         mut diagnostics: Vec<Diagnostic>,
     ) -> Self {
+        let AuthoredLocs {
+            anchors: anchor_locs,
+            references: reference_locs,
+        } = locs;
         let mut entity_map: BTreeMap<EntityKey, Entity> = BTreeMap::new();
         for entity in entities {
             if let Some(first) = entity_map.get(&entity.key) {
@@ -472,21 +487,25 @@ impl Graph {
 
         for (src_key, entity) in &entity_map {
             for (rel, dst_key) in entity.outgoing_refs() {
-                if !entity_map.contains_key(&dst_key) {
-                    diagnostics.push(
-                        Diagnostic::new(
-                            Rule::SpecUnresolvedRef,
-                            format!("{src_key} references unresolved target {dst_key} in `{rel}`"),
-                        )
-                        .with_entity(src_key.clone())
-                        .with_loc(entity.loc.clone()),
-                    );
-                }
                 let edge = Edge {
                     src: src_key.clone(),
                     rel,
                     dst: dst_key.clone(),
                 };
+                if !entity_map.contains_key(&dst_key) {
+                    let loc = reference_locs.get(&edge).or(entity.loc.as_ref()).cloned();
+                    diagnostics.push(
+                        Diagnostic::new(
+                            Rule::SpecUnresolvedRef,
+                            format!(
+                                "{src_key} references unresolved target {dst_key} in `{}`",
+                                edge.rel
+                            ),
+                        )
+                        .with_entity(src_key.clone())
+                        .with_loc(loc),
+                    );
+                }
                 forward
                     .entry(src_key.clone())
                     .or_default()
@@ -613,14 +632,23 @@ impl Graph {
             };
             for inv_ref in bind.sanitizes {
                 let dst_key = inv_ref.key();
+                let edge = Edge {
+                    src: bind.target.clone(),
+                    rel: EdgeRel::Sanitizes,
+                    dst: dst_key.clone(),
+                };
                 let Some(target_entity) = entity_map.get(&dst_key) else {
-                    diagnostics.push(finding(
+                    let mut diagnostic = finding(
                         Rule::SpecUnresolvedRef,
                         format!(
                             "security.Bind on {} references unresolved target {dst_key} in `sanitizes`",
                             bind.target
                         ),
-                    ));
+                    );
+                    if let Some(loc) = reference_locs.get(&edge) {
+                        diagnostic = diagnostic.with_loc(Some(loc.clone()));
+                    }
+                    diagnostics.push(diagnostic);
                     continue;
                 };
                 let category = target_entity.as_invariant().map(|inv| &inv.category);
@@ -638,11 +666,6 @@ impl Graph {
                     ));
                     continue;
                 }
-                let edge = Edge {
-                    src: bind.target.clone(),
-                    rel: EdgeRel::Sanitizes,
-                    dst: dst_key.clone(),
-                };
                 forward
                     .entry(bind.target.clone())
                     .or_default()

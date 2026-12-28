@@ -6,15 +6,12 @@
 //! evaluated values cover the rest, such as an ID passed to a helper.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use ael_model::{Diagnostic, EntityKind, Rule, SourceLoc};
-use kcl_ast::ast::{CallExpr, ConfigEntry, ConfigExpr, ConfigIfEntryExpr, NodeRef};
-use kcl_ast::walker::MutSelfWalker;
 use serde_json::Value;
 
-use crate::edge_args::{Declaration, config_key, keyword, ref_constructor, string_literal};
-use crate::layout::ParsedModule;
+use crate::edge_args::Declaration;
+use crate::references::{ReferenceIndex, ReferenceSite};
 
 /// Field of an `ExternRef` that a `ComponentRef` lacks. Never part of the compiled graph.
 const MARKER: &str = "external";
@@ -74,47 +71,36 @@ fn is_component(value: &Value) -> bool {
     value.get("kind").and_then(Value::as_str) == Some(EntityKind::Component.as_str())
 }
 
-/// One call of `ref.Component` or `ref.Extern` in authored source.
-#[derive(Debug)]
-struct ReferenceSite {
-    schema: DependencySchema,
-    /// Target ID, when written as a string literal.
-    target: Option<String>,
-    /// Innermost field around the call, such as `uses`.
-    field: Option<String>,
-    loc: SourceLoc,
-}
-
 /// Component references of the authored modules, and the schema that declares each target.
 #[derive(Debug)]
-pub(crate) struct ExternRefIndex {
-    sites: Vec<ReferenceSite>,
+pub(crate) struct ExternRefIndex<'a> {
+    references: &'a ReferenceIndex,
     declared: BTreeMap<String, DependencySchema>,
 }
 
-impl ExternRefIndex {
-    pub(crate) fn from_modules<'a>(
-        modules: impl IntoIterator<Item = &'a ParsedModule>,
+impl<'a> ExternRefIndex<'a> {
+    pub(crate) const fn new(
+        references: &'a ReferenceIndex,
         declared: BTreeMap<String, DependencySchema>,
     ) -> Self {
-        let mut sites = Vec::new();
-        for parsed in modules {
-            let mut walker = SiteWalker {
-                file: &parsed.path,
-                ref_modules: parsed.names_of_import("ael.ref"),
-                field: None,
-                sites: &mut sites,
-            };
-            walker.walk_module(&parsed.module);
+        Self {
+            references,
+            declared,
         }
-        Self { sites, declared }
+    }
+
+    /// Calls of `ref.Component` and `ref.Extern`.
+    fn sites(&self) -> impl Iterator<Item = (DependencySchema, &ReferenceSite)> {
+        self.references
+            .iter()
+            .filter_map(|site| Some((DependencySchema::from_constructor(&site.constructor)?, site)))
     }
 
     /// Report every reference with a literal ID whose constructor differs from the declaration.
     pub(crate) fn literal_mismatches(&self) -> impl Iterator<Item = Diagnostic> {
-        self.sites.iter().filter_map(|site| {
+        self.sites().filter_map(|(schema, site)| {
             let target = site.target.as_deref()?;
-            let declared = self.mismatch(target, site.schema)?;
+            let declared = self.mismatch(target, schema)?;
             let message = mismatch_message(target, declared, site.field.as_deref());
             Some(Diagnostic::new(Rule::SpecSchema, message).with_loc(Some(site.loc.clone())))
         })
@@ -188,9 +174,8 @@ impl ExternRefIndex {
     }
 
     fn has_literal_site(&self, target: &str, schema: DependencySchema) -> bool {
-        self.sites
-            .iter()
-            .any(|site| site.schema == schema && site.target.as_deref() == Some(target))
+        self.sites()
+            .any(|(called, site)| called == schema && site.target.as_deref() == Some(target))
     }
 
     /// Closest call with a computed ID: in the same field, then in the same file, then on the
@@ -201,9 +186,9 @@ impl ExternRefIndex {
         field: &str,
         declared: &SourceLoc,
     ) -> Option<&SourceLoc> {
-        self.sites
-            .iter()
-            .filter(|site| site.schema == schema && site.target.is_none())
+        self.sites()
+            .filter(|(called, site)| *called == schema && site.target.is_none())
+            .map(|(_, site)| site)
             .min_by_key(|site| {
                 (
                     site.field.as_deref() != Some(field),
@@ -227,63 +212,4 @@ fn mismatch_message(target: &str, declared: DependencySchema, field: Option<&str
         return format!("{cause}: `{field}` accepts only an `ael.Component`");
     }
     format!("{cause}: write `ref.{name}(\"{target}\")`")
-}
-
-struct SiteWalker<'a> {
-    file: &'a Path,
-    /// Names under which the module imports `ael.ref`.
-    ref_modules: Vec<String>,
-    field: Option<String>,
-    sites: &'a mut Vec<ReferenceSite>,
-}
-
-impl SiteWalker<'_> {
-    fn walk_entries(&mut self, items: &[NodeRef<ConfigEntry>]) {
-        for item in items {
-            let outer = self.field.clone();
-            if let Some(key) = config_key(&item.node) {
-                self.field = Some(key);
-            }
-            self.walk_expr(&item.node.value.node);
-            self.field = outer;
-        }
-    }
-}
-
-impl MutSelfWalker for SiteWalker<'_> {
-    fn walk_config_expr(&mut self, config: &ConfigExpr) {
-        self.walk_entries(&config.items);
-    }
-
-    fn walk_config_if_entry_expr(&mut self, config: &ConfigIfEntryExpr) {
-        self.walk_expr(&config.if_cond.node);
-        self.walk_entries(&config.items);
-        if let Some(orelse) = &config.orelse {
-            self.walk_expr(&orelse.node);
-        }
-    }
-
-    fn walk_call_expr(&mut self, call: &CallExpr) {
-        if let Some(schema) =
-            ref_constructor(call, &self.ref_modules).and_then(DependencySchema::from_constructor)
-        {
-            let target = call.args.first().or_else(|| keyword(call, "id"));
-            self.sites.push(ReferenceSite {
-                schema,
-                target: target.and_then(|expr| string_literal(&expr.node)),
-                field: self.field.clone(),
-                loc: SourceLoc {
-                    file: self.file.to_path_buf(),
-                    line: target.map_or(call.func.line, |expr| expr.line),
-                },
-            });
-        }
-        self.walk_expr(&call.func.node);
-        for arg in &call.args {
-            self.walk_expr(&arg.node);
-        }
-        for keyword in &call.keywords {
-            self.walk_keyword(&keyword.node);
-        }
-    }
 }

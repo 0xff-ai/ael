@@ -18,8 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ael_model::{
-    Change, Diagnostic, Entity, EntityKey, EntityKind, Graph, PackId, Rule, Severity, SourceLoc,
-    SystemContext, Term, Workspace, WorkspaceContext, normalize_context_key,
+    AuthoredLocs, Change, ChangeLocs, Diagnostic, Edge, EdgeRel, Entity, EntityKey, EntityKind,
+    Graph, PackId, Rule, SecurityBinding, Severity, SourceLoc, SystemContext, Term, WaiverLocs,
+    Workspace, WorkspaceContext, normalize_context_key,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
@@ -36,7 +37,8 @@ use crate::binds::{BindIndex, DecodedBinds, EvaluatedBind};
 use crate::cache::Snapshot;
 use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
 use crate::discovery::{
-    ContextKind, DiscoveredContext, DiscoveredEntity, RegimeField, SchemaHierarchy,
+    ContextKind, DiscoveredChange, DiscoveredContext, DiscoveredEntity, RegimeField,
+    SchemaHierarchy,
 };
 use crate::edge_args::{Declaration, EdgeArgumentIndex};
 use crate::extern_refs::{ExternRefIndex, declared_schemas};
@@ -46,6 +48,7 @@ use crate::layout::{
     reject_if_symlink, write_if_changed,
 };
 use crate::phases::PhaseIndex;
+use crate::references::ReferenceIndex;
 
 /// Report returned by [`init_workspace_with_ignores`] describing scaffolded files and enabled packs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,16 +394,17 @@ impl WorkspaceLayout {
 
         bundle.split_binds(&bind_index, &prepared.layout.ael_dir, &mut diagnostics);
 
-        let edge_arguments =
-            EdgeArgumentIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
-        let extern_refs = ExternRefIndex::from_modules(
-            live_and_ext.modules.iter().chain(&changes.modules),
-            declared_schemas(&bundle.entities),
-        );
-        diagnostics.extend(extern_refs.literal_mismatches());
+        let references =
+            ReferenceIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
+        let reference_checks = ReferenceChecks {
+            edge_arguments: EdgeArgumentIndex::from_modules(
+                live_and_ext.modules.iter().chain(&changes.modules),
+            ),
+            extern_refs: ExternRefIndex::new(&references, declared_schemas(&bundle.entities)),
+        };
+        diagnostics.extend(reference_checks.extern_refs.literal_mismatches());
         bundle.check_references(
-            &edge_arguments,
-            &extern_refs,
+            &reference_checks,
             &discovered,
             &prepared.layout.ael_dir,
             &mut diagnostics,
@@ -437,19 +441,28 @@ impl WorkspaceLayout {
         // Pass 3: Evaluate active change files with `.gen/ael` in scope.
         let active_changes = prepared.evaluate_changes(
             &changes.failed_files,
+            hierarchy.discover_changes(&changes.modules),
             &entity_by_loc,
-            &edge_arguments,
-            &extern_refs,
+            &references,
+            &reference_checks,
             &mut diagnostics,
         )?;
 
         dedup_schema_diagnostics(&mut diagnostics);
 
-        let graph = Graph::build_with_anchor_locs(
+        let locs = AuthoredLocs {
+            references: unresolved_reference_locs(
+                &declarations.entities,
+                &declarations.binds.security_binds,
+                &references,
+            ),
+            anchors: declarations.binds.anchor_locs,
+        };
+        let graph = Graph::build_with_locs(
             declarations.entities,
             declarations.binds.impl_binds,
             declarations.binds.security_binds,
-            declarations.binds.anchor_locs,
+            locs,
             prepared.enabled_packs,
             diagnostics,
         );
@@ -798,9 +811,10 @@ impl PreparedWorkspace {
     fn evaluate_changes(
         &self,
         failed_change_files: &BTreeSet<PathBuf>,
+        mut discovered: Vec<DiscoveredChange>,
         entity_by_loc: &BTreeMap<SourceLoc, EntityKey>,
-        edge_arguments: &EdgeArgumentIndex,
-        extern_refs: &ExternRefIndex,
+        references: &ReferenceIndex,
+        reference_checks: &ReferenceChecks<'_>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Vec<Change>> {
         if self.layout.change_files.is_empty() {
@@ -840,23 +854,26 @@ impl PreparedWorkspace {
             };
 
             for mut val in values {
+                let id = val.get("id").and_then(Value::as_str).unwrap_or_default();
+                let site = claim_change(&mut discovered, file, id);
+                let loc = site.as_ref().map_or(&file_loc, |site| &site.loc);
                 let declaration = Declaration {
                     label: "change.Change".to_owned(),
                     entity: None,
-                    loc: &file_loc,
+                    loc,
                 };
-                edge_arguments.check(&mut val, &declaration, diagnostics);
-                extern_refs.check(&mut val, &declaration, diagnostics);
+                reference_checks.run(&mut val, &declaration, diagnostics);
                 let mut chg: Change = serde_json::from_value(val)
                     .with_context(|| format!("deserializing Change from {}", file.display()))?;
-                chg.source_file = Some(file.clone());
+                let waiver_lines = site.as_ref().map_or(&[][..], |site| &site.waiver_lines);
+                chg.locs = change_locs(&chg, loc, waiver_lines, references);
                 if !seen_ids.insert(chg.id.clone()) {
                     diagnostics.push(
                         Diagnostic::new(
                             Rule::SpecDuplicateId,
                             format!("duplicate active Change id `{}`", chg.id),
                         )
-                        .with_loc(Some(file_loc.clone())),
+                        .with_loc(Some(loc.clone())),
                     );
                 }
                 out.push(chg);
@@ -901,8 +918,7 @@ impl LiveEvalBundle {
     /// Covers entities only: no field of a `Bind` holds a component or interface reference.
     fn check_references(
         &mut self,
-        edge_arguments: &EdgeArgumentIndex,
-        extern_refs: &ExternRefIndex,
+        checks: &ReferenceChecks<'_>,
         discovered: &[DiscoveredEntity],
         ael_dir: &Path,
         diagnostics: &mut Vec<Diagnostic>,
@@ -924,8 +940,7 @@ impl LiveEvalBundle {
                 entity: Some(&key),
                 loc: entity_locs.get(&key).copied().unwrap_or(&unknown_loc),
             };
-            edge_arguments.check(value, &declaration, diagnostics);
-            extern_refs.check(value, &declaration, diagnostics);
+            checks.run(value, &declaration, diagnostics);
         }
     }
 
@@ -1033,6 +1048,119 @@ impl LiveEvalBundle {
             entities,
             binds,
         })
+    }
+}
+
+/// Checks of evaluated references that KCL cannot express.
+struct ReferenceChecks<'a> {
+    edge_arguments: EdgeArgumentIndex,
+    extern_refs: ExternRefIndex<'a>,
+}
+
+impl ReferenceChecks<'_> {
+    /// Report invalid references in one evaluated declaration and remove what decoding rejects.
+    fn run(
+        &self,
+        value: &mut Value,
+        declaration: &Declaration<'_>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        self.edge_arguments.check(value, declaration, diagnostics);
+        self.extern_refs.check(value, declaration, diagnostics);
+    }
+}
+
+/// Authored lines of the references whose target is not in `entities`.
+fn unresolved_reference_locs(
+    entities: &[Entity],
+    security_binds: &[SecurityBinding],
+    references: &ReferenceIndex,
+) -> BTreeMap<Edge, SourceLoc> {
+    let declared: BTreeMap<&EntityKey, Option<&SourceLoc>> = entities
+        .iter()
+        .map(|entity| (&entity.key, entity.loc.as_ref()))
+        .collect();
+    let refs = entities.iter().flat_map(|entity| {
+        entity
+            .outgoing_refs()
+            .into_iter()
+            .map(|(rel, dst)| (&entity.key, rel, dst))
+    });
+    let sanitized = security_binds.iter().flat_map(|bind| {
+        bind.sanitizes
+            .iter()
+            .map(|target| (&bind.target, EdgeRel::Sanitizes, target.key()))
+    });
+    refs.chain(sanitized)
+        .filter(|(_, _, dst)| !declared.contains_key(dst))
+        .filter_map(|(src, rel, dst)| {
+            let declaration = declared.get(src).copied().flatten()?;
+            let loc = references
+                .locate(&dst, rel.as_str(), declaration, declaration.line)?
+                .clone();
+            let src = src.clone();
+            Some((Edge { src, rel, dst }, loc))
+        })
+        .collect()
+}
+
+/// Remove and return the declaration in `file` of the evaluated Change `id`: the first with that
+/// ID, else the first whose ID is computed.
+fn claim_change(
+    discovered: &mut Vec<DiscoveredChange>,
+    file: &Path,
+    id: &str,
+) -> Option<DiscoveredChange> {
+    let name = id.strip_prefix("change.");
+    let position = |matches: &dyn Fn(Option<&str>) -> bool| {
+        discovered
+            .iter()
+            .position(|change| change.loc.file == file && matches(change.id.as_deref()))
+    };
+    let index = position(&|literal| literal.is_some() && literal == name)
+        .or_else(|| position(&|literal| literal.is_none()))?;
+    Some(discovered.remove(index))
+}
+
+/// Authored lines of `change`, declared at `declaration`.
+///
+/// `waiver_lines` holds the line of each authored entry of `waivers`. When their number differs
+/// from the evaluated one, as with a comprehension, a waiver has the line of the declaration.
+fn change_locs(
+    change: &Change,
+    declaration: &SourceLoc,
+    waiver_lines: &[u64],
+    references: &ReferenceIndex,
+) -> ChangeLocs {
+    let locate = |targets: &[EntityKey], field: &str, from: u64| {
+        targets
+            .iter()
+            .filter_map(|target| {
+                let loc = references.locate(target, field, declaration, from)?;
+                Some((target.clone(), loc.clone()))
+            })
+            .collect()
+    };
+    let has_lines = waiver_lines.len() == change.waivers.len();
+    let waivers = change.waivers.iter().enumerate().map(|(index, waiver)| {
+        let line = if has_lines {
+            waiver_lines[index]
+        } else {
+            declaration.line
+        };
+        WaiverLocs {
+            declaration: Some(SourceLoc {
+                file: declaration.file.clone(),
+                line,
+            }),
+            scope: locate(&waiver.scope, "scope", line),
+        }
+    });
+    ChangeLocs {
+        declaration: Some(declaration.clone()),
+        motivated_by: locate(&change.motivated_by, "motivated_by", declaration.line),
+        deprecates: locate(&change.deprecates, "deprecates", declaration.line),
+        waivers: waivers.collect(),
     }
 }
 
@@ -1342,7 +1470,7 @@ fn relativize_text(text: &str, root: &Path) -> String {
     out
 }
 
-/// Normalize every `SourceLoc.file`, `Change.source_file`, and embedded root path inside
+/// Normalize every `SourceLoc.file` and embedded root path inside
 /// diagnostic messages in `ws` to a repo-relative path (stripping the canonical repository root
 /// parent of `ael_dir`) so CLI, cache, WASI, and JSON outputs never leak host-absolute or
 /// temporary staging paths.
@@ -1386,8 +1514,8 @@ pub(crate) fn relativize_workspace_locs_against(ws: &mut Workspace, repo_root: &
         diag.message = relativize_text(&diag.message, repo_root);
     }
     for chg in &mut ws.active_changes {
-        if let Some(file) = chg.source_file.as_mut() {
-            strip_repo_root_prefix(file, repo_root);
+        for loc in chg.locs.locs_mut() {
+            strip_repo_root_prefix(&mut loc.file, repo_root);
         }
     }
 }

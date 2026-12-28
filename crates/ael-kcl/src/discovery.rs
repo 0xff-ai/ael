@@ -107,6 +107,38 @@ impl SchemaHierarchy {
         out
     }
 
+    /// Scan parsed change modules for `change.Change` declarations, or repo-local subclasses, in
+    /// source order.
+    #[must_use]
+    pub(crate) fn discover_changes(&self, modules: &[ParsedModule]) -> Vec<DiscoveredChange> {
+        let is_change = |name: &str| (name.rsplit('.').next() == Some("Change")).then_some(());
+        let mut out = Vec::new();
+        for parsed in modules {
+            for stmt in &parsed.module.body {
+                for (schema_expr, line) in stmt_schema_exprs(&stmt.node) {
+                    let name = schema_expr.name.node.get_name();
+                    if self.resolve_via(&name, is_change).is_none() {
+                        continue;
+                    }
+                    let waiver_lines = match find_config_value(&schema_expr.config.node, "waivers")
+                    {
+                        Some(Expr::List(list)) => list.elts.iter().map(|item| item.line).collect(),
+                        _ => Vec::new(),
+                    };
+                    out.push(DiscoveredChange {
+                        id: extract_entity_id(schema_expr),
+                        waiver_lines,
+                        loc: SourceLoc {
+                            file: parsed.path.clone(),
+                            line,
+                        },
+                    });
+                }
+            }
+        }
+        out
+    }
+
     /// Fields declared by repo-local extensions of `ael.Regime`, direct or indirect, in module and
     /// declaration order.
     #[must_use]
@@ -249,6 +281,16 @@ fn ref_variables(parsed: &ParsedModule) -> BTreeMap<String, EntityKey> {
 pub struct DiscoveredEntity {
     pub key: EntityKey,
     pub loc: SourceLoc,
+}
+
+/// Statically discovered `change.Change` prior to KCL evaluation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiscoveredChange {
+    /// Argument of the declaration, when written as a string literal.
+    pub(crate) id: Option<String>,
+    /// Line of each entry of `waivers`, when written as a list.
+    pub(crate) waiver_lines: Vec<u64>,
+    pub(crate) loc: SourceLoc,
 }
 
 /// Field declared by a repo-local extension of `ael.Regime`.
