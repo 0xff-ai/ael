@@ -40,6 +40,7 @@ Tooling is pinned by `mise.toml` and `rust-toolchain.toml` (`mise install` once;
 
 - **Test public APIs and end-to-end flows**, not private helpers; assert typed data, structural invariants, and exit codes rather than brittle strings.
 - **Keep Rust tests hermetic:** never compile checked-in `.ael/` fixtures in place—copy them to a `TempDir` first.
+- **Write small test repositories inline** with `TestRepo::from_fixture`: one string for all files, indented with the test, and `# error: <rule> <text>` on the line where an error is expected.
 - **Set `AEL_NO_DAEMON=1`** in tests and scripts that invoke `ael` against temporary repositories (except daemon lifecycle tests).
 
 ## Campaigns

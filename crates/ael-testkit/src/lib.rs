@@ -5,8 +5,10 @@
 //! [`AelCommand`] runs the `ael` binary with the same isolation.
 
 mod cli;
+mod fixture;
 mod git;
 pub use cli::{AelCommand, CliOutput, DaemonGuard};
+pub use fixture::FixtureError;
 pub use git::git_cmd;
 use serde_json::Value;
 pub mod middleware;

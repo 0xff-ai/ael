@@ -17,6 +17,9 @@ use ael_model::{
     Privilege, Rule, Severity, SymbolRef, VerifierAnchor, VerifierKind, WaiverRule,
 };
 use ael_testkit::TestRepo;
+use rstest::rstest;
+
+use crate::check;
 
 const PORTABLE_KCL_MOD: &str = "\
 [package]
@@ -55,272 +58,236 @@ fn slow_kcl_evaluation_returns_a_compile_timeout() {
     assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
 }
 
-enum ExpectedRejection {
-    /// Workspace loads and emits 1 Error diagnostic matching `(rule, msg_substr)`.
-    Diag(Rule, &'static str),
-    /// Workspace loads and emits `count` Error diagnostics matching `(rule, msg_substr)`.
-    DiagN(Rule, &'static str, usize),
-    /// `load_workspace` returns `Err` whose formatted error contains every listed substring.
-    Err(&'static [&'static str]),
+#[rstest]
+#[case::sibling_directory(
+    r#"
+        //- .ael/storage/wal.k
+        ael.Component("wal") {**_doc}
+
+        //- .ael/engine/core.k
+        import ael
+        import ..storage # error: spec/import-isolation
+    "#
+)]
+#[case::sibling_file(
+    r#"
+        //- .ael/subsystems/a.k
+        import ael
+        import .b # error: spec/import-isolation
+
+        //- .ael/subsystems/b.k
+        ael.Component("b") {**_doc}
+    "#
+)]
+#[case::change_by_absolute_path(
+    r#"
+        //- .ael/engine/core.k
+        import ael
+        import changes.foo # error: spec/import-isolation
+    "#
+)]
+#[case::change_by_relative_path(
+    r#"
+        //- .ael/engine/core.k
+        import ael
+        import ..changes.foo # error: spec/import-isolation
+    "#
+)]
+#[case::subsystem_from_a_change(
+    r#"
+        //- .ael/storage/wal.k
+        ael.Component("wal") {**_doc}
+
+        //- .ael/changes/foo.k
+        import ael.change
+        import ..storage # error: spec/import-isolation
+        change.Change("foo") {title = "Fixture", statement = "S.", rationale = "R."}
+    "#
+)]
+#[case::path_outside_the_workspace(
+    r#"
+        //- .ael/system.k
+        import ael
+        import ..ext # error: spec/import-isolation escapes the `.ael/` workspace
+    "#
+)]
+fn import_isolation(#[case] fixture: &str) {
+    check(fixture);
 }
 
-type FileEntry<'a> = (&'a str, &'a str);
-type RejectionRow<'a> = (&'a str, &'a [FileEntry<'a>], ExpectedRejection);
+/// AEL exposes no KCL stdlib modules.
+#[rstest]
+fn stdlib_imports_are_rejected(
+    #[values("file", "json", "yaml", "crypto", "datetime")] module: &str,
+) {
+    check(
+        &r#"
+            //- .ael/system.k
+            import ael
+            import MODULE # error: spec/import-isolation
+        "#
+        .replace("MODULE", module),
+    );
+}
 
 #[test]
-fn compiler_diagnostics_and_rejections() {
-    use ExpectedRejection::{Diag, DiagN, Err};
-    use Rule::{SpecDuplicateId, SpecImportIsolation, SpecInvalidWaiver, SpecSchema};
+fn duplicate_entity_id() {
+    check(
+        r#"
+            //- .ael/system.k
+            ael.Component("dup") {**_doc}
+            ael.Component("dup") {**_doc} # error: spec/duplicate-id duplicate entity id
+        "#,
+    );
+}
 
-    const WAL_K: &str =
-        "import ael\nael.Component(\"wal\") { title = \"Fixture\", statement = \"WAL.\" }\n";
-    const CORE_K: &str =
-        "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n";
-    const DUP_CHG: &str = "import ael.change\nchange.Change(\"dup_chg\") { title = \"Fixture\", statement = \"A\", rationale = \"B\" }\n";
+#[test]
+fn duplicate_change_id_across_files() {
+    check(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {**_doc}
 
-    let mut cases: Vec<RejectionRow<'_>> = vec![
-        (
-            "sibling_subsystem_dir_import",
-            &[
-                (".ael/storage/wal.k", WAL_K),
-                (
-                    ".ael/engine/core.k",
-                    "import ael\nimport ..storage\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
-                ),
-            ],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "sibling_subsystem_file_import",
-            &[
-                (
-                    ".ael/subsystems/a.k",
-                    "import ael\nimport .b\nael.Component(\"a\") { title = \"Fixture\", statement = \"A\" }\n",
-                ),
-                (
-                    ".ael/subsystems/b.k",
-                    "import ael\nael.Component(\"b\") { title = \"Fixture\", statement = \"B\" }\n",
-                ),
-            ],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "live_imports_changes_absolute",
-            &[(
-                ".ael/engine/core.k",
-                "import ael\nimport changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
-            )],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "live_imports_changes_relative",
-            &[(
-                ".ael/engine/core.k",
-                "import ael\nimport ..changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
-            )],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "change_file_imports_subsystem",
-            &[
-                (".ael/storage/wal.k", WAL_K),
-                (
-                    ".ael/changes/foo.k",
-                    "import ael.change\nimport ..storage\n\
-                     change.Change(\"foo\") { title = \"Fixture\", statement = \"S.\", rationale = \"R.\" }\n",
-                ),
-            ],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "out_of_bounds_relative_import",
-            &[(
-                ".ael/system.k",
-                "import ael\nimport ..ext\nael.Component(\"root\") { title = \"Fixture\", statement = \"Root.\" }\n",
-            )],
-            Diag(SpecImportIsolation, "escapes the `.ael/` workspace"),
-        ),
-        (
-            "duplicate_entity_id",
-            &[(
-                ".ael/system.k",
-                "import ael\n\
-                 ael.Component(\"dup\") { title = \"Fixture\", statement = \"D1\" }\n\
-                 ael.Component(\"dup\") { title = \"Fixture\", statement = \"D2\" }\n",
-            )],
-            Diag(SpecDuplicateId, "duplicate entity id"),
-        ),
-        (
-            "invalid_waiver_rules_rejected",
-            &[
-                (".ael/system.k", CORE_K),
-                (
-                    ".ael/changes/bad_waiver.k",
-                    "import ael.change\nimport ael.ref\n\n\
-                     change.Change(\"bad_waiver\") {\n    \
-                         title = \"Fixture\", statement = \"Illegal waivers.\"\n    \
-                         rationale = \"Test non-waivable and unknown rule validation.\"\n    \
-                         waivers = [\n        \
-                             change.Waiver { rule = \"arch/deprecated-caller\", scope = [ref.Component(\"core\")], reason = \"Cannot waive deprecation\" }\n        \
-                             change.Waiver { rule = \"spec/*\", scope = [ref.Component(\"core\")], reason = \"Cannot waive model category\" }\n        \
-                             change.Waiver { rule = \"drift\", scope = [ref.Component(\"core\")], reason = \"Cannot waive bare category\" }\n        \
-                             change.Waiver { rule = \"bogus/not-a-rule\", scope = [ref.Component(\"core\")], reason = \"Unknown slug\" }\n    \
-                         ]\n\
-                     }\n",
-                ),
-            ],
-            DiagN(SpecInvalidWaiver, "", 4),
-        ),
-        (
-            "waiver_rule_ref_type_error",
-            &[
-                (".ael/system.k", CORE_K),
-                (
-                    ".ael/changes/ref_rule.k",
-                    "import ael.change\nimport ael.ref\n\n\
-                     change.Change(\"ref_rule\") {\n    \
-                         title = \"Fixture\", statement = \"Ref rule.\"\n    \
-                         rationale = \"Test Waiver.rule type safety.\"\n    \
-                         waivers = [\n        \
-                             change.Waiver { rule = ref.Component(\"core\"), scope = [ref.Component(\"core\")], reason = \"Invalid ref\" }\n    \
-                         ]\n\
-                     }\n",
-                ),
-            ],
-            Diag(SpecSchema, ""),
-        ),
-        (
-            "duplicate_change_id_across_files",
-            &[
-                (".ael/system.k", CORE_K),
-                (".ael/changes/a.k", DUP_CHG),
-                (".ael/changes/b.k", DUP_CHG),
-            ],
-            Diag(SpecDuplicateId, "duplicate active Change id"),
-        ),
-        (
-            "unknown_pack_in_manifest",
-            &[
-                (
-                    ".ael/kcl.mod",
-                    "[package]\nname = \"bad\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
-                     [dependencies]\nael = { path = \".gen/ael\" }\n\n\
-                     [ael]\npacks = [\"nonexistent\"]\n",
-                ),
-                (
-                    ".ael/system.k",
-                    "import ael\nael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
-                ),
-            ],
-            Err(&["unknown pack `nonexistent`"]),
-        ),
-        (
-            "external_path_dep_escaping_ael_dir",
-            &[
-                (
-                    "outside/kcl.mod",
-                    "[package]\nname = \"ext_dep\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n",
-                ),
-                ("outside/lib.k", "secret = \"nope\"\n"),
-                (
-                    ".ael/kcl.mod",
-                    "[package]\nname = \"escape_dep\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
-                     [dependencies]\nael = { path = \".gen/ael\" }\next_dep = { path = \"../outside\" }\n",
-                ),
-                (
-                    ".ael/system.k",
-                    "import ael\nimport ext_dep\nael.Component(\"c\") { title = \"Fixture\", statement = ext_dep.secret }\n",
-                ),
-            ],
-            Err(&["ext_dep", "outside `.ael/`"]),
-        ),
-        (
-            "external_ael_dep_escaping_ael_dir",
-            &[
-                (
-                    "outside-ael/kcl.mod",
-                    "[package]\nname = \"ael\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n",
-                ),
-                ("outside-ael/base.k", "# spoofed ontology\n"),
-                (
-                    ".ael/kcl.mod",
-                    "[package]\nname = \"escape_ael\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
-                     [dependencies]\nael = { path = \"../outside-ael\" }\n",
-                ),
-                (
-                    ".ael/system.k",
-                    "import ael\nael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
-                ),
-            ],
-            Err(&["ael", "outside `.ael/`"]),
-        ),
-    ];
+            //- .ael/changes/a.k
+            change.Change("dup") {**_doc, rationale = "R."}
 
-    // AEL exposes no KCL stdlib modules: every bare stdlib import is rejected by import isolation.
-    let stdlib: Vec<(String, String)> = ["file", "json", "yaml", "crypto", "datetime"]
-        .into_iter()
-        .map(|module| {
-            (
-                module.to_owned(),
-                format!(
-                    "import ael\nimport {module}\n\nael.Component(\"c\") {{ title = \"Fixture\", statement = \"C.\" }}\n"
-                ),
-            )
-        })
-        .collect();
-    let stdlib_files: Vec<[FileEntry<'_>; 1]> = stdlib
-        .iter()
-        .map(|(_, source)| [(".ael/system.k", source.as_str())])
-        .collect();
-    for (row, (module, _)) in stdlib_files.iter().zip(&stdlib) {
-        cases.push((module, row, Diag(SpecImportIsolation, "")));
-    }
+            //- .ael/changes/b.k
+            import ael.change # error: spec/duplicate-id duplicate active Change id
+            change.Change("dup") {title = "Fixture", statement = "S.", rationale = "R."}
+        "#,
+    );
+}
 
-    for (name, files, expected) in &cases {
-        let repo = workspace(files);
-        match *expected {
-            Diag(rule, msg_substr) | DiagN(rule, msg_substr, _) => {
-                let count = match *expected {
-                    DiagN(_, _, n) => n,
-                    _ => 1,
-                };
-                let ws = load_workspace(repo.root()).unwrap_or_else(|e| {
-                    panic!("case `{name}` expected diagnostic, got Err: {e:#}")
-                });
-                assert!(
-                    ws.graph.has_errors(),
-                    "case `{name}` expected errors, got {:?}",
-                    ws.graph.diagnostics
-                );
-                let matching: Vec<_> = ws
-                    .graph
-                    .diagnostics
-                    .iter()
-                    .filter(|d| {
-                        d.rule == rule
-                            && d.severity == Severity::Error
-                            && d.message.contains(msg_substr)
-                    })
-                    .collect();
-                assert_eq!(
-                    matching.len(),
-                    count,
-                    "case `{name}` expected {count}x `{rule}` matching `{msg_substr}`, got {:?}",
-                    ws.graph.diagnostics
-                );
+#[test]
+fn waiver_rule_is_not_a_reference() {
+    check(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {**_doc}
+
+            //- .ael/changes/ref_rule.k
+            _core = ref.Component("core")
+            change.Change("ref_rule") {
+                **_doc
+                rationale = "R."
+                waivers = [
+                    change.Waiver {rule = _core, scope = [_core], reason = "R."} # error: spec/schema
+                ]
             }
-            Err(substrings) => {
-                let err = load_workspace(repo.root())
-                    .expect_err(&format!("case `{name}` must return Err"));
-                let msg = format!("{err:#}");
-                for needle in substrings {
-                    assert!(
-                        msg.contains(needle),
-                        "case `{name}` error missing `{needle}`:\n{msg}"
-                    );
-                }
+        "#,
+    );
+}
+
+#[test]
+fn waivers_name_one_waivable_rule() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {**_doc}
+
+            //- .ael/changes/bad_waiver.k
+            _core = [ref.Component("core")]
+            change.Change("bad_waiver") {
+                **_doc
+                rationale = "R."
+                waivers = [
+                    change.Waiver {rule = "arch/deprecated-caller", scope = _core, reason = "Not waivable."}
+                    change.Waiver {rule = "spec/*", scope = _core, reason = "Model category."}
+                    change.Waiver {rule = "drift", scope = _core, reason = "Bare category."}
+                    change.Waiver {rule = "bogus/not-a-rule", scope = _core, reason = "Unknown rule."}
+                ]
             }
-        }
+        "#,
+    );
+    // All four errors point to line 1 of the file, and a line announces only one error.
+    let workspace = load_workspace(repo.root()).unwrap();
+    let errors: Vec<_> = workspace.graph.diagnostics.iter().map(|d| d.rule).collect();
+    assert_eq!(
+        errors,
+        [Rule::SpecInvalidWaiver; 4],
+        "{:#?}",
+        workspace.graph.diagnostics
+    );
+}
+
+#[rstest]
+#[case::unknown_pack(
+    r#"
+        //- .ael/kcl.mod
+        [package]
+        name = "bad"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        [dependencies]
+        ael = { path = ".gen/ael" }
+
+        [ael]
+        packs = ["nonexistent"]
+
+        //- .ael/system.k
+        ael.Component("c") {**_doc}
+    "#,
+    &["unknown pack `nonexistent`"]
+)]
+#[case::dependency_outside_the_workspace(
+    r#"
+        //- outside/kcl.mod
+        [package]
+        name = "ext_dep"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        //- outside/lib.k
+        secret = "nope"
+
+        //- .ael/kcl.mod
+        [package]
+        name = "escape_dep"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        [dependencies]
+        ael = { path = ".gen/ael" }
+        ext_dep = { path = "../outside" }
+
+        //- .ael/system.k
+        import ael
+        import ext_dep
+        ael.Component("c") {title = "Fixture", statement = ext_dep.secret}
+    "#,
+    &["ext_dep", "outside `.ael/`"]
+)]
+#[case::ael_outside_the_workspace(
+    r#"
+        //- outside-ael/kcl.mod
+        [package]
+        name = "ael"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        //- outside-ael/base.k
+        # spoofed ontology
+
+        //- .ael/kcl.mod
+        [package]
+        name = "escape_ael"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        [dependencies]
+        ael = { path = "../outside-ael" }
+
+        //- .ael/system.k
+        ael.Component("c") {**_doc}
+    "#,
+    &["ael", "outside `.ael/`"]
+)]
+fn invalid_manifests_are_rejected(#[case] fixture: &str, #[case] expected: &[&str]) {
+    let repo = TestRepo::from_fixture(fixture);
+    let message = format!("{:#}", load_workspace(repo.root()).unwrap_err());
+    for text in expected {
+        assert!(message.contains(text), "`{text}` is missing:\n{message}");
     }
 }
 
