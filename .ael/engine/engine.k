@@ -16,11 +16,11 @@ ael.State(ref.component("ael_engine"), "engine_session") {
         durability = "None. Lost when the process exits and rebuilt from the worktree and Git."
         isolation = "One request uses the session at a time, so none sees data that another is still refreshing."
     }
-    phases = ["cold", "loaded"]
+    phases = [ael.Phase("cold"), ael.Phase("loaded")]
     transitions = [
         ael.Transition {
-            from = "cold"
-            to = "loaded"
+            from = ref.phase("cold")
+            to = ref.phase("loaded")
             via = [
                 ref.component("ael_engine").operation("run_check")
                 ref.component("ael_engine").operation("refresh_inputs")
