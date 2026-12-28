@@ -1304,14 +1304,14 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
          ael.Operation(ref.component(\"edge\"), \"ingest\") {\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.interface(\"http\")\n    calls = [ref.component(\"edge\").operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
          ael.Operation(ref.component(\"edge\"), \"sanitize\") {\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.component(\"core\").operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
          ael.Operation(ref.component(\"core\"), \"exec\") {\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
-         impl.Bind(ref.component(\"edge\")) { code = [impl.glob(\"src/edge/**\")] }\n\
+         impl.Bind(ref.component(\"edge\")) { code = [impl.Glob(\"src/edge/**\")] }\n\
          security.Label(ref.interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
     )
     .spec(
         "bindings.k",
         "import ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         impl.Bind(ref.component(\"edge\")) {\n    code = [impl.glob(\"src/http/**\"), impl.symbol(\"EdgeServer\")]\n}\n\
-         impl.Bind(ref.invariant(\"valid_input\")) {\n    verifiers = [impl.symbol(\"test_valid\")]\n}\n\
+         impl.Bind(ref.component(\"edge\")) {\n    code = [impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]\n}\n\
+         impl.Bind(ref.invariant(\"valid_input\")) {\n    verifiers = [impl.Symbol(\"test_valid\")]\n}\n\
          security.Label(ref.component(\"core\")) { privilege = \"privileged\" }\n\
          security.Label(ref.component(\"edge\").operation(\"sanitize\")) { sanitizes = [ref.invariant(\"valid_input\")] }\n",
     );

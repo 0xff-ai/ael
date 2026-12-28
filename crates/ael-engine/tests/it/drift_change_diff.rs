@@ -1079,9 +1079,9 @@ ael.Invariant("durable") {
     title = "Fixture", statement = "Committed state survives crash."
     scope = [ref.component("core")]
 }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
 impl.Bind(ref.invariant("durable")) {
-    verifiers = [impl.symbol("test_durable")]
+    verifiers = [impl.Symbol("test_durable")]
 }
 "#,
         )
@@ -1155,7 +1155,7 @@ ael.Invariant("durable") {
     title = "Fixture", statement = "Committed state survives crash."
     scope = [ref.component("core")]
 }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
 "#,
     );
     let removed_check = engine
@@ -1186,10 +1186,10 @@ ael.Component("core") { title = "Fixture", statement = "Core." }
 ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run." }
 ael.Operation(ref.component("core"), "run2") { title = "Fixture", statement = "Run again." }
 impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/**"), impl.symbol("run")]
+    code = [impl.Glob("src/**"), impl.Symbol("run")]
 }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] }
-impl.Bind(ref.component("core").operation("run2")) { code = [impl.symbol("run")] }
+impl.Bind(ref.component("core").operation("run")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.component("core").operation("run2")) { code = [impl.Symbol("run")] }
 "#;
     let mut fixture = DriftFixture::pinned(spec, &[("src/lib.rs", "pub fn run() -> i32 { 1 }\n")]);
 
