@@ -1091,6 +1091,7 @@ export const ResolvedAnchor = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
   entity: EntityKey,
   file: z.string(),
+  foreign_owners: z.array(EntityKey).optional(),
   pinned: z.enum(['signature', 'verifier', 'label']).optional(),
   purpose: z.string().nullable().optional(),
   qualified: z.string(),

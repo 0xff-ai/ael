@@ -47,7 +47,7 @@ pub static META: LanguageMeta = LanguageMeta {
     label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
     notes: &[
         "Imports follow local `#include` chains through umbrella headers.",
-        "Symbols have no namespace. Add `file = \"src/...\"` to an anchor to choose between duplicate names such as `main` or static helpers.",
+        "Symbols have no namespace. Put the file name before a duplicate name such as `main` or a static helper to choose one: `wal::init` is `init` in `wal.c`, and `b::io::go` is `go` in `b/io.c`.",
         "An anchor on a C name picks the definition over prototypes, `extern` declarations and forward declarations.",
         "Do not list a component inside an umbrella header's include closure in `forbids`: every file that includes the header triggers `arch/forbidden-dep`. State those boundaries with a `Decision`, `effects.forbids` or `visibility = \"internal\"`, and keep `forbids` for isolated leaves, tools and external headers.",
     ],

@@ -10,10 +10,8 @@ use ael_model::{
     VerifierRef,
 };
 
-use crate::anchor_recipe::{AnchorScope, file_recipe, near_labels, recipe_guidance};
-use crate::bound::{
-    AnchorLoc, AnchorResolution, BoundWorkspace, ResolvedCodeAnchor, ResolvedVerifier,
-};
+use crate::anchor_recipe::{AnchorScope, file_recipe, near_labels};
+use crate::bound::{AnchorLoc, BoundWorkspace, ResolvedCodeAnchor, ResolvedVerifier};
 use crate::spec_fs::SpecDir;
 
 /// Result of comparing live `@ael-label` scope hashes against a baseline multiset.
@@ -170,27 +168,21 @@ impl BoundWorkspace<'_> {
                                 matches,
                             },
                         ) if expect_source => {
+                            let scope = AnchorScope::Code(owned_files);
                             let detail = match resolution {
                                 AnchorLoc::Unique(_) => continue,
-                                AnchorLoc::Missing => {
-                                    "matches no production declaration".to_string()
-                                }
+                                AnchorLoc::Missing => format!(
+                                    "matches no production declaration{}",
+                                    self.symbol_guidance(scope, sym, canon_root.as_ref())
+                                ),
                                 AnchorLoc::Ambiguous => {
-                                    AnchorResolution::format_ambiguity(&self.spans_at(matches))
+                                    scope.format_ambiguity(index, &self.spans_at(matches))
                                 }
                             };
-                            let guidance = self.symbol_guidance(
-                                AnchorScope::Code(owned_files),
-                                sym,
-                                canon_root.as_ref(),
-                            );
                             findings.push(
                                 Diagnostic::new(
                                     Rule::BindBrokenAnchor,
-                                    format!(
-                                        "{} symbol anchor `{sym}` {detail}{guidance}",
-                                        entity.key
-                                    ),
+                                    format!("{} symbol anchor `{sym}` {detail}", entity.key),
                                 )
                                 .with_entity(entity.key.clone())
                                 .with_loc(entity.loc.clone()),
@@ -213,25 +205,21 @@ impl BoundWorkspace<'_> {
                             if !expect_source {
                                 continue;
                             }
+                            let scope = AnchorScope::Code(owned_files);
                             let detail = match resolution {
                                 AnchorLoc::Unique(_) => continue,
-                                AnchorLoc::Missing => "matches no declaration".to_string(),
+                                AnchorLoc::Missing => format!(
+                                    "matches no declaration{}",
+                                    self.symbol_guidance(scope, sym, canon_root.as_ref())
+                                ),
                                 AnchorLoc::Ambiguous => {
-                                    AnchorResolution::format_ambiguity(&self.spans_at(matches))
+                                    scope.format_ambiguity(index, &self.spans_at(matches))
                                 }
                             };
-                            let guidance = self.symbol_guidance(
-                                AnchorScope::Code(owned_files),
-                                sym,
-                                canon_root.as_ref(),
-                            );
                             findings.push(
                                 Diagnostic::new(
                                     Rule::BindBrokenAnchor,
-                                    format!(
-                                        "{} symbol anchor `{sym}` {detail}{guidance}",
-                                        entity.key
-                                    ),
+                                    format!("{} symbol anchor `{sym}` {detail}", entity.key),
                                 )
                                 .with_entity(entity.key.clone())
                                 .with_loc(entity.loc.clone()),
@@ -241,9 +229,9 @@ impl BoundWorkspace<'_> {
                             if let Err(detail) =
                                 self.check_local_file(canon_root.as_ref(), &file.path)
                             {
-                                let guidance = recipe_guidance(
-                                    &AnchorScope::Code(owned_files).near_files(index, &file.path),
-                                );
+                                let guidance = AnchorScope::Code(owned_files)
+                                    .near_files(index, &file.path)
+                                    .guidance();
                                 findings.push(
                                     Diagnostic::new(
                                         Rule::BindBrokenAnchor,
@@ -267,8 +255,7 @@ impl BoundWorkspace<'_> {
                             } else {
                                 owned_files
                             };
-                            let guidance =
-                                recipe_guidance(&near_labels(index, scope, label.as_str()));
+                            let guidance = near_labels(index, scope, label.as_str()).guidance();
                             findings.push(
                                 Diagnostic::new(
                                     Rule::BindBrokenAnchor,
@@ -400,31 +387,31 @@ impl BoundWorkspace<'_> {
                     if !expect_source {
                         continue;
                     }
-                    let detail = match resolution {
+                    let scope = AnchorScope::Verification;
+                    missing.push(match resolution {
                         AnchorLoc::Unique(_) => continue,
-                        AnchorLoc::Missing => {
-                            format!("missing `verifiers` symbol `{sym}`")
-                        }
+                        AnchorLoc::Missing => format!(
+                            "missing `verifiers` symbol `{sym}`{}",
+                            self.symbol_guidance(scope, sym, canon_root)
+                        ),
                         AnchorLoc::Ambiguous => format!(
                             "ambiguous `verifiers` symbol `{sym}` ({})",
-                            AnchorResolution::format_ambiguity(&self.spans_at(matches))
+                            scope.format_ambiguity(self.index(), &self.spans_at(matches))
                         ),
-                    };
-                    let guidance = self.symbol_guidance(AnchorScope::Verification, sym, canon_root);
-                    missing.push(format!("{detail}{guidance}"));
+                    });
                 }
                 (VerifierRef::Label(label), ResolvedVerifier::Label { matches })
                     if expect_source && matches.is_empty() =>
                 {
                     let guidance =
-                        recipe_guidance(&near_labels(self.index(), scoped_files, label.as_str()));
+                        near_labels(self.index(), scoped_files, label.as_str()).guidance();
                     missing.push(format!("missing `verifiers` label `{label}`{guidance}"));
                 }
                 (VerifierRef::File(file), ResolvedVerifier::File { .. }) => {
                     if let Err(detail) = self.check_verifier_file(&file.path) {
-                        let guidance = recipe_guidance(
-                            &AnchorScope::Verification.near_files(self.index(), &file.path),
-                        );
+                        let guidance = AnchorScope::Verification
+                            .near_files(self.index(), &file.path)
+                            .guidance();
                         missing.push(format!(
                             "`verifiers` file `{}`: {detail}{guidance}",
                             file.path
@@ -452,7 +439,7 @@ impl BoundWorkspace<'_> {
         {
             return format!("\n    fix: {}", file_recipe(file));
         }
-        recipe_guidance(&scope.near_symbols(self.index(), symbol))
+        scope.near_symbols(self.index(), symbol).guidance()
     }
 }
 

@@ -22,7 +22,7 @@ use crate::drift::CoverageSummary;
 use crate::git::{GitRepo, SourceSnapshot};
 use crate::spec_fs::SpecDir;
 
-/// Outcome of resolving a single entity code anchor within its component scope.
+/// Outcome of resolving a single symbol anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnchorResolution<'a> {
     Unique(&'a SymbolSpan),
@@ -68,7 +68,9 @@ impl<'a> AnchorResolution<'a> {
         (resolution, matches)
     }
 
-    /// Structurally resolve a [`SymbolRef`] without `file#name` round-tripping.
+    /// Structurally resolve a [`SymbolRef`] without `file#name` round-tripping. Files outside
+    /// `owned_files` are searched only when nothing matches there
+    /// ([`SymbolIndex::resolve_scoped_in`]).
     #[must_use]
     pub fn resolve_scoped_ref(
         index: &'a SymbolIndex,
@@ -95,44 +97,6 @@ impl<'a> AnchorResolution<'a> {
             .collect();
         let resolution = Self::classify(&matches);
         (resolution, matches)
-    }
-
-    /// Compute the shortest unique `::`-aligned suffix (at least as specific as `qualified`)
-    /// for each candidate in an ambiguous match set, falling back to
-    /// `impl.symbol(..., file = ...)` when canonical names still collide.
-    #[must_use]
-    fn shortest_unique_suffixes(matches: &[&SymbolSpan]) -> Vec<String> {
-        matches
-            .iter()
-            .enumerate()
-            .map(|(idx, span)| {
-                for cand in span.anchor_suffixes() {
-                    let unique = matches
-                        .iter()
-                        .enumerate()
-                        .all(|(other_idx, other)| other_idx == idx || !other.matches_anchor(&cand));
-                    if unique {
-                        return cand;
-                    }
-                }
-                format!(
-                    "impl.symbol(\"{}\", file = \"{}\")",
-                    span.qualified, span.file
-                )
-            })
-            .collect()
-    }
-
-    /// Format an ambiguous candidate list with disambiguating anchor suggestions and locations.
-    #[must_use]
-    pub fn format_ambiguity(matches: &[&SymbolSpan]) -> String {
-        let suggestions = Self::shortest_unique_suffixes(matches);
-        let locations: Vec<_> = matches
-            .iter()
-            .zip(suggestions)
-            .map(|(span, suggestion)| format!("{suggestion} ({}:{})", span.file, span.start_line()))
-            .collect();
-        format!("is ambiguous across {}", locations.join(", "))
     }
 }
 
@@ -796,7 +760,8 @@ impl<'a> BoundWorkspace<'a> {
             .map_or(&EMPTY_FILES, |cmp| self.owned_files_for_component(&cmp))
     }
 
-    /// Resolve a [`SymbolRef`] scoped to `owned_files`.
+    /// Resolve a [`SymbolRef`] in `owned_files`, then in every production declaration
+    /// ([`SymbolIndex::resolve_scoped_in`]).
     #[must_use]
     pub fn resolve_scoped_symbol_ref(
         &self,
@@ -806,8 +771,7 @@ impl<'a> BoundWorkspace<'a> {
         AnchorResolution::resolve_scoped_ref(self.index, owned_files, sym)
     }
 
-    /// Resolve a [`SymbolRef`] automatically scoped to `entity_key`'s memoized owning component
-    /// files.
+    /// [`Self::resolve_scoped_symbol_ref`] over the memoized files of `entity_key`'s component.
     #[must_use]
     pub fn resolve_symbol_for(
         &self,
@@ -816,6 +780,24 @@ impl<'a> BoundWorkspace<'a> {
     ) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
         let owned_files = self.owned_files_for_entity(entity_key);
         AnchorResolution::resolve_scoped_ref(self.index, owned_files, sym)
+    }
+
+    /// Primary owners of the file of `span`, when `entity_key`'s component does not own that file.
+    /// Empty when it does, when no component owns the file, or when the entity has no component.
+    pub(crate) fn foreign_owners(
+        &self,
+        entity_key: &EntityKey,
+        span: &SymbolSpan,
+    ) -> Vec<EntityKey> {
+        let file = span.file.as_str();
+        match self.graph.owning_component(entity_key) {
+            Some(component) if !self.owned_files_for_component(&component).contains(file) => self
+                .primary_file_components(file)
+                .into_iter()
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Resolve a verification [`SymbolRef`] (`impl.Bind.verifiers`) repo-wide.

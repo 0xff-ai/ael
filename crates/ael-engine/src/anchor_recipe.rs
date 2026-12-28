@@ -4,6 +4,7 @@ use std::path::Path;
 
 use ael_ast::{SymbolIndex, SymbolSpan};
 use ael_model::{EntityKey, Pinfile, SymbolRef};
+use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -23,15 +24,6 @@ pub(crate) enum AnchorScope<'a> {
     Verification,
 }
 
-fn is_flat_namespace(span: &SymbolSpan) -> bool {
-    span.language().is_some_and(|lang| {
-        ael_langs::builtins()
-            .meta_expect(lang)
-            .capabilities
-            .flat_namespace
-    })
-}
-
 impl AnchorScope<'_> {
     fn resolve<'a>(
         self,
@@ -44,43 +36,59 @@ impl AnchorScope<'_> {
         }
     }
 
+    /// The shortest `impl.symbol` name that resolves to `span` in this scope, or that name with
+    /// `file` when every suffix of the qualified name also matches another declaration.
     pub(crate) fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
-        let key = declaration_key(span);
-        if !is_flat_namespace(span) {
-            let (_, matches) = self.resolve(index, &SymbolRef::new(&span.name));
-            if let [found] = matches.as_slice()
-                && declaration_key(found) == key
-            {
-                return Some(format!("impl.symbol({})", quoted(&span.name)));
-            }
+        let resolves = |reference: &SymbolRef| {
+            matches!(
+                self.resolve(index, reference).0,
+                AnchorResolution::Unique(found) if declaration_key(found) == declaration_key(span)
+            )
+        };
+        if let Some(name) = span
+            .anchor_suffixes()
+            .into_iter()
+            .find(|name| resolves(&SymbolRef::new(name)))
+        {
+            return Some(format!("impl.symbol({})", quoted(&name)));
         }
-        self.file_scoped_recipe(index, span)
+        let file = span.file.as_str();
+        resolves(&SymbolRef::in_file(&span.qualified, file)).then(|| {
+            format!(
+                "impl.symbol({}, file={})",
+                quoted(&span.qualified),
+                quoted(file)
+            )
+        })
     }
 
-    fn file_scoped_recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
-        let key = declaration_key(span);
-        for name in [&span.name, &span.qualified] {
-            let scoped = SymbolRef::in_file(name, span.file.as_str());
-            if let (AnchorResolution::Unique(found), _) = self.resolve(index, &scoped)
-                && declaration_key(found) == key
-            {
-                return Some(format!(
-                    "impl.symbol({}, file={})",
-                    quoted(name),
-                    quoted(span.file.as_str())
-                ));
-            }
-        }
-        None
+    /// Describe an ambiguous anchor by its candidates, in index order. The author has to choose,
+    /// so none is offered as the fix.
+    pub(crate) fn format_ambiguity(self, index: &SymbolIndex, matches: &[&SymbolSpan]) -> String {
+        let candidates = matches.iter().map(|span| {
+            let name = self
+                .recipe(index, span)
+                .unwrap_or_else(|| span.canonical_name().into_owned());
+            format!("`{name}` ({}:{})", span.file, span.start_line())
+        });
+        format!("is ambiguous across {}", candidates.format(", "))
     }
 
-    pub(crate) fn near_symbols(self, index: &SymbolIndex, missing: &SymbolRef) -> Vec<String> {
+    /// Declarations with a name close to `missing`, from the files [`Self::resolve`] searches first.
+    pub(crate) fn near_symbols(self, index: &SymbolIndex, missing: &SymbolRef) -> NearRecipes {
         match self {
-            Self::Code(files) => self.rank_symbols(
-                index,
-                missing,
-                files.iter().flat_map(|file| index.file(file)),
-            ),
+            Self::Code(files) => {
+                let owned = self.rank_symbols(
+                    index,
+                    missing,
+                    files.iter().flat_map(|file| index.file(file)),
+                );
+                if owned.is_empty() {
+                    let production = index.spans().iter().filter(|span| span.is_production());
+                    return self.rank_symbols(index, missing, production);
+                }
+                owned
+            }
             Self::Verification => self.rank_symbols(
                 index,
                 missing,
@@ -91,7 +99,7 @@ impl AnchorScope<'_> {
         }
     }
 
-    pub(crate) fn near_files(self, index: &SymbolIndex, missing: &str) -> Vec<String> {
+    pub(crate) fn near_files(self, index: &SymbolIndex, missing: &str) -> NearRecipes {
         match self {
             Self::Code(files) => near_files(missing, files.iter().map(String::as_str)),
             Self::Verification => near_files(missing, index.verification_files()),
@@ -103,7 +111,7 @@ impl AnchorScope<'_> {
         index: &SymbolIndex,
         missing: &SymbolRef,
         spans: impl IntoIterator<Item = &'a SymbolSpan>,
-    ) -> Vec<String> {
+    ) -> NearRecipes {
         let name = missing.name.rsplit([':', '.']).next().expect("symbol name");
         let declarations: Vec<&SymbolSpan> = spans
             .into_iter()
@@ -126,7 +134,7 @@ impl AnchorScope<'_> {
     }
 }
 
-fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> NearRecipes {
     rank_recipes(
         missing,
         paths.into_iter().map(|path| (path, path)),
@@ -138,7 +146,7 @@ pub(crate) fn near_labels(
     index: &SymbolIndex,
     files: &BTreeSet<String>,
     missing: &str,
-) -> Vec<String> {
+) -> NearRecipes {
     let labels = files.iter().flat_map(|file| index.file_labels(file));
     rank_recipes(
         missing,
@@ -147,11 +155,38 @@ pub(crate) fn near_labels(
     )
 }
 
+/// Up to two binding recipes for a missing anchor, closest first.
+#[derive(Debug, Default)]
+pub(crate) struct NearRecipes {
+    recipes: Vec<String>,
+    /// The missing name exists, but in several declarations: choosing one is up to the author.
+    ambiguous: bool,
+}
+
+impl NearRecipes {
+    fn is_empty(&self) -> bool {
+        self.recipes.is_empty()
+    }
+
+    /// Diagnostic lines listing the recipes, with the closest as the fix unless they are ambiguous.
+    pub(crate) fn guidance(&self) -> String {
+        let Some(first) = self.recipes.first() else {
+            return String::new();
+        };
+        let near = format!("\n    near: {}", self.recipes.join(", "));
+        if self.ambiguous {
+            near
+        } else {
+            format!("{near}\n    fix: {first}")
+        }
+    }
+}
+
 fn rank_recipes<'a, T>(
     missing: &str,
     candidates: impl IntoIterator<Item = (&'a str, T)>,
     recipe: impl Fn(T) -> Option<(bool, String)>,
-) -> Vec<String> {
+) -> NearRecipes {
     let length = missing.chars().count();
     let max_distance = (length / 3 + 1).min(3);
     let mut closest = BTreeSet::new();
@@ -169,14 +204,14 @@ fn rank_recipes<'a, T>(
             }
         }
     }
-    closest.into_iter().map(|(_, _, recipe)| recipe).collect()
-}
-
-pub(crate) fn recipe_guidance(candidates: &[String]) -> String {
-    let Some(first) = candidates.first() else {
-        return String::new();
-    };
-    format!("\n    near: {}\n    fix: {first}", candidates.join(", "))
+    NearRecipes {
+        ambiguous: closest
+            .iter()
+            .filter(|(distance, ..)| *distance == 0)
+            .count()
+            > 1,
+        recipes: closest.into_iter().map(|(_, _, recipe)| recipe).collect(),
+    }
 }
 
 /// Options controlling structured `ael scan --anchors`.
@@ -364,25 +399,13 @@ impl AnchorDeclRow {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let unique_short = !is_flat_namespace(span)
-            && {
-                let mut eligible = matches
-                    .iter()
-                    .copied()
-                    .filter(|s| !is_verification || s.is_verifier_eligible());
-                matches!((eligible.next(), eligible.next()), (Some(found), None) if declaration_key(found) == key)
-            };
-        let recipe = if unique_short {
-            Some(format!("impl.symbol({})", quoted(&span.name)))
+        let no_files = BTreeSet::new();
+        let scope = if is_verification {
+            AnchorScope::Verification
         } else {
-            let empty_files = BTreeSet::new();
-            let scope = if is_verification {
-                AnchorScope::Verification
-            } else {
-                AnchorScope::Code(&empty_files)
-            };
-            scope.file_scoped_recipe(index, span)
+            AnchorScope::Code(&no_files)
         };
+        let recipe = scope.recipe(index, span);
         let resolution_status = match (&recipe, colliding_files.is_empty()) {
             (Some(_), true) => AnchorResolutionStatus::Unique,
             (Some(_), false) => AnchorResolutionStatus::Ambiguous,

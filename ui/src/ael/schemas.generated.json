@@ -2618,6 +2618,13 @@
           "file": {
             "type": "string"
           },
+          "foreign_owners": {
+            "description": "Primary owners of `file` when a `code` symbol resolved outside the files of the entity's\nown component. Empty for every other anchor. The anchor changes neither ownership nor\nboundaries.",
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          },
           "pinned": {
             "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.",
             "enum": ["signature", "verifier", "label"],
@@ -9223,6 +9230,13 @@
           },
           "file": {
             "type": "string"
+          },
+          "foreign_owners": {
+            "description": "Primary owners of `file` when a `code` symbol resolved outside the files of the entity's\nown component. Empty for every other anchor. The anchor changes neither ownership nor\nboundaries.",
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
           },
           "pinned": {
             "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.",

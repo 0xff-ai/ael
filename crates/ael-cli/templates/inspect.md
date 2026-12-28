@@ -57,7 +57,7 @@ _Run these tests separately. AEL resolves anchors only._
 
 ## Anchors & behavior
 {%- for a in related_anchors %}
-- `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{% if let Some(kind) = a.pinned %} [PINNED: {{ kind }}]{% endif %}
+- `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{% if !a.foreign_owners.is_empty() %} (owned by {{ self::code_list(a.foreign_owners) }}){% endif %}{% if let Some(kind) = a.pinned %} [PINNED: {{ kind }}]{% endif %}
   {%- if let Some(purpose) = a.purpose %} — {{ purpose }}{% endif %}
   {%- if a.dirty %} [DIRTY]{% endif %}
 {%- endfor %}
