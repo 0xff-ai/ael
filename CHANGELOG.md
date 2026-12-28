@@ -41,6 +41,12 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   one that holds in more as a change.
 - `ael check` warns about a regime field that no `holds_in` uses
   (`lint/unused-regime-field`).
+- Experimental: `ael.Slice` names one capability and lists the entities that take
+  part in it, across components. `ael inspect slice.<id>` shows the members, the
+  components they cross, and connected entities that the list leaves out.
+  `ael contract` names the slices that a file implements, and `ael map` and the
+  Workbench list them. A slice never changes the result of a check. It may
+  change or go away in a later release.
 - `ael diff --fail-on=review-required` exits 1 on verifier re-pins and every
   other change that needs review, so CI can block them. `--fail-on=breaking` is
   the new spelling of `--fail-on-breaking`, which still works

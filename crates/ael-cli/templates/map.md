@@ -35,6 +35,7 @@ intent: {{ map.facets.intent }} | architecture: {{ map.facets.architecture }} | 
 {{- ids("Requirements", map.facets.requirements) }}
 {{- ids("Decisions", map.facets.decisions) }}
 {{- ids("Flows", map.facets.flows) }}
+{{- ids("Slices", map.facets.slices) }}
 {%- endif %}
 {%- if map.corpus_status == CorpusStatus::Partial %}
 

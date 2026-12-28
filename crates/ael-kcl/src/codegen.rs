@@ -30,6 +30,7 @@ pub const ONTOLOGY_FILES: &[(&str, &str)] = &[
         "reasoning.k",
         include_str!("../../../schema/ael/reasoning.k"),
     ),
+    ("view.k", include_str!("../../../schema/ael/view.k")),
     ("ref/ref.k", include_str!("../../../schema/ael/ref/ref.k")),
     (
         "impl/bind.k",

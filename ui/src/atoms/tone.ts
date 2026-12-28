@@ -17,6 +17,19 @@ export interface LayerTone {
   groupHoverDecoration: string;
 }
 
+/** Neutral stand-in for chips that belong to no layer (the fold chip) and for views. */
+const NEUTRAL: LayerTone = {
+  text: 'text-secondary',
+  bg: 'bg-secondary',
+  tint: 'bg-panel',
+  border: 'border-tertiary',
+  decoration: 'decoration-tertiary',
+  textInv: 'text-on-invert',
+  hoverTint: 'hover:bg-panel',
+  hoverBorder: 'hover:border-tertiary',
+  groupHoverDecoration: 'group-hover:decoration-tertiary',
+};
+
 export const TONE: Record<Layer, LayerTone> = {
   intent: {
     text: 'text-layer-intent',
@@ -62,19 +75,7 @@ export const TONE: Record<Layer, LayerTone> = {
     hoverBorder: 'hover:border-layer-reasoning',
     groupHoverDecoration: 'group-hover:decoration-layer-reasoning',
   },
-};
-
-/** Neutral stand-in for chips that belong to no layer (the fold chip). */
-const NEUTRAL: LayerTone = {
-  text: 'text-secondary',
-  bg: 'bg-secondary',
-  tint: 'bg-panel',
-  border: 'border-tertiary',
-  decoration: 'decoration-tertiary',
-  textInv: 'text-on-invert',
-  hoverTint: 'hover:bg-panel',
-  hoverBorder: 'hover:border-tertiary',
-  groupHoverDecoration: 'group-hover:decoration-tertiary',
+  view: NEUTRAL,
 };
 
 export const tone = (layer: Layer | undefined): LayerTone =>

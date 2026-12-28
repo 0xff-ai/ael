@@ -178,6 +178,8 @@ function stubBody(kind: EntityKind): EntityBody {
       return { Tradeoff: {} };
     case 'assumption':
       return { Assumption: { if_broken: 'breaks' } };
+    case 'slice':
+      return { Slice: { members: [] } };
   }
 }
 

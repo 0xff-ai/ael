@@ -38,6 +38,7 @@ const PHRASE: Record<CoreEdgeRel, string> = {
   affects: 'affected by',
   via: 'mediates',
   sides: 'traded off in',
+  members: 'member of',
 };
 
 const isCore = (rel: string): rel is CoreEdgeRel => Object.hasOwn(PHRASE, rel);

@@ -145,6 +145,8 @@ pub(crate) enum EntityLayer {
     Architecture,
     Behavior,
     Reasoning,
+    /// Selections of entities of the other layers, which add no claim of their own.
+    View,
 }
 
 macro_rules! define_entities {
@@ -162,7 +164,7 @@ macro_rules! define_entities {
             }
         ),+ $(,)?
     ) => {
-        /// The 10 canonical entity kinds in AEL.
+        /// The 11 canonical entity kinds in AEL.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityKind {
@@ -173,8 +175,8 @@ macro_rules! define_entities {
         }
 
         impl EntityKind {
-            /// All 10 canonical entity kinds in display order.
-            pub const ALL: [Self; 10] = [$(Self::$variant),+];
+            /// All 11 canonical entity kinds in display order.
+            pub const ALL: [Self; 11] = [$(Self::$variant),+];
 
             /// Obligations whose last verifier is protected by the semantic diff gate.
             pub const OBLIGATIONS: &'static [Self] = &[
@@ -247,7 +249,7 @@ macro_rules! define_entities {
             }
         }
 
-        /// Discriminated union of all 10 strongly typed core entity specifications.
+        /// Discriminated union of all 11 strongly typed core entity specifications.
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityBody {
@@ -433,6 +435,16 @@ define_entities! {
         accessor: as_assumption,
         layer: Reasoning,
         fields: ["if_broken"],
+    },
+    Slice {
+        name: "slice",
+        schema: "Slice",
+        ref_alias: SliceRef,
+        tag: SliceTag,
+        spec: SliceSpec,
+        accessor: as_slice,
+        layer: View,
+        fields: ["members"],
     },
 }
 
@@ -1337,6 +1349,18 @@ pub struct AssumptionSpec {
     pub if_broken: String,
 }
 
+/// Typed body of a `Slice` entity (`schema/ael/view.k`).
+///
+/// The compiler rejects an empty list, a duplicate member, and a member that is itself a slice.
+#[serde_as]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SliceSpec {
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
+    pub members: Vec<EntityKey>,
+}
+
 /// A declared limit of the evidence for an obligation.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1815,6 +1839,7 @@ impl Entity {
                 }
                 push_typed(&mut refs, EdgeRel::Assumes, &t.assumes);
             }
+            EntityBody::Slice(s) => push_keys(&mut refs, EdgeRel::Members, &s.members),
             EntityBody::Requirement(_) | EntityBody::Assumption(_) => {}
         }
 

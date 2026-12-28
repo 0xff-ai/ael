@@ -12,6 +12,7 @@ const KIND_TITLE: Record<EntityKind, [singular: string, plural: string]> = {
   decision: ['Decision', 'Decisions'],
   tradeoff: ['Tradeoff', 'Tradeoffs'],
   assumption: ['Assumption', 'Assumptions'],
+  slice: ['Slice', 'Slices'],
 };
 
 /** Sentence-case English name of an entity kind (singular by default, plural when `count !== 1`). */

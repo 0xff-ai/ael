@@ -151,6 +151,7 @@ const LAYER_VAR: Record<Layer, string> = {
   architecture: '--ael-layer-architecture',
   behavior: '--ael-layer-behavior',
   reasoning: '--ael-layer-reasoning',
+  view: '--ael-secondary',
 };
 
 function draw(

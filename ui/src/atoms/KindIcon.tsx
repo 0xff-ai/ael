@@ -9,6 +9,7 @@ import {
   ScalesIcon,
   ShieldCheckIcon,
   SignpostIcon,
+  StackIcon,
   TargetIcon,
 } from '@phosphor-icons/react';
 import type { EntityKind } from '../ael/keys';
@@ -25,6 +26,7 @@ const ICONS: Record<EntityKind, Icon> = {
   decision: SignpostIcon,
   tradeoff: ScalesIcon,
   assumption: QuestionIcon,
+  slice: StackIcon,
 };
 
 interface KindIconProps {

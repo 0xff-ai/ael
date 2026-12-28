@@ -26,6 +26,32 @@
 {%- if !root.details.is_empty() %}
 {{ detail_lines(root.details, "") }}
 {%- endif %}
+{%- if let Some(view) = slice %}
+
+## Members
+{%- for (kind, members) in view.members %}
+
+**{{ kind }}**
+{%- for member in members %}
+- `{{ member.entity }}` — {{ self::one_line(member.statement) }}
+{%- endfor %}
+{%- endfor %}
+{%- if !view.components.is_empty() %}
+
+## Components crossed
+{%- for entry in view.components %}
+- `{{ entry.component }}`{% if !entry.owns.is_empty() %} owns {{ self::code_list(entry.owns.iter()) }}{% endif %}
+{%- endfor %}
+{%- endif %}
+{%- if !view.connected.is_empty() %}
+
+## Connected but not listed
+{%- for (connection, reason) in view.connected %}
+- `{{ connection.entity }}` — {{ self::one_line(connection.statement) }}
+  - {{ reason }}
+{%- endfor %}
+{%- endif %}
+{%- endif %}
 {%- else -%}
 # Context: {{ title }}
 {%- if empty_entities %}

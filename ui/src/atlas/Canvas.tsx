@@ -572,6 +572,7 @@ const LAYER_BORDER: Record<Layer, string> = {
   architecture: 'border-layer-architecture',
   behavior: 'border-layer-behavior',
   reasoning: 'border-layer-reasoning',
+  view: 'border-tertiary',
 };
 
 /**
@@ -592,6 +593,7 @@ const PLATE: Record<Layer, string> = {
   architecture: '--ael-plate-architecture',
   behavior: '--ael-plate-behavior',
   reasoning: '--ael-plate-reasoning',
+  view: '--ael-plate-base',
 };
 
 /** Each open container's surfaces; containers come before their members. */

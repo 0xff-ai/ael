@@ -77,7 +77,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     }));
 
     let functions = &module(&reference, "ael.ref").functions;
-    let names = "Requirement Invariant Component Extern Interface State Operation Flow Decision Tradeoff Assumption Phase";
+    let names = "Requirement Invariant Component Extern Interface State Operation Flow Decision Tradeoff Assumption Slice Phase";
     let actual = functions.iter().map(|f| f.name.as_str());
     assert!(actual.eq(names.split_whitespace()));
     let decision = functions.iter().find(|f| f.name == "Decision").unwrap();
@@ -286,7 +286,7 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
     let change = reference.filter("change").unwrap();
     assert!(change.modules[0].schemas.iter().any(|s| s.name == "Waiver"));
     let constructors = reference.filter("ref").unwrap();
-    assert_eq!(module(&constructors, "ael.ref").functions.len(), 12);
+    assert_eq!(module(&constructors, "ael.ref").functions.len(), 13);
     for path in ["arch", "impl"] {
         let result = reference.filter(path).unwrap();
         assert_eq!(result.modules[0].module, format!("ael.{path}"));

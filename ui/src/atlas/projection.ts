@@ -76,6 +76,7 @@ const RAIL_KINDS = [
   'requirement',
   'tradeoff',
   'assumption',
+  'slice',
 ] as const satisfies readonly EntityKind[];
 type RailKind = (typeof RAIL_KINDS)[number];
 

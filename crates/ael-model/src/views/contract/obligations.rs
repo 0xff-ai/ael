@@ -11,6 +11,7 @@ use crate::entity::{ComponentForbid, EntityKey, EntityKind};
 use crate::graph::Graph;
 use crate::views::context::ForbiddenOrigins;
 use crate::views::dependency::DependencyDto;
+use crate::views::slice::slices_of;
 
 /// Whether contract derivation has a live source index or only declared spec bindings.
 #[derive(Default)]
@@ -178,6 +179,17 @@ impl<'a> ContractObligations<'a> {
     /// Assemble the complete [`EditContract`], including canonical `also_in_scope` computation.
     #[must_use]
     pub fn into_edit_contract(self, frame: EditContractFrame) -> EditContract {
+        let implemented = self
+            .local
+            .entities
+            .iter()
+            .chain(&self.scope.primary)
+            .copied()
+            .chain(&self.scope.ancestors);
+        let slices = slices_of(self.graph, implemented)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         let mut contract = EditContract {
             canonical: frame.canonical,
             resolution_note: frame.resolution_note,
@@ -204,6 +216,7 @@ impl<'a> ContractObligations<'a> {
             invariants: self.rules.invariants.into_values().collect(),
             assumptions: self.rules.assumptions,
             also_in_scope: super::AlsoInScopeDto::default(),
+            slices,
             target_symbol: None,
             test_protection: None,
         };

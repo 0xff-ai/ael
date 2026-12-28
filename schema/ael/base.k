@@ -6,8 +6,8 @@ references. KCL checks their types and AEL checks that their targets exist.
 Write `.ael/` as the system is today. Git keeps the history, so edit or delete an entity once it stops being true.
 """
 
-# Canonical entity kind discriminator across the 10 core AEL kinds.
-type EntityKind = "requirement" | "invariant" | "component" | "interface" | "state" | "operation" | "flow" | "decision" | "tradeoff" | "assumption"
+# Canonical entity kind discriminator across the 11 core AEL kinds.
+type EntityKind = "requirement" | "invariant" | "component" | "interface" | "state" | "operation" | "flow" | "decision" | "tradeoff" | "assumption" | "slice"
 
 schema Ref:
     """Typed handle referencing an AEL entity by `(kind, id)`. Construct via `import ael.ref`."""
@@ -56,6 +56,10 @@ schema TradeoffRef(Ref):
 schema AssumptionRef(Ref):
     """Ref to `Assumption` (`ref.Assumption`)."""
     kind = "assumption"
+
+schema SliceRef(Ref):
+    """Ref to `Slice` (`ref.Slice`). AEL rejects it in every built-in field."""
+    kind = "slice"
 
 schema ComponentRef(Ref):
     """Ref to `Component` (`ref.Component`).
@@ -120,7 +124,7 @@ schema Bind:
     """
 
 schema Entity(Documented):
-    """Base schema inherited by all 10 core AEL entity kinds (do not instantiate directly)."""
+    """Base schema inherited by all 11 core AEL entity kinds (do not instantiate directly)."""
     id: str # Stable canonical `snake_case` identifier, unique within its `kind`.
     kind: EntityKind # Fixed discriminator set automatically by each concrete entity schema.
     subtype?: str # Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.

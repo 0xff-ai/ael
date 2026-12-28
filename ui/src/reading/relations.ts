@@ -31,6 +31,7 @@ const ACTIVE: Record<CoreEdgeRel, string> = {
   affects: 'affects',
   via: 'via',
   sides: 'weighs',
+  members: 'groups',
 };
 
 const isCore = (rel: string): rel is CoreEdgeRel => Object.hasOwn(ACTIVE, rel);
@@ -66,6 +67,7 @@ const REL_ORDER: readonly string[] = [
   'sanitizes',
   'via',
   'sides',
+  'members',
 ];
 
 export interface RelGroup {

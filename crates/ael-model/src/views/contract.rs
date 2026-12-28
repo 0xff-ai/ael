@@ -172,6 +172,10 @@ pub struct EditContract {
     /// Other entities in scope that the contract does not list, for `ael inspect`.
     #[serde(default, skip_serializing_if = "AlsoInScopeDto::is_empty")]
     pub also_in_scope: AlsoInScopeDto,
+    /// Slices with a member that the path implements: an entity bound to code in it, or a
+    /// component that owns it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slices: Vec<String>,
     /// Focused symbol details when queried via `FILE#SYMBOL` or `--symbol NAME`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_symbol: Option<SymbolContractFocusDto>,

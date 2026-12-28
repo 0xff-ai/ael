@@ -62,6 +62,8 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
         return [...fact('via', body.spec.via), ...fact('assumes', body.spec.assumes)];
       case 'assumption':
         return [];
+      case 'slice':
+        return fact('members', body.spec.members);
     }
   })();
   return facts.slice(0, PEEK_FACTS);
