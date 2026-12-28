@@ -1029,7 +1029,7 @@ impl VetReport {
 
 #[cfg(test)]
 mod tests {
-    use ael_testkit::{TestRepo, kcl};
+    use ael_testkit::TestRepo;
 
     use crate::{Engine, EngineConfig, VetOptions, init_workspace_with_auto_ignores};
 
@@ -1293,25 +1293,29 @@ mod tests {
     fn vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision() {
         let repo = TestRepo::new();
         repo.with_kcl_mod("mixed_repo", &[]);
-        repo.write("src/core/a.ts", "export const a = 1;\n");
-        repo.write(
-            "src/api/index.ts",
-            "import { a } from '../core/a';\nexport const v = a;\n",
-        );
-        repo.write("native/b.h", "int b(void);\n");
-        repo.write(
-            "native/a.c",
-            "#include \"b.h\"\nint a(void) { return b(); }\n",
-        );
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Core TS.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
-ael.Component("api") { title = "API", statement = "API TS.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
-ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Component("native_a") { title = "Native A", statement = "C caller.", binds = [impl.Bind {code = [impl.Glob("native/a.c")]}] }
-ael.Component("native_b") { title = "Native B", statement = "C callee.", binds = [impl.Bind {code = [impl.Glob("native/b.h")]}] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- src/core/a.ts
+                export const a = 1;
+
+                //- src/api/index.ts
+                import { a } from '../core/a';
+                export const v = a;
+
+                //- native/b.h
+                int b(void);
+
+                //- native/a.c
+                #include "b.h"
+                int a(void) { return b(); }
+
+                //- .ael/system.k
+                ael.Component("core") { title = "Core", statement = "Core TS.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+                ael.Component("api") { title = "API", statement = "API TS.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
+                ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Component("native_a") { title = "Native A", statement = "C caller.", binds = [impl.Bind {code = [impl.Glob("native/a.c")]}] }
+                ael.Component("native_b") { title = "Native B", statement = "C callee.", binds = [impl.Bind {code = [impl.Glob("native/b.h")]}] }
+            "#,
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();

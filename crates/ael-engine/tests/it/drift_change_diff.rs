@@ -1114,25 +1114,24 @@ fn deleting_last_indexed_source_file_still_flags_broken_anchors() {
 fn base_protected_pin_handles_test_only_edits_fake_repin_stale_restore_and_removed_verifiers() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Invariant("durable") {
+                    category = "safety"
+                    title = "Fixture", statement = "Committed state survives crash."
+                    scope = [ref.Component("core")]
+                    binds = [impl.Bind {verifiers = [impl.Symbol("test_durable")]}]
+                }
 
-ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Invariant("durable") {
-    category = "safety"
-    title = "Fixture", statement = "Committed state survives crash."
-    scope = [ref.Component("core")]
-    binds = [impl.Bind {verifiers = [impl.Symbol("test_durable")]}]
-}
-"#,
-        )
-        .write("src/lib.rs", "pub fn save() -> bool { true }\n")
-        .write(
-            "tests/durable_test.rs",
-            "#[test]\nfn test_durable() { assert!(true); }\n",
+                //- src/lib.rs
+                pub fn save() -> bool { true }
+
+                //- tests/durable_test.rs
+                #[test]
+                fn test_durable() { assert!(true); }
+            "#,
         );
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1187,19 +1186,16 @@ ael.Invariant("durable") {
     );
 
     // The last verifier is both a semantic break and a reviewable pin change.
-    repo.spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Invariant("durable") {
-    category = "safety"
-    title = "Fixture", statement = "Committed state survives crash."
-    scope = [ref.Component("core")]
-}
-"#,
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Invariant("durable") {
+                category = "safety"
+                title = "Fixture", statement = "Committed state survives crash."
+                scope = [ref.Component("core")]
+            }
+        "#,
     );
     let removed_check = engine
         .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)

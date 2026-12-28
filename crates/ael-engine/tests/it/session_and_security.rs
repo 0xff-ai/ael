@@ -189,27 +189,24 @@ fn split_invalidation_reloads_only_stale_layers() {
     assert_eq!(engine.cached_index().unwrap().resolve("beta").count(), 1);
 
     // 3. Editing `.ael/system.k` without changing `policy.ignore` recompiles KCL ONLY.
-    repo.spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") { title = "Fixture", statement = "Core service updated.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Operation("run") {
-    owner = ref.Component("core")
-    title = "Fixture"
-    statement = "Run primary logic."
-    binds = [
-        impl.Bind {
-            code = [
-                impl.Symbol("alpha")
-                impl.Symbol("beta")
-            ]
-        }
-    ]
-}
-"#,
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Fixture", statement = "Core service updated.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Fixture"
+                statement = "Run primary logic."
+                binds = [
+                    impl.Bind {
+                        code = [
+                            impl.Symbol("alpha")
+                            impl.Symbol("beta")
+                        ]
+                    }
+                ]
+            }
+        "#,
     );
     let s4 = engine.refresh_if_stale().unwrap();
     assert!(s4.spec_reloaded && !s4.source_reloaded);
@@ -819,9 +816,11 @@ fn readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config() {
     for case in cases {
         let mut repo = TestRepo::new();
         write_minimal_workspace(&repo);
-        repo.spec(
-            "sub/nested.k",
-            "import ael\nael.Requirement(\"nested_req\") { title = \"Fixture\", statement = \"Nested spec.\" }\n",
+        repo.write_fixture(
+            r#"
+                //- .ael/sub/nested.k
+                ael.Requirement("nested_req") { title = "Fixture", statement = "Nested spec." }
+            "#,
         );
         repo.commit("baseline");
 

@@ -622,42 +622,45 @@ fn ontology_kcl_checks_reject_invalid_declarations(#[case] fixture: &str) {
 
 #[test]
 fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() {
-    let repo = workspace(&[
-        (
-            ".ael/system.k",
-            "import ael\nimport ael.ref\n\n\
-             ael.Component(\"root\") {\n    \
-                 title = \"Fixture\", statement = \"Root coordinator.\"\n    \
-                 uses = [\n        \
-                     ref.Component(\"healthy_sub\")\n        \
-                     ref.Component(\"broken_sub\")\n        \
-                     ref.Component(\"really_missing\")\n    \
-                 ]\n\
-             }\n",
-        ),
-        (
-            ".ael/healthy_sub/sub.k",
-            "import ael\nael.Component(\"healthy_sub\") { title = \"Fixture\", statement = \"Healthy subsystem.\" }\n",
-        ),
-        (
-            ".ael/broken_sub/sub.k",
-            "import ael\nimport ael.ref\n\n\
-             ael.Component(\"broken_sub\") { title = \"Fixture\", statement = \"Broken subsystem.\" }\n\
-             ael.Requirement(\"r1\") { title = \"Fixture\", statement = \"R1.\" }\n\
-             ael.Tradeoff(\"bad_t\") {\n    \
-                 title = \"Fixture\", statement = \"Dup.\"\n    \
-                 rationale = \"Because.\"\n    \
-                 sides = [\n        \
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"improves\", explanation = \"up\" }\n        \
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"degrades\", explanation = \"down\" }\n    \
-                 ]\n\
-             }\n",
-        ),
-        (
-            ".ael/syntax_err/bad.k",
-            "import ael\nael.Component(\"syntax_sub\") { title = \"Fixture\", statement = \n",
-        ),
-    ]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            import ael
+            import ael.ref
+
+            ael.Component("root") {
+                title = "Fixture", statement = "Root coordinator."
+                uses = [
+                    ref.Component("healthy_sub")
+                    ref.Component("broken_sub")
+                    ref.Component("really_missing")
+                ]
+            }
+
+            //- .ael/healthy_sub/sub.k
+            import ael
+            ael.Component("healthy_sub") { title = "Fixture", statement = "Healthy subsystem." }
+
+            //- .ael/broken_sub/sub.k
+            import ael
+            import ael.ref
+
+            ael.Component("broken_sub") { title = "Fixture", statement = "Broken subsystem." }
+            ael.Requirement("r1") { title = "Fixture", statement = "R1." }
+            ael.Tradeoff("bad_t") {
+                title = "Fixture", statement = "Dup."
+                rationale = "Because."
+                sides = [
+                    ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "up" }
+                    ael.TradeoffSide { item = ref.Requirement("r1"), direction = "degrades", explanation = "down" }
+                ]
+            }
+
+            //- .ael/syntax_err/bad.k
+            import ael
+            ael.Component("syntax_sub") { title = "Fixture", statement = 
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("schema and syntax errors must return diagnostics");
 
@@ -958,39 +961,42 @@ fn load_ignore_patterns_works_without_ael_dir_and_without_touching_gen() {
 fn multilevel_extension_inheritance_and_root_import_isolation() {
     // 1. Multi-level extension hierarchy (`ChildOp` -> `BaseOp` -> `ael.Operation`) in `.ael/ext/`,
     //    plus a 2-arg `State` extension subclass inheriting `id` and `component` automatically.
-    let repo = workspace(&[
-        (
-            ".ael/ext/ops.k",
-            "import ael\n\n\
-             schema BaseOp[_id: str](ael.Operation):\n    \
-                 id = _id\n    \
-                 base_tag: str = \"v1\"\n\n\
-             schema ChildOp[_id: str](BaseOp):\n    \
-                 subtype = \"child_op\"\n    \
-                 priority: int = 10\n\n\
-             schema DomainState[_id: str](ael.State):\n    \
-                 id = _id\n    \
-                 subtype = \"domain_state\"\n    \
-                 sharded: bool = True\n",
-        ),
-        (
-            ".ael/system.k",
-            "import ael\nimport ael.ref\nimport ext\n\n\
-             ael.Component(\"svc\") { title = \"Fixture\", statement = \"Core service.\" }\n\
-             ext.DomainState(\"store\") { owner = ref.Component(\"svc\"), title = \"Fixture\", statement = \"Sharded state store.\", guarantees = { durability = \"None.\", isolation = \"Readers see whole entries.\" } }\n\
-             ext.ChildOp(\"handle\") {\n    \
-                 owner = ref.Component(\"svc\")\n    \
-                 title = \"Fixture\", statement = \"Handle inbound request.\"\n    \
-                 reads = [ref.State(\"store\")]\n    \
-                 priority = 42\n\
-             }\n\
-             ael.Operation(\"caller\") {\n    \
-                 owner = ref.Component(\"svc\")\n    \
-                 title = \"Fixture\", statement = \"Call handle operation.\"\n    \
-                 calls = [ref.Operation(\"handle\")]\n\
-             }\n",
-        ),
-    ]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/ext/ops.k
+            schema BaseOp[_id: str](ael.Operation):
+                id = _id
+                base_tag: str = "v1"
+
+            schema ChildOp[_id: str](BaseOp):
+                subtype = "child_op"
+                priority: int = 10
+
+            schema DomainState[_id: str](ael.State):
+                id = _id
+                subtype = "domain_state"
+                sharded: bool = True
+
+            //- .ael/system.k
+            import ael
+            import ael.ref
+            import ext
+
+            ael.Component("svc") { title = "Fixture", statement = "Core service." }
+            ext.DomainState("store") { owner = ref.Component("svc"), title = "Fixture", statement = "Sharded state store.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
+            ext.ChildOp("handle") {
+                owner = ref.Component("svc")
+                title = "Fixture", statement = "Handle inbound request."
+                reads = [ref.State("store")]
+                priority = 42
+            }
+            ael.Operation("caller") {
+                owner = ref.Component("svc")
+                title = "Fixture", statement = "Call handle operation."
+                calls = [ref.Operation("handle")]
+            }
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("multi-level 2-arg extension compiles");
     assert!(
@@ -1016,16 +1022,17 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
     assert_eq!(store.extra.get("sharded"), Some(&serde_json::json!(true)));
 
     // 2. Root live file importing a subsystem directory directly is rejected.
-    let bad = workspace(&[
-        (
-            ".ael/engine/core.k",
-            "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n",
-        ),
-        (
-            ".ael/system.k",
-            "import ael\nimport engine\nael.Component(\"root\") { title = \"Fixture\", statement = \"Root.\" }\n",
-        ),
-    ]);
+    let bad = TestRepo::from_fixture(
+        r#"
+            //- .ael/engine/core.k
+            ael.Component("core") { **_doc }
+
+            //- .ael/system.k
+            import ael
+            import engine
+            ael.Component("root") { title = "Fixture", statement = "Root." }
+        "#,
+    );
     let ws_bad = load_workspace(bad.root()).expect("returns SpecImportIsolation diagnostic");
     assert!(
         ws_bad
@@ -1260,20 +1267,61 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     assert!(init_workspace_with_ignores(repo.root(), None, &[], &[]).is_err());
 
     // 2. Two files whose entities have `impl.Bind` and `security.Bind`.
-    repo.spec(
-        "arch.k",
-        "import ael\nimport ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         ael.Invariant(\"valid_input\") {\n    category = \"security\"\n    title = \"Fixture\", statement = \"Validated before priv.\"\n    scope = [ref.Component(\"edge\"), ref.Component(\"core\")]\n    binds = [impl.Bind {verifiers = [impl.Symbol(\"test_valid\")]}]\n}\n\n\
-         ael.Component(\"edge\") {\n    title = \"Fixture\", statement = \"Edge proxy.\"\n    uses = [ref.Component(\"core\")]\n    preserves = [ref.Invariant(\"valid_input\")]\n    binds = [impl.Bind {code = [impl.Glob(\"src/edge/**\"), impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]}]\n}\n\
-         ael.Interface(\"http\") {\n    mechanism = \"api\", title = \"Fixture\", statement = \"Public HTTP API.\"\n    binds = [security.Bind {integrity = \"untrusted\", confidentiality = \"public\"}]\n}\n\
-         ael.Operation(\"ingest\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.Interface(\"http\")\n    calls = [ref.Operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
-         ael.Operation(\"sanitize\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.Operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n    binds = [security.Bind {sanitizes = [ref.Invariant(\"valid_input\")]}]\n}\n",
-    )
-    .spec(
-        "core.k",
-        "import ael\nimport ael.ref\nimport packs.security as security\n\n\
-         ael.Component(\"core\") {\n    title = \"Fixture\", statement = \"Privileged core.\"\n    preserves = [ref.Invariant(\"valid_input\")]\n    binds = [security.Bind {privilege = \"privileged\"}]\n}\n\
-         ael.Operation(\"exec\") {\n    owner = ref.Component(\"core\")\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n",
+    repo.write_fixture(
+        r#"
+            //- .ael/arch.k
+            import ael
+            import ael.impl
+            import ael.ref
+            import packs.security as security
+
+            ael.Invariant("valid_input") {
+                category = "security"
+                title = "Fixture", statement = "Validated before priv."
+                scope = [ref.Component("edge"), ref.Component("core")]
+                binds = [impl.Bind {verifiers = [impl.Symbol("test_valid")]}]
+            }
+
+            ael.Component("edge") {
+                title = "Fixture", statement = "Edge proxy."
+                uses = [ref.Component("core")]
+                preserves = [ref.Invariant("valid_input")]
+                binds = [impl.Bind {code = [impl.Glob("src/edge/**"), impl.Glob("src/http/**"), impl.Symbol("EdgeServer")]}]
+            }
+            ael.Interface("http") {
+                mechanism = "api", title = "Fixture", statement = "Public HTTP API."
+                binds = [security.Bind {integrity = "untrusted", confidentiality = "public"}]
+            }
+            ael.Operation("ingest") {
+                owner = ref.Component("edge")
+                title = "Fixture", statement = "Ingest HTTP request."
+                exposed_on = ref.Interface("http")
+                calls = [ref.Operation("sanitize")]
+                effects = ["io"]
+            }
+            ael.Operation("sanitize") {
+                owner = ref.Component("edge")
+                title = "Fixture", statement = "Validate and sanitize payload."
+                calls = [ref.Operation("exec")]
+                effects = { forbids = ["blocking"] }
+                binds = [security.Bind {sanitizes = [ref.Invariant("valid_input")]}]
+            }
+
+            //- .ael/core.k
+            import ael
+            import ael.ref
+            import packs.security as security
+
+            ael.Component("core") {
+                title = "Fixture", statement = "Privileged core."
+                preserves = [ref.Invariant("valid_input")]
+                binds = [security.Bind {privilege = "privileged"}]
+            }
+            ael.Operation("exec") {
+                owner = ref.Component("core")
+                title = "Fixture", statement = "Execute privileged operation."
+            }
+        "#,
     );
 
     let ws = load_workspace(repo.root()).expect("compile scaffolded workspace with security pack");

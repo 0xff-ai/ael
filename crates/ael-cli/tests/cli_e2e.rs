@@ -4919,9 +4919,11 @@ fn cli_and_daemon_verdict_parity_with_and_without_acceptance() {
 
     // Scenario C: an unaccepted `.ael/` edit exits 3 (`spec/readonly`), while an accepted
     // one still fails with exit 1 on signature drift.
-    repo.spec(
-        "extra.k",
-        "import ael\nael.Assumption(\"tmp\") { title = \"Fixture\", statement = \"Temp.\" if_broken = \"Fix.\" }\n",
+    repo.write_fixture(
+        r#"
+            //- .ael/extra.k
+            ael.Assumption("tmp") { **_doc if_broken = "Fix." }
+        "#,
     );
     assert_parity("spec-edit", false, 3);
     assert_parity("spec-edit", true, 1);
