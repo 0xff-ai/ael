@@ -29,6 +29,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: true,
   workers: process.env.CI ? 4 : undefined,
+  // Workers share one server, so a page's requests queue behind the others'. On two cores a context
+  // that takes 0.15s alone took 3.6s to appear, too close to the default 5s.
+  expect: { timeout: 15_000 },
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
     trace: process.env.CI ? 'retain-on-failure' : 'on',
