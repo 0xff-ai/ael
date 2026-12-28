@@ -1,16 +1,4 @@
-use ael_testkit::TestRepo;
-use std::path::Path;
-use std::process::{Command, Output};
-
-fn run(cwd: &Path, args: &[&str], daemon: bool) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ael"));
-    if daemon {
-        cmd.env_remove("AEL_NO_DAEMON");
-    } else {
-        cmd.env("AEL_NO_DAEMON", "1");
-    }
-    cmd.current_dir(cwd).args(args).output().unwrap()
-}
+use ael_testkit::{DaemonGuard, TestRepo, ael};
 
 fn fixture() -> TestRepo {
     let repo = TestRepo::new();
@@ -29,52 +17,77 @@ ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
 fn nested_commands_use_workspace_and_cwd_relative_files() {
     let repo = fixture();
     let src = repo.path("src");
-    for daemon in [false, true] {
-        let map = run(&src, &["map"], daemon);
-        assert!(map.status.success(), "{map:?}");
-        assert_eq!(map.stdout, run(repo.root(), &["map"], false).stdout);
-        let scan = run(&src, &["scan", "--path", "lib.rs", "--json"], daemon);
-        assert!(scan.status.success(), "{scan:?}");
-        let report: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    let daemon = DaemonGuard::new(env!("CARGO_BIN_EXE_ael"), repo.root());
+    let map = ael!(&repo, "map").ok();
+    let contract = ael!(&repo, "contract", "src/lib.rs", "--json").ok();
+    for through_daemon in [false, true] {
+        let nested = |args: &[&str]| {
+            let command = if through_daemon {
+                daemon.ael(&src)
+            } else {
+                ael!(&src)
+            };
+            command.args(args).ok()
+        };
+        assert_eq!(nested(&["map"]).stdout(), map.stdout());
+        let report: serde_json::Value = nested(&["scan", "--path", "lib.rs", "--json"]).json();
         assert_eq!(report["path_prefix"], "src/lib.rs");
         assert_eq!(report["file_count"], 1);
-        let contract = run(&src, &["contract", "lib.rs", "--json"], daemon);
-        assert!(contract.status.success(), "{contract:?}");
         assert_eq!(
-            contract.stdout,
-            run(repo.root(), &["contract", "src/lib.rs", "--json"], false).stdout
+            nested(&["contract", "lib.rs", "--json"]).stdout(),
+            contract.stdout()
         );
     }
-    let status = run(repo.root(), &["serve", "--status", "--json"], true);
-    run(repo.root(), &["serve", "--stop"], true);
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&status.stdout).unwrap()["running"],
-        true
-    );
+    let status: serde_json::Value = daemon
+        .ael(&repo)
+        .args(["serve", "--status", "--json"])
+        .ok()
+        .json();
+    assert_eq!(status["running"], true);
+}
+
+#[test]
+fn daemon_guard_stops_the_daemon_when_a_test_panics() {
+    let repo = fixture();
+    let status = |code| -> serde_json::Value {
+        ael!(&repo, "serve", "--status", "--json")
+            .exits(code)
+            .json()
+    };
+    let panic = std::panic::catch_unwind(|| {
+        let daemon = DaemonGuard::new(env!("CARGO_BIN_EXE_ael"), repo.root());
+        daemon.ael(&repo).arg("map").ok();
+        assert_eq!(status(0)["running"], true);
+        std::panic::panic_any("test failure");
+    })
+    .unwrap_err();
+    assert_eq!(panic.downcast_ref(), Some(&"test failure"));
+    assert_eq!(status(1)["running"], false);
 }
 
 #[test]
 fn deliberate_nested_init_selects_nearest_workspace() {
     let repo = fixture();
     let src = repo.path("src");
-    let conflict = run(&src, &["init"], false);
-    assert_eq!(conflict.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&conflict.stderr).contains(repo.root().to_str().unwrap()));
+    let conflict = ael!(&src, "init").exits(2);
+    assert!(
+        conflict.stderr().contains(repo.root().to_str().unwrap()),
+        "{conflict}"
+    );
     assert!(!src.join(".ael").exists());
-    assert!(run(&src, &["--root", ".", "init"], false).status.success());
+    ael!(&src, "--root", ".", "init").ok();
     repo.write(
         "src/.ael/system.k",
         r#"import ael
 ael.Component("inner") {title = "Nested", statement = "Runs inner ticks."}"#,
     );
     std::fs::create_dir(src.join("inner")).unwrap();
-    let nearest = run(&src.join("inner"), &["map"], false);
-    assert!(nearest.status.success(), "{nearest:?}");
+    let nearest = ael!(&src.join("inner"), "map").ok();
     assert_eq!(
-        nearest.stdout,
-        run(&src, &["map", "--root", "."], false).stdout
+        nearest.stdout(),
+        ael!(&src, "map", "--root", ".").ok().stdout()
     );
-    assert_ne!(nearest.stdout, run(repo.root(), &["map"], false).stdout);
+    assert_ne!(nearest.stdout(), ael!(&repo, "map").ok().stdout());
 }
 
 #[test]
@@ -82,18 +95,21 @@ fn non_directory_and_inner_git_root_stop_lookup() {
     let repo = fixture();
     let src = repo.path("src");
     std::fs::write(src.join(".ael"), "not a directory").unwrap();
-    let refused = run(&src, &["map"], false);
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("must be a directory"));
+    let refused = ael!(&src, "map").run();
+    assert_ne!(refused.code(), 0, "{refused}");
+    assert!(
+        refused.stderr().contains("must be a directory"),
+        "{refused}"
+    );
     std::fs::remove_file(src.join(".ael")).unwrap();
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(repo.path(".ael"), src.join(".ael")).unwrap();
-        let refused = run(&src, &["map"], false);
-        assert!(!refused.status.success());
-        assert!(String::from_utf8_lossy(&refused.stderr).contains("symlink"));
+        let refused = ael!(&src, "map").run();
+        assert_ne!(refused.code(), 0, "{refused}");
+        assert!(refused.stderr().contains("symlink"), "{refused}");
         std::fs::remove_file(src.join(".ael")).unwrap();
     }
     repo.git(&["init", "-q", "src"]);
-    assert!(run(&src, &["init"], false).status.success());
+    ael!(&src, "init").ok();
 }

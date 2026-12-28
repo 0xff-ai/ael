@@ -1,5 +1,4 @@
-use ael_testkit::TestRepo;
-use std::process::Command;
+use ael_testkit::{TestRepo, ael};
 
 #[test]
 fn cli_shows_exemptions_and_gates_inherited_boundary_weakening() {
@@ -28,41 +27,25 @@ impl.Bind(ref.component("target")) {code = [impl.glob("private/**")]}
     assert_ne!(spec, relaxed);
     repo.spec("system.k", &relaxed);
     repo.commit("allow explicit types at child boundary");
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_ael"))
-            .current_dir(repo.root())
-            .env("AEL_NO_DAEMON", "1")
-            .env_remove("AEL_BASE")
-            .args(args)
-            .output()
-            .unwrap()
-    };
-    let current = run(&["check"]);
-    assert!(current.status.success(), "{current:?}");
+    ael!(&repo, "check").ok();
     for args in [
         vec!["map"],
         vec!["contract", "app/main.ts"],
         vec!["inspect", "child", "--full"],
     ] {
-        let output = run(&args);
-        assert!(output.status.success(), "{output:?}");
+        let output = ael!(&repo).args(args).ok();
         assert!(
-            String::from_utf8_lossy(&output.stdout).contains("explicit type-only imports/exports"),
-            "{output:?}"
+            output
+                .stdout()
+                .contains("explicit type-only imports/exports"),
+            "{output}"
         );
     }
-    let diff = run(&[
-        "diff",
-        "--base",
-        "HEAD~1",
-        "HEAD",
-        "--fail-on-breaking",
-        "--json",
-        "--pr-comment-out",
-        "review.md",
-    ]);
-    assert_eq!(diff.status.code(), Some(1), "{diff:?}");
-    let report: ael_engine::DiffReport = serde_json::from_slice(&diff.stdout).unwrap();
+    let report: ael_engine::DiffReport = ael!(&repo, "diff", "--base", "HEAD~1", "HEAD")
+        .args(["--fail-on-breaking", "--json"])
+        .args(["--pr-comment-out", "review.md"])
+        .exits(1)
+        .json();
     assert!(
         report.diff.breaking_changes.iter().any(|change| matches!(
             change, ael_model::BreakingChange::TypeOnlyBoundaryWeakened { key, target }
@@ -132,19 +115,20 @@ ael.Component("leaf") {title = "Leaf", statement = "Leaf.", parent = ref.compone
         };
         repo.spec("system.k", &relaxed);
         repo.commit("weaken effective type boundary");
-        let run = |args: &[&str]| {
-            Command::new(env!("CARGO_BIN_EXE_ael"))
-                .current_dir(repo.root())
-                .env("AEL_NO_DAEMON", "1")
-                .env_remove("AEL_BASE")
-                .args(["diff", "--base", "HEAD~1", "HEAD", "--fail-on-breaking"])
-                .args(args)
-                .output()
-                .unwrap()
+        let diff = || {
+            ael!(
+                &repo,
+                "diff",
+                "--base",
+                "HEAD~1",
+                "HEAD",
+                "--fail-on-breaking"
+            )
         };
-        let output = run(&["--json", "--pr-comment-out", "review.md"]);
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let report: ael_engine::DiffReport = serde_json::from_slice(&output.stdout).unwrap();
+        let report: ael_engine::DiffReport = diff()
+            .args(["--json", "--pr-comment-out", "review.md"])
+            .exits(1)
+            .json();
         assert_eq!(report.diff.breaking_changes.len(), 1, "{report:?}");
         assert!(
             matches!(
@@ -163,11 +147,7 @@ ael.Component("leaf") {title = "Leaf", statement = "Leaf.", parent = ref.compone
             comment.contains(&format!("component.{target}")),
             "{comment}"
         );
-        let output = run(&["--pr-comment"]);
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap().trim(),
-            comment.trim()
-        );
+        let output = diff().arg("--pr-comment").exits(1);
+        assert_eq!(output.stdout().trim(), comment.trim());
     }
 }

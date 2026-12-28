@@ -1,29 +1,12 @@
 mod support;
-use ael_testkit::TestRepo;
+use ael_testkit::{TestRepo, ael};
 use serde_json::Value;
-use std::process::Command;
-fn command(repo: &TestRepo) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ael"));
-    cmd.current_dir(repo.root())
-        .env("AEL_NO_DAEMON", "1")
-        .env_remove("AEL_BASE")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null");
-    cmd
-}
-
-fn text(cmd: &mut Command, code: i32) -> String {
-    let output = cmd.output().unwrap();
-    assert_eq!(output.status.code(), Some(code), "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
-
 fn run(repo: &TestRepo, args: &[&str]) -> String {
-    text(command(repo).args(args), 0)
+    ael!(repo).args(args).ok().stdout().to_owned()
 }
 
 fn check(repo: &TestRepo) -> Value {
-    let output = command(repo).args(["check", "--json"]).output().unwrap();
-    serde_json::from_slice(&output.stdout).unwrap()
+    ael!(repo, "check", "--json").run().json()
 }
 
 const PORTABLE_SYSTEM_K: &str = r#"import ael
@@ -53,9 +36,10 @@ fn assert_contains(text: &str, needles: &[&str]) {
 }
 
 fn doctor_checks(repo: &TestRepo, code: i32) -> Value {
-    let mut cmd = command(repo);
-    cmd.env("GIT_CONFIG_GLOBAL", repo.path("global"));
-    let report: Value = serde_json::from_str(&text(cmd.args(["doctor", "--json"]), code)).unwrap();
+    let report: Value = ael!(repo, "doctor", "--json")
+        .env("GIT_CONFIG_GLOBAL", repo.path("global"))
+        .exits(code)
+        .json();
     let checks = report["checks"].as_array().unwrap();
     let check = |id: &str| checks.iter().find(|c| c["id"] == id);
     let fix = |id| check(id).unwrap()["fix"].as_str().unwrap();
@@ -125,9 +109,9 @@ fn readonly_review_distinguishes_committed_changes() {
         if base == "HEAD~1" {
             repo.commit("extra");
         }
-        let output = text(command(&repo).args(["check", "--base", base]), 3);
-        assert!(output.contains(state), "{output}");
-        support::assert_human_review(&output);
+        let output = ael!(&repo, "check", "--base", base).exits(3);
+        assert!(output.stdout().contains(state), "{output}");
+        support::assert_human_review(output.stdout());
     }
     for args in [&["check", "--help"][..], &["hook", "install", "--help"]] {
         support::assert_no_acceptance_hints(&run(&repo, args));
@@ -187,7 +171,8 @@ impl.Bind(ref.component("legacy")) { code = [impl.glob("legacy/**")] }
         .write("legacy/ae.h", "void ae(void);");
     for file in ["caller/a.c", "caller/b.c"] {
         repo.write(file, "#include \"server.h\"\n");
-        let text = text(command(&repo).arg("check"), 1);
+        let output = ael!(&repo, "check").exits(1);
+        let text = output.stdout();
         assert_eq!(text.matches("why: decision.isolation").count(), 1);
         let remedy = "Narrow the imports or re-exports in `caller/server.h`";
         assert_eq!(text.matches(remedy).count(), 1);
@@ -200,8 +185,7 @@ fn readonly_summary_locates_changes_and_names_pin_entries() {
     let edited = PORTABLE_SYSTEM_K.replace("Runs ticks.", "Schedules ticks.");
     repo.spec("system.k", &edited);
     repo.spec("ael.pins", r#"{"entities":{"component.fixture":{"verifier_files":{"proof.txt":{"content_hash":"new"}}}}}"#);
-    let output = text(command(&repo).args(["check", "--json"]), 3);
-    let report: Value = serde_json::from_str(&output).unwrap();
+    let report: Value = ael!(&repo, "check", "--json").exits(3).json();
     let message = |path: &str, line: u64| {
         let diag = report["diagnostics"]
             .as_array()

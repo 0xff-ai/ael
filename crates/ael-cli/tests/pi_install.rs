@@ -1,27 +1,18 @@
 //! Exercise the embedded Pi extension through the CLI.
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
+use ael_testkit::{AelCommand, ael};
 use serde_json::Value;
 use tempfile::tempdir;
 
-fn hook(root: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ael"));
-    cmd.current_dir(root)
+fn hook(root: &Path) -> AelCommand {
+    ael!(root, "hook")
         .env("HOME", root)
         .env("PI_CODING_AGENT_DIR", "")
-        .env("AEL_NO_DAEMON", "1")
-        .arg("hook");
-    cmd
 }
 
-fn json(cmd: &mut Command) -> Value {
-    let output = cmd.arg("--json").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
+fn json(command: AelCommand) -> Value {
+    command.arg("--json").ok().json()
 }
 
 #[test]
@@ -60,8 +51,8 @@ fn project_extension_upgrades_only_intact_managed_copies() {
     fs::write(&path, &edited).unwrap();
     assert_eq!(state(), "stale");
     for action in ["install", "uninstall"] {
-        let output = hook(root).args([action, "pi"]).output().unwrap();
-        assert!(!output.status.success());
+        let output = hook(root).args([action, "pi"]).run();
+        assert_ne!(output.code(), 0, "{output}");
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
     }
 }
@@ -73,12 +64,11 @@ fn global_extension_respects_agent_directory_and_json_escapes_bin() {
     let bin = root.join("a 'quoted' \"binary\"");
     for agent in [None, Some(root.join("custom"))] {
         let global = |args: &[&str]| {
-            let mut cmd = hook(root);
+            let mut command = hook(root);
             if let Some(dir) = &agent {
-                cmd.env("PI_CODING_AGENT_DIR", dir);
+                command = command.env("PI_CODING_AGENT_DIR", dir);
             }
-            cmd.args(args).arg("--global");
-            cmd
+            command.args(args).arg("--global")
         };
         json(global(&["install", "pi"]).arg("--bin").arg(&bin));
         let path = agent
@@ -98,8 +88,8 @@ fn global_extension_respects_agent_directory_and_json_escapes_bin() {
             serde_json::from_str::<String>(arg).unwrap(),
             bin.to_str().unwrap()
         );
-        assert_eq!(json(&mut global(&["status"]))["pi"]["state"], "installed");
-        json(&mut global(&["uninstall", "pi"]));
+        assert_eq!(json(global(&["status"]))["pi"]["state"], "installed");
+        json(global(&["uninstall", "pi"]));
         assert!(!path.exists());
     }
 }
@@ -109,9 +99,8 @@ fn pi_rejects_claude_base() {
     let dir = tempdir().unwrap();
     let output = hook(dir.path())
         .args(["install", "pi", "--base", "HEAD"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--base"));
+        .run();
+    assert_ne!(output.code(), 0, "{output}");
+    assert!(output.stderr().contains("--base"), "{output}");
     assert!(!dir.path().join(".pi").exists());
 }
