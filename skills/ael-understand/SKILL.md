@@ -11,7 +11,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
 ## Find the entities that answer the question
 
-1. Run `ael map` from the repository root for ownership, forbidden dependencies and system invariants. It lists requirements, decisions and flows by ID only, 12 of each at most.
+1. Run `ael map` from the repository root for ownership, forbidden dependencies and system invariants. It lists every requirement, decision and flow by ID only.
 
    If there's no `.k` spec yet, report that. Stop there for a spec audit. For a first-spec proposal, follow `ael skill show init` read-only. Answer questions and review code using `ael scan` and primary sources (docs, code, tests, history) without initializing `.ael/`.
 

@@ -2353,14 +2353,7 @@ export type MapComponent = z.infer<typeof MapComponent>;
 export const MapEffectForbid = z.strictObject({ effects: z.array(Effect), entity: z.string() });
 export type MapEffectForbid = z.infer<typeof MapEffectForbid>;
 
-export const MapIds = z.strictObject({
-  ids: z.array(z.string()),
-  omitted: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-});
+export const MapIds = z.strictObject({ ids: z.array(z.string()) });
 export type MapIds = z.infer<typeof MapIds>;
 
 export const MapFacets = z.strictObject({

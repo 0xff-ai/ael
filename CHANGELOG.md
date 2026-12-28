@@ -59,6 +59,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `ael map` lists the ID of every requirement, decision and flow, instead of the
+  first 12 of each in alphabetical order. `ael map --json` no longer has an
+  `omitted` count beside `ids`.
 - **Breaking:** `ael.Extern("etcd")` declares a dependency outside the repository
   and replaces `external = True` on `ael.Component`, which no longer compiles. It
   accepts `runtime` and `implements` besides the shared entity fields. References

@@ -7294,7 +7294,7 @@
       },
       "MapFacets": {
         "additionalProperties": false,
-        "description": "Counts cover all compiled entities, independent of the navigation limit.",
+        "description": "Counts and IDs over all compiled entities, independent of the keyword filter.",
         "properties": {
           "architecture": {
             "format": "uint",
@@ -7343,21 +7343,16 @@
       },
       "MapIds": {
         "additionalProperties": false,
+        "description": "Every entity ID of one kind, without the kind prefix, in ascending order.",
         "properties": {
           "ids": {
             "items": {
               "type": "string"
             },
             "type": "array"
-          },
-          "omitted": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
           }
         },
-        "required": ["ids", "omitted"],
+        "required": ["ids"],
         "type": "object"
       },
       "MapMatchedEntity": {
