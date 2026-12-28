@@ -100,9 +100,10 @@ Answer each question in a sentence or two. `durability` and `isolation` are alwa
 | `freshness` | "Up to five seconds behind the orders table." | "Invalidated by change events." | How old a value can be. |
 
 - Answer for the reader, not for the author of the code. If someone replaced the lock, the file format or the refresh job and kept the behavior, every answer should still be true. Put a mechanism worth recording in `description`.
+- The reader is any code that `access` lets in, including the component itself. Mention a reader outside the system, such as a backup tool, only when the system supports one.
 - Name the failures that differ. A process crash, power loss and a lost disk often have different answers.
-- Leave out what another field says. Who may read or write is `access`. Whether a write applies completely or not at all belongs to the `Operation`, in `post` and `errors`.
-- Write ordering ("delivered in the order they arrive") and retention ("deleted after two weeks") as an `Invariant` and list it in the state's `preserves`. They hold all the time rather than after one kind of event, so none of the three questions asks for them.
+- Leave out what another field says. Who may read or write is `access`. That a writer waits, or how long, goes in `description`, because `isolation` is about what is visible. Whether a write applies completely or not at all belongs to the `Operation`, in `post` and `errors`.
+- Write ordering ("delivered in the order they arrive") and retention ("deleted after two weeks") as an `Invariant` and list it in the state's `preserves`. They hold all the time rather than after one kind of event, so none of the three questions asks for them. If no reader relies on one, or the `statement` already says it, add nothing.
 
 Give a guarantee its own `Invariant` as well when any of these is true:
 
