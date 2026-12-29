@@ -424,7 +424,18 @@ impl Language for BloodLang {
                     // The borrow modifier cannot cross a line break: (view\nstr) is a tuple.
                     insertions.push((node, ","));
                 } else if let Some(left) = match node.kind() {
-                    // A block on the next line is a separate expression, not constructor fields.
+                    // Postfix catch cannot cross a newline; explicit try/catch can.
+                    "as" | "catch" => node
+                        .parent()
+                        .filter(|p| matches!(p.kind(), "cast_expr" | "catch_expr"))
+                        .and_then(NodeExt::first_named)
+                        .filter(|left| left.end_position().row < node.start_position().row),
+                    // A block on the next line is neither constructor fields nor a closure.
+                    "block" => node
+                        .parent()
+                        .filter(|p| p.kind() == "call_block_expr")
+                        .and_then(|p| p.child_by_field_name("function"))
+                        .filter(|call| call.end_position().row < node.start_position().row),
                     "{" => node
                         .parent()
                         .filter(|p| p.kind() == "construct_expr")

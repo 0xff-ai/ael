@@ -639,6 +639,40 @@ fn discards_do_not_bind_an_escaped_underscore() {
 }
 
 #[test]
+fn line_leading_as_and_catch_start_calls_except_in_explicit_try() {
+    let i = REGISTRY.test_index(&[
+        (
+            "helpers.blood",
+            "namespace p; pub fn as() -> u64 { 7 }
+            pub fn catch(cb: u64 -> u64) -> u64 { cb(2) }",
+        ),
+        (
+            "calls.blood",
+            "namespace p
+            pub fn first() -> u64 {
+                let _ = 1u64
+                as()
+            }
+            pub fn second() -> u64 {
+                let _ = 1u64
+                catch { x => x }
+            }
+            pub fn third() { try { first() }
+                catch { _ => 0 } }",
+        ),
+    ]);
+    assert_eq!(
+        i.imports("calls.blood"),
+        [
+            vec!["helpers.blood"],
+            vec!["helpers.blood"],
+            vec!["calls.blood"]
+        ]
+    );
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+}
+
+#[test]
 fn line_ending_contextual_names_do_not_consume_the_next_statement() {
     let file = "read.blood";
     let i = REGISTRY.test_index(&[
@@ -682,6 +716,35 @@ fn trailing_closures_belong_to_the_initializer_even_without_parentheses() {
         file,
         "fn run() -> bool fails { Trouble } { load { => true }? }",
     );
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+}
+
+#[test]
+fn newline_blocks_see_completed_bindings_unlike_trailing_closures() {
+    let i = REGISTRY.test_index(&[
+        ("data.blood", "pub const port: u64 = 0"),
+        (
+            "calls.blood",
+            "fn make() -> u64 { 1 }
+            fn wrap(cb: () -> ()) -> u64 { cb(); 2 }
+            fn consume(_x: u64) {}
+            fn first() -> u64 {
+                let port = make()
+                { consume(port) }
+                port
+            }
+            fn other() -> u64 {
+                let port = wrap() { consume(port) }
+                port
+            }",
+        ),
+    ]);
+    let sites: Vec<_> = i
+        .file_imports("calls.blood")
+        .filter(|s| s.qualified == "port")
+        .map(ael_ast::SymbolSpan::start_line)
+        .collect();
+    assert_eq!(sites, [10]);
     assert_eq!(i.parse_recovery_summaries().count(), 0);
 }
 
