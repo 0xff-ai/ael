@@ -13,6 +13,12 @@
   "linter": {
     "rules": {
       "preset": "recommended",
+      "complexity": {
+        "noExcessiveLinesPerFunction": {
+          "level": "error",
+          "options": { "maxLines": 180, "skipBlankLines": true }
+        }
+      },
       "suspicious": { "noExplicitAny": "error", "noImportCycles": "error", "noShadow": "error" },
       "style": {
         "noNegationElse": "error",

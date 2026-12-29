@@ -92,11 +92,56 @@ function usePicking() {
   return [picking, setPicking] as const;
 }
 
-export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
-  const graph = useGraph(ws);
-  const map = useMapReport(ws);
-  const navigate = useNavigate();
-  const stacked = oneColumn(useShellLayout());
+/** The spotlight on the map: its root and scope from the search params, and picking its root. */
+function useMapSpotlight(
+  {
+    ws,
+    graph,
+    projection,
+    at,
+    search,
+  }: {
+    ws: string;
+    graph: Graph;
+    projection: Projection;
+    /** The selected entity. */
+    at: string | undefined;
+    search: ShellSearch;
+  },
+  onSearch: SetSearch,
+) {
+  const [picking, setPicking] = usePicking();
+  const spot = search.spot !== undefined && graph.get(search.spot) ? search.spot : undefined;
+  const scope = search.contextScope ?? 'essential';
+  const { spotlight, error } = useSpotlight(ws, projection, spot, scope);
+  const pickEntity = (entityKey: string) => {
+    setPicking(false);
+    onSearch((prev) => ({ ...atMap(prev, entityKey), spot: entityKey }), false);
+  };
+  /** On, the spotlight takes the selected entity, or waits for one to be picked. */
+  const onSwitch = (on: boolean) => {
+    if (on && at === undefined) {
+      setPicking(true);
+      return;
+    }
+    if (!on) {
+      setPicking(false);
+    }
+    onSearch((prev) => ({ ...prev, spot: on ? at : undefined }));
+  };
+  return {
+    spot,
+    scope,
+    spotlight,
+    error,
+    picking,
+    onPick: picking ? pickEntity : undefined,
+    onSwitch,
+  };
+}
+
+/** The map the search params ask for: its level, what is open in it, and its drawing. */
+function useMapDrawing(graph: Graph, search: ShellSearch) {
   const level = useMemo(() => levelOf(graph, search.scope), [graph, search.scope]);
   const component = level.kind === 'scope' ? level.component : undefined;
   const view = useMemo(
@@ -107,6 +152,27 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const drawing = useAtlasDrawing(projection, graph);
   // What is on screen: the last drawing's projection until the next one is laid out.
   const shown = drawing?.projection ?? projection;
+  return { component, view, drawing, shown };
+}
+
+/** The overlays that are on, the edges they leave, and what the trust overlay marks. */
+function useOverlays(graph: Graph, shown: Projection, search: ShellSearch) {
+  const overlays = overlaysOf(search);
+  const trustable = useMemo(() => hasTrust(graph), [graph]);
+  const edges = useMemo(() => visibleEdges(shown.edges, overlays), [shown, overlays]);
+  const trust = useMemo(
+    () => (trustable && overlays.has('trust') ? trustOverlay(graph, shown, edges) : undefined),
+    [trustable, overlays, shown, graph, edges],
+  );
+  return { overlays, trustable, edges, trust };
+}
+
+export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
+  const graph = useGraph(ws);
+  const map = useMapReport(ws);
+  const navigate = useNavigate();
+  const stacked = oneColumn(useShellLayout());
+  const { component, view, drawing, shown } = useMapDrawing(graph, search);
 
   const set: SetSearch = (patch, replace = true) =>
     void navigate({
@@ -116,13 +182,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
       resetScroll: false,
     });
 
-  const overlays = overlaysOf(search);
-  const trustable = useMemo(() => hasTrust(graph), [graph]);
-  const edges = useMemo(() => visibleEdges(shown.edges, overlays), [shown, overlays]);
-  const trust = useMemo(
-    () => (trustable && overlays.has('trust') ? trustOverlay(graph, shown, edges) : undefined),
-    [trustable, overlays, shown, graph, edges],
-  );
+  const { overlays, trustable, edges, trust } = useOverlays(graph, shown, search);
 
   const [hover, setHover] = useState<string>();
   const at = search.at !== undefined && graph.get(search.at) !== undefined ? search.at : undefined;
@@ -135,15 +195,10 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const marks = useMemo(() => rollMarks(shown, markData), [shown, markData]);
   const hovered = useSettled(hover, CARD_DELAY);
 
-  const [picking, setPicking] = usePicking();
-  const spot = search.spot !== undefined && graph.get(search.spot) ? search.spot : undefined;
-  const contextScope = search.contextScope ?? 'essential';
-  const { spotlight, error: spotlightError } = useSpotlight(ws, shown, spot, contextScope);
-  const pickEntity = (entityKey: string) => {
-    setPicking(false);
-    set((prev) => ({ ...atMap(prev, entityKey), spot: entityKey }), false);
-  };
-  const onPick = picking ? pickEntity : undefined;
+  const { spot, spotlight, picking, onPick, ...spotlightState } = useMapSpotlight(
+    { ws, graph, projection: shown, at, search },
+    set,
+  );
 
   const [railOpen, setRailOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
@@ -183,17 +238,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   };
 
   if (graph.all.length === 0 && hasContext) {
-    return (
-      <main
-        aria-label="System map"
-        data-testid="graph"
-        className="h-full min-h-[420px] overflow-y-auto px-5 py-6"
-      >
-        <div className="mx-auto flex max-w-[640px] flex-col gap-6">
-          <ContextView context={map?.context} />
-        </div>
-      </main>
-    );
+    return <ContextPage context={map?.context} />;
   }
 
   return (
@@ -261,8 +306,8 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
               spot !== undefined && (
                 <SpotlightBar
                   root={spot}
-                  scope={contextScope}
-                  error={spotlightError}
+                  scope={spotlightState.scope}
+                  error={spotlightState.error}
                   onScope={(next) => set((prev) => ({ ...prev, contextScope: next }))}
                   onClose={() => set((prev) => ({ ...prev, spot: undefined }))}
                 />
@@ -285,16 +330,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
             >
               <Toggle
                 pressed={spot !== undefined || picking}
-                onPressedChange={(on) => {
-                  if (!on) {
-                    setPicking(false);
-                    set((prev) => ({ ...prev, spot: undefined }));
-                  } else if (at === undefined) {
-                    setPicking(true);
-                  } else {
-                    set((prev) => ({ ...prev, spot: at }));
-                  }
-                }}
+                onPressedChange={spotlightState.onSwitch}
                 className={SWITCH}
               >
                 Spotlight
@@ -317,21 +353,14 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
         )}
       </div>
       {!stacked && (
-        <div
-          className="pointer-events-none absolute flex max-w-[50%] justify-end"
-          style={{ right: side ? sideW : GUTTER, bottom: GUTTER }}
-        >
-          <div className="pointer-events-auto border border-resting bg-ground/95 px-2.5 py-1">
-            <Key
-              rels={[...new Set(edges.map((e) => e.rel))]}
-              hasForbids={shown.edges.some((e) => e.rel === 'forbids')}
-              spotlight={spotlight !== undefined}
-              trust={trust === undefined ? [] : [...new Set([...trust.glyphs.values()].flat())]}
-              crossings={trust !== undefined && trust.crossings.size > 0}
-              findings={marks.values().some((m) => m.findings > 0)}
-            />
-          </div>
-        </div>
+        <MapKey
+          edges={edges}
+          projection={shown}
+          spotlight={spotlight !== undefined}
+          trust={trust}
+          marks={marks}
+          right={side ? sideW : GUTTER}
+        />
       )}
       <MapSide
         stacked={stacked}
@@ -369,6 +398,57 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
         }
       />
     </main>
+  );
+}
+
+/** The map of a workspace that declares its context but no entities: the context alone. */
+function ContextPage({ context }: { context: ComponentProps<typeof ContextView>['context'] }) {
+  return (
+    <main
+      aria-label="System map"
+      data-testid="graph"
+      className="h-full min-h-[420px] overflow-y-auto px-5 py-6"
+    >
+      <div className="mx-auto flex max-w-[640px] flex-col gap-6">
+        <ContextView context={context} />
+      </div>
+    </main>
+  );
+}
+
+/** The key to what the map draws now, in its bottom right corner. */
+function MapKey({
+  edges,
+  projection,
+  spotlight,
+  trust,
+  marks,
+  right,
+}: {
+  edges: readonly AtlasEdge[];
+  projection: Projection;
+  spotlight: boolean;
+  trust: ReturnType<typeof trustOverlay> | undefined;
+  marks: ReturnType<typeof rollMarks>;
+  /** Its distance from the map's right edge, clear of the side column. */
+  right: number;
+}) {
+  return (
+    <div
+      className="pointer-events-none absolute flex max-w-[50%] justify-end"
+      style={{ right, bottom: GUTTER }}
+    >
+      <div className="pointer-events-auto border border-resting bg-ground/95 px-2.5 py-1">
+        <Key
+          rels={[...new Set(edges.map((e) => e.rel))]}
+          hasForbids={projection.edges.some((e) => e.rel === 'forbids')}
+          spotlight={spotlight}
+          trust={trust === undefined ? [] : [...new Set([...trust.glyphs.values()].flat())]}
+          crossings={trust !== undefined && trust.crossings.size > 0}
+          findings={marks.values().some((m) => m.findings > 0)}
+        />
+      </div>
+    </div>
   );
 }
 
