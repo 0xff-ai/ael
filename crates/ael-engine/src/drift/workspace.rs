@@ -765,10 +765,15 @@ impl<'a> BoundWorkspace<'a> {
     fn missing_pin_diagnostic(&self) -> Option<Diagnostic> {
         let unpinned = self.verify_pins(&Pinfile::new()).diagnostics.len();
         (unpinned > 0).then(|| {
+            let (noun, verb) = if unpinned == 1 {
+                ("signature or verifier", "is")
+            } else {
+                ("signatures or verifiers", "are")
+            };
             Diagnostic::new(
                 Rule::PinNeedsUpdate,
                 format!(
-                    "`{PINS_REL_PATH}` is missing. The spec binds {unpinned} signature(s) or verifier(s) that are not pinned. Run `ael pin`."
+                    "`{PINS_REL_PATH}` is missing. The spec binds {unpinned} {noun} that {verb} not pinned. Run `ael pin`."
                 ),
             )
         })

@@ -90,6 +90,12 @@ impl<T> Default for PagedSection<T> {
 }
 
 impl<T> PagedSection<T> {
+    /// Total rows in this section when the requested offset fell past the end.
+    #[must_use]
+    pub fn past_end_total(&self) -> Option<usize> {
+        (self.total > 0 && self.offset >= self.total).then_some(self.total)
+    }
+
     #[must_use]
     pub fn paginate(
         all: Vec<T>,
@@ -509,6 +515,26 @@ fn has_transitive_includes(index: &SymbolIndex) -> bool {
 }
 
 impl VetReport {
+    /// Total rows in `selected_section` when its requested offset fell past the end of a non-empty section.
+    #[must_use]
+    pub fn selected_section_past_end(&self) -> Option<usize> {
+        match self.selected_section.as_deref()? {
+            "gaps" => self.gaps.past_end_total(),
+            "questions" => self.questions.past_end_total(),
+            "evidence" => self.evidence.past_end_total(),
+            "coverage" => self.unowned_prefixes.past_end_total(),
+            "multi-owned" => self.multi_owned.past_end_total(),
+            "agreements" => self.agreements.past_end_total(),
+            "divergences" => self.divergences.past_end_total(),
+            "absences" => self.absences.past_end_total(),
+            "failing-forbids" => self.failing_forbids.past_end_total(),
+            "one-way" => self.one_way_edges.past_end_total(),
+            "cochange" => self.cross_boundary_cochange.past_end_total(),
+            "cohesion" => self.cohesion.past_end_total(),
+            _ => None,
+        }
+    }
+
     /// Build a vet report for an empty workspace (zero `.k` files or zero entities).
     pub(crate) fn build_empty_with_assets(
         index: &SymbolIndex,

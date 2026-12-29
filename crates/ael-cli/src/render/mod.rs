@@ -41,7 +41,27 @@ use ael_model::{ComponentForbid, ComponentUse, Entity, EntityKind, ParsedTradeof
 use askama::Template;
 use itertools::Itertools as _;
 
-pub(crate) use ael_engine::render::{code_list, md_cell};
+pub(crate) use ael_engine::render::{code_list, md_cell, plural_noun};
+
+/// Format `"{count} {noun}"` using `singular` for 1 and `plural` otherwise.
+#[must_use]
+pub(crate) fn plural(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", plural_noun(count, singular, plural))
+}
+
+/// Askama custom filters shared by CLI templates.
+pub(super) mod filters {
+    /// Format `"{count} {noun}"` using `singular` for 1 and `plural` otherwise.
+    #[askama::filter_fn]
+    pub fn plural<T: std::borrow::Borrow<usize>>(
+        count: T,
+        _values: &dyn askama::Values,
+        singular: &str,
+        plural: &str,
+    ) -> askama::Result<String> {
+        Ok(super::plural(*count.borrow(), singular, plural))
+    }
+}
 
 /// Capitalized singular schema name for an [`EntityKind`] (e.g. `"State"`, `"Component"`).
 #[must_use]

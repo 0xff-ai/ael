@@ -1,8 +1,11 @@
-# AEL scan ({{ report.file_count }} files, {{ report.total_lines }} LOC, grouped by `{{ report.group_by }}`{% if let Some(p) = report.path_prefix %}, path `{{ p }}`{% endif %})
+# AEL scan ({{ report.file_count|plural("file", "files") }}, {{ report.total_lines }} LOC, grouped by `{{ report.group_by }}`{% if let Some(p) = report.path_prefix %}, path `{{ p }}`{% endif %})
+{% if let Some(notice) = self.path_notice() %}
+{{ notice }}
+{% endif %}
 {% if let Some(fidelity) = report.fidelity %}{% if let Some(banner) = fidelity.warning_banner() %}
 {{ banner }}
 {% endif %}{% endif %}
-**Languages:** {% if report.languages.is_empty() %}none{% else %}{{ report.languages.join(", ") }}{% endif %} {% if self.show("groups") %}| **Public:** {{ report.public_type_count }} types, {{ report.public_fn_count }} fns{% endif %}{% if report.uses_history() || !report.git.disabled %} | **Git:** {% if report.uses_history() %}{{ super::git_status(report.git) }}{% else %}history skipped{% endif %}{% endif %}
+**Languages:** {% if report.languages.is_empty() %}none{% else %}{{ report.languages.join(", ") }}{% endif %} {% if self.show("groups") %}| **Public:** {{ report.public_type_count|plural("type", "types") }}, {{ report.public_fn_count|plural("fn", "fns") }}{% endif %}{% if report.uses_history() || !report.git.disabled %} | **Git:** {% if report.uses_history() %}{{ super::git_status(report.git) }}{% else %}history skipped{% endif %}{% endif %}
 {% if let Some(summary) = report.ignore_summary %}
 **Ignores:** {{ summary }}
 {% endif %}
@@ -20,7 +23,7 @@
 {%- if self.show_manifests() %}
 ## Build units & ownership
 {%- let omitted = self.omitted_units() %}
-{%- if omitted > 0 %} ({{ omitted }} unit{% if omitted != 1 %}s{% endif %} omitted outside path){% endif %}
+{%- if omitted > 0 %} ({{ omitted|plural("unit", "units") }} omitted outside path){% endif %}
 {% if !report.build_units.items.is_empty() %}
 | Unit | Kind | Root | Exports |
 | --- | --- | --- | --- |
@@ -29,7 +32,7 @@
 {%- endfor %}
 {% endif %}
 {%- if let Some(co_file) = report.manifests.codeowners_file %}
-**CODEOWNERS** (`{{ co_file }}`, {{ report.manifests.codeowners.len() }} rules):{{ self::codeowners(report.manifests.codeowners) }}
+**CODEOWNERS** (`{{ co_file }}`, {{ report.manifests.codeowners.len()|plural("rule", "rules") }}):{{ self::codeowners(report.manifests.codeowners) }}
 {% endif %}
 {%- endif %}
 
@@ -48,7 +51,7 @@ None.
 {%- if report.selected_section.is_none() && !report.cycles.is_empty() %}
 ## Import cycles ({{ report.cycles.len() }})
 {% for cycle in report.cycles %}
-- {{ cycle.groups.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edges)
+- {{ cycle.groups.join(" ↔ ") }} ({{ cycle.crossing_edges|plural("crossing edge", "crossing edges") }})
 {%- endfor %}
 {% endif %}
 
@@ -63,7 +66,7 @@ None.
 {% endif %}
 
 {%- if self.show("external") && !report.external_imports.items.is_empty() %}
-## External imports ({{ report.external_imports.total }} group{% if report.external_imports.total != 1 %}s{% endif %})
+## External imports ({{ report.external_imports.total|plural("group", "groups") }})
 
 | Group | External targets |
 | --- | --- |
@@ -128,7 +131,7 @@ None.
 
 ### Disabled compiled languages
 {%- for d in fidelity.disabled_languages %}
-- `{{ d.feature_gate }}` ({{ d.language }}): {{ d.file_count }} file(s)
+- `{{ d.feature_gate }}` ({{ d.language }}): {{ d.file_count|plural("file", "files") }}
 {%- endfor %}
 {%- endif %}
 {%- if !fidelity.parse_failed_samples.is_empty() %}
@@ -142,7 +145,7 @@ None.
 
 ### Syntax-recovered files
 {%- for s in fidelity.syntax_recovered_samples %}
-- `{{ s.file }}:{{ s.first_error_line }}` ({{ s.error_nodes }} error node(s), {{ s.retained_declarations }} declarations retained{% if s.missing_nodes > 0 %}, {{ s.missing_nodes }} missing node(s){% endif %}{% if s.intersects_declaration_header %}, intersects declaration header{% endif %})
+- `{{ s.file }}:{{ s.first_error_line }}` ({{ s.error_nodes|plural("error node", "error nodes") }}, {{ s.retained_declarations|plural("declaration", "declarations") }} retained{% if s.missing_nodes > 0 %}, {{ s.missing_nodes|plural("missing node", "missing nodes") }}{% endif %}{% if s.intersects_declaration_header %}, intersects declaration header{% endif %})
 {%- endfor %}
 {%- endif %}
 {%- if !fidelity.lowering_issue_samples.is_empty() %}

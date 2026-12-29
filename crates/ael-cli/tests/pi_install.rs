@@ -49,7 +49,7 @@ fn project_extension_upgrades_only_intact_managed_copies() {
 
     let edited = format!("{original}// local edit");
     fs::write(&path, &edited).unwrap();
-    assert_eq!(state(), "stale");
+    assert_eq!(state(), "invalid");
     for action in ["install", "uninstall"] {
         let output = hook(root).args([action, "pi"]).run();
         assert_ne!(output.code(), 0, "{output}");

@@ -257,6 +257,14 @@ fn diff_pr_comment_preserves_the_breaking_gate() {
     .exits(1);
     assert!(out.stdout().starts_with(marker));
     ael!(root, "diff", "--base", "HEAD", "--pr-comment", "--json").exits(2);
+
+    let target = "missing-dir/review.md";
+    let unwritable = ael!(root, "diff", "--base", "HEAD", "--pr-comment-out", target).run();
+    assert_ne!(unwritable.code(), 0, "{unwritable}");
+    assert!(
+        unwritable.stderr().contains("missing-dir/review.md"),
+        "{unwritable}"
+    );
 }
 
 #[test]
@@ -776,7 +784,7 @@ fn history_all_unknown_targets_exit_2_with_error_items_intact() {
     assert_eq!(batch["items"][0]["error"]["code"], "unknown_target");
     assert_eq!(
         out.stderr(),
-        "ael history: 1 of 1 history lookups failed (component.unknown)\n"
+        "ael history: 1 of 1 history lookup failed (component.unknown)\n"
     );
 
     let out = ael!(
@@ -1212,6 +1220,16 @@ fn hook_status_tracks_global_partial_and_stale_settings() {
     assert_eq!(stale["claude_code"]["events"]["Stop"], "missing");
     run(&["hook", "uninstall", "claude-code", "--global"]);
     assert_eq!(status()["claude_code"]["state"], "missing");
+
+    fs::write(&path, "{").unwrap();
+    assert_eq!(status()["claude_code"]["state"], "invalid");
+    let invalid = run(&["hook", "status", "--global"]);
+    assert!(
+        invalid
+            .stdout()
+            .contains("Claude Code: invalid configuration ("),
+        "{invalid}"
+    );
 }
 
 #[test]
@@ -3961,6 +3979,19 @@ fn doctor_verifies_an_initialized_pinned_and_integrated_workspace() {
 }
 
 #[test]
+fn environment_flags_trim_and_ignore_letter_case() {
+    let repo = initialized_doctor_repo();
+    for (value, on) in [(" True\t", true), ("False", false)] {
+        let report: Value = ael!(&repo, "doctor", "--json")
+            .env("AEL_NO_DAEMON", value)
+            .ok()
+            .json();
+        let daemon = doctor_check(&report, "daemon")["detail"].as_str().unwrap();
+        assert_eq!(daemon.starts_with("disabled"), on, "{value:?}: {daemon}");
+    }
+}
+
+#[test]
 fn doctor_checks_project_skills_without_hooks() {
     let repo = initialized_doctor_repo();
     ael!(&repo, "skill", "install", "--all").ok();
@@ -3978,6 +4009,25 @@ fn doctor_checks_project_skills_without_hooks() {
     for issue in ["legacy", "stale", "externally managed", "missing"] {
         assert!(
             health["detail"].as_str().unwrap().contains(issue),
+            "{health}"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        // Chained dangling symlink reports the final missing target, not the intermediate link.
+        let skill = repo.path(".claude/skills/ael-edit");
+        let mid = repo.path(".claude/skills/mid-link");
+        fs::remove_dir(&skill).unwrap();
+        std::os::unix::fs::symlink("missing-final", &mid).unwrap();
+        std::os::unix::fs::symlink("mid-link", &skill).unwrap();
+        let report: Value = ael!(&repo, "doctor", "--json").ok().json();
+        let health = doctor_check(&report, "skill");
+        assert!(
+            health["detail"]
+                .as_str()
+                .unwrap()
+                .contains("is a symbolic link to missing-final, which does not exist"),
             "{health}"
         );
     }
@@ -4589,7 +4639,7 @@ fn serve_static_serves_spa_assets_and_returns_404_for_missing_assets() {
     let (status, head, body) = http_raw_request(&addr, "GET", "/assets/app.js");
     assert_eq!(status, 200);
     assert!(
-        head.to_ascii_lowercase().contains("application/javascript"),
+        head.to_ascii_lowercase().contains("text/javascript"),
         "{head}"
     );
     assert!(body.contains("console.log('ael')"), "{body}");
@@ -4604,6 +4654,7 @@ fn serve_static_serves_spa_assets_and_returns_404_for_missing_assets() {
 #[test]
 fn serve_tailscale_rejects_explicit_host_and_uds_only_refuses_duplicate_live_server() {
     let repo = portable_repo();
+    ael!(&repo, "serve", "--uds-only", "--tailscale").exits(2);
     let conflict = ael!(&repo, "serve", "--host", "0.0.0.0", "--tailscale").exits(2);
     let stderr = conflict.stderr();
     assert!(
@@ -5344,16 +5395,81 @@ fn daemon_preserves_check_verdict_and_lookup_error_code() {
 #[test]
 fn check_internal_error_uses_software_exit_code() {
     let repo = portable_repo();
-    let missing = repo.path("missing");
-    let output = ael!(
+    repo.write(".git/HEAD", "not a reference\n");
+    ael!(&repo, "--no-daemon", "check").exits(70);
+}
+
+#[test]
+fn hook_usage_errors_exit_2() {
+    let repo = portable_repo();
+    let shared = tempfile::tempdir().unwrap();
+    repo.git(&["config", "core.hooksPath", shared.path().to_str().unwrap()]);
+    for operation in ["install", "uninstall"] {
+        let out = ael!(&repo, "hook", operation, "git-pre-commit").exits(2);
+        assert!(
+            out.stderr().contains("outside the repository"),
+            "{operation}: {out}"
+        );
+    }
+    assert_eq!(fs::read_dir(shared.path()).unwrap().count(), 0);
+
+    let file = repo.path("Cargo.toml");
+    repo.git(&["config", "core.hooksPath", file.to_str().unwrap()]);
+    ael!(&repo, "hook", "install", "git-pre-commit").exits(2);
+
+    ael!(&repo, "hook", "install", "pi", "--base", "HEAD").exits(2);
+    ael!(&repo, "hook", "install", "claude-code", "--bin", "").exits(2);
+    ael!(&repo, "hook", "install", "claude-code", "--bin", "a\nb").exits(2);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let non_utf8 = std::ffi::OsStr::from_bytes(b"/tmp/ael-\xff");
+        ael!(&repo, "hook", "install", "claude-code", "--bin")
+            .arg(non_utf8)
+            .exits(2);
+    }
+
+    let non_git = TestRepo::non_git();
+    ael!(&non_git, "hook", "install", "git-pre-commit").exits(2);
+}
+
+#[test]
+fn root_that_is_missing_or_a_file_is_a_usage_error() {
+    let repo = portable_repo();
+    let file = repo.path("Cargo.toml");
+    let out = ael!(
         &repo,
         "--no-daemon",
         "--root",
-        missing.to_str().unwrap(),
+        file.to_str().unwrap(),
         "check"
     )
-    .exits(70);
-    assert!(output.stderr().contains("resolving root"));
+    .exits(2);
+    assert!(out.stderr().contains("is not a directory"), "{out}");
+
+    let missing = repo.path("missing");
+    for command in ["check", "init"] {
+        let out = ael!(
+            &repo,
+            "--no-daemon",
+            "--root",
+            missing.to_str().unwrap(),
+            command
+        )
+        .exits(2);
+        assert!(out.stderr().contains("--root"), "{command}: {out}");
+        assert!(!missing.exists(), "{command}");
+    }
+}
+
+#[test]
+fn serve_bad_ui_dir_is_a_usage_error() {
+    let repo = portable_repo();
+    for bad in [repo.path("missing-ui"), repo.path("Cargo.toml")] {
+        ael!(&repo, "serve", "--port", "0", "--ui-dir")
+            .arg(&bad)
+            .exits(2);
+    }
 }
 
 fn path_with_only_git() -> tempfile::TempDir {
@@ -5440,7 +5556,7 @@ fn serve_refuses_a_named_workspace_without_a_spec_before_listening() {
         &workspace
     )
     .env("XDG_RUNTIME_DIR", runtime.root())
-    .exits(70);
+    .exits(2);
     let stderr = output.stderr();
     assert!(stderr.contains("workspace `bare`"), "{stderr}");
     assert!(stderr.contains("has no .ael/ directory"), "{stderr}");
@@ -5791,6 +5907,8 @@ fn removed_v02_flags_emit_migration_hints() {
     let repo = portable_repo();
     for (args, expected) in [
         (&["lock"][..], "ael pin"),
+        (&["--root", ".", "lock"][..], "ael pin"),
+        (&["--root=.", "--no-daemon", "lock"][..], "ael pin"),
         (&["schema"][..], "ael dev json-schema"),
         (&["reconcile"][..], "ael vet"),
         (&["check", "--only-new"][..], "--incremental"),
@@ -5804,6 +5922,13 @@ fn removed_v02_flags_emit_migration_hints() {
         let out = ael!(&repo).args(args).exits(2);
         let stderr = out.stderr();
         assert!(stderr.contains(expected), "{args:?}: {stderr}");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let not_utf8 = std::ffi::OsStr::from_bytes(b"loc\xff");
+        ael!(&repo).arg(not_utf8).exits(2);
     }
 }
 

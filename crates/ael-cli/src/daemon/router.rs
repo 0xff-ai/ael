@@ -732,6 +732,34 @@ pub(crate) fn has_embedded_ui() -> bool {
     embedded_asset("index.html").is_some()
 }
 
+async fn serve_ui_dir(ui_dir: &Path, req_path: &str) -> Response {
+    let candidate = ui_dir.join(req_path);
+    let is_asset = tokio::fs::metadata(&candidate)
+        .await
+        .is_ok_and(|meta| meta.is_file());
+    let target = if is_asset {
+        candidate
+    } else if is_static_asset_request(req_path) {
+        return StatusCode::NOT_FOUND.into_response();
+    } else {
+        ui_dir.join("index.html")
+    };
+    let Ok(canonical_target) = tokio::fs::canonicalize(&target).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !canonical_target.starts_with(ui_dir) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match tokio::fs::read(&canonical_target).await {
+        Ok(bytes) => static_response(
+            &canonical_target,
+            Body::from(bytes),
+            is_asset && is_hashed_asset(req_path),
+        ),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn serve_static(State(state): State<Arc<DaemonState>>, uri: Uri) -> Response {
     state.touch();
     if state.api_only {
@@ -769,39 +797,24 @@ async fn serve_static(State(state): State<Arc<DaemonState>>, uri: Uri) -> Respon
     StatusCode::NOT_FOUND.into_response()
 }
 
-async fn serve_ui_dir(ui_dir: &Path, req_path: &str) -> Response {
-    let candidate = ui_dir.join(req_path);
-    let target = if candidate.is_file() {
-        candidate
-    } else if is_static_asset_request(req_path) {
-        return StatusCode::NOT_FOUND.into_response();
-    } else {
-        ui_dir.join("index.html")
-    };
-    let Ok(canonical_target) = target.canonicalize() else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    if !canonical_target.starts_with(ui_dir) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    match tokio::fs::read(&canonical_target).await {
-        Ok(bytes) => static_response(&canonical_target, Body::from(bytes), false),
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
 fn static_response(path: &Path, body: Body, immutable: bool) -> Response {
     let mut response = body.into_response();
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(content_type_for(path)),
-    );
+    let content_type = asset_media_type(path)
+        .and_then(|ct| HeaderValue::from_str(&ct).ok())
+        .unwrap_or_else(|| HeaderValue::from_static("application/octet-stream"));
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, content_type);
     if immutable {
         response.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("public, max-age=31536000, immutable"),
         );
-    } else if path.extension().is_some_and(|ext| ext == "html") {
+    } else if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html"))
+    {
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
@@ -810,17 +823,54 @@ fn static_response(path: &Path, body: Body, immutable: bool) -> Response {
 }
 
 fn is_hashed_asset(path: &str) -> bool {
-    path.starts_with("assets/")
-        && Path::new(path)
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .and_then(|stem| stem.get(stem.len().checked_sub(9)?..))
-            .is_some_and(|suffix| {
-                suffix.starts_with('-')
-                    && suffix[1..]
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-            })
+    let Some(rest) = path.strip_prefix("assets/") else {
+        return false;
+    };
+    let rest = rest.strip_suffix(".map").unwrap_or(rest);
+    Path::new(rest)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .and_then(|stem| stem.get(stem.len().checked_sub(9)?..))
+        .is_some_and(|suffix| {
+            let Some(hash) = suffix.strip_prefix('-') else {
+                return false;
+            };
+            hash.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                && hash
+                    .bytes()
+                    .any(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        })
+}
+
+fn raw_media_type(ext: &str) -> Option<&'static str> {
+    if ext.eq_ignore_ascii_case("map") {
+        Some("application/json")
+    } else if ext.eq_ignore_ascii_case("jsonl") {
+        Some("application/x-ndjson")
+    } else {
+        mime_guess::from_ext(ext).first_raw()
+    }
+}
+
+/// Resolve a static asset's media type via `mime_guess`, appending `charset=utf-8` to textual
+/// formats. Responses carry `nosniff`, so browsers refuse assets sent as `application/octet-stream`.
+fn asset_media_type(path: &Path) -> Option<String> {
+    let raw = raw_media_type(path.extension()?.to_str()?)?;
+    let is_utf8_text = raw.starts_with("text/")
+        || matches!(
+            raw,
+            "application/javascript"
+                | "application/json"
+                | "application/manifest+json"
+                | "application/x-ndjson"
+                | "application/xml"
+        );
+    Some(if is_utf8_text {
+        format!("{raw}; charset=utf-8")
+    } else {
+        raw.to_owned()
+    })
 }
 
 fn is_static_asset_request(req_path: &str) -> bool {
@@ -830,42 +880,10 @@ fn is_static_asset_request(req_path: &str) -> bool {
     if req_path.starts_with("assets/") {
         return true;
     }
-    matches!(
-        Path::new(req_path).extension().and_then(|e| e.to_str()),
-        Some(
-            "js" | "mjs"
-                | "cjs"
-                | "css"
-                | "map"
-                | "json"
-                | "svg"
-                | "png"
-                | "jpg"
-                | "jpeg"
-                | "webp"
-                | "ico"
-                | "woff"
-                | "woff2"
-                | "ttf"
-                | "wasm"
-                | "txt"
-                | "xml"
-        )
-    )
-}
-
-fn content_type_for(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()) {
-        Some("html") => "text/html; charset=utf-8",
-        Some("js" | "mjs") => "application/javascript; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("json") => "application/json; charset=utf-8",
-        Some("svg") => "image/svg+xml",
-        Some("png") => "image/png",
-        Some("woff2") => "font/woff2",
-        Some("wasm") => "application/wasm",
-        _ => "application/octet-stream",
-    }
+    Path::new(req_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| !ext.eq_ignore_ascii_case("html") && raw_media_type(ext).is_some())
 }
 
 // ---------------------------------------------------------------------------
@@ -986,20 +1004,24 @@ impl std::str::FromStr for NamedWorkspace {
 pub(crate) fn resolve_named_workspaces(
     named: &[NamedWorkspace],
 ) -> anyhow::Result<BTreeMap<String, PathBuf>> {
+    use anyhow::Context as _;
     let mut resolved = BTreeMap::new();
     for NamedWorkspace { name, dir } in named {
-        let root = dir
+        let label = format!("workspace `{name}`:");
+        let root = crate::validate_existing_dir(&label, dir)?
             .canonicalize()
-            .map_err(|err| anyhow::anyhow!("workspace `{name}`: {}: {err}", dir.display()))?;
-        anyhow::ensure!(
-            root.join(".ael").is_dir(),
-            "workspace `{name}`: {} has no .ael/ directory",
-            root.display()
-        );
-        anyhow::ensure!(
-            resolved.insert(name.clone(), root).is_none(),
-            "workspace `{name}` is given more than once"
-        );
+            .with_context(|| format!("{label} {}", dir.display()))?;
+        if !root.join(".ael").is_dir() {
+            return Err(crate::usage_error(format!(
+                "{label} {} has no .ael/ directory",
+                root.display()
+            )));
+        }
+        if resolved.insert(name.clone(), root).is_some() {
+            return Err(crate::usage_error(format!(
+                "workspace `{name}` is given more than once"
+            )));
+        }
     }
     Ok(resolved)
 }
@@ -1258,6 +1280,57 @@ mod tests {
                     .any(|line| line.eq_ignore_ascii_case("x-content-type-options: nosniff")),
                 "{response}"
             );
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn ui_dir_assets_carry_media_types_and_immutable_cache_for_hashed_files() {
+        let repo = fixture_repo();
+        for (file, body) in [
+            ("ui/index.html", "<h1>Workbench</h1>"),
+            ("ui/assets/index-DzI7OxEM.js", "ok();"),
+            ("ui/assets/index-DzI7OxEM.js.map", "{}"),
+            ("ui/assets/logo-darkmode.svg", "<svg/>"),
+            ("ui/favicon.ico", "x"),
+            ("ui/photo.GIF", "x"),
+            ("ui/site.webmanifest", "{}"),
+        ] {
+            repo.write(file, body);
+        }
+        let (addr, server) = workspace_api(&repo).await;
+        for (path, content_type, cache_control) in [
+            (
+                "/assets/index-DzI7OxEM.js",
+                "text/javascript; charset=utf-8",
+                Some("public, max-age=31536000, immutable"),
+            ),
+            (
+                "/assets/index-DzI7OxEM.js.map",
+                "application/json; charset=utf-8",
+                Some("public, max-age=31536000, immutable"),
+            ),
+            ("/assets/logo-darkmode.svg", "image/svg+xml", None),
+            ("/favicon.ico", "image/x-icon", None),
+            ("/photo.GIF", "image/gif", None),
+            (
+                "/site.webmanifest",
+                "application/manifest+json; charset=utf-8",
+                None,
+            ),
+            ("/w/self", "text/html; charset=utf-8", Some("no-cache")),
+        ] {
+            let response = http_get(addr, path).await;
+            assert!(
+                response
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case(&format!("content-type: {content_type}"))),
+                "{path}: {response}"
+            );
+            let sent = response
+                .lines()
+                .find_map(|line| line.strip_prefix("cache-control: "));
+            assert_eq!(sent, cache_control, "{path}");
         }
         server.abort();
     }

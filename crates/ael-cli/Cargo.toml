@@ -34,6 +34,7 @@ hyper-util.workspace = true
 indicatif.workspace = true
 inquire.workspace = true
 itertools.workspace = true
+mime_guess.workspace = true
 owo-colors.workspace = true
 rayon.workspace = true
 serde.workspace = true

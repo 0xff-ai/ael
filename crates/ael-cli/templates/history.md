@@ -85,6 +85,6 @@ _{{ note }}_
 {%- endfor %}
 {%- if omitted_bodies > 0 %}
 
-_Pass `--full` to include commit bodies ({{ omitted_bodies }} commit(s) have body text)._
+_Pass `--full` to include commit bodies ({{ omitted_bodies|plural("commit has", "commits have") }} body text)._
 {%- endif %}
 {%- endif %}
