@@ -1426,7 +1426,7 @@ impl<'a> GitRepo<'a> {
     }
 
     /// Compute changed 1-based working-tree line numbers vs `HEAD` for a batch of repo-relative
-    /// files in-process using [`Self::changed_lines_in`].
+    /// files in-process through the same line diff as commit changes.
     #[must_use]
     pub fn working_tree_dirty_lines(&self, files: &[&str]) -> BTreeMap<String, BTreeSet<usize>> {
         if files.is_empty() {

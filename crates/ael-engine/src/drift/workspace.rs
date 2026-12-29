@@ -651,7 +651,7 @@ impl<'a> BoundWorkspace<'a> {
         outcome.diagnostics
     }
 
-    /// Like [`Self::verify_code`], returning the forbidden-import boundaries alongside
+    /// Like `verify_code`, returning the forbidden-import boundaries alongside
     /// diagnostics.
     #[must_use]
     pub(crate) fn verify_code_detailed(
@@ -1094,7 +1094,7 @@ impl<'a> BoundWorkspace<'a> {
         )
     }
 
-    /// [`Self::forbidden_dep_precedent`] skipping `violating_files`. Pass one `cache` to every
+    /// `forbidden_dep_precedent` skipping `violating_files`. Pass one `cache` to every
     /// call for the same violating files, so each file's imports are read once.
     pub(crate) fn forbidden_dep_precedent_excluding<'s>(
         &'s self,
