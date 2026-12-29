@@ -8,21 +8,19 @@ export interface ProvenanceRow {
   formerly?: string;
 }
 
-/** Commits newest first (ties keep the engine's order); `id` is the entity's current id. */
+/** Commits in the engine's newest-first order; `id` is the entity's current id. */
 export function provenanceRows(
   git: Extract<HistoryGitProvenance, { status: 'history' }>,
   id: string,
 ): ProvenanceRow[] {
-  return git.value
-    .toSorted((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-    .map((commit) => {
-      const other = (commit.matched_names ?? []).filter((n) => n !== id);
-      return {
-        commit,
-        date: commit.date.slice(0, 10),
-        formerly: other.length === 0 ? undefined : other.join(', '),
-      };
-    });
+  return git.value.map((commit) => {
+    const other = (commit.matched_names ?? []).filter((n) => n !== id);
+    return {
+      commit,
+      date: commit.date.slice(0, 10),
+      formerly: other.length === 0 ? undefined : other.join(', '),
+    };
+  });
 }
 
 export type ProvenanceEvent = ProvenanceCommit['event'];
@@ -52,6 +50,12 @@ interface HistorySummary {
   events: [ProvenanceEvent, number][];
 }
 
+function latestSummary(row: ProvenanceRow, thisYear: number): string {
+  const when = row.date === '' ? '' : ` ${shortDate(row.date, thisYear)}`;
+  const who = row.commit.author === '' ? '' : ` by ${row.commit.author}`;
+  return `latest${when}${who}`;
+}
+
 /** The history in one line: how much, how recent, by whom. `rows` newest first. */
 export function historySummary(rows: readonly ProvenanceRow[], thisYear: number): HistorySummary {
   const first = rows[0];
@@ -59,10 +63,7 @@ export function historySummary(rows: readonly ProvenanceRow[], thisYear: number)
   for (const r of rows) tally.set(r.commit.event, (tally.get(r.commit.event) ?? 0) + 1);
   return {
     count: rows.length === 1 ? '1 change' : `${rows.length} changes`,
-    latest:
-      first === undefined
-        ? undefined
-        : `latest ${shortDate(first.date, thisYear)} by ${first.commit.author}`,
+    latest: first === undefined ? undefined : latestSummary(first, thisYear),
     events: EVENTS.flatMap((e) => {
       const n = tally.get(e);
       return n === undefined ? [] : [[e, n] as [ProvenanceEvent, number]];

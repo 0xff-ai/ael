@@ -157,7 +157,7 @@ function CodeRefTarget({ item }: { item: Exclude<CodeRef, { kind: 'symbol' }> })
     case 'file':
       return <FileLink path={item.path} />;
     case 'glob':
-      return <FileLink path={item.pattern} />;
+      return <FileLink path={item.pattern} pattern />;
     case 'package':
       return <Mono>{item.name}</Mono>;
   }

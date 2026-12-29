@@ -159,8 +159,11 @@ export const checkQuery = (ws: string, run: CheckRun = {}) =>
     queryFn: () => readQuery(ws, { kind: 'check', strict: run.strict, base: run.base }),
   });
 
+/** Subscribe to the default check query state. The shell schedules its background fetch. */
+export const useCheckQuery = (ws: string) => useQuery({ ...checkQuery(ws), enabled: false });
+
 /** Subscribe to the default report. The shell schedules its background fetch. */
-export const useCheckReport = (ws: string) => useQuery({ ...checkQuery(ws), enabled: false }).data;
+export const useCheckReport = (ws: string) => useCheckQuery(ws).data;
 
 export const historyQuery = (ws: string, key: string) =>
   queryOptions({
@@ -210,7 +213,7 @@ export const revisionsQuery = (ws: string) =>
     queryFn: () => readQuery(ws, { kind: 'revisions' }),
   });
 
-/** The diff and the Markdown `ael diff <a> <b> --fail-on-breaking` prints. */
+/** The diff and the Markdown `ael diff <a> <b> --fail-on=breaking` prints. */
 export const renderedDiffQuery = (ws: string, a?: string, b?: string) =>
   queryOptions({
     queryKey: ['ael', ws, 'rendered-diff', a ?? 'HEAD', b ?? 'worktree'],

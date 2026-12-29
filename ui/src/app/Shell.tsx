@@ -20,13 +20,18 @@ import {
   useSyncExternalStore,
 } from 'react';
 import {
+  anchorsQuery,
   checkQuery,
   gitQuery,
   mapQuery,
+  scanQuery,
+  snapshotFilesQuery,
+  staticDemo,
   useGraph,
   workspaceChoices,
   workspacesQuery,
 } from '../ael/api';
+import { anchoredKeys } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import {
@@ -40,9 +45,10 @@ import {
   shellSearch,
   withMark,
 } from '../ael/search';
-import { WorkspaceScope } from '../atoms';
+import { ErrorMessage, WorkspaceScope } from '../atoms';
 import { CompileErrorsBanner } from '../chrome/CompileErrorsBanner';
 import { Explorer, type Subject } from '../chrome/Explorer';
+import { workspaceFiles } from '../chrome/filePaths';
 import { Jump } from '../chrome/Jump';
 import { PERSPECTIVES, Perspectives } from '../chrome/Perspectives';
 import { Sheet } from '../chrome/Sheet';
@@ -301,8 +307,30 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [ready, ws]);
-  const check = useQuery({ ...checkQuery(ws), enabled: ready && paintedWorkspace === ws }).data;
+  const checkResult = useQuery({ ...checkQuery(ws), enabled: ready && paintedWorkspace === ws });
+  const check = checkResult.data;
+  const checkError = checkResult.error;
   const findings = check?.diagnostics.length;
+  const jumpScan = useQuery({ ...scanQuery(ws), enabled: jump.open && !staticDemo }).data;
+  const jumpSnapshotFiles = useQuery({
+    ...snapshotFilesQuery(ws),
+    enabled: jump.open && staticDemo,
+  }).data;
+  const anchorKeys = useMemo(() => anchoredKeys(graph), [graph]);
+  const jumpAnchors = useQuery({
+    ...anchorsQuery(ws, anchorKeys),
+    enabled: jump.open && anchorKeys.length > 0,
+  }).data;
+  const jumpFiles = useMemo(() => {
+    if (!jump.open) return undefined;
+    return staticDemo
+      ? jumpSnapshotFiles
+      : workspaceFiles(
+          graph.all,
+          jumpScan,
+          jumpAnchors?.resolved.map((a) => a.file),
+        );
+  }, [jump.open, jumpSnapshotFiles, graph, jumpScan, jumpAnchors]);
 
   const keep = (prev: unknown) => carried(shellSearch.parse(prev));
   const here = inView.size > 0 ? inView : new Set(current === undefined ? [] : [current]);
@@ -374,6 +402,16 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
         className="relative h-full min-w-0 flex-1 overflow-y-auto outline-none [--page-top:0px]"
       >
         <CompileErrorsBanner errors={graph.compileErrors} />
+        {check === undefined &&
+          checkError !== null &&
+          !overview &&
+          subject.kind !== 'check' &&
+          subject.kind !== 'change' && (
+            <div role="alert" className="border-b border-resting bg-panel px-4 py-2">
+              <p className="t-strong">Could not run the check.</p>
+              <ErrorMessage error={checkError} />
+            </div>
+          )}
         <Outlet />
       </div>
     </SectionsProvider>
@@ -509,6 +547,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       </SectionsProvider>
       <Jump
         graph={graph}
+        files={jumpFiles}
         open={jump.open}
         initialQuery={jump.open ? jump.query : undefined}
         onOpenChange={(open) =>

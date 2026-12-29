@@ -8,6 +8,7 @@
 // - Prose strings and entity IDs stay crisp `ink`
 import type { ThemedToken } from '@pierre/highlights/core';
 import { parseKey } from '../ael/keys';
+import { isGlobPattern } from '../chrome/filePaths';
 
 /** FontStyle bitmask matching `@pierre/highlights/core` (`1` = italic, `2` = bold). */
 const ITALIC = 1;
@@ -39,13 +40,45 @@ const KIND_COLOR: Record<string, string> = {
   Operation: C.behavior,
   Flow: C.behavior,
   Phase: C.behavior,
+  PhaseRef: C.architecture,
   Transition: C.behavior,
   Step: C.behavior,
   Regime: C.intent,
   Decision: C.reasoning,
   Tradeoff: C.reasoning,
+  TradeoffSide: C.reasoning,
   Assumption: C.reasoning,
 };
+
+const CHANGE_SCHEMAS = new Set(['Change', 'Waiver']);
+
+const KEYWORDS = new Set([
+  'import',
+  'as',
+  'schema',
+  'rule',
+  'check',
+  'if',
+  'elif',
+  'else',
+  'for',
+  'in',
+  'not',
+  'and',
+  'or',
+  'is',
+  'lambda',
+  'type',
+  'all',
+  'any',
+  'filter',
+  'map',
+  'mixin',
+  'protocol',
+  'assert',
+]);
+
+const CONSTANTS = new Set(['True', 'False', 'None', 'Undefined']);
 
 /** Clickable target inside an AEL `.k` line, keyed by token character offset on that line. */
 export type AelLink = { kind: 'entity'; key: string } | { kind: 'file'; path: string };
@@ -60,51 +93,121 @@ export interface AelLineMeta {
   links: ReadonlyMap<number, AelLink>;
 }
 
-const TOP_DECL = /^(?:ael|ext)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)/;
-const FORBIDS_FIELD = /^\s*forbids\s*\+?=/;
+type DocstringQuote = '"""' | "'''" | null;
+
+const TOP_DECL = /^(?:ael|ext|change)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)/;
+/** What follows a field name: `=`, `+=`, `:=`, or `|=`, but not the comparison `==`. */
+const ASSIGNMENT = /^\s*(?:\+|:|\|)?=(?!=)/;
+const FORBIDS_FIELD = /^\s*forbids\s*(?:\+|:|\|)?=(?!=)/;
 // `ref.Component("x", reason = "…")` keeps its link: only `)` or the comma before an argument ends an id.
-const REF = /\bref\.([A-Z][A-Za-z]*)\("([^"]+)"(?=\)|\s*,)/g;
-const IMPL_PATH = /\bimpl\.(?:File|Glob)\(\s*"([^"]+)"/g;
+const REF = /\bref\.([A-Z][A-Za-z]*)\(\s*(?:"([^"]+)"|'([^']+)')(?=\s*[),])/g;
+const IMPL_PATH = /\bimpl\.(File|Glob)\(\s*(?:"([^"]+)"|'([^']+)')/g;
+
+/** Find the closing triple-quote index on `line` starting at `from`, skipping backslash escapes. */
+function findDocstringClose(line: string, from: number, quote: '"""' | "'''"): number {
+  for (let i = from; i < line.length; i++) {
+    if (line[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (line.startsWith(quote, i)) return i;
+  }
+  return -1;
+}
+
+/**
+ * Replaces docstrings (`"""..."""` / `'''...'''`) and `#` comments with same-length spaces so
+ * character offsets stay aligned with the original line while prose inside multiline strings is
+ * never scanned as live refs, forbids, or brackets.
+ */
+function maskDocstringsAndComments(
+  line: string,
+  openQuote: DocstringQuote,
+): { code: string; openQuote: DocstringQuote } {
+  let out = '';
+  let i = 0;
+  let quote = openQuote;
+  if (quote !== null) {
+    const close = findDocstringClose(line, 0, quote);
+    if (close === -1) return { code: ' '.repeat(line.length), openQuote: quote };
+    out += ' '.repeat(close + 3);
+    i = close + 3;
+    quote = null;
+  }
+  while (i < line.length) {
+    if (line.startsWith('"""', i) || line.startsWith("'''", i)) {
+      const delim: '"""' | "'''" = line.startsWith('"""', i) ? '"""' : "'''";
+      const close = findDocstringClose(line, i + 3, delim);
+      if (close === -1) {
+        out += ' '.repeat(line.length - i);
+        return { code: out, openQuote: delim };
+      }
+      out += ' '.repeat(close + 3 - i);
+      i = close + 3;
+      continue;
+    }
+    const ch = line[i] as string;
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < line.length) {
+        if (line[j] === '\\') j += 2;
+        else if (line[j] === ch) {
+          j++;
+          break;
+        } else j++;
+      }
+      out += line.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (ch === '#') {
+      out += ' '.repeat(line.length - i);
+      break;
+    }
+    out += ch;
+    i++;
+  }
+  return { code: out, openQuote: quote };
+}
 
 /** Extracts clickable `ref.<Kind>("id")` and `impl.File`/`impl.Glob` targets plus line metadata. */
 export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
-  let inDocstring = false;
+  let openQuote: DocstringQuote = null;
   let seenBlock = false;
   /** Open brackets of the `forbids` value that spans the current line. */
   let forbidsDepth = 0;
   return lines.map((line) => {
     const links = new Map<number, AelLink>();
-    if (inDocstring) {
-      if (line.includes('"""')) inDocstring = false;
-      return { blockStart: false, forbid: false, links };
-    }
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith('"""')) {
-      const rest = trimmed.slice(3);
-      if (!rest.includes('"""')) inDocstring = true;
-      return { blockStart: false, forbid: false, links };
-    }
-    const commentAt = findCommentStart(line);
-    const code = commentAt === -1 ? line : line.slice(0, commentAt);
+    const masked = maskDocstringsAndComments(line, openQuote);
+    openQuote = masked.openQuote;
+    const { code } = masked;
+    if (code.trim() === '') return { blockStart: false, forbid: false, links };
 
     for (const m of code.matchAll(REF)) {
       // An `ael.Extern` is an entity of kind `component`.
       const kind = m[1] === 'Extern' ? 'component' : m[1]?.toLowerCase();
-      const key = `${kind}.${m[2]}`;
+      const id = m[2] ?? m[3];
+      if (id === undefined) continue;
+      const key = `${kind}.${id}`;
       // `ref.Phase` names a phase of the enclosing state, which is not an entity and has no page.
       if (parseKey(key) === null) continue;
-      links.set((m.index ?? 0) + m[0].indexOf('"'), { kind: 'entity', key });
+      const quoted = m[2] !== undefined ? `"${m[2]}"` : `'${m[3]}'`;
+      links.set((m.index ?? 0) + m[0].indexOf(quoted), { kind: 'entity', key });
     }
 
     for (const m of code.matchAll(IMPL_PATH)) {
-      const path = m[1];
-      if (path === undefined || path.includes('*') || path.includes('?')) continue;
-      const quoted = `"${path}"`;
+      const targetKind = m[1];
+      const path = m[2] ?? m[3];
+      if (path === undefined) continue;
+      // `impl.File` is always an exact file path even with `[id]` or `?`; `impl.Glob` links only
+      // when it carries no glob metacharacters.
+      if (targetKind === 'Glob' && isGlobPattern(path)) continue;
+      const quoted = m[2] !== undefined ? `"${m[2]}"` : `'${m[3]}'`;
       const qOffset = (m.index ?? 0) + m[0].indexOf(quoted);
       links.set(qOffset, { kind: 'file', path });
     }
 
-    const isDecl = TOP_DECL.test(line);
+    const isDecl = TOP_DECL.test(code);
     const blockStart = isDecl && seenBlock;
     if (isDecl) seenBlock = true;
     const opensForbids = forbidsDepth === 0 && FORBIDS_FIELD.test(code);
@@ -118,27 +221,11 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
 /** Opening minus closing brackets in `code`, outside string literals. */
 function netBrackets(code: string): number {
   let depth = 0;
-  for (const m of code.matchAll(/"(?:[^"\\]|\\.)*"|[[({]|[\])}]/g)) {
+  for (const m of code.matchAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[[({]|[\])}]/g)) {
     if ('[({'.includes(m[0])) depth++;
     else if ('])}'.includes(m[0])) depth--;
   }
   return depth;
-}
-
-function findCommentStart(line: string): number {
-  let inStr = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inStr) {
-      if (ch === '\\') i++;
-      else if (ch === '"') inStr = false;
-    } else if (ch === '"') {
-      inStr = true;
-    } else if (ch === '#') {
-      return i;
-    }
-  }
-  return -1;
 }
 
 /**
@@ -147,7 +234,7 @@ function findCommentStart(line: string): number {
  */
 export function tokenizeAel(code: string): ThemedToken[][] {
   const lines = code.split('\n');
-  let inDocstring = false;
+  let openQuote: DocstringQuote = null;
   return lines.map((line) => {
     const tokens: ThemedToken[] = [];
     const push = (content: string, offset: number, color: string, fontStyle?: number) => {
@@ -159,41 +246,71 @@ export function tokenizeAel(code: string): ThemedToken[][] {
       );
     };
 
-    if (inDocstring) {
-      const end = line.indexOf('"""');
+    let i = 0;
+    if (openQuote !== null) {
+      const end = findDocstringClose(line, 0, openQuote);
       if (end === -1) {
         push(line, 0, C.secondary, ITALIC);
         return tokens;
       }
       push(line.slice(0, end + 3), 0, C.secondary, ITALIC);
-      inDocstring = false;
-      if (end + 3 < line.length) {
-        tokenizeCodeSlice(line, end + 3, push);
-      }
-      return tokens;
+      openQuote = null;
+      i = end + 3;
     }
 
-    let i = 0;
     while (i < line.length) {
-      // Triple-quoted docstring
-      if (line.startsWith('"""', i)) {
-        const close = line.indexOf('"""', i + 3);
+      const dIdx = line.indexOf('"""', i);
+      const sIdx = line.indexOf("'''", i);
+      const nextDoc = dIdx === -1 ? sIdx : sIdx === -1 ? dIdx : Math.min(dIdx, sIdx);
+      const ch = line[i] as string;
+      if (nextDoc === i) {
+        const delim: '"""' | "'''" = line.startsWith('"""', i) ? '"""' : "'''";
+        const close = findDocstringClose(line, i + 3, delim);
         if (close === -1) {
           push(line.slice(i), i, C.secondary, ITALIC);
-          inDocstring = true;
+          openQuote = delim;
           break;
         }
         push(line.slice(i, close + 3), i, C.secondary, ITALIC);
         i = close + 3;
         continue;
       }
-      const nextDoc = line.indexOf('"""', i);
-      const end = nextDoc === -1 ? line.length : nextDoc;
-      tokenizeCodeSlice(line.slice(i, end), i, push);
-      i = end;
+      // Do not treat triple quotes inside a `#` comment or ordinary string as a docstring.
+      const sliceEnd = nextDoc === -1 ? line.length : nextDoc;
+      const hashAt = findCommentOrStringStart(line, i, sliceEnd);
+      if (hashAt === -1) {
+        tokenizeCodeSlice(line.slice(i, sliceEnd), i, push);
+        i = sliceEnd;
+      } else if (line[hashAt] === '#') {
+        tokenizeCodeSlice(line.slice(i, hashAt), i, push);
+        push(line.slice(hashAt), hashAt, C.tertiary, ITALIC);
+        break;
+      } else {
+        // Skip ordinary quoted string verbatim before checking for docstrings again.
+        const q = line[hashAt] as string;
+        let j = hashAt + 1;
+        while (j < line.length) {
+          if (line[j] === '\\') j += 2;
+          else if (line[j] === q) {
+            j++;
+            break;
+          } else j++;
+        }
+        tokenizeCodeSlice(line.slice(i, j), i, push);
+        i = j;
+        void ch;
+      }
     }
     return tokens;
   });
+}
+
+function findCommentOrStringStart(line: string, from: number, end: number): number {
+  for (let i = from; i < end; i++) {
+    const ch = line[i];
+    if (ch === '#' || ch === '"' || ch === "'") return i;
+  }
+  return -1;
 }
 
 function tokenizeCodeSlice(
@@ -224,13 +341,13 @@ function tokenizeCodeSlice(
       break;
     }
 
-    // Double-quoted string: layer-colored for `ref.<Kind>("id")`, crisp `ink` for prose/ids.
-    if (ch === '"') {
+    // Quoted string: layer-colored for `ref.<Kind>("id")` / `ref.<Kind>('id')`, crisp `ink` otherwise.
+    if (ch === '"' || ch === "'") {
       let j = i + 1;
       while (j < slice.length) {
         if (slice[j] === '\\') {
           j += 2;
-        } else if (slice[j] === '"') {
+        } else if (slice[j] === ch) {
           j++;
           break;
         } else {
@@ -300,7 +417,24 @@ function tokenizeCodeSlice(
         continue;
       }
 
-      // `impl.<Schema>` (`impl.Bind`, `impl.Glob`, `impl.Symbol`, `impl.File`)
+      // `change.<Schema>` (`change.Change`, `change.Waiver`)
+      const changeMatch = /^(change)(\.)([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
+      if (changeMatch !== null) {
+        const ns = changeMatch[1] as string;
+        const name = changeMatch[3] as string;
+        push(ns, baseOffset + i, C.tertiary);
+        push('.', baseOffset + i + ns.length, C.tertiary);
+        const nameOff = baseOffset + i + ns.length + 1;
+        if (CHANGE_SCHEMAS.has(name)) {
+          push(name, nameOff, C.ink, name === 'Change' ? BOLD : undefined);
+        } else {
+          push(name, nameOff, C.secondary);
+        }
+        i += changeMatch[0].length;
+        continue;
+      }
+
+      // `impl.<Schema>` (`impl.Bind`, `impl.Glob`, `impl.Symbol`, `impl.File`, `impl.Package`, `impl.Gap`)
       const implMatch = /^(impl)(\.)([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
       if (implMatch !== null) {
         const ns = implMatch[1] as string;
@@ -352,19 +486,13 @@ function tokenizeCodeSlice(
       const wordMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
       const word = wordMatch?.[0] ?? ch;
       const after = slice.slice(i + word.length);
-      if (
-        word === 'import' ||
-        word === 'as' ||
-        word === 'schema' ||
-        word === 'rule' ||
-        word === 'check'
-      ) {
+      if (KEYWORDS.has(word)) {
         push(word, baseOffset + i, C.secondary, BOLD);
-      } else if (word === 'True' || word === 'False' || word === 'None') {
+      } else if (CONSTANTS.has(word)) {
         push(word, baseOffset + i, C.architecture);
-      } else if (word === 'forbids' && /^\s*=(?!=)/.test(after)) {
+      } else if (word === 'forbids' && ASSIGNMENT.test(after)) {
         push(word, baseOffset + i, C.forbid, BOLD);
-      } else if (/^\s*=(?!=)/.test(after)) {
+      } else if (ASSIGNMENT.test(after)) {
         // Dedicated schema field key color (`title`, `parent`, `statement`, `uses`, `purpose`, ...)
         push(word, baseOffset + i, C.field);
       } else {

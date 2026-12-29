@@ -17,6 +17,7 @@ import {
 import { anchoredKeys, type Graph } from '../ael/graph';
 import type { MarkData } from '../ael/marks';
 import { carried, shellSearch } from '../ael/search';
+import { ErrorMessage } from '../atoms';
 import { useCoarse } from '../theme/media';
 import { ancestorsOf, fileStatuses, findingsByFile, workspaceFiles } from './filePaths';
 
@@ -45,11 +46,18 @@ interface FileExplorerProps {
 }
 
 export function FileExplorer({ ws, graph, current, marks, onFollow }: FileExplorerProps) {
-  const snapshot = useQuery(snapshotFilesQuery(ws)).data;
-  const scan = useQuery({ ...scanQuery(ws), enabled: !staticDemo }).data;
+  const snapshotQuery = useQuery(snapshotFilesQuery(ws));
+  const scanQueryResult = useQuery({ ...scanQuery(ws), enabled: !staticDemo });
   const keys = useMemo(() => anchoredKeys(graph), [graph]);
-  const anchors = useQuery({ ...anchorsQuery(ws, keys), enabled: keys.length > 0 }).data;
+  const anchorsQueryResult = useQuery({ ...anchorsQuery(ws, keys), enabled: keys.length > 0 });
+  const snapshot = snapshotQuery.data;
+  const scan = scanQueryResult.data;
+  const anchors = anchorsQueryResult.data;
   const check = useCheckReport(ws);
+  const errors = [
+    staticDemo ? snapshotQuery.error : scanQueryResult.error,
+    anchorsQueryResult.error,
+  ].filter((e) => e !== null);
   // A snapshot lists only the files it exported, so every row opens.
   const paths = useMemo(
     () =>
@@ -79,6 +87,15 @@ export function FileExplorer({ ws, graph, current, marks, onFollow }: FileExplor
       className="flex min-h-0 flex-1 flex-col border-resting border-t pt-1.5"
       data-testid="file-explorer"
     >
+      {errors.length > 0 && (
+        <div role="alert" className="flex flex-col gap-1 border-resting border-b px-3 pb-2">
+          <p className="t-note">Could not load some workspace files.</p>
+          {errors.map((err, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: parallel query errors have no stable id
+            <ErrorMessage key={i} error={err} />
+          ))}
+        </div>
+      )}
       {paths !== undefined && (
         <Tree
           key={ws}

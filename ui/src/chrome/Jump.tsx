@@ -25,12 +25,15 @@ export const JUMP_PLACEHOLDER = 'Jump…';
 
 export function Jump({
   graph,
+  files,
   open,
   onOpenChange,
   onPick,
   initialQuery,
 }: {
   graph: Graph;
+  /** Additional workspace source files searched under leading `/`. */
+  files?: readonly string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: JumpPick;
@@ -45,6 +48,7 @@ export function Jump({
           <Dialog.Popup aria-label="Jump" className="surface-popup motion-popup relative">
             <JumpPanel
               graph={graph}
+              files={files}
               defaultQuery={initialQuery}
               onDismiss={() => onOpenChange(false)}
               onPick={(item, page) => {
@@ -72,11 +76,13 @@ const VISIBLE_ROWS = 12;
 /** The field and its results, inside the dialog. */
 function JumpPanel({
   graph,
+  files,
   onPick,
   onDismiss,
   defaultQuery = '',
 }: {
   graph: Graph;
+  files?: readonly string[];
   onPick: JumpPick;
   /** Escape. Base UI's own Escape only clears a keyboard highlight, so it would take two presses. */
   onDismiss?: () => void;
@@ -85,7 +91,7 @@ function JumpPanel({
   const [query, setQuery] = useState(defaultQuery);
   const row = useCoarse() ? ROW.coarse : ROW.fine;
   const highlighted = useRef<JumpItem | undefined>(undefined);
-  const results = jumpResults(graph, query);
+  const results = jumpResults(graph, query, files);
 
   // Base UI answers Enter with a synthetic click that carries no modifier keys, so the
   // page variant is taken here, before Base UI sees the key.
@@ -145,6 +151,15 @@ function JumpPanel({
             )}
           </Autocomplete.List>
         </Glide>
+        {/* A live region, so it stays mounted and only its text comes and goes. */}
+        <Autocomplete.Empty>
+          {/* A lone `/` has not named a file yet. */}
+          {query.trim() !== '/' && (
+            <p className="t-note mb-1 flex items-center px-3" style={{ height: row }}>
+              No matches
+            </p>
+          )}
+        </Autocomplete.Empty>
       </Autocomplete.Root>
     </div>
   );

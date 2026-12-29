@@ -20,8 +20,18 @@ const MAX_WALK_COMMITS: usize = 20_000;
 const OWNER_CONSTRUCTORS: [&str; 2] = ["Component(", "component("];
 
 struct CandidateCommit {
-    timestamp: i64,
+    timestamp: Option<i64>,
     commit: ProvenanceCommit,
+}
+
+/// Sort candidates newest first by Git numeric author Unix timestamp (descending), with undated
+/// commits strictly last, then hash for determinism.
+fn sort_candidates(candidates: &mut [CandidateCommit]) {
+    candidates.sort_by(|a, b| {
+        b.timestamp
+            .cmp(&a.timestamp)
+            .then_with(|| a.commit.hash.cmp(&b.commit.hash))
+    });
 }
 
 /// Evidence from the changed KCL files on one side of a commit. Historical specs
@@ -290,14 +300,14 @@ impl<'a> EntityProvenanceTracer<'a> {
                     let author_name = sig.name.to_str_lossy().into_owned();
                     match sig.time() {
                         Ok(time) => (
-                            time.seconds,
+                            Some(time.seconds),
                             time.format_or_unix(gix::date::time::format::ISO8601_STRICT),
                             author_name,
                         ),
-                        Err(_) => (0, String::new(), author_name),
+                        Err(_) => (None, String::new(), author_name),
                     }
                 }
-                Err(_) => (0, String::new(), String::new()),
+                Err(_) => (None, String::new(), String::new()),
             };
 
             let (subject, body) = match commit.message() {
@@ -326,12 +336,7 @@ impl<'a> EntityProvenanceTracer<'a> {
             });
         }
 
-        // Sort newest first by Git numeric author Unix timestamp (descending), then hash for determinism.
-        candidates.sort_by(|a, b| {
-            b.timestamp
-                .cmp(&a.timestamp)
-                .then_with(|| a.commit.hash.cmp(&b.commit.hash))
-        });
+        sort_candidates(&mut candidates);
 
         let history = candidates
             .into_iter()
@@ -568,4 +573,65 @@ fn binding_target(args: &str, kind: EntityKind) -> Option<String> {
         return Some(format!("{}::{leaf}", quoted(owner.trim())?));
     }
     Some(leaf.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(hash: &str, timestamp: Option<i64>, date: &str) -> CandidateCommit {
+        CandidateCommit {
+            timestamp,
+            commit: ProvenanceCommit {
+                hash: hash.to_owned(),
+                short_hash: hash[..7.min(hash.len())].to_owned(),
+                date: date.to_owned(),
+                author: "alice".to_owned(),
+                subject: "msg".to_owned(),
+                body: String::new(),
+                event: ProvenanceEvent::Amended,
+                matched_names: Vec::new(),
+                files: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn provenance_sorts_undated_commits_strictly_last_even_after_pre_1970() {
+        let mut candidates = vec![
+            candidate("aaaaaaa", None, ""),
+            candidate("bbbbbbb", Some(-86_400), "1969-12-31T00:00:00+00:00"),
+            candidate("ccccccc", Some(0), "1970-01-01T00:00:00+00:00"),
+            candidate("ddddddd", Some(100), "1970-01-01T00:01:40+00:00"),
+            candidate("eeeeeee", None, ""),
+        ];
+        sort_candidates(&mut candidates);
+        let hashes: Vec<_> = candidates.iter().map(|c| c.commit.hash.as_str()).collect();
+        assert_eq!(
+            hashes,
+            vec!["ddddddd", "ccccccc", "bbbbbbb", "aaaaaaa", "eeeeeee"]
+        );
+    }
+
+    #[test]
+    fn provenance_sorts_cross_timezone_iso_dates_by_numeric_instant() {
+        let parse = |iso: &str| {
+            let time = gix::date::parse(iso, None).expect("valid ISO8601 date");
+            (
+                Some(time.seconds),
+                time.format_or_unix(gix::date::time::format::ISO8601_STRICT),
+            )
+        };
+        let (t1, d1) = parse("2026-12-01T10:00:00+09:00"); // 01:00Z
+        let (t2, d2) = parse("2026-12-01T03:00:00+00:00"); // 03:00Z
+        let (t3, d3) = parse("2026-11-30T22:00:00-05:00"); // 03:00Z (tie with t2, hash breaks tie)
+        let mut candidates = vec![
+            candidate("1111111", t1, &d1),
+            candidate("3333333", t3, &d3),
+            candidate("2222222", t2, &d2),
+        ];
+        sort_candidates(&mut candidates);
+        let hashes: Vec<_> = candidates.iter().map(|c| c.commit.hash.as_str()).collect();
+        assert_eq!(hashes, vec!["2222222", "3333333", "1111111"]);
+    }
 }

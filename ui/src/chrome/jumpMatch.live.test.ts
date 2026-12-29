@@ -59,8 +59,18 @@ describe('jumpResults', () => {
     expect(results.slice(firstRule).every((r) => r.startsWith('rule:'))).toBe(true);
   });
 
-  it('switches to files on a leading slash: the typed path first, then known spec files', () => {
+  it('switches to files on a leading slash: the typed path first, then known spec and source files', () => {
     expect(labels(self, '/crates/ael-engine/src/session/mod.rs')).toEqual([
+      'file:crates/ael-engine/src/session/mod.rs',
+    ]);
+    expect(
+      jumpResults(self, '/crates/ael-engine/src', [
+        'crates/ael-engine/src/session/mod.rs',
+        'crates/ael-engine/src/history/mod.rs',
+      ]).map(label),
+    ).toEqual([
+      'file:crates/ael-engine/src',
+      'file:crates/ael-engine/src/history/mod.rs',
       'file:crates/ael-engine/src/session/mod.rs',
     ]);
     const spec = labels(self, '/engine.k');

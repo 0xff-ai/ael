@@ -49,30 +49,42 @@ export function sourceChunks(after: number, total: number, size = SOURCE_CHUNK):
 
 /**
  * `run` over `items` with at most `limit` calls in flight, results in item order. The first
- * failure rejects and stops further calls from starting.
+ * failure rejects, stops further calls from starting, and aborts the signal passed to siblings.
  */
-async function mapBounded<T, R>(
+export async function mapBounded<T, R>(
   items: readonly T[],
   limit: number,
-  run: (item: T) => Promise<R>,
+  run: (item: T, signal: AbortSignal) => Promise<R>,
+  signal?: AbortSignal,
 ): Promise<R[]> {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+  }
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', onParentAbort, { once: true });
   const queue = items.entries();
   const results: R[] = [];
   let failed = false;
   async function drain() {
     for (const [index, item] of queue) {
-      if (failed) return;
+      if (failed || controller.signal.aborted) return;
       try {
-        results[index] = await run(item);
+        results[index] = await run(item, controller.signal);
       } catch (error: unknown) {
         failed = true;
+        controller.abort(error);
         throw error;
       }
     }
   }
   const workers = Math.max(1, Math.min(limit, items.length));
-  await Promise.all(Array.from({ length: workers }, drain));
-  return results;
+  try {
+    await Promise.all(Array.from({ length: workers }, drain));
+    return results;
+  } finally {
+    signal?.removeEventListener('abort', onParentAbort);
+  }
 }
 
 /**

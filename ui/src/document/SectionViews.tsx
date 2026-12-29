@@ -68,12 +68,13 @@ function Step({ step, n }: { step: FlowStep; n: string }) {
 export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
   if (body.kind !== 'flow') return null;
-  const { triggered_by: triggers = [], recovers = [], steps } = body.spec;
+  const { triggered_by: triggers = [], recovers = [], steps, satisfies, preserves } = body.spec;
+  const hasTableAbove = (satisfies?.length ?? 0) > 0 || (preserves?.length ?? 0) > 0;
   return (
     <>
       {(triggers.length > 0 || recovers.length > 0) && (
-        // Continues the field table above it, so only the row gap.
-        <div className="pt-1.5">
+        // Continues the field table above it when present, so only the row gap.
+        <div className={hasTableAbove ? 'pt-1.5' : 'pt-6'}>
           <Rows>
             {triggers.length > 0 && (
               <Row label="triggered by">

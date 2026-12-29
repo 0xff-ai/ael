@@ -50,7 +50,7 @@ import {
   project,
   systemView,
 } from '../../atlas/projection';
-import { HazardSwatch, KindIcon, Ref } from '../../atoms';
+import { ErrorMessage, HazardSwatch, KindIcon, Ref } from '../../atoms';
 import { SEGMENT, SEGMENTS, SWITCH, SWITCH_NAME } from '../../chrome/controls';
 import { EntitySummaryCard } from '../../chrome/EntitySummaryCard';
 import { kindPlural } from '../../reading/order';
@@ -133,7 +133,12 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     setPicking(false);
     set((prev) => ({ ...atMap(prev, key), spot: key }), false);
   };
-  const spotlight = useSpotlight(ws, shown, spot, search.contextScope ?? 'essential');
+  const { spotlight, error: spotlightError } = useSpotlight(
+    ws,
+    shown,
+    spot,
+    search.contextScope ?? 'essential',
+  );
 
   const [railOpen, setRailOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
@@ -314,6 +319,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
         <SpotlightBar
           root={spot}
           scope={search.contextScope ?? 'essential'}
+          error={spotlightError}
           onScope={(contextScope) => set((prev) => ({ ...prev, contextScope }))}
           onClose={() => set((prev) => ({ ...prev, spot: undefined }))}
         />
@@ -564,25 +570,33 @@ function useSpotlight(
   scope: ContextScope,
 ) {
   const enabled = root !== undefined;
-  const full = useQuery({ ...carriedQuery(ws, root ?? '', 'full'), enabled }).data;
-  const essential = useQuery({ ...carriedQuery(ws, root ?? '', 'essential'), enabled }).data;
-  return useMemo(
+  const fullQuery = useQuery({ ...carriedQuery(ws, root ?? '', 'full'), enabled });
+  const essentialQuery = useQuery({ ...carriedQuery(ws, root ?? '', 'essential'), enabled });
+  const full = fullQuery.data;
+  const essential = essentialQuery.data;
+  const spotlight = useMemo(
     () =>
       root === undefined || full === undefined || essential === undefined
         ? undefined
         : spotlightOf(projection, root, { full, essential, scope }),
     [projection, root, full, essential, scope],
   );
+  return {
+    spotlight,
+    error: enabled ? (fullQuery.error ?? essentialQuery.error) : null,
+  };
 }
 
 function SpotlightBar({
   root,
   scope,
+  error,
   onScope,
   onClose,
 }: {
   root: string;
   scope: ContextScope;
+  error?: unknown;
   onScope: (scope: ContextScope) => void;
   onClose: () => void;
 }) {
@@ -607,6 +621,12 @@ function SpotlightBar({
         </button>
       </div>
       <ScopeSelect value={scope} onChange={onScope} />
+      {error != null && (
+        <div role="alert" className="w-full flex flex-col gap-1">
+          <p className="t-note">Could not load spotlight scope.</p>
+          <ErrorMessage error={error} />
+        </div>
+      )}
     </section>
   );
 }

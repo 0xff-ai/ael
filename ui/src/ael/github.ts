@@ -3,6 +3,7 @@
 // `raw.githubusercontent.com` (CORS-enabled and outside the GitHub API rate limit).
 import { z } from 'zod';
 import { ApiError } from './errors';
+import { mapBounded } from './source';
 
 interface GithubRepository {
   owner: string;
@@ -19,6 +20,8 @@ const REPO_PATTERN = /^[a-z0-9_.-]{1,100}$/i;
 
 const MAX_SPEC_FILES = 200;
 const MAX_TOTAL_BYTES = 5 * 1024 * 1024;
+/** Spec file downloads kept in flight at most. */
+const DOWNLOAD_CONCURRENCY = 8;
 
 function parseRepository(owner: string, repo: string): GithubRepository | undefined {
   if (!OWNER_PATTERN.test(owner) || !REPO_PATTERN.test(repo) || /^\.+$/.test(repo)) {
@@ -68,7 +71,8 @@ const GithubCommitResponse = z.object({
 const GithubTreeEntry = z.object({
   path: z.string().optional(),
   type: z.string().optional(),
-  size: z.number().optional(),
+  mode: z.string().optional(),
+  size: z.number().int().nonnegative().optional(),
 });
 
 const GithubTreeResponse = z.object({
@@ -78,11 +82,74 @@ const GithubTreeResponse = z.object({
 
 type TreeEntry = z.infer<typeof GithubTreeEntry>;
 
+/** Rethrow a failed request or an interrupted body as a `GithubFetchError`. */
+function unreachable(cause: unknown): never {
+  if (cause instanceof GithubFetchError) throw cause;
+  throw new GithubFetchError(
+    502,
+    'github_network',
+    `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
+  );
+}
+
+/** HTTP 429 is always rate-limiting; HTTP 403 is only rate-limiting when GitHub headers say so. */
+function isRateLimited(res: Response): boolean {
+  if (res.status === 429) return true;
+  if (res.status !== 403) return false;
+  return res.headers.get('x-ratelimit-remaining') === '0' || res.headers.has('retry-after');
+}
+
+function rateLimitError(): GithubFetchError {
+  return new GithubFetchError(
+    429,
+    'github_rate_limit',
+    'GitHub API rate limit reached for your browser IP. Try again later.',
+  );
+}
+
+/**
+ * GET a GitHub API resource as JSON. Rejects with a `GithubFetchError` unless a 2xx carries it;
+ * `action` ("resolving a/b@main") names the request in the message of an unexpected status.
+ */
+async function requestGithubApi(
+  url: string,
+  action: string,
+  notFound: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const res = await fetch(url, {
+    headers: { accept: 'application/vnd.github+json' },
+    signal,
+  }).catch(unreachable);
+  if (res.status === 404) {
+    throw new GithubFetchError(404, 'github_not_found', notFound);
+  }
+  if (isRateLimited(res)) {
+    throw rateLimitError();
+  }
+  if (!res.ok) {
+    throw new GithubFetchError(
+      res.status,
+      'github_error',
+      `GitHub returned ${res.status} while ${action}.`,
+    );
+  }
+  const text = await res.text().catch(unreachable);
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (cause: unknown) {
+    throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid response.', {
+      cause,
+    });
+  }
+}
+
 /** Resolve a GitHub branch, tag, or `HEAD` ref to a full commit SHA (SHA-1 or SHA-256) via the public API. */
 export async function resolveGithubRef(
   owner: string,
   repo: string,
   ref = 'HEAD',
+  signal?: AbortSignal,
 ): Promise<GithubCommit> {
   const parsed = parseRepository(owner, repo);
   if (!parsed) {
@@ -93,37 +160,14 @@ export async function resolveGithubRef(
     return { ...parsed, sha: lower };
   }
   const url = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/commits/${encodeURIComponent(ref)}`;
-  const res = await fetch(url, {
-    headers: { accept: 'application/vnd.github+json' },
-  }).catch((cause: unknown) => {
-    throw new GithubFetchError(
-      502,
-      'github_network',
-      `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
-  });
-  if (res.status === 404) {
-    throw new GithubFetchError(
-      404,
-      'github_not_found',
-      `Public repository ${parsed.owner}/${parsed.repo}@${ref} was not found.`,
-    );
-  }
-  if (res.status === 403 || res.status === 429) {
-    throw new GithubFetchError(
-      429,
-      'github_rate_limit',
-      'GitHub API rate limit reached for your browser IP. Try again later.',
-    );
-  }
-  if (!res.ok) {
-    throw new GithubFetchError(
-      res.status,
-      'github_error',
-      `GitHub returned ${res.status} while resolving ${parsed.owner}/${parsed.repo}@${ref}.`,
-    );
-  }
-  const parsedBody = GithubCommitResponse.safeParse(await res.json());
+  const target = `${parsed.owner}/${parsed.repo}@${ref}`;
+  const body = await requestGithubApi(
+    url,
+    `resolving ${target}`,
+    `Public repository ${target} was not found.`,
+    signal,
+  );
+  const parsedBody = GithubCommitResponse.safeParse(body);
   if (!parsedBody.success) {
     throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid commit SHA.');
   }
@@ -144,46 +188,84 @@ function isSpecInputPath(path: string): boolean {
   return leaf === 'kcl.mod' || leaf === 'kcl.mod.lock';
 }
 
+function checkTotalBytes(totalBytes: number): void {
+  if (totalBytes > MAX_TOTAL_BYTES) {
+    throw new GithubFetchError(
+      413,
+      'spec_too_large',
+      'Specification files exceed the 5 MiB browser compilation limit.',
+    );
+  }
+}
+
+/**
+ * Read a response body incrementally while enforcing `MAX_TOTAL_BYTES` across all files.
+ * Cancels the stream immediately if the cap is exceeded; falls back to `arrayBuffer()` only
+ * when `res.body` is null (e.g. a synthetic Response mock).
+ */
+async function readBytesCapped(
+  res: Response,
+  addBytes: (n: number) => void,
+  remainingBytes: () => number,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const lengthHeader = res.headers.get('content-length');
+  if (lengthHeader !== null && /^\d+$/.test(lengthHeader.trim())) {
+    const declared = Number(lengthHeader);
+    if (declared > remainingBytes()) {
+      await res.body?.cancel().catch(() => {});
+      checkTotalBytes(MAX_TOTAL_BYTES + 1);
+    }
+  }
+  if (res.body === null) {
+    const bytes = new Uint8Array(await res.arrayBuffer().catch(unreachable));
+    addBytes(bytes.byteLength);
+    return bytes;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      if (signal.aborted) {
+        await reader.cancel().catch(() => {});
+        throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+      }
+      const { done, value } = await reader.read().catch(unreachable);
+      if (done) break;
+      addBytes(value.byteLength);
+      chunks.push(value);
+      length += value.byteLength;
+    }
+  } catch (error: unknown) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  }
+  const out = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 /**
  * Fetch every `.ael/` specification file for a pinned public GitHub commit.
  * Returns a map from repo-relative path (e.g. `.ael/kcl.mod`, `.ael/system.k`) to UTF-8 bytes.
  */
 export async function fetchGithubSpecFiles(
   commit: GithubCommit,
+  signal?: AbortSignal,
 ): Promise<Record<string, Uint8Array>> {
   const treeUrl = `https://api.github.com/repos/${commit.owner}/${commit.repo}/git/trees/${commit.sha}?recursive=1`;
-  const treeRes = await fetch(treeUrl, {
-    headers: { accept: 'application/vnd.github+json' },
-  }).catch((cause: unknown) => {
-    throw new GithubFetchError(
-      502,
-      'github_network',
-      `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
-  });
-  if (treeRes.status === 404) {
-    throw new GithubFetchError(
-      404,
-      'github_not_found',
-      `Public repository ${commit.owner}/${commit.repo} at ${commit.sha.slice(0, 7)} was not found.`,
-    );
-  }
-  if (treeRes.status === 403 || treeRes.status === 429) {
-    throw new GithubFetchError(
-      429,
-      'github_rate_limit',
-      'GitHub API rate limit reached for your browser IP. Try again later.',
-    );
-  }
-  if (!treeRes.ok) {
-    throw new GithubFetchError(
-      treeRes.status,
-      'github_error',
-      `GitHub returned ${treeRes.status} while listing ${commit.owner}/${commit.repo}.`,
-    );
-  }
-
-  const parsedTree = GithubTreeResponse.safeParse(await treeRes.json());
+  const tree = await requestGithubApi(
+    treeUrl,
+    `listing ${commit.owner}/${commit.repo}`,
+    `Public repository ${commit.owner}/${commit.repo} at ${commit.sha.slice(0, 7)} was not found.`,
+    signal,
+  );
+  const parsedTree = GithubTreeResponse.safeParse(tree);
   if (!parsedTree.success) {
     throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid tree response.');
   }
@@ -199,7 +281,10 @@ export async function fetchGithubSpecFiles(
   }
   const entries = data.tree.filter(
     (entry): entry is Required<Pick<TreeEntry, 'path'>> & TreeEntry =>
-      entry.type === 'blob' && typeof entry.path === 'string' && isSpecInputPath(entry.path),
+      entry.type === 'blob' &&
+      entry.mode !== '120000' &&
+      typeof entry.path === 'string' &&
+      isSpecInputPath(entry.path),
   );
 
   if (!entries.some((entry) => entry.path === '.ael/kcl.mod')) {
@@ -217,13 +302,32 @@ export async function fetchGithubSpecFiles(
     );
   }
 
+  // A listing may omit sizes, so downloaded bytes are counted incrementally as well.
+  checkTotalBytes(entries.reduce((total, entry) => total + (entry.size ?? 0), 0));
+
   let totalBytes = 0;
+  const addBytes = (n: number) => {
+    totalBytes += n;
+    checkTotalBytes(totalBytes);
+  };
   const files: Record<string, Uint8Array> = {};
-  await Promise.all(
-    entries.map(async (entry) => {
+  await mapBounded(
+    entries,
+    DOWNLOAD_CONCURRENCY,
+    async (entry, itemSignal) => {
       const encodedPath = entry.path.split('/').map(encodeURIComponent).join('/');
       const rawUrl = `https://raw.githubusercontent.com/${commit.owner}/${commit.repo}/${commit.sha}/${encodedPath}`;
-      const res = await fetch(rawUrl);
+      const res = await fetch(rawUrl, { signal: itemSignal }).catch(unreachable);
+      if (res.status === 404) {
+        throw new GithubFetchError(
+          404,
+          'github_not_found',
+          `File ${entry.path} was not found in ${commit.owner}/${commit.repo}@${commit.sha.slice(0, 7)}.`,
+        );
+      }
+      if (isRateLimited(res)) {
+        throw rateLimitError();
+      }
       if (!res.ok) {
         throw new GithubFetchError(
           res.status,
@@ -231,17 +335,14 @@ export async function fetchGithubSpecFiles(
           `Failed to fetch ${entry.path} from GitHub (${res.status}).`,
         );
       }
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      totalBytes += bytes.byteLength;
-      if (totalBytes > MAX_TOTAL_BYTES) {
-        throw new GithubFetchError(
-          413,
-          'spec_too_large',
-          'Specification files exceed the 5 MiB browser compilation limit.',
-        );
-      }
-      files[entry.path] = bytes;
-    }),
+      files[entry.path] = await readBytesCapped(
+        res,
+        addBytes,
+        () => MAX_TOTAL_BYTES - totalBytes,
+        itemSignal,
+      );
+    },
+    signal,
   );
 
   return files;

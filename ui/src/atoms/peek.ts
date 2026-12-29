@@ -55,7 +55,19 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
           ...fact('writes', body.spec.writes),
         ];
       case 'flow':
-        return fact('triggered_by', body.spec.triggered_by?.map(triggerSource));
+        return fact(
+          'triggered_by',
+          body.spec.triggered_by === undefined
+            ? undefined
+            : [
+                ...new Map(
+                  body.spec.triggered_by.map((t) => {
+                    const source = triggerSource(t);
+                    return [keyOf(source), source] as const;
+                  }),
+                ).values(),
+              ],
+        );
       case 'decision':
         return [...fact('affects', body.spec.affects), ...fact('assumes', body.spec.assumes)];
       case 'tradeoff':
