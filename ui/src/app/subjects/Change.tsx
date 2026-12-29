@@ -1,4 +1,4 @@
-// `/w/$ws/change?base&head`: a change's review dossier, the review `ael diff --fail-on-breaking`
+// `/w/$ws/change?base&head`: a change's review dossier, the review `ael diff --fail-on=breaking`
 // prints, in its tiers and order: Gate, Breaking changes, Contract text changed, Pinned changes,
 // Active changes, then semantic changes, impacted invariants and decisions,
 // and code reconciliation & drift. HEAD → worktree by default: what an agent hands over for
