@@ -5,6 +5,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { historyQuery, useGraph } from '../../ael/api';
+import { workspaceLabel } from '../../ael/github';
 import { keyOf } from '../../ael/keys';
 import { bodyOf, type ShowEntityDetail } from '../../ael/schema';
 import { carried, type ShellSearch, shellSearch } from '../../ael/search';
@@ -38,7 +39,7 @@ export function EntitySubject({
     return (
       <DocumentMessage>
         <p className="t-body">
-          No entity <span className="t-mono">{entityKey}</span> in {ws}.
+          No entity <span className="t-mono">{entityKey}</span> in {workspaceLabel(ws)}.
         </p>
       </DocumentMessage>
     );
