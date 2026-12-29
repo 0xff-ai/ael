@@ -512,9 +512,8 @@ fn blood_namespace_suffix_beats_a_source_alias_in_lookups() {
     );
 }
 
-#[test]
-fn blood_pin_uses_base_visibility_when_an_ignored_namesake_enters_scope() {
-    let mut repo = TestRepo::new();
+fn blood_with_ignored_namesake() -> TestRepo {
+    let repo = TestRepo::new();
     repo.write_fixture(
         r#"
         //- src/web.blood
@@ -523,6 +522,17 @@ fn blood_pin_uses_base_visibility_when_an_ignored_namesake_enters_scope() {
         namespace outer.web.app; pub fn run() {}
         //- copy.blood
         namespace shadow.web.app; pub fn run() {}
+    "#,
+    );
+    configure(&repo, "experimental=['lang:blood']\nignore=['copy.blood']");
+    repo
+}
+
+#[test]
+fn blood_pin_uses_base_visibility_when_an_ignored_namesake_enters_scope() {
+    let mut repo = blood_with_ignored_namesake();
+    repo.write_fixture(
+        r#"
         //- .ael/system.k
         ael.Component("web") {
             **_doc, binds = [impl.Bind {code = [impl.File("src/web.blood"), impl.Symbol("web.app.run")]}]
@@ -534,7 +544,6 @@ fn blood_pin_uses_base_visibility_when_an_ignored_namesake_enters_scope() {
         }
     "#,
     );
-    configure(&repo, "experimental=['lang:blood']\nignore=['copy.blood']");
     open_engine(&repo).pin().unwrap();
     repo.commit("pin with copy ignored");
     configure(&repo, "experimental=['lang:blood']");
@@ -550,6 +559,44 @@ fn blood_pin_uses_base_visibility_when_an_ignored_namesake_enters_scope() {
             .any(|d| d.rule == Rule::DriftSignatureChanged),
         "{:?}",
         diff.pinned_changes
+    );
+}
+
+#[test]
+fn blood_shortened_binding_does_not_retain_an_unbound_namesake() {
+    let mut repo = blood_with_ignored_namesake();
+    repo.write_fixture(r#"
+        //- .ael/system.k
+        ael.Component("web") { **_doc, binds = [impl.Bind {code = [impl.Glob("**/*.blood")]}] }
+        ael.Operation("run") {
+            **_doc, owner = ref.Component("web")
+            binds = [impl.Bind {code = [impl.Symbol("outer.web.app.run"), impl.Symbol("src.web.app.run")]}]
+        }
+    "#);
+    open_engine(&repo).pin().unwrap();
+    repo.commit("pin two qualified names");
+    configure(&repo, "experimental=['lang:blood']");
+    repo.write_fixture(
+        r#"
+        //- .ael/system.k
+        ael.Component("web") { **_doc, binds = [impl.Bind {code = [impl.File("src/web.blood")]}] }
+        ael.Component("root") { **_doc, binds = [impl.Bind {code = [impl.Glob("*.blood")]}] }
+        ael.Operation("run") {
+            **_doc, owner = ref.Component("web")
+            binds = [impl.Bind {code = [impl.Symbol("web.app.run")]}]
+        }
+    "#,
+    );
+    let diff = open_engine(&repo).diff(&GitRev::head(), &Worktree).unwrap();
+    assert!(diff.drift_findings.is_empty(), "{:?}", diff.drift_findings);
+    assert_eq!(diff.pinned_changes.len(), 1);
+    assert_eq!(
+        diff.pinned_changes[0].status,
+        PinnedChangeStatus::RemovedOrRepointed
+    );
+    assert_eq!(
+        diff.pinned_changes[0].target,
+        "other.blood#outer::web::app::run"
     );
 }
 

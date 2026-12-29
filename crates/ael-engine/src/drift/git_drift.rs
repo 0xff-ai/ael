@@ -296,6 +296,7 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
     bindings: impl Iterator<Item = (&'a SymbolRef, Option<&'a SymbolSpan>)>,
     before: impl Fn(&SymbolRef) -> AnchorResolution<'a>,
     original_pin: impl Fn(&SymbolSpan) -> Option<&'p String>,
+    was_bound: impl Fn(&SymbolRef) -> bool,
 ) -> impl Iterator<Item = (&'p String, &'p V, PinBinding<'a>)> {
     let bindings: Vec<_> = bindings.collect();
     let live: BTreeMap<_, _> = bindings
@@ -344,11 +345,11 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
                     return None;
                 }
                 // A shortened binding can now select a survivor that has its own pin.
-                // Still flag a stale pin if this binding uniquely selected it in the base.
+                // Resolving a new spelling in the base doesn't make it a retained binding.
                 if let Some(span) = resolution
-                    && (previous.is_none() || repinned(span))
                     && (bound_pin(span).is_some_and(|(other, _)| other != key)
                         || replacements.contains(&symbol_pin_key(span)))
+                    && (previous.is_none() || repinned(span) || !was_bound(sym))
                 {
                     return None;
                 }
@@ -457,6 +458,11 @@ impl<'a> BaseEntityReview<'a> {
                     .pinned_signature(self.base_key, &self.base_entry.signatures, span)
                     .map(|(key, _)| key)
             },
+            |sym| {
+                self.before
+                    .signature_bindings(self.base_key)
+                    .any(|(old, _)| old.name == sym.name)
+            },
         ) {
             let PinBinding::Live { span, replaced } = binding else {
                 if matches!(binding, PinBinding::Missing) {
@@ -533,6 +539,11 @@ impl<'a> BaseEntityReview<'a> {
                 self.before
                     .pinned_verifier(self.base_key, &self.base_entry.verifier_symbols, span)
                     .map(|(key, _)| key)
+            },
+            |sym| {
+                self.before
+                    .verifier_bindings(self.base_key)
+                    .any(|(old, _)| matches!(old, VerifierRef::Symbol(old) if old.name == sym.name))
             },
         ) {
             if let PinBinding::Live { span, replaced } = binding {
