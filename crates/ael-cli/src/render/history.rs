@@ -1,6 +1,8 @@
 use ael_engine::{HistoryBatch, HistoryBatchItem, HistoryGitProvenance, HistoryReport};
 use ael_model::EntityKind;
 use askama::Template;
+
+use super::filters;
 use itertools::Itertools as _;
 
 use super::{join_items, kind_label, render_tradeoff_body, render_tradeoff_heading};

@@ -1,6 +1,8 @@
 use ael_engine::PinReport;
 use askama::Template;
 
+use super::filters;
+
 #[derive(Template)]
 #[template(path = "pin.txt", escape = "none")]
 struct PinTemplate<'a> {

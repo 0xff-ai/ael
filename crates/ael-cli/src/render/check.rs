@@ -5,13 +5,15 @@ use ael_engine::{CheckReport, EvaluatedCheck, binding_guidance, split_reexport_l
 use ael_model::{AgentDiagnostic, EntityKey, GoverningDecision, PhaseState, Rule, Severity};
 use askama::Template;
 
+use super::{filters, plural, plural_noun};
+
 /// Render a concise, human-readable text report for the CLI.
 #[must_use]
 pub fn check(report: &CheckReport) -> String {
     let errors = report.error_count();
     let warnings = report.warning_count();
-    let err_noun = if errors == 1 { "error" } else { "errors" };
-    let warn_noun = if warnings == 1 { "warning" } else { "warnings" };
+    let err_noun = plural_noun(errors, "error", "errors");
+    let warn_noun = plural_noun(warnings, "warning", "warnings");
     let counts = match report.known {
         Some(known) => format!(
             "{errors} new {err_noun} ({} pre-existing suppressed), {warnings} new {warn_noun} ({} pre-existing suppressed)",
@@ -21,9 +23,9 @@ pub fn check(report: &CheckReport) -> String {
     };
     let heading = match report.evaluated() {
         Some(eval) => format!(
-            "{} entities | {} active changes | {counts}",
-            eval.entities,
-            eval.active_changes.len()
+            "{} | {} | {counts}",
+            plural(eval.entities, "entity", "entities"),
+            plural(eval.active_changes.len(), "active change", "active changes")
         ),
         None => format!("read-only spec blocked | {counts}"),
     };

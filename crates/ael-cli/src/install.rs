@@ -25,26 +25,65 @@ pub(crate) fn resolve_state_path(path: &Path) -> io::Result<PathBuf> {
     // Resolve links in existing ancestors even when the destination does not exist yet.
     match path.canonicalize() {
         Ok(resolved) => Ok(resolved),
-        Err(error)
-            if error.kind() == io::ErrorKind::NotFound
-                && fs::symlink_metadata(path)
-                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
-        {
-            let Some(parent) = path.parent() else {
-                return Err(error);
-            };
-            let mut resolved = resolve_state_path(parent)?;
-            match path.components().next_back() {
-                Some(Component::Normal(name)) => resolved.push(name),
-                Some(Component::ParentDir) => {
-                    resolved.pop();
-                }
-                _ => return Err(error),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if let Some(target) = dangling_symlink_target(path)? {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!(
+                        "{} is a symbolic link to {}, which does not exist",
+                        path.display(),
+                        target.display()
+                    ),
+                ));
             }
-            Ok(resolved)
+            if fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                let Some(parent) = path.parent() else {
+                    return Err(error);
+                };
+                let mut resolved = resolve_state_path(parent)?;
+                match path.components().next_back() {
+                    Some(Component::Normal(name)) => resolved.push(name),
+                    Some(Component::ParentDir) => {
+                        resolved.pop();
+                    }
+                    _ => return Err(error),
+                }
+                Ok(resolved)
+            } else {
+                Err(error)
+            }
         }
         Err(error) => Err(error),
     }
+}
+
+/// Follow a symlink chain (bounded against cycles) and return the final missing target.
+fn dangling_symlink_target(path: &Path) -> io::Result<Option<PathBuf>> {
+    const MAX_HOPS: usize = 40;
+    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Ok(None);
+    }
+    let mut current = path.to_path_buf();
+    for _ in 0..MAX_HOPS {
+        let target = fs::read_link(&current)?;
+        let next = if target.is_absolute() {
+            target.clone()
+        } else {
+            current
+                .parent()
+                .map_or_else(|| target.clone(), |parent| parent.join(&target))
+        };
+        match fs::symlink_metadata(&next) {
+            Ok(meta) if meta.file_type().is_symlink() => current = next,
+            Ok(_) => return Ok(None),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Some(target)),
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::other(format!(
+        "{} has too many levels of symbolic links",
+        path.display()
+    )))
 }
 
 pub(crate) fn apply_changes(changes: &[Change]) -> Result<()> {

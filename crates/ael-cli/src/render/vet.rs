@@ -1,6 +1,8 @@
 use ael_engine::{BindingAdvisory, DepthAdvisory, Question, VetReport};
 use askama::Template;
 
+use super::filters;
+
 /// Render the vet report as compact Markdown.
 #[must_use]
 pub fn vet(report: &VetReport, full: bool) -> String {

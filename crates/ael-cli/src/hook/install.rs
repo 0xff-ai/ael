@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::env;
 #[cfg(unix)]
 use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -118,10 +118,20 @@ impl Manage {
                 let dry_run = selection.dry_run;
                 let bin = match bin {
                     Some(path) => {
-                        ensure!(!path.as_os_str().is_empty(), "--bin must be nonempty");
+                        if path.as_os_str().is_empty() {
+                            return Err(
+                                crate::UsageError("--bin must be nonempty".to_owned()).into()
+                            );
+                        }
                         let path = std::path::absolute(path)?;
-                        let path = path.to_str().context("--bin must be valid UTF-8")?;
-                        ensure!(!path.contains('\n'), "--bin must fit on one line");
+                        let path = path.to_str().ok_or_else(|| {
+                            crate::UsageError("--bin must be valid UTF-8".to_owned())
+                        })?;
+                        if path.contains('\n') {
+                            return Err(
+                                crate::UsageError("--bin must fit on one line".to_owned()).into()
+                            );
+                        }
                         match selection.target {
                             Target::Pi => path.to_owned(),
                             _ => shell_word(path),
@@ -148,10 +158,9 @@ impl Selection {
     fn run(self, root: &Path, edit: &Edit, out: &mut impl Write) -> Result<()> {
         let mut changes = Vec::new();
         if matches!(self.target, Target::Pi) {
-            ensure!(
-                !matches!(edit, Edit::Install { base: Some(_), .. }),
-                "--base is not supported for pi"
-            );
+            if matches!(edit, Edit::Install { base: Some(_), .. }) {
+                return Err(crate::UsageError("--base is not supported for pi".to_owned()).into());
+            }
             let path = pi_path(root, self.global)?;
             changes.push(plan_pi(agent_file(root, path, self.global)?, edit)?);
         }
@@ -162,11 +171,14 @@ impl Selection {
         if matches!(self.target, Target::GitPreCommit | Target::All) {
             match git_hook_path(root)? {
                 Some(path) => changes.push(plan_git(path, edit)?),
-                None => ensure!(
-                    matches!(edit, Edit::Uninstall),
-                    "{} is outside a Git repository",
-                    root.display()
-                ),
+                None if !matches!(edit, Edit::Uninstall) => {
+                    return Err(crate::UsageError(format!(
+                        "{} is outside a Git repository",
+                        root.display()
+                    ))
+                    .into());
+                }
+                None => {}
             }
         }
         if !self.dry_run {
@@ -340,27 +352,23 @@ pub(super) fn git_hook_path(root: &Path) -> Result<Option<PathBuf>> {
         ),
     };
     // A custom hooks directory can be shared by unrelated repositories.
-    ensure!(
-        dir.starts_with(allowed.canonicalize()?),
-        "Git hooks directory {} is outside the repository; choose a repository-local core.hooksPath",
-        dir.display()
-    );
+    if !dir.starts_with(allowed.canonicalize()?) {
+        return Err(crate::UsageError(format!(
+            "Git hooks directory {} is outside the repository; choose a repository-local core.hooksPath",
+            dir.display()
+        ))
+        .into());
+    }
     Ok(Some(dir.join("pre-commit")))
 }
 
 fn resolve_hook_directory(path: &Path) -> Result<PathBuf> {
-    match path.canonicalize() {
-        Ok(dir) => {
-            ensure!(dir.is_dir(), "{} is not a directory", dir.display());
-            Ok(dir)
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
-            let parent = path.parent().context("missing Git hook directory parent")?;
-            let name = path.file_name().context("invalid Git hook directory")?;
-            Ok(resolve_hook_directory(parent)?.join(name))
-        }
-        Err(err) => Err(err).with_context(|| format!("resolving {}", path.display())),
+    let dir = crate::install::resolve_state_path(path)
+        .with_context(|| format!("resolving {}", path.display()))?;
+    if dir.exists() && !dir.is_dir() {
+        return Err(crate::UsageError(format!("{} is not a directory", dir.display())).into());
     }
+    Ok(dir)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -370,6 +378,7 @@ pub(crate) enum State {
     Partial,
     Missing,
     Stale,
+    Invalid,
 }
 
 impl State {
@@ -379,6 +388,7 @@ impl State {
             Self::Partial => "partial",
             Self::Missing => "missing",
             Self::Stale => "stale",
+            Self::Invalid => "invalid configuration",
         }
     }
 }
@@ -420,7 +430,7 @@ impl HookStatus {
         }) {
             Ok(state) => status.state = state,
             Err(err) => {
-                status.state = State::Stale;
+                status.state = State::Invalid;
                 status.error = Some(format!("{err:#}"));
             }
         }

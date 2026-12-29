@@ -361,6 +361,7 @@ impl HookStatus {
             state => {
                 let detail = match (state, self.error.as_deref()) {
                     (_, Some(error)) => format!("invalid configuration{scope} ({error})"),
+                    (HookState::Invalid, None) => format!("invalid configuration{scope}"),
                     (HookState::Partial | HookState::Stale, _) => format!("partial{scope}"),
                     _ => "missing".to_owned(),
                 };

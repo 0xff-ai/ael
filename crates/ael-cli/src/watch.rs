@@ -334,8 +334,9 @@ impl Event<'_> {
             Status::Blocked => "BLOCKED",
         };
         let open = format!(
-            "{} errors, {} warnings",
-            self.error_count, self.warning_count
+            "{}, {}",
+            crate::render::plural(self.error_count, "error", "errors"),
+            crate::render::plural(self.warning_count, "warning", "warnings"),
         );
         if self.event == EventKind::Initial {
             let entities = match evaluation {
@@ -347,7 +348,11 @@ impl Event<'_> {
             } else {
                 elapsed
             };
-            writeln!(out, "ael watch | {entities} entities | {status} ({detail})")?;
+            writeln!(
+                out,
+                "ael watch | {} | {status} ({detail})",
+                crate::render::plural(entities, "entity", "entities")
+            )?;
             render_findings(out, self.diagnostics)?;
         } else {
             let seconds = SystemTime::now()
@@ -356,7 +361,7 @@ impl Event<'_> {
                 .as_secs();
             write!(
                 out,
-                "[{:02}:{:02}:{:02}] ",
+                "[{:02}:{:02}:{:02} UTC] ",
                 seconds / 3600 % 24,
                 seconds / 60 % 60,
                 seconds % 60
@@ -387,10 +392,20 @@ impl Event<'_> {
                     .count();
                 let warnings = findings.len() - errors;
                 if errors > 0 {
-                    write!(out, " | +{errors} new error(s)")?;
+                    write!(
+                        out,
+                        " | +{} new {}",
+                        errors,
+                        crate::render::plural_noun(errors, "error", "errors")
+                    )?;
                 }
                 if warnings > 0 {
-                    write!(out, " | +{warnings} new warning(s)")?;
+                    write!(
+                        out,
+                        " | +{} new {}",
+                        warnings,
+                        crate::render::plural_noun(warnings, "warning", "warnings")
+                    )?;
                 }
                 if !cleared.is_empty() {
                     write!(out, " | cleared {cleared}")?;

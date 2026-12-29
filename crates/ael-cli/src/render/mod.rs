@@ -43,6 +43,33 @@ use itertools::Itertools as _;
 
 pub(crate) use ael_engine::render::{code_list, md_cell};
 
+/// Choose `singular` when `count == 1`, otherwise `plural`.
+#[must_use]
+pub(crate) const fn plural_noun<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
+    if count == 1 { singular } else { plural }
+}
+
+/// Format `"{count} {noun}"` using `singular` for 1 and `plural` otherwise.
+#[must_use]
+pub(crate) fn plural(count: usize, singular: &str, plural: &str) -> String {
+    let noun = if count == 1 { singular } else { plural };
+    format!("{count} {noun}")
+}
+
+/// Askama custom filters shared by CLI templates.
+pub(super) mod filters {
+    /// Format `"{count} {noun}"` using `singular` for 1 and `plural` otherwise.
+    #[askama::filter_fn]
+    pub fn plural<T: std::borrow::Borrow<usize>>(
+        count: T,
+        _values: &dyn askama::Values,
+        singular: &str,
+        plural: &str,
+    ) -> askama::Result<String> {
+        Ok(super::plural(*count.borrow(), singular, plural))
+    }
+}
+
 /// Capitalized singular schema name for an [`EntityKind`] (e.g. `"State"`, `"Component"`).
 #[must_use]
 pub(crate) const fn kind_label(kind: EntityKind) -> &'static str {

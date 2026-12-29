@@ -123,14 +123,10 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
                 UiMode::ApiOnly => (None, true),
                 UiMode::Embedded => (None, false),
                 UiMode::Dir(dir) => {
-                    let canonical = dir
+                    let valid = crate::validate_existing_dir("--ui-dir", dir)?;
+                    let canonical = valid
                         .canonicalize()
                         .with_context(|| format!("resolving UI directory {}", dir.display()))?;
-                    anyhow::ensure!(
-                        canonical.is_dir(),
-                        "{} is not a UI directory",
-                        canonical.display()
-                    );
                     (Some(canonical), false)
                 }
             };

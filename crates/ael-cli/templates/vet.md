@@ -143,7 +143,7 @@ List matching imports with `{{ self.section_command("agreements") }}`.
 
 ## Failing `forbids` ({{ report.failing_forbids.total }})
 {%- for row in report.failing_forbids.items %}
-- {{ row.from }} → {{ row.to }} ({{ row.violation_count }} violations) — {{ row.samples.join(", ") }}
+- {{ row.from }} → {{ row.to }} ({{ row.violation_count|plural("violation", "violations") }}) — {{ row.samples.join(", ") }}
 {%- endfor %}
 {{- pages::continuation(report.failing_forbids) }}
 {%- endif %}
@@ -174,7 +174,7 @@ List file pairs with `{{ self.section_command("cochange") }}`.
 
 ### Co-changed tests per component
 {%- for row in report.prod_test_cochange %}
-- `{{ row.component }}`: `{{ row.prod_file }}` ↔ `{{ row.test_file }}` ({{ row.shared_commits }} commits, Jaccard {{ row.jaccard }})
+- `{{ row.component }}`: `{{ row.prod_file }}` ↔ `{{ row.test_file }}` ({{ row.shared_commits|plural("commit", "commits") }}, Jaccard {{ row.jaccard }})
 {%- endfor %}
 {%- endif %}
 {%- endif %}
@@ -198,7 +198,7 @@ List metrics with `{{ self.section_command("cohesion") }}`.
 
 ### Declared-component import cycles
 {% for cycle in report.cycles %}
-- {{ cycle.components.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edges)
+- {{ cycle.components.join(" ↔ ") }} ({{ cycle.crossing_edges|plural("crossing edge", "crossing edges") }})
 {%- endfor %}
 {%- endif %}
 {%- endif %}

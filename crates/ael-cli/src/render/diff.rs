@@ -7,6 +7,8 @@ use ael_model::{
     WaivedDiagnostic,
 };
 use askama::Template;
+
+use super::filters;
 use serde::Deserialize as _;
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
@@ -391,10 +393,12 @@ pub fn diff(report: &DiffReport, fail_on: Option<FailOn>) -> String {
         .iter()
         .any(|c| c.key().kind.is_intent_or_reasoning());
     let granularity_note = (added_structural > 0 && !touched_intent_or_reasoning).then(|| {
-            format!(
-                "Added {added_structural} structural entity(ies) with no intent or reasoning changes (`req`/`con`/`inv`/`msr`/`dec`/`trd`/`asm`). Verify these represent genuine boundaries or contracts rather than 1:1 code mirroring."
-            )
-        });
+        format!(
+            "Added {} structural {} with no intent or reasoning changes (`req`/`inv`/`msr`/`dec`/`trd`/`asm`). Verify these represent genuine boundaries or contracts rather than 1:1 code mirroring.",
+            added_structural,
+            super::plural_noun(added_structural, "entity", "entities")
+        )
+    });
 
     let semantic_entries: Vec<SemanticEntryView> = report
         .diff

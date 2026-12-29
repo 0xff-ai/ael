@@ -651,7 +651,7 @@ impl<'a> BoundWorkspace<'a> {
         outcome.diagnostics
     }
 
-    /// Like [`Self::verify_code`], returning the forbidden-import boundaries alongside
+    /// Like `verify_code`, returning the forbidden-import boundaries alongside
     /// diagnostics.
     #[must_use]
     pub(crate) fn verify_code_detailed(
@@ -761,10 +761,15 @@ impl<'a> BoundWorkspace<'a> {
     fn missing_pin_diagnostic(&self) -> Option<Diagnostic> {
         let unpinned = self.verify_pins(&Pinfile::new()).diagnostics.len();
         (unpinned > 0).then(|| {
+            let (noun, verb) = if unpinned == 1 {
+                ("signature or verifier", "is")
+            } else {
+                ("signatures or verifiers", "are")
+            };
             Diagnostic::new(
                 Rule::PinNeedsUpdate,
                 format!(
-                    "`{PINS_REL_PATH}` is missing. The spec binds {unpinned} signature(s) or verifier(s) that are not pinned. Run `ael pin`."
+                    "`{PINS_REL_PATH}` is missing. The spec binds {unpinned} {noun} that {verb} not pinned. Run `ael pin`."
                 ),
             )
         })
@@ -1094,7 +1099,7 @@ impl<'a> BoundWorkspace<'a> {
         )
     }
 
-    /// [`Self::forbidden_dep_precedent`] skipping `violating_files`. Pass one `cache` to every
+    /// `forbidden_dep_precedent` skipping `violating_files`. Pass one `cache` to every
     /// call for the same violating files, so each file's imports are read once.
     pub(crate) fn forbidden_dep_precedent_excluding<'s>(
         &'s self,
