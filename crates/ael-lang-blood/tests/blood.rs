@@ -1342,7 +1342,8 @@ fn bare_names_prefer_private_siblings_over_public_dependencies() {
         ("lib/package.blood", r#"Package { name: "lib" }"#),
         (
             "lib/eq.blood",
-            "namespace app; pub trait Eq {} pub service Clock { fn now(); }",
+            "namespace app; pub trait Eq {} pub service Clock { fn now(); }
+             pub fn helper() -> u64 { 4 }",
         ),
         (
             "app/eq.blood",
@@ -1351,12 +1352,17 @@ fn bare_names_prefer_private_siblings_over_public_dependencies() {
         (
             "app/use.blood",
             "namespace app; fn check<T: Eq>() needs { Clock } { Clock.now() }
-             fn explicit<T: app.Eq>() needs { app.Clock } { app.Clock.now() }",
+             fn explicit<T: app.Eq>() needs { app.Clock } { app.Clock.now() }
+             priv fn helper() -> u64 { 5 }
+             pub fn local() -> u64 { helper() }
+             namespace other
+             pub fn app.read() -> u64 { helper() }",
         ),
     ]);
     let uses = i.imports("app/use.blood");
     assert_eq!(uses[..3], vec![vec!["app/eq.blood"]; 3]);
-    assert_eq!(uses[3..], vec![vec!["lib/eq.blood"]; 3]);
+    assert_eq!(uses[3..6], vec![vec!["lib/eq.blood"]; 3]);
+    assert_eq!(uses[6..], [vec!["app/use.blood"], vec!["lib/eq.blood"]]);
 }
 
 #[test]
@@ -1541,6 +1547,30 @@ fn array_and_string_lengths_resolve_to_constants_not_packages() {
         );
     }
     i.assert_external(sites.next().unwrap(), "cli.ROOT_CMD");
+}
+
+#[test]
+fn standard_items_win_over_fields_of_a_shorter_constant() {
+    let i = REGISTRY.test_index(&[
+        ("values.blood", "namespace p
+            pub struct Limits { MAX_PACK_BYTES: u64, MAX_VARINT_U64_BYTES: u64 }
+            pub const bind: Limits = Limits { MAX_PACK_BYTES: 1, MAX_VARINT_U64_BYTES: 2 }
+            pub struct Boxed { Bash: u64 }
+            pub struct Args { ROOT_CMD: u64, Shell: Boxed }
+            pub const cli: Args = Args { ROOT_CMD: 7, Shell: Boxed { Bash: 8 } }"),
+        ("use.blood", "namespace p
+            fn read() { bind.MAX_PACK_BYTES; bind.MAX_VARINT_U64_BYTES; bind.MAX_PACK_BYTES.to_u32(); cli.ROOT_CMD; cli.Shell.Bash }"),
+    ]);
+    let mut sites = i.file_imports("use.blood");
+    for name in [
+        "bind.MAX_PACK_BYTES",
+        "bind.MAX_VARINT_U64_BYTES",
+        "bind.MAX_PACK_BYTES.to_u32",
+        "cli.ROOT_CMD",
+        "cli.Shell.Bash",
+    ] {
+        i.assert_external(sites.next().unwrap(), name);
+    }
 }
 
 #[test]
@@ -1780,6 +1810,38 @@ fn implicit_std_is_local_to_each_workspace_including_inferred_test_batches() {
     assert_eq!(
         i.imports("nested/app/main.blood"),
         [vec!["nested/std/value.blood"]]
+    );
+}
+
+#[test]
+fn standard_testing_names_retry_the_other_public_spelling_on_a_miss() {
+    let file = "main.blood";
+    let mut i = REGISTRY.test_index(&[
+        ("asserts.blood", "namespace std.test; pub fn eq() {}"),
+        (
+            "helpers.blood",
+            "namespace std.testing; pub fn fail_now() {}",
+        ),
+        (
+            file,
+            r#"test "aliases" { std.testing.eq(); std.test.fail_now() }"#,
+        ),
+    ]);
+    {
+        let mut sites = i.file_inline_test_imports(file);
+        assert!(
+            i.resolve_import(sites.next().unwrap()).names["asserts.blood"]
+                .contains("std::test::eq")
+        );
+        assert_eq!(
+            i.resolve_import_targets(sites.next().unwrap()),
+            ["helpers.blood"]
+        );
+    }
+    i.replace_file("helpers.blood", "namespace std.testing; pub fn eq() {}");
+    assert_eq!(
+        i.resolve_import_targets(i.file_inline_test_imports(file).next().unwrap()),
+        ["helpers.blood"]
     );
 }
 

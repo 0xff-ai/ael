@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -678,43 +679,51 @@ pub(super) fn owner_at<'a>(
         .max_by_key(|(s, _)| (s.is_public(), s.file == decl.file))
 }
 
-// Complete functions outrank receiver calls, even when the standard library isn't indexed.
-// Public functions from Blood 0.0.26: blood map 'bind.*' 'cli.*' 'ws.*' --sig --limit 2000.
+// Public items in Blood 0.0.26's standard namespaces outside std, sorted by canonical name.
+// blood map 'bind.*' 'cli.*' 'ws.*' --sig --limit 2000
 #[rustfmt::skip]
-const STANDARD_FUNCTIONS: &[&str] = &[
-    "bind.byte", "bind.charge", "bind.charge_empty_item", "bind.derive.field_cost",
-    "bind.derive.vec_from_buf", "bind.derive_pack", "bind.enter", "bind.enter_record",
-    "bind.expect_header", "bind.finished", "bind.get_le", "bind.leave", "bind.open_tagged",
-    "bind.open_vec_buf", "bind.open_vec_header", "bind.pack_u8_buf", "bind.pack_u8_vec",
-    "bind.put_le", "bind.put_u64_varint", "bind.read_uleb128", "bind.reader",
-    "bind.reader_with_budget", "bind.reader_with_limit", "bind.remaining_budget", "bind.signed",
-    "bind.svarint_len", "bind.unpack_u8_buf", "bind.unpack_u8_span", "bind.unpack_u8_vec",
-    "bind.unsigned", "bind.unzigzag", "bind.varint_len", "bind.zigzag", "cli.Hit.os_path",
-    "cli.ParseError.cmd", "cli.RawOperand.is_stdin", "cli.Spec.command_name", "cli.Spec.field",
-    "cli.Spec.find_arg", "cli.Spec.find_child", "cli.Spec.find_option", "cli.Utf8Error.message",
-    "cli.arg", "cli.chosen", "cli.complete", "cli.conflicts_of", "cli.count_hits",
-    "cli.decode_words", "cli.default_sub", "cli.describe", "cli.help", "cli.hide",
-    "cli.hit_arg_nos", "cli.internal.arg_arity", "cli.internal.cmd_name",
-    "cli.internal.collect_active", "cli.internal.count_active_of",
-    "cli.internal.count_positions_of", "cli.internal.count_u16", "cli.internal.count_u32",
-    "cli.internal.count_u8", "cli.internal.derive_command", "cli.internal.derive_value",
-    "cli.internal.env_fallback_index", "cli.internal.first_line", "cli.internal.group",
-    "cli.internal.groups", "cli.internal.is_default_cmd", "cli.internal.is_exact_alias",
-    "cli.internal.kebab_name", "cli.internal.last", "cli.internal.os_path",
-    "cli.internal.os_path_one", "cli.internal.os_path_pair", "cli.internal.os_path_pair_one",
-    "cli.internal.os_path_pairs", "cli.internal.os_paths", "cli.internal.pair",
-    "cli.internal.pair_one", "cli.internal.pairs", "cli.internal.raw_operand",
-    "cli.internal.raw_operand_one", "cli.internal.raw_operands", "cli.invalid", "cli.last_of",
-    "cli.match_env_bytes", "cli.matches", "cli.matches_bytes", "cli.matches_bytes_target",
-    "cli.next_value_words_bytes", "cli.parse", "cli.parse_bytes", "cli.parse_self",
-    "cli.parse_spec", "cli.parse_versioned", "cli.parse_versioned_bytes", "cli.positional_after_dd",
-    "cli.prescan", "cli.read_u64", "cli.refuse", "cli.render_error", "cli.report", "cli.root",
-    "cli.run", "cli.run_as", "cli.show", "cli.sub", "cli.sub_aliased",
-    "cli.testing.assert_bad_utf8_named", "cli.testing.bad_utf8",
-    "cli.testing.bad_utf8_line_prefixed", "cli.testing.bad_utf8_prefixed", "cli.testing.raw_arg",
-    "cli.testing.seed_sibling", "cli.texts", "cli.try_parse_env_as", "cli.usage",
-    "cli.with_after_help", "cli.with_error_style", "cli.with_usage_lines", "cli.with_version",
-    "cli.with_wrap",
+const STANDARD_ITEMS: &[&str] = &[
+    "bind::MAX_PACK_BYTES", "bind::MAX_VARINT_U64_BYTES", "bind::Pack", "bind::Reader",
+    "bind::TooLarge", "bind::VarintStatus", "bind::byte", "bind::charge", "bind::charge_empty_item",
+    "bind::derive::field_cost", "bind::derive::vec_from_buf", "bind::derive_pack", "bind::enter",
+    "bind::enter_record", "bind::expect_header", "bind::finished", "bind::get_le", "bind::leave",
+    "bind::open_tagged", "bind::open_vec_buf", "bind::open_vec_header", "bind::pack_u8_buf",
+    "bind::pack_u8_vec", "bind::put_le", "bind::put_u64_varint", "bind::read_uleb128",
+    "bind::reader", "bind::reader_with_budget", "bind::reader_with_limit", "bind::remaining_budget",
+    "bind::signed", "bind::svarint_len", "bind::unpack_u8_buf", "bind::unpack_u8_span",
+    "bind::unpack_u8_vec", "bind::unsigned", "bind::unzigzag", "bind::varint_len", "bind::zigzag",
+    "cli::Arg", "cli::ArgId", "cli::ArgOptions", "cli::ArgRole", "cli::Attrs", "cli::Cmd",
+    "cli::CmdId", "cli::Command", "cli::EnvVal", "cli::ErrorStyle", "cli::Header", "cli::HelpLevel",
+    "cli::Hit", "cli::Hit::os_path", "cli::Kind", "cli::Matches", "cli::ParseError",
+    "cli::ParseError::cmd", "cli::ROOT_CMD", "cli::RawOperand", "cli::RawOperand::is_stdin",
+    "cli::Shell", "cli::Spec", "cli::Spec::command_name", "cli::Spec::field", "cli::Spec::find_arg",
+    "cli::Spec::find_child", "cli::Spec::find_option", "cli::Toggle", "cli::Usage",
+    "cli::UsageKind", "cli::Utf8Error", "cli::Utf8Error::message", "cli::Value", "cli::ValueError",
+    "cli::arg", "cli::chosen", "cli::complete", "cli::conflicts_of", "cli::count_hits",
+    "cli::decode_words", "cli::default_sub", "cli::describe", "cli::help", "cli::hide",
+    "cli::hit_arg_nos", "cli::internal::CommandAttrs", "cli::internal::ValueAttrs",
+    "cli::internal::arg_arity", "cli::internal::cmd_name", "cli::internal::collect_active",
+    "cli::internal::count_active_of", "cli::internal::count_positions_of",
+    "cli::internal::count_u16", "cli::internal::count_u32", "cli::internal::count_u8",
+    "cli::internal::derive_command", "cli::internal::derive_value",
+    "cli::internal::env_fallback_index", "cli::internal::first_line", "cli::internal::group",
+    "cli::internal::groups", "cli::internal::is_default_cmd", "cli::internal::is_exact_alias",
+    "cli::internal::kebab_name", "cli::internal::last", "cli::internal::os_path",
+    "cli::internal::os_path_one", "cli::internal::os_path_pair", "cli::internal::os_path_pair_one",
+    "cli::internal::os_path_pairs", "cli::internal::os_paths", "cli::internal::pair",
+    "cli::internal::pair_one", "cli::internal::pairs", "cli::internal::raw_operand",
+    "cli::internal::raw_operand_one", "cli::internal::raw_operands", "cli::invalid", "cli::last_of",
+    "cli::match_env_bytes", "cli::matches", "cli::matches_bytes", "cli::matches_bytes_target",
+    "cli::next_value_words_bytes", "cli::parse", "cli::parse_bytes", "cli::parse_self",
+    "cli::parse_spec", "cli::parse_versioned", "cli::parse_versioned_bytes",
+    "cli::positional_after_dd", "cli::prescan", "cli::read_u64", "cli::refuse", "cli::render_error",
+    "cli::report", "cli::root", "cli::run", "cli::run_as", "cli::show", "cli::sub",
+    "cli::sub_aliased", "cli::testing::assert_bad_utf8_named", "cli::testing::bad_utf8",
+    "cli::testing::bad_utf8_line_prefixed", "cli::testing::bad_utf8_prefixed",
+    "cli::testing::raw_arg", "cli::testing::seed_sibling", "cli::texts", "cli::try_parse_env_as",
+    "cli::usage", "cli::with_after_help", "cli::with_error_style", "cli::with_usage_lines",
+    "cli::with_version", "cli::with_wrap", "ws::Diagnostic", "ws::FileSpan", "ws::LocalVal",
+    "ws::Severity", "ws::Stage", "ws::TraceFrame", "ws::TraceKind", "ws::TraceStep",
 ];
 
 // A constant may shadow a package only for a path its declared type can supply.
@@ -802,6 +811,18 @@ fn constant_fields(
     true
 }
 
+// Blood retries a missed public std.test item under std.testing, and vice versa.
+fn spellings(name: &str) -> impl Iterator<Item = (Cow<'_, str>, bool)> {
+    let alias = name
+        .strip_prefix("std::test::")
+        .map(|tail| format!("std::testing::{tail}"))
+        .or_else(|| {
+            name.strip_prefix("std::testing::")
+                .map(|tail| format!("std::test::{tail}"))
+        });
+    std::iter::once((Cow::Borrowed(name), false)).chain(alias.map(|s| (Cow::Owned(s), true)))
+}
+
 pub(super) fn resolve(
     cx: &ResolveCx<'_, BloodLang>,
     span: &SymbolSpan,
@@ -868,13 +889,19 @@ pub(super) fn resolve(
             .filter(|_| relative)
             .map(|ns| qualify(&ns.0, head));
         // With no namespace, the absolute name is already the lexical candidate.
-        for candidate in std::iter::once(local.as_deref().unwrap_or(head))
+        for (probe, (candidate, alias)) in std::iter::once(local.as_deref().unwrap_or(head))
             .chain(bound.as_deref())
             .chain(local.as_ref().map(|_| head))
+            .flat_map(spellings)
+            .enumerate()
         {
+            let candidate = candidate.as_ref();
+            // Only lexical lookup of a bare name prefers private siblings.
+            let private_first = bare && probe == 0;
             let mut preferred = false;
             for decl in cx.files.declarations(candidate, test).filter(|s| {
-                (if recursive { own(s) } else { item(s) })
+                (!alias || s.is_public())
+                    && (if recursive { own(s) } else { item(s) })
                     && (head == path || !s.kind().is_callable())
             }) {
                 let operation = if head != path
@@ -949,8 +976,7 @@ pub(super) fn resolve(
                 if !visible {
                     continue;
                 }
-                // Bare names prefer private siblings, unlike fully qualified names.
-                if decl.is_public() != bare {
+                if decl.is_public() != private_first {
                     if !preferred {
                         resolution = ImportResolution::default();
                         preferred = true;
@@ -977,12 +1003,8 @@ pub(super) fn resolve(
                 return resolution.into();
             }
         }
-        // An unindexed standard function also beats a shorter service or constant.
-        if head == path
-            && !type_path
-            && dependency.is_some()
-            && STANDARD_FUNCTIONS.binary_search(&raw).is_ok()
-        {
+        // A standard item can be the whole path or the receiver of another operation.
+        if dependency.is_some() && STANDARD_ITEMS.binary_search(&head).is_ok() {
             break;
         }
         // A written type can end in a single declared enum variant, never a field chain.
