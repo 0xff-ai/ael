@@ -380,7 +380,7 @@ fn blood_inline_tests_do_not_collide_with_production_anchor_recipes() {
 }
 
 #[test]
-fn blood_file_scoped_pins_track_unique_moves_and_independent_verifiers() {
+fn blood_qualified_pins_track_unique_moves_and_independent_verifiers() {
     let mut repo = TestRepo::new();
     configure(&repo, "experimental=['lang:blood']");
     let code = r#"
@@ -403,10 +403,10 @@ ael.Operation(ref.component("app"), "read") { title = "Read", statement = "Read 
 impl.Bind(ref.component("app").operation("read")) {
     code = [impl.symbol("app.read"), impl.symbol("outer.app.read"), impl.symbol("cross.app.read")]
     verifiers = [
-        impl.symbol("app.read_me", file="a.blood"),
-        impl.symbol("outer.app.read_me", file="a.blood"),
-        impl.symbol("app.read_me", file="b.blood"),
-        impl.symbol("app.read_me", file="c.blood")
+        impl.symbol("a.app.read_me"),
+        impl.symbol("outer.app.read_me"),
+        impl.symbol("b.app.read_me"),
+        impl.symbol("c.app.read_me")
     ]
 }
 "#,
@@ -470,34 +470,22 @@ impl.Bind(ref.component("app").operation("read")) {
     }));
     let spec = std::fs::read_to_string(repo.path(".ael/system.k")).unwrap();
     repo.write("a.blood", code);
-    for (ambiguous, suggestion) in [
-        (
-            r#""read_me", file="a.blood""#,
-            "across app::read_me (a.blood:",
-        ),
-        (
-            r#""read_me""#,
-            r#"impl.symbol("app::read_me", file = "a.blood")"#,
-        ),
-    ] {
-        repo.spec(
-            "system.k",
-            &spec.replace(r#""app.read_me", file="a.blood""#, ambiguous),
-        );
+    for ambiguous in ["read_me", "app.read_me"] {
+        repo.spec("system.k", &spec.replace("a.app.read_me", ambiguous));
         let report = open_engine(&repo).check(&CheckOptions::default()).unwrap();
         assert!(
             report
                 .diagnostics()
                 .iter()
-                .any(|d| d.rule == Rule::BindMissingVerifier && d.message.contains(suggestion)),
+                .any(|d| d.rule == Rule::BindMissingVerifier
+                    && d.message.contains("a::app::read_me")),
             "{:?}",
             report.diagnostics()
         );
     }
-    // The survivor's shortened spelling selected its namesake or was ambiguous in the base.
     for (deleted, spelling, removed) in [
-        ("read()", "app.read_me", "app::read_me"),
-        ("assert true", "read_me", "outer::app::read_me"),
+        ("read()", "outer.app.read_me", "app::read_me"),
+        ("assert true", "a.app.read_me", "outer::app::read_me"),
     ] {
         repo.write(
             "a.blood",
@@ -506,11 +494,8 @@ impl.Bind(ref.component("app").operation("read")) {
         .spec(
             "system.k",
             &spec
-                .replace(r#"impl.symbol("outer.app.read_me", file="a.blood"),"#, "")
-                .replace(
-                    r#""app.read_me", file="a.blood""#,
-                    &format!(r#""{spelling}", file="a.blood""#),
-                ),
+                .replace(r#"impl.symbol("outer.app.read_me"),"#, "")
+                .replace("a.app.read_me", spelling),
         );
         assert_eq!(open_engine(&repo).pin().unwrap().verifiers, 3);
         let shortened = diff();
@@ -524,10 +509,7 @@ impl.Bind(ref.component("app").operation("read")) {
             shortened.pinned_changes[0].status,
             ael_engine::PinnedChangeStatus::RemovedOrRepointed
         );
-        assert_eq!(
-            shortened.pinned_changes[0].target,
-            format!("a.blood::{removed}")
-        );
+        assert_eq!(shortened.pinned_changes[0].target, format!("a::{removed}"));
     }
 
     repo.write("a.blood", code);
@@ -536,8 +518,8 @@ impl.Bind(ref.component("app").operation("read")) {
         &spec
             .replace(r#", impl.symbol("outer.app.read")"#, "")
             .replace(r#", impl.symbol("cross.app.read")"#, "")
-            .replace(r#"impl.symbol("app.read_me", file="b.blood"),"#, "")
-            .replace(r#"impl.symbol("outer.app.read_me", file="a.blood"),"#, ""),
+            .replace(r#"impl.symbol("b.app.read_me"),"#, "")
+            .replace(r#"impl.symbol("outer.app.read_me"),"#, ""),
     );
     let mut engine = open_engine(&repo);
     assert_eq!(engine.pin().unwrap().verifiers, 2);
@@ -564,14 +546,19 @@ fn blood_operations_repin_independently_across_packages(#[case] visibility: &str
         .write("b/package.blood", r#"Package { name: "b" }"#)
         .write("a/main.blood", host)
         .write("b/main.blood", host)
-        .spec("system.k", &ael_testkit::kcl(r#"
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
 ael.Component("app") { title = "App", statement = "Read from hosts." }
 impl.Bind(ref.component("app")) { code = [impl.glob("*/main.blood")] }
 ael.Operation(ref.component("app"), "read") { title = "Read", statement = "Read one value." }
 impl.Bind(ref.component("app").operation("read")) {
-    code = [impl.symbol("Host.read", file="a/main.blood"), impl.symbol("Host.read", file="b/main.blood")]
+    code = [impl.symbol("a.main.app.Host.read"), impl.symbol("b.main.app.Host.read")]
 }
-"#));
+"#,
+            ),
+        );
     assert_eq!(open_engine(&repo).pin().unwrap().signatures, 2);
     repo.commit("pin both services");
     let diff = || {
@@ -592,7 +579,8 @@ impl.Bind(ref.component("app").operation("read")) {
             .iter()
             .any(|d| d.rule == Rule::DriftSignatureChanged)
     );
-    repo.write("b/main.blood", &host.replace("i32", "u64"));
+    repo.write("a/main.blood", &host.replace("i32", "u32"))
+        .write("b/main.blood", &host.replace("i32", "u64"));
     assert_eq!(open_engine(&repo).pin().unwrap().signatures, 2);
     repo.write("b/main.blood", &host.replace("x: i32", "x:u64"));
     let repinned = || {

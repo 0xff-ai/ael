@@ -227,7 +227,7 @@ impl PinnedInFile for PinnedSignature {
 // Namespaces can repeat across independent packages, and test titles across files.
 pub(super) fn symbol_pin_key(span: &SymbolSpan) -> std::borrow::Cow<'_, str> {
     if span.uses_canonical_names() {
-        format!("{}::{}", span.file, span.canonical_name()).into()
+        span.source_anchor(span.file.as_str()).into()
     } else {
         span.canonical_name()
     }
@@ -293,14 +293,14 @@ pub(super) fn find_bound_pin<'p, 's, V: PinnedInFile>(
         .collect();
     let saved: BTreeSet<_> = pins
         .iter()
-        .filter(|(key, pin)| **key == format!("{}::{canonical}", pin.pinned_file()))
+        .filter(|(key, pin)| **key == span.source_anchor(pin.pinned_file()))
         .map(|(_, pin)| pin.pinned_file())
         .collect();
     if *live.difference(&saved).exactly_one().ok()? != span.file.as_str() {
         return None;
     }
     let from = saved.difference(&live).exactly_one().ok()?;
-    pins.get_key_value(&format!("{from}::{canonical}"))
+    pins.get_key_value(&span.source_anchor(from))
 }
 
 /// Prefer the exact pin, with a unique cross-file relocation fallback for ordinary names.

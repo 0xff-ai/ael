@@ -842,8 +842,6 @@ impl SymbolSpan {
     /// another file: its qualified name equals the pinned name or is a `::`-aligned suffix of it.
     pub fn is_relocated_from(&self, pinned_canonical: &str, pinned_file: &str) -> bool {
         pinned_file != self.file.as_str()
-            // File-qualified pins have their own move matching, never a callable suffix.
-            && !pinned_canonical.strip_prefix(pinned_file).is_some_and(|rest| rest.starts_with("::"))
             && (pinned_canonical == self.qualified
                 || pinned_canonical
                     .strip_suffix(self.qualified.as_str())
@@ -1086,9 +1084,23 @@ impl SymbolSpan {
             .collect()
     }
 
-    /// Full names through [`DeclDetails::package_paths`], such as `binding::Binding`.
+    /// A namespace can span files, each with its own test titles and private declarations.
+    /// Qualify the anchor, not the language name used to resolve references.
+    pub fn source_anchor(&self, file: &str) -> String {
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        format!(
+            "{}::{}",
+            stem.replace(['/', '.'], "::"),
+            self.canonical_name()
+        )
+    }
+
+    /// Additional paths for anchors, searched only after ordinary names.
     pub fn package_names(&self) -> Vec<String> {
         match &self.details {
+            SymbolDetails::Decl(_) if self.uses_canonical_names() => {
+                vec![self.source_anchor(self.file.as_str())]
+            }
             SymbolDetails::Decl(decl) => decl
                 .package_paths
                 .iter()

@@ -36,7 +36,7 @@ pub static META: LanguageMeta = LanguageMeta {
         "Use the active namespace and owner: `shop.cart.Line.total` or `shop::cart::Line::total`. Bind `test \"empty cart\"` as `shop.cart.empty_cart`, or `shop.cart.test.empty_cart` if the file already declares that name.",
         "Trait implementations have their own owner: `impl Show<u64> for Line` exposes `Show_u64_for_Line.show`.",
         "If a layer or impl operation shares a path with a declaration in its file, add `layer` or `impl` before the operation: `api.layer.read`.",
-        "Colliding test names use the `test.` prefix and then `_2`, `_3`, etc. Titles without words use `test`.",
+        "Within a file, colliding titles use the `test.` prefix and then `_2`, `_3`, etc. Across files, qualify by the source module: `checkout.shop.cart.empty_cart` selects the test in `checkout.blood`. Titles without words use `test`.",
         "A workspace discovers sources under packages. Explicit batches follow the compiler's first match: only batches marked `.Test` or `Test` are test-only. Unclaimed and unloaded paths are excluded. Without batches AEL infers test files by name. Inline `test` and `prop` blocks are always tests.",
         "Blood has no import statements. AEL follows static paths and same-namespace calls to declarations, and matches external paths against package dependencies and the standard namespaces `std`, `bind`, `cli` and `ws`.",
     ],
