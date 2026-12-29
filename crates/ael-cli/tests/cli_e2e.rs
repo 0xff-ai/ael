@@ -5344,16 +5344,26 @@ fn daemon_preserves_check_verdict_and_lookup_error_code() {
 #[test]
 fn check_internal_error_uses_software_exit_code() {
     let repo = portable_repo();
+    repo.write(".git/HEAD", "not a reference\n");
+    ael!(&repo, "--no-daemon", "check").exits(70);
+}
+
+#[test]
+fn root_that_does_not_exist_is_a_usage_error() {
+    let repo = portable_repo();
     let missing = repo.path("missing");
-    let output = ael!(
-        &repo,
-        "--no-daemon",
-        "--root",
-        missing.to_str().unwrap(),
-        "check"
-    )
-    .exits(70);
-    assert!(output.stderr().contains("resolving root"));
+    for command in ["check", "map", "scan", "doctor", "init", "setup"] {
+        let out = ael!(
+            &repo,
+            "--no-daemon",
+            "--root",
+            missing.to_str().unwrap(),
+            command
+        )
+        .exits(2);
+        assert!(out.stderr().contains("--root"), "{command}: {out}");
+        assert!(!missing.exists(), "{command}");
+    }
 }
 
 fn path_with_only_git() -> tempfile::TempDir {
