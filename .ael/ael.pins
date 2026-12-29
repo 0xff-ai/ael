@@ -427,7 +427,7 @@
         "crates::ael-engine::tests::it::context_history_scan::context_builds_transitive_footprints_snippets": {
           "file": "crates/ael-engine/tests/it/context_history_scan.rs",
           "signature_hash": "f6634fd2f5e22101d7fc1d3340b2ac54b47a7426891d500ea2c4983b4cd99b3a",
-          "body_hash": "81e069f70574b587117771a7f3633c85c0e0da1413b2471a2d39a873fb07abe7"
+          "body_hash": "55fe05433fe4e018e6f18f28f2f386a4ba1958ebdcf18a5587a1b6217d5f22fc"
         }
       }
     },

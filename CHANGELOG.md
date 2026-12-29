@@ -296,6 +296,38 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that AEL no longer has, such as `constraint.wal_only`. `ael check` warns about them and
   `ael pin` removes and lists them. Before, both stopped with an error, and the
   entries had to be deleted by hand.
+- Specs can no longer override an entity's `kind` or `id` away from its constructor
+  arguments, and diagnostics for generated entities (such as comprehensions or shared
+  helpers) point to the exact file and line that built them. The compile cache now
+  invalidates automatically when compiler code changes.
+- TypeScript `import type X = require("...")` and inline `import { type T }` through
+  barrels no longer trigger false `arch/forbidden-dep` errors, and `ael vet`,
+  `ael scan`, and specless `ael impact` exclude erased imports from cycles, cohesion,
+  and one-way edge metrics.
+- Repo-wide and file-scoped `code` symbol lookups exclude `#[cfg(test)]` helpers,
+  ineligible declarations no longer shadow Go package aliases, dotted filenames such as
+  `user.service.ts` match canonical pin names, and `ael check` continues verifying
+  signature and verifier drift for legacy `<owner>::<id>` pins until re-pinned.
+- Test detection recognizes any Rust `::test` attribute macro, enforces Go's `go test`
+  naming and parameter signature rules (including `Example*`), and recognizes
+  additional C# test attributes (`[DataTestMethod]`, `[TestCaseSource]`, and xUnit
+  extensions).
+- Invalid CLI arguments and paths (missing or file `--root` including on `ael hook`,
+  unusable `--ui-dir`, `--workspace`, export targets, and invalid hook options) now exit
+  2 instead of 70; boolean env flags including `AEL_NO_CACHE` accept `True` and `Yes`;
+  migration hints work regardless of global flag order or non-UTF-8 arguments; broken
+  hook configurations report as invalid across `ael hook status`, `ael doctor`, and
+  `ael setup`; and CLI/engine counts pluralize cleanly.
+- `ael serve` shares one static-serving path with complete case-insensitive media types
+  and safe immutable caching for hashed assets under `--ui-dir`.
+- The Workbench pins exported-site themes cleanly even when both page and hash URLs
+  carry query parameters, keeps Git history in numeric timestamp order, cancels
+  in-flight GitHub downloads on error with streaming 5 MiB enforcement, opens files
+  with brackets in their path (such as `app/[id]/page.tsx`), distinguishes unpinned
+  code and verifier anchors cleanly, surfaces query errors across views, and keeps its
+  `.ael` grammars synchronized with the schemas.
+- The npm launcher skips env and network lookups when checking for glibc on Linux, and
+  staged npm READMEs rewrite all relative repository links to tag-pinned GitHub URLs.
 
 ## [0.3.0] - 2026-12-16
 
