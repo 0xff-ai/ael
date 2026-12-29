@@ -497,8 +497,9 @@ impl HookRequest {
 }
 
 fn readonly_spec_notice(rev: &GitRev, count: usize) -> String {
+    let noun = if count == 1 { "file" } else { "files" };
     format!(
-        "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({count} file(s)). Ask the user to review intentional changes."
+        "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({count} {noun}). Ask the user to review intentional changes."
     )
 }
 

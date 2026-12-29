@@ -401,10 +401,12 @@ impl Event<'_> {
                     .count();
                 let warnings = findings.len() - errors;
                 if errors > 0 {
-                    write!(out, " | +{errors} new error(s)")?;
+                    let noun = if errors == 1 { "error" } else { "errors" };
+                    write!(out, " | +{errors} new {noun}")?;
                 }
                 if warnings > 0 {
-                    write!(out, " | +{warnings} new warning(s)")?;
+                    let noun = if warnings == 1 { "warning" } else { "warnings" };
+                    write!(out, " | +{warnings} new {noun}")?;
                 }
                 if !cleared.is_empty() {
                     write!(out, " | cleared {cleared}")?;
