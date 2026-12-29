@@ -62,6 +62,32 @@ impl VetTemplate<'_> {
         clean
     }
 
+    /// Row count of the selected section when `--offset` is past its last row.
+    ///
+    /// Pagination clamps the offset to the row count, so an offset equal to it means no rows.
+    fn rows_before_offset(&self) -> Option<usize> {
+        let r = self.report;
+        let (total, offset) = match r.selected_section.as_deref()? {
+            "coverage" => (r.unowned_prefixes.total, r.unowned_prefixes.offset),
+            "multi-owned" => (r.multi_owned.total, r.multi_owned.offset),
+            "agreements" => (r.agreements.total, r.agreements.offset),
+            "divergences" => (r.divergences.total, r.divergences.offset),
+            "absences" => (r.absences.total, r.absences.offset),
+            "failing-forbids" => (r.failing_forbids.total, r.failing_forbids.offset),
+            "one-way" => (r.one_way_edges.total, r.one_way_edges.offset),
+            "cochange" => (
+                r.cross_boundary_cochange.total,
+                r.cross_boundary_cochange.offset,
+            ),
+            "cohesion" => (r.cohesion.total, r.cohesion.offset),
+            "gaps" => (r.gaps.total, r.gaps.offset),
+            "questions" => (r.questions.total, r.questions.offset),
+            "evidence" => (r.evidence.total, r.evidence.offset),
+            _ => return None,
+        };
+        (total > 0 && offset == total).then_some(total)
+    }
+
     // Depth findings also appear in the paged questions. Render them once
     // from the complete advisory list unless a questions page was requested.
     fn questions(&self) -> Vec<&Question> {

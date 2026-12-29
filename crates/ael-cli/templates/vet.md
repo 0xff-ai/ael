@@ -21,6 +21,10 @@ _Continue: `{{ cmd }}`_
 
 Clean: {{ clean.join(", ") }}
 {%- endif %}
+{%- if let Some(total) = self.rows_before_offset() %}
+
+The offset is past the end of this section, which has {{ total }} row{% if *total != 1 %}s{% endif %}.
+{%- endif %}
 {%- endif %}
 {%- if report.selected_section.is_none() %}
 {%- if !report.advisories.is_empty() || !report.binding_advisories.is_empty() %}

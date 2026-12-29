@@ -7246,6 +7246,16 @@ fn vet_distinguishes_declared_gaps_from_missing_and_broken_evidence_in_a_cycle()
     };
     assert_eq!(gap.entity, "operation.tick");
     assert_eq!(gap.reason, "Crash recovery");
+    let page = |offset| {
+        ael!(&repo, "vet", "--section", "gaps", "--offset", offset)
+            .ok()
+            .into_stdout()
+    };
+    let past_end = "The offset is past the end of this section, which has 1 row.";
+    assert!(!page("0").contains(past_end), "{}", page("0"));
+    for offset in ["1", "99999"] {
+        assert!(page(offset).contains(past_end), "{}", page(offset));
+    }
     use ael_engine::Question::*;
     let expected = [
         NoTransitions {
