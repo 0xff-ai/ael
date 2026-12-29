@@ -433,7 +433,10 @@ pub(super) fn collect(
                     return true;
                 };
                 let quote = if has_quote { quote_scope(node) } else { None };
-                if local(head, quote) && !item_paths.contains(&node.start_byte()) {
+                // A hash-pinned head bypasses local bindings. Blood validates the hash.
+                if let Some((target, _)) = head.split_once("@#") {
+                    parts[0] = target;
+                } else if local(head, quote) && !item_paths.contains(&node.start_byte()) {
                     return false;
                 }
                 // The grammar can split a dotted name between path and member_expr nodes.

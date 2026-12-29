@@ -418,6 +418,32 @@ fn verifier_hashes_follow_blood_line_boundaries() {
 }
 
 #[test]
+fn pinned_callees_use_item_scope_and_keep_the_pin_in_the_verifier() {
+    let file = "calls.blood";
+    let source = r#"namespace p
+        pub fn pinned() -> u64 { let g = 42u64; g@#b410c2fc(1) }
+        test "pinned call" { let g = 3u64; assert g@#b410c2fc(1) == 4 }
+        fn dotted(a: str) { std@#01000000.test.expect(a, "want") }"#;
+    let mut i = REGISTRY.test_index(&[
+        (
+            "values.blood",
+            "namespace p; pub fn g(n: u64) -> u64 { n + 3 }",
+        ),
+        (file, source),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    assert_eq!(i.imports(file)[0], ["values.blood"]);
+    i.assert_external(i.file_imports(file).nth(1).unwrap(), "std.test.expect");
+    assert_eq!(
+        i.resolve_import_targets(i.file_inline_test_imports(file).next().unwrap()),
+        ["values.blood"]
+    );
+    let original = i.file_test_entries(file)[0].body_hash().unwrap().to_owned();
+    i.replace_file(file, &source.replace("b410c2fc", "b410c2fc88"));
+    assert_ne!(i.file_test_entries(file)[0].body_hash().unwrap(), &original);
+}
+
+#[test]
 fn self_references_name_the_enclosing_function_unless_shadowed() {
     let file = "rec.blood";
     let i = REGISTRY.test_index(&[(

@@ -455,6 +455,14 @@ impl Language for BloodLang {
                         let sep = if param.has_child_kind(":") { "+" } else { ":" };
                         text.to_mut().replace_range(range, sep);
                         changed = true;
+                    } else if node.kind() == "pin"
+                        && node.parent().is_some_and(|p| p.is_error())
+                        && text[..range.start].ends_with(|c: char| c == '_' || c.is_alphanumeric())
+                    {
+                        // Keep g@#abcd in one token so the original pin participates in drift.
+                        text.to_mut()
+                            .replace_range(range.start..range.start + 2, "__");
+                        changed = true;
                     } else if node.kind() == "view"
                         && node.parent().is_some_and(|p| p.kind() == "argument")
                     {
