@@ -418,7 +418,8 @@ fn adding_a_rust_verifier_does_not_move_a_blood_pin() {
 
 #[test]
 fn blood_namespace_suffix_beats_a_source_alias_in_lookups() {
-    let repo = TestRepo::from_fixture(
+    let mut repo = TestRepo::new();
+    repo.write_fixture(
         r#"
         //- src/web.blood
         namespace app; pub fn run() {}
@@ -473,6 +474,31 @@ fn blood_namespace_suffix_beats_a_source_alias_in_lookups() {
             entry.verifier_file(&ael_model::SymbolRef::new("Key.raw"))
         ],
         [Some("src/web.blood"), Some("Key.blood")]
+    );
+
+    // Ownership can change which declaration the suffix picks without changing either pin.
+    let spec = std::fs::read_to_string(repo.path(".ael/system.k")).unwrap();
+    repo.spec(
+        "system.k",
+        &spec
+            .replace(
+                r#"impl.File("src/web.blood")"#,
+                r#"impl.Glob("**/*.blood")"#,
+            )
+            .replace("outer.web.app.run", "src.web.app.run"),
+    );
+    repo.commit("change ownership without repinning");
+    repo.write(
+        "other.blood",
+        "namespace inner.web.app; pub fn run(x: i32) {}",
+    );
+    let diff = open_engine(&repo).diff(&GitRev::head(), &Worktree).unwrap();
+    assert!(
+        diff.drift_findings
+            .iter()
+            .any(|d| d.rule == Rule::DriftSignatureChanged),
+        "{:?}",
+        diff.pinned_changes
     );
 }
 

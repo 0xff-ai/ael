@@ -334,10 +334,11 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
             .iter()
             .filter_map(|(sym, resolution)| {
                 // Even the base declaration can have moved or changed modules since its last pin.
-                let previous = names.get(&sym.name).or_else(|| match before(sym) {
+                let previous = match before(sym) {
                     AnchorResolution::Unique(span) => original_pin(span),
                     _ => None,
-                });
+                }
+                .or_else(|| names.get(&sym.name));
                 if !previous.map_or_else(
                     || saved.source_symbol(key).is_none() && sym.matches_canonical(key),
                     |p| p == key,
