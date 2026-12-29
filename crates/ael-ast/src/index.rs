@@ -1722,8 +1722,9 @@ fn matching_anchor<'a>(
             aliases.push(span);
         }
     }
-    SymbolSpan::prefer_canonical(&mut direct, anchor);
-    if direct.is_empty() { aliases } else { direct }
+    let mut matches = if direct.is_empty() { aliases } else { direct };
+    SymbolSpan::prefer_canonical(&mut matches, anchor);
+    matches
 }
 
 fn canonicalize_dot_lookup_key(key: Cow<'_, str>) -> Cow<'_, str> {

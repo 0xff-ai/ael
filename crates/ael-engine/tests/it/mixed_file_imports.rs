@@ -388,6 +388,35 @@ fn blood_inline_tests_do_not_collide_with_production_anchor_recipes() {
 }
 
 #[test]
+fn blood_root_test_keeps_its_module_name_beside_a_nested_namesake() {
+    let repo = TestRepo::from_fixture(
+        r#"
+        //- checks.blood
+        namespace app; test "smoke" { assert true }
+        //- sub/checks.blood
+        namespace app; test "smoke" { assert false }
+    "#,
+    );
+    configure(&repo, "experimental=['lang:blood']");
+    let report = open_engine(&repo)
+        .scan_anchors_report(&AnchorScanOptions::default())
+        .unwrap();
+    let recipes: Vec<_> = report
+        .declarations
+        .items
+        .iter()
+        .map(|s| s.recipe.as_deref())
+        .collect();
+    assert_eq!(
+        recipes,
+        [
+            Some(r#"impl.Symbol("checks::app::smoke")"#),
+            Some(r#"impl.Symbol("sub::checks::app::smoke")"#),
+        ]
+    );
+}
+
+#[test]
 fn blood_pins_keep_source_paths_separate_from_namespaces() {
     let repo = TestRepo::from_fixture(
         r#"

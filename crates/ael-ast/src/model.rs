@@ -1068,11 +1068,15 @@ impl SymbolSpan {
 
     /// Narrow suffix matches only after applying the requested file or ownership scope.
     pub fn prefer_canonical(matches: &mut Vec<&Self>, name: &str) {
-        if matches.len() > 1
-            && matches.iter().all(|s| s.uses_canonical_names())
-            && matches.iter().any(|s| s.matches_canonical_anchor(name))
-        {
-            matches.retain(|s| s.matches_canonical_anchor(name));
+        if matches.len() < 2 || !matches.iter().all(|s| s.uses_canonical_names()) {
+            return;
+        }
+        let exact = |s: &&Self| s.matches_canonical_anchor(name);
+        let source = |s: &&Self| eq_with_dot_alias(&s.source_anchor(), name);
+        if matches.iter().any(exact) {
+            matches.retain(exact);
+        } else if !matches.iter().any(|s| s.matches_anchor(name)) && matches.iter().any(source) {
+            matches.retain(source);
         }
     }
 
