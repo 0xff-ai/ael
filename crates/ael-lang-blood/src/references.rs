@@ -298,9 +298,9 @@ pub(super) fn collect(
         .map_or_else(|| module.to_owned(), |(owner, _)| qualify(module, owner));
     let use_binding = binding != namespace && !item.has_child_eq(src, "visibility", "priv");
     let impl_body = (item.kind() == "impl_item")
-        .then(|| item.child_iter().find(|n| n.kind() == "{"))
+        .then(|| item.child_iter().find(|n| matches!(n.kind(), "{" | ";")))
         .flatten()
-        .map(|brace| ByteSpan::new(brace.start_byte(), item.end_byte()));
+        .map(|body| ByteSpan::new(body.start_byte(), item.end_byte()));
     let mut locals = Vec::new();
     // In a refinement predicate self is the value being checked, not a recursive item.
     if item.kind() == "type_item"

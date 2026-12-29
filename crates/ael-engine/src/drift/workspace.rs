@@ -515,8 +515,8 @@ impl<'a> BoundWorkspace<'a> {
             }
         }
 
-        // 2. Top-level re-exports belong to the file default owners.
-        if span.is_reexport() {
+        // 2. An empty member scope or a re-export belongs to the file, not a sibling using the name.
+        if members.is_some() || span.is_reexport() {
             let defaults = self.file_default_owners(file);
             if !defaults.is_empty() {
                 return (defaults, false);

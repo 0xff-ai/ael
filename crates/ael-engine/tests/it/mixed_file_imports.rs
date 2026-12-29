@@ -325,6 +325,34 @@ test "mock" { Mock.go() }"#);
 }
 
 #[test]
+fn blood_empty_impl_headers_belong_to_the_file_not_a_shadowing_sibling() {
+    let repo = TestRepo::non_git();
+    configure(&repo, "experimental=['lang:blood']");
+    repo.spec("system.k", &ael_testkit::kcl(r#"
+ael.Component("model") { title="Model", statement="Define widgets.", forbids=[ref.component("constraints"), ref.component("marker")] }
+impl.Bind(ref.component("model")) { code=[impl.file("mixed.blood")] }
+ael.Component("helpers") { title="Helpers", statement="Echo values.", forbids=[ref.component("constraints"), ref.component("marker")] }
+impl.Bind(ref.component("helpers")) { code=[impl.symbol("echo")] }
+ael.Component("constraints") { title="Constraints", statement="Define traits.", external=True }
+impl.Bind(ref.component("constraints")) { code=[impl.package("std.Eq")] }
+ael.Component("marker") { title="Marker", statement="Mark widgets." }
+impl.Bind(ref.component("marker")) { code=[impl.file("marker.blood")] }
+"#))
+    .write("marker.blood", "pub trait Marker {}")
+    .write("mixed.blood", "pub struct Widget { n: u64 }
+impl Marker for Widget {}
+@derive impl std.Eq for Widget;
+pub fn echo(Eq: u64, Marker: u64) -> u64 { Eq + Marker }");
+    let hits = check_forbidden(&repo);
+    assert_eq!(
+        hits.iter()
+            .map(|(owner, line, _)| (owner.as_str(), *line))
+            .collect::<Vec<_>>(),
+        [("component.model", 2), ("component.model", 3)]
+    );
+}
+
+#[test]
 fn blood_inline_tests_do_not_collide_with_production_anchor_recipes() {
     let repo = TestRepo::non_git();
     configure(&repo, "experimental=['lang:blood']");
