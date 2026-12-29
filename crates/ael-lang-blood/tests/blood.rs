@@ -139,6 +139,26 @@ fn generic_defaults_reference_types_without_creating_new_parameters() {
 }
 
 #[test]
+fn specialized_functions_as_values_keep_type_uses_and_source_offsets() {
+    let file = "main.blood";
+    let line = "    use_it(gw<Vec<api.Value>>, gw<u64>); next()";
+    let source = format!("fn run() {{\n{line}\n}}");
+    let i = REGISTRY.test_index(&[
+        (file, &source),
+        ("api.blood", "namespace api; struct Value {}"),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    let uses: Vec<_> = i.file_imports(file).collect();
+    let names: Vec<_> = uses
+        .iter()
+        .map(|s| s.import_ref().unwrap().specifier.as_str())
+        .collect();
+    assert_eq!(names, ["use_it", "gw", "Vec", "api.Value", "gw", "next"]);
+    assert_eq!(i.resolve_import_targets(uses[3]), ["api.blood"]);
+    assert_eq!(uses[5].bytes.start, source.find("next").unwrap());
+}
+
+#[test]
 fn code_contracts_and_test_bodies_are_pinned_independently() {
     let file = "core.blood";
     let code = r#"
@@ -274,6 +294,12 @@ fn verifier_hashes_follow_blood_line_boundaries() {
             "std.os.filter\t{ s, mut o => o.push_bytes(s) }?",
             false,
         ),
+        (
+            "std.os.filter { s, mut o => o.push_bytes(s) }?;",
+            "std.os.filter{ s, mut o => o.push_bytes(s) }?;",
+            false,
+        ),
+        ("use_it(gw<u64>)", "use_it(gw<u64>())", true),
     ] {
         let hash = |body: &str| {
             let code = format!("test \"example\" {{\n {body}\n}}");
@@ -319,6 +345,76 @@ fn line_ending_contextual_names_do_not_consume_the_next_statement() {
         .map(|s| s.import_ref().unwrap().specifier.as_str())
         .collect();
     assert_eq!(names, ["fail", "try"]);
+}
+
+#[test]
+fn trailing_closures_belong_to_the_initializer_even_without_parentheses() {
+    let file = "calls.blood";
+    let mut i = REGISTRY.test_index(&[
+        (
+            "values.blood",
+            "const n: u64 = 7; fn apply(f: u64 -> u64) -> u64 { f(1) }",
+        ),
+        (
+            file,
+            "fn read() -> u64 { let n = apply { x => x + n }\n n }",
+        ),
+    ]);
+    assert_eq!(
+        i.imports(file),
+        [vec!["values.blood"], vec!["values.blood"]]
+    );
+    i.replace_file(
+        file,
+        "fn run() -> bool fails { Trouble } { load { => true }? }",
+    );
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+}
+
+#[test]
+fn newline_separated_closure_arguments_bind_parameters_instead_of_reading_globals() {
+    let file = "calls.blood";
+    let i = REGISTRY.test_index(&[
+        ("values.blood", "const x: u64 = 9; const y: u64 = 3"),
+        (
+            file,
+            "fn read() {
+            apply(7u64
+                |x| x + y)
+            apply2(7u64
+                |mut x: u64, y: u64| x + y)
+            let bits = x
+                |y
+                |x
+        }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    let names: Vec<_> = i
+        .file_imports(file)
+        .map(|s| s.import_ref().unwrap().specifier.as_str())
+        .collect();
+    assert_eq!(names, ["apply", "y", "apply2", "x", "y", "x"]);
+}
+
+#[test]
+fn line_leading_negation_sees_the_preceding_local_binding() {
+    let file = "math.blood";
+    let i = REGISTRY.test_index(&[
+        ("values.blood", "const n: i64 = 19"),
+        (
+            file,
+            "fn inverse(a: i64) -> i64 { let n: i64 = a / 2\n -n * n + n }
+                fn offset(a: i64) -> i64 { let n = a\n - n; n }
+                fn pair(a: i64) { let n: Vec<i64> = [a\n -n] }",
+        ),
+    ]);
+    let lines: Vec<_> = i
+        .file_imports(file)
+        .filter(|s| s.import_ref().unwrap().specifier == "n")
+        .map(ael_ast::SymbolSpan::start_line)
+        .collect();
+    assert_eq!(lines, [4, 6]);
 }
 
 #[test]
@@ -1199,7 +1295,7 @@ fn block_strings_resolve_interpolations_at_the_original_locations() {
         }
         test "title" {
             let text = """
-            $TITLE ${1 + 2}
+            $TITLE ${1 + 2} ${use_it(gw<u64>)}
             """
         }
     "##;
@@ -1248,7 +1344,7 @@ fn block_strings_resolve_interpolations_at_the_original_locations() {
         i.file_test_entries("page.blood")[0].body_hash(),
         Some(hash.as_str())
     );
-    assert_eq!(i.file_inline_test_imports("page.blood").count(), 1);
+    assert_eq!(i.file_inline_test_imports("page.blood").count(), 3);
 }
 
 #[test]

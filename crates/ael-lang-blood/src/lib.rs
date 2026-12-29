@@ -14,7 +14,7 @@ use ael_ast::{
     LanguageMaturity, LanguageMeta, ModelStore, NormalizedSignature, RegistryBuilder, RepoPath,
     ResolveCx, Role, SignatureMode, SymbolSpan, SyntaxRules, TestDetection, parse_tree,
 };
-use tree_sitter::{Node, Tree};
+use tree_sitter::{InputEdit, Node, Point, Tree};
 
 pub const ID: LanguageId = LanguageId::new("blood");
 pub static META: LanguageMeta = LanguageMeta {
@@ -154,36 +154,56 @@ impl Language for BloodLang {
     fn parse_source(&self, path: &Path, source: &str) -> Option<Tree> {
         let grammar = self.grammar(path);
         let (mut tree, mut text) = parse_input(&grammar, source)?;
-        // One malformed title can swallow later tests. Reparse only while making progress.
-        while tree.root_node().has_error() {
+        let mut edits = Vec::new();
+        // The grammar can split a trailing closure or join two expressions without an error.
+        let ambiguous = text.contains("=>")
+            || text.lines().skip(1).any(|line| {
+                let line = line.trim_start();
+                line.starts_with(['|', '-']) || line.starts_with("is(")
+            });
+        while ambiguous || tree.root_node().has_error() {
             let mut changed = false;
             let mut after_let = false;
             let mut type_header = false;
+            let mut insertions = Vec::new();
             tree.root_node().walk_preorder(|node| {
-                // Grammar 0.1 splits `filter { x => ... }?`. Keep token positions for pins.
+                // Grammar 0.1 requires an argument list for both `f { x => ... }` and `use(f<T>)`.
                 let range = node.byte_range();
                 if node.kind() == "block"
-                    && node.has_child_kind("block_params")
-                    && let Some(stmt) = node.parent().filter(|p| p.kind() == "statement")
-                    && let Some(call) = stmt.prev_named_sibling()
+                    && node.has_child_kind("=>")
+                    && let Some(part) = node
+                        .parent()
+                        .filter(|p| matches!(p.kind(), "statement" | "argument"))
+                    && let Some(call) = part
+                        .prev_named_sibling()
+                        .filter(|p| p.kind() == part.kind())
                     && call.end_position().row == node.start_position().row
-                    && let Some(tail) = text[range.end..].trim_start().strip_prefix('?')
+                    && !call.text(&text).ends_with([')', ';'])
+                    && text[call.end_byte()..range.start].trim().is_empty()
                 {
-                    let end = text.len() - tail.len();
-                    if text[..range.start].ends_with([' ', '\t']) {
-                        text.to_mut()
-                            .replace_range(range.start - 1..range.start, "(");
-                        text.to_mut().replace_range(end - 1..end, ")");
-                    } else {
-                        // No space for an opening paren: terminate the standalone block.
-                        let separator = if tail.trim_start().starts_with(';') {
-                            " "
-                        } else {
-                            ";"
-                        };
-                        text.to_mut().replace_range(end - 1..end, separator);
+                    insertions.push((call, "()"));
+                } else if node.kind() == "type_arguments"
+                    && !node.has_error()
+                    && node.parent().is_some_and(|p| p.is_error())
+                {
+                    let tail = text[range.end..].trim_start_matches([' ', '\t']);
+                    if tail.is_empty()
+                        || tail.starts_with([')', ']', '}', ',', ';', '\r', '\n'])
+                        || tail.starts_with("//")
+                    {
+                        insertions.push((node, "()"));
                     }
-                    changed = true;
+                } else if matches!(node.kind(), "|" | "-" | "is")
+                    && let Some(left) = node.parent().and_then(|p| p.child_by_field_name("left"))
+                    && significant_gap(left, node, text.as_bytes()).is_some()
+                    && let Some(sep) = node.ancestors().find_map(|p| match p.kind() {
+                        "argument" | "list_expr" | "tuple_expr" | "field_initializer" => Some(","),
+                        "statement" => Some(";"),
+                        _ => None,
+                    })
+                    && !text[left.end_byte()..].starts_with(sep)
+                {
+                    insertions.push((left, sep));
                 }
                 if node.child_count() == 0 && !node.is_extra() && !node.is_missing() {
                     match node.kind() {
@@ -226,6 +246,20 @@ impl Language for BloodLang {
                 }
                 true
             });
+            for (after, syntax) in insertions.into_iter().rev() {
+                let byte = after.end_byte();
+                let point = after.end_position();
+                text.to_mut().insert_str(byte, syntax);
+                edits.push(InputEdit {
+                    start_byte: byte,
+                    old_end_byte: byte + syntax.len(),
+                    new_end_byte: byte,
+                    start_position: point,
+                    old_end_position: Point::new(point.row, point.column + syntax.len()),
+                    new_end_position: point,
+                });
+                changed = true;
+            }
             if !changed {
                 break;
             }
@@ -233,10 +267,14 @@ impl Language for BloodLang {
         }
         // Use the same interpolation tree for references, verifier bodies and labels.
         if let Some(expanded) = references::expose_interpolations(&tree, &text)
-            && let Some((parsed, _)) = parse_input(&grammar, &expanded)
+            && let Some(parsed) = self.parse_source(path, &expanded)
             && (tree.root_node().has_error() || !parsed.root_node().has_error())
         {
-            return Some(parsed);
+            tree = parsed;
+        }
+        // Collapse synthetic syntax. All real tokens keep their original ranges.
+        for edit in edits.iter().rev() {
+            tree.edit(edit);
         }
         Some(tree)
     }
@@ -918,7 +956,7 @@ fn push_declaration(
     let mut last: Option<Node<'_>> = None;
     // Normalize gaps between tokens only. Blood strings can contain literal newlines.
     node.walk_preorder(|n| {
-        if n.start_byte() >= end || n.is_extra() {
+        if n.start_byte() >= end || n.is_extra() || implicit_paren(n) {
             return false;
         }
         if n.child_count() > 0 && n.kind() != "string" {
@@ -966,9 +1004,8 @@ fn default_operation(node: Node<'_>) -> bool {
         .is_some_and(|p| matches!(p.kind(), "service_item" | "trait_item"))
 }
 
-// Only bare parameter lists can also parse as bitwise ORs. A single untyped
-// parameter needs a same-line closing bar: a\n|b\n|c remains a chain of ORs.
-fn pipe_parameters(mut token: Node<'_>) -> bool {
+// A single untyped parameter needs a same-line closing bar: a\n|b\n|c is a chain of ORs.
+fn pipe_parameters(mut token: Node<'_>, source: &[u8]) -> bool {
     let mut count = 0;
     loop {
         let Some(mut next) = std::iter::once(token)
@@ -985,6 +1022,9 @@ fn pipe_parameters(mut token: Node<'_>) -> bool {
             "identifier" | "raw_identifier" if count == 0 || token.kind() == "," || newline => {
                 count += 1
             }
+            "identifier" | "raw_identifier"
+                if matches!(&source[token.byte_range()], b"mut" | b"move" | b"view") => {}
+            ":" if count > 0 && !newline => return true,
             "," if count != 0 => {}
             "|" => return count > 1 || (count == 1 && !newline),
             _ if next.is_extra() => {}
@@ -1003,9 +1043,14 @@ fn is_call(op: Node<'_>, source: &[u8]) -> bool {
             .is_some_and(|left| left.end_position().row != op.start_position().row)
 }
 
+fn implicit_paren(node: Node<'_>) -> bool {
+    node.byte_range().is_empty() && matches!(node.kind(), "(" | ")")
+}
+
 // Spell contextual names as raw identifiers so they never hash like prefix operators.
 fn token_bytes<'s>(node: Node<'_>, source: &'s [u8]) -> &'s [u8] {
     match (node.kind(), &source[node.byte_range()]) {
+        ("," | ";", b"") => b"\n",
         ("identifier", b"fail") => b"r#fail",
         ("identifier", b"try") => b"r#try",
         ("identifier", b"defer") => b"r#defer",
@@ -1037,7 +1082,7 @@ fn significant_gap(prev: Node<'_>, node: Node<'_>, source: &[u8]) -> Option<&'st
         "-" | "|" => {
             node.parent().is_some_and(|p| p.kind() == "binary_expr")
                 && next().is_some_and(|n| n.start_byte() == node.end_byte())
-                && (node.kind() == "-" || pipe_parameters(node))
+                && (node.kind() == "-" || pipe_parameters(node, source))
         }
         // Only an implicit variant or struct literal can begin with a new-line dot.
         "." if !next()
@@ -1090,8 +1135,7 @@ fn hash_tokens<'tree>(root: Node<'tree>, source: &[u8], contract: bool) -> blake
             return false;
         }
         if node.child_count() == 0 || Some(node) == title {
-            // Recovery borrows the space before a trailing block as an opening parenthesis.
-            if node.kind() == "(" && source[node.byte_range()].trim_ascii().is_empty() {
+            if implicit_paren(node) {
                 return false;
             }
             if let Some(gap) = previous.and_then(|prev| significant_gap(prev, node, source)) {
