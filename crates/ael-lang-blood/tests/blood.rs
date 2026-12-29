@@ -1675,6 +1675,26 @@ fn companion_identity_follows_the_declared_owner_across_files_and_edits() {
 }
 
 #[test]
+fn private_namespace_siblings_become_file_only_when_a_type_owns_the_name() {
+    let caller = "caller.blood";
+    let mut i = REGISTRY.test_index(&[
+        (
+            "helpers.blood",
+            "namespace a; priv fn a.sub.free_helper() -> u64 { 3 }",
+        ),
+        (
+            caller,
+            "namespace a.sub; pub fn read() -> u64 { free_helper() }",
+        ),
+    ]);
+    assert_eq!(i.imports(caller), [vec!["helpers.blood"]]);
+    i.insert("owner.blood", "namespace a; pub struct sub {}");
+    assert_eq!(i.imports(caller), [Vec::<&str>::new()]);
+    i.remove_file("owner.blood");
+    assert_eq!(i.imports(caller), [vec!["helpers.blood"]]);
+}
+
+#[test]
 fn explicit_companions_keep_their_type_and_recursive_calls_keep_their_target() {
     let caller = "namespace shop; fn run() { (\n  cart).open(); cart.check() }";
     let i = REGISTRY.test_index(&[

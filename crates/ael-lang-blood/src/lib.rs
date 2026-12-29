@@ -480,12 +480,16 @@ impl Language for BloodLang {
                     .iter_mut()
                     .take_while(|s| decl.bytes.contains(s.bytes))
                 {
+                    let top_level = span.bytes == decl.bytes;
                     let Some(meta) = span.as_decl_mut() else {
                         continue;
                     };
                     let name = meta.canonical[module.len()..]
                         .trim_start_matches("::")
                         .to_owned();
+                    if top_level && !meta.is_public {
+                        meta.restricted_visibility = !name.contains("::");
+                    }
                     if matches!(meta.kind, DeclKind::Function | DeclKind::Method) {
                         meta.kind = if name.contains("::") {
                             DeclKind::Method
@@ -1073,11 +1077,11 @@ fn push_declaration(
     let body = implementation(node);
     let boundary = body.or_else(|| node.child_iter().find(|c| c.kind() == "{"));
     let public = owner_public && !test && !node.has_child_eq(source, "visibility", "priv");
-    // Bare private items and service/trait operations are visible to namespace siblings.
+    // A private companion is file-only; a private free item is visible to namespace siblings.
     let sibling = !public
         && !test
         && node.parent().is_some_and(|parent| match parent.kind() {
-            "source_file" => identifiers(node, source).len() == 1,
+            "source_file" => !qualified.contains("::"),
             "service_item" | "trait_item" => true,
             _ => false,
         });
