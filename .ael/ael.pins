@@ -15,7 +15,7 @@
         "crates::ael-wasm::src::snapshot::tests::file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "6daa2bfcef82de0e61efae660a1b3c030876ca47018cdee212f77c3622a86639",
-          "body_hash": "943c3e194ad92499bca94441602b0b7aa4c11aac787088f224ba69720fc54259"
+          "body_hash": "01c1095727f074414b51badde8e86c4791d79eb044c77a0531127c68d52be66e"
         },
         "crates::ael-wasm::src::snapshot::tests::wasm_bundle_matches_every_registered_workbench_schema": {
           "file": "crates/ael-wasm/src/snapshot.rs",
@@ -385,7 +385,7 @@
         "crates::ael-engine::tests::it::context_history_scan::context_builds_transitive_footprints_snippets": {
           "file": "crates/ael-engine/tests/it/context_history_scan.rs",
           "signature_hash": "f6634fd2f5e22101d7fc1d3340b2ac54b47a7426891d500ea2c4983b4cd99b3a",
-          "body_hash": "4101daec4d171790b4962c6b7dbcef5fe71435c9f5a925378ba4cb14f4d224d6"
+          "body_hash": "079885ef7c01f2c7fd72428c60f2bb5becb344fc7d2fe93be01c6dbf1f3f5e4d"
         }
       }
     },
@@ -417,7 +417,7 @@
         "crates::ael-engine::tests::it::drift_change_diff::shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight": {
           "file": "crates/ael-engine/tests/it/drift_change_diff.rs",
           "signature_hash": "41dac30da62476ac20440afbfc5b6c8ff0a197df178f39fa7e01613131550075",
-          "body_hash": "fe5129a347d3b7340cbdb1fcbf5ba04292a0ae86f2c882c03596b7dbd1ebae0c"
+          "body_hash": "f952a906c111ebecb3dd9ecefe585d0a223126786622ad1fd663b51492606434"
         }
       }
     },
@@ -432,7 +432,7 @@
         "crates::ael-engine::tests::it::session_and_security::split_invalidation_reloads_only_stale_layers": {
           "file": "crates/ael-engine/tests/it/session_and_security.rs",
           "signature_hash": "8f87ad137f6094906fc1d2cdff7a2de3bddab74ab823064098f7294200ddc518",
-          "body_hash": "1be4c25919603a24f21a11ed20766ad3c975fd044b6f39f52a0256e774183f41"
+          "body_hash": "d14dce702ca7ef8a7ae0c4cb362d7df334759caf505ac1e7df1d540bff3d2cdd"
         }
       }
     },

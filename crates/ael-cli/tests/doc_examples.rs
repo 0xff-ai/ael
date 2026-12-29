@@ -196,7 +196,7 @@ ael.Operation(ref.component("storage"), "append") { title = "Append", statement 
 impl.Bind(ref.component("http")) { code = [impl.glob("src/http/**")] }
 impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage/**")] }
 impl.Bind(ref.component("storage").operation("append")) {
-    code = [impl.symbol("append", file="src/storage/wal.ts")]
+    code = [impl.symbol("append")]
     verifiers = [impl.file("src/storage/wal.test.ts")]
 }
 "#;

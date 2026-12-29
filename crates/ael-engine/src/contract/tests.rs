@@ -381,9 +381,9 @@ ael.Operation(ref.component("queue"), "enqueue") {
 impl.Bind(ref.component("queue").operation("enqueue")) {
     code = [
         impl.symbol("route", purpose = "Read the job.")
-        impl.symbol("route", "src/queue.rs", purpose = "Reject invalid tickets.")
+        impl.symbol("route", purpose = "Reject invalid tickets.")
         impl.symbol("store", purpose = "Persist the job.")
-        impl.symbol("store", "src/queue.rs", purpose = "Queue a job.")
+        impl.symbol("store", purpose = "Queue a job.")
     ]
 }
 ael.Operation(ref.component("queue"), "inspect") {
@@ -786,8 +786,8 @@ ael.Operation(ref.component("core"), "run") {
     title = "Run", statement = "Execute core work."
     satisfies = [ref.requirement("req_run")]
 }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", file = "src/lib.rs")] }
-impl.Bind(ref.requirement("req_run")) { verifiers = [impl.symbol("pinned_one", file = "tests/pinned.rs")] }
+impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] }
+impl.Bind(ref.requirement("req_run")) { verifiers = [impl.symbol("pinned_one")] }
 ael.Invariant("whole_a") { title = "Whole A", statement = "Check A.", scope = [ref.component("core")] }
 ael.Invariant("whole_b") { title = "Whole B", statement = "Check B.", scope = [ref.component("core")] }
 ael.Invariant("whole_c") { title = "Whole C", statement = "Check C.", scope = [ref.component("core")] }
@@ -799,8 +799,8 @@ impl.Bind(ref.invariant("whole_d")) { verifiers = [impl.file("tests/whole.rs")] 
 ael.Invariant("pinned") { title = "Pinned", statement = "Pinned check.", scope = [ref.component("core")] }
 impl.Bind(ref.invariant("pinned")) {
     verifiers = [
-        impl.symbol("pinned_one", "tests/pinned.rs")
-        impl.symbol("pinned_two", "tests/pinned.rs")
+        impl.symbol("pinned_one")
+        impl.symbol("pinned_two")
     ]
 }
 "#),
@@ -883,7 +883,7 @@ fn contract_symbol_targets_focus_fallback_and_errors() {
         Some(ImportAvailability::Available)
     );
     assert_eq!(contract.requirements[0].entity, "requirement.req_run");
-    assert_eq!(contract.verifiers[0].target, "tests/pinned.rs#pinned_one");
+    assert_eq!(contract.verifiers[0].target, "pinned_one");
 
     // Existing file with unindexed (macro) symbol falls back to file contract with note.
     let fallback = EditContractBatch::for_targets(

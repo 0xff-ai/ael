@@ -11,5 +11,5 @@ ael.Component("auth") { title = "Auth", statement = "Auth." }
 impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller/**")] }
 impl.Bind(ref.component("gateway")) { code = [impl.glob("src/server/**")] }
 impl.Bind(ref.component("auth")) {
-    code = [impl.symbol("verify_jwt", file = "src/server/middleware.ts")]
+    code = [impl.symbol("verify_jwt")]
 }

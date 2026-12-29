@@ -16,15 +16,13 @@ schema Glob:
         len(purpose) > 0 if purpose, "Glob purpose must be non-empty when specified"
 
 schema Symbol:
-    """Tree-sitter AST symbol anchor (`impl.symbol(...)`); prefer qualified names like `"wal::append"` or `"pkg.Handler"`."""
+    """Tree-sitter AST symbol anchor (`impl.symbol(...)`); write the short name, and qualify it (`"wal::append"`, `"pkg.Handler"`) only when AEL reports an ambiguity."""
     kind: "symbol" = "symbol"
-    name: str # Symbol name or qualified suffix (`::` or `.` for Go/Python/TS), unique in scope. A symbol in `code` is looked up in the component's own files first. When nothing matches there, every production file is searched, so it can name code in a file another component claims. A method needs at least `Type::method`; a bare method name never matches.
-    file?: str # Repo-relative file to search in. Use it only to pick between declarations that no longer name tells apart.
+    name: str # Symbol name or qualified suffix (`::` or `.` for Go/Python/TS), unique in scope. A symbol in `code` is looked up in the component's own files first. When nothing matches there, every production file is searched, so it can name code in a file another component claims. A method needs at least `Type::method`; a bare method name never matches. When AEL reports that no name is unique, bind `impl.file` instead, or an `impl.label` in `code`.
     purpose?: str # What this symbol does for the entity: guard, entrypoint, state holder or regression test. Write it here, not in the entity `description`, so the note stays tied to its anchor.
 
     check:
         len(name) > 0, "Symbol name must be non-empty"
-        len(file) > 0 if file, "Symbol file must be non-empty when specified"
         len(purpose) > 0 if purpose, "Symbol purpose must be non-empty when specified"
 
 schema Label:
@@ -69,12 +67,10 @@ glob = lambda pattern: str, purpose: str = "" -> Glob {
     }
 }
 
-# Construct a `Symbol` anchor for `impl.Bind.code` or `impl.Bind.verifiers` (e.g. `impl.symbol("mod::fn")` or `impl.symbol("fn", "src/a.rs")`).
-symbol = lambda name: str, file: str = "", purpose: str = "" -> Symbol {
+# Construct a `Symbol` anchor for `impl.Bind.code` or `impl.Bind.verifiers` (e.g. `impl.symbol("append")`, or `impl.symbol("wal::append")` when `append` is ambiguous).
+symbol = lambda name: str, purpose: str = "" -> Symbol {
     Symbol {
         name = name
-        if file:
-            file = file
         if purpose:
             purpose = purpose
     }

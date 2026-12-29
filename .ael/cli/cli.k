@@ -37,9 +37,9 @@ ael.Operation(ref.component("ael_cli"), "dispatch_cli") {
 
 impl.Bind(ref.component("ael_cli").operation("dispatch_cli")) {
     code = [
-        impl.symbol("main", file = "crates/ael-cli/src/main.rs")
-        impl.symbol("dispatch", file = "crates/ael-cli/src/main.rs")
-        impl.symbol("runtime::configure_rayon", file = "crates/ael-cli/src/runtime.rs")
+        impl.symbol("main::main")
+        impl.symbol("dispatch")
+        impl.symbol("configure_rayon")
     ]
     verifiers = [
         impl.symbol("cli_and_daemon_verdict_parity_with_and_without_acceptance")

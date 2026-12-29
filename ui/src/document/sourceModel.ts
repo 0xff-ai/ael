@@ -76,20 +76,14 @@ export interface SourceFinding {
 
 const LABEL = '@ael-label ';
 
-/** The symbol name an anchor string ends with: `src/pager.c#Pager` names `Pager`. */
-const anchorName = (anchor: string): string => anchor.slice(anchor.lastIndexOf('#') + 1);
-
-/** Whether `entity` binds `name` in `file` as a verifier (`impl.Bind.verifiers`), not as code. */
+/** Whether an entity binds `name` as a verifier (`impl.Bind.verifiers`), not as code. */
 function bindsVerifier(
   detail: Pick<ShowEntityDetail, 'impl_binding'> | undefined,
-  file: string,
   name: string,
 ): boolean {
   return (detail?.impl_binding?.verifiers ?? []).some(
     (c) =>
-      (c.kind === 'symbol' &&
-        (c.name === name || c.name.endsWith(`::${name}`)) &&
-        (c.file === undefined || c.file === file)) ||
+      (c.kind === 'symbol' && (c.name === name || c.name.endsWith(`::${name}`))) ||
       (c.kind === 'label' && name === `${LABEL}${c.tag}`),
   );
 }
@@ -114,10 +108,10 @@ export function sourceAnchors(
     if (a.file !== file) continue;
     const entity = keyOf(a.entity);
     const label = a.qualified.startsWith(LABEL) || a.anchor.startsWith(LABEL);
-    const name = label ? a.qualified : anchorName(a.anchor);
+    const name = label ? a.qualified : a.anchor;
     const kind: AnchorKind = label
       ? 'label'
-      : a.pinned === 'verifier' || bindsVerifier(detailOf(entity), file, name)
+      : a.pinned === 'verifier' || bindsVerifier(detailOf(entity), name)
         ? 'verifier'
         : 'code';
     const key = id(entity, a.qualified, a.start_line);
@@ -146,7 +140,7 @@ export function sourceAnchors(
       }
       anchors.set(key, {
         entity,
-        kind: bindsVerifier(detailOf(entity), file, name) ? 'verifier' : 'code',
+        kind: bindsVerifier(detailOf(entity), name) ? 'verifier' : 'code',
         symbol: s.symbol,
         start,
         end: Math.max(start, end),

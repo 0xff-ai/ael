@@ -439,10 +439,10 @@ ael.Invariant("no_blocking") {
     scope = [ref.component("core")]
 }
 impl.Bind(ref.component("core")) {
-    code = [impl.glob("src/**")] + [impl.symbol("h${i}", file = "src/other.rs") for i in range(1, 8)]
+    code = [impl.glob("src/**")] + [impl.symbol("h${i}") for i in range(1, 8)]
 }
 impl.Bind(ref.component("core").operation("hot_path")) {
-    code = [impl.symbol("hot_fn", file = "src/hot.rs")]
+    code = [impl.symbol("hot_fn")]
 }
 impl.Bind(ref.invariant("no_blocking")) {
     verifiers = [impl.symbol("test_no_blocking")]

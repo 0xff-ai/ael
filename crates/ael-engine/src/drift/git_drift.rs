@@ -10,7 +10,7 @@ use ael_ast::{
 };
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedFile, Rule, Severity,
-    SourceLoc, SymbolRef, VerifierRef,
+    SourceLoc, VerifierRef,
 };
 use anyhow::Result;
 use itertools::Itertools as _;
@@ -282,19 +282,6 @@ fn resolve_base_to_head_entities(
     map
 }
 
-fn symbol_ref_matches_canonical(sym: &SymbolRef, canonical: &str, pinned_file: &str) -> bool {
-    if let Some(file) = sym.file.as_deref()
-        && file != pinned_file
-    {
-        return false;
-    }
-    let normalized = sym.name.replace('.', "::");
-    canonical == normalized
-        || canonical
-            .strip_suffix(normalized.as_str())
-            .is_some_and(|prefix| prefix.ends_with("::"))
-}
-
 struct BaseEntityReview<'a> {
     comparer: &'a CodeDriftComparer<'a>,
     head: &'a DiffTarget,
@@ -381,7 +368,7 @@ impl<'a> BaseEntityReview<'a> {
                 if after_graph
                     .symbol_refs(&self.display_key)
                     .into_iter()
-                    .any(|sym| symbol_ref_matches_canonical(sym, name, &saved.file))
+                    .any(|sym| sym.matches_canonical(name))
                 {
                     out.groups.signatures.record(
                         (
@@ -506,7 +493,7 @@ impl<'a> BaseEntityReview<'a> {
                 matches!(
                     c,
                     VerifierRef::Symbol(sym)
-                        if symbol_ref_matches_canonical(sym, base_canonical, &base_sym.file)
+                        if sym.matches_canonical(base_canonical)
                 )
             });
             if still_bound {
@@ -711,8 +698,8 @@ impl CodeDriftComparer<'_> {
 }
 
 pub(crate) struct RevisionPins {
-    base: Option<Pinfile>,
-    head: Option<Pinfile>,
+    pub(crate) base: Option<Pinfile>,
+    pub(crate) head: Option<Pinfile>,
 }
 
 impl RevisionPins {

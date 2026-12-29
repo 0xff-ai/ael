@@ -163,12 +163,12 @@ impl.Bind(ref.component("api")) {{ code = [impl.glob("crates/api/**")] }}
 impl.Bind(ref.component("public")) {{ code = [impl.glob("{public_glob}")] }}
 impl.Bind(ref.component("secret")) {{ code = [impl.glob("crates/secret/**")] }}
 impl.Bind(ref.component("api").operation("handle")) {{
-    code = [impl.symbol("handle", file = "{API_FILE}")]
+    code = [impl.symbol("handle")]
 }}
 impl.Bind(ref.invariant("guard")) {{
     verifiers = [
         impl.label("guard_gate")
-        impl.symbol("verifies_guard", file = "{API_FILE}")
+        impl.symbol("verifies_guard")
     ]
 }}"#
         ))

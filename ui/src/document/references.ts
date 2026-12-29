@@ -81,11 +81,11 @@ export function referencedBy(incoming: Edge[]): RelationGroup[] {
 export const affectedBy = (incoming: Edge[]): EntityKey[] =>
   distinctSources(incoming.filter((e) => e.rel === 'affects'));
 
-/** A binding target as the engine prints it: `file#name` or `name`, the path, the tag. */
+/** A binding target as the engine prints it: the name, the path, the tag. */
 export function refText(ref: CodeRef | VerifierRef): string {
   switch (ref.kind) {
     case 'symbol':
-      return ref.file === undefined ? ref.name : `${ref.file}#${ref.name}`;
+      return ref.name;
     case 'file':
       return ref.path;
     case 'label':
@@ -112,6 +112,20 @@ export type CodeAnchor =
       pinned?: AnchorPinKind;
     }
   | { state: 'unresolved'; symbol: string };
+
+/** The file of a verifier: named by its binding, or where `entity`'s envelope resolved its symbol. */
+export function verifierFile(
+  entity: EntityKey,
+  verifier: VerifierRef,
+  envelope: ContextEnvelope | undefined,
+): string | undefined {
+  if (verifier.kind === 'file') return verifier.path;
+  if (verifier.kind === 'label') return undefined;
+  const own = keyOf(entity);
+  return envelope?.resolved_anchors.find(
+    (a) => keyOf(a.entity) === own && a.anchor === verifier.name && a.pinned !== 'signature',
+  )?.file;
+}
 
 export function codeAnchors(
   entity: EntityKey,
