@@ -66,7 +66,7 @@ export const PLACEMENT: Placements = {
     satisfies: 'table',
     preserves: 'table',
   },
-  interface: { mechanism: 'table', compatibility: 'prose', delivery: 'prose', preserves: 'table' },
+  interface: { mechanism: 'table', compatibility: 'prose', preserves: 'table' },
   state: {
     owner: 'table',
     access: 'table',
@@ -150,7 +150,7 @@ export const DENSITY: DensityTable = {
     satisfies: 'full',
     preserves: 'full',
   },
-  interface: { mechanism: 'full', compatibility: 'prose', delivery: 'prose', preserves: 'full' },
+  interface: { mechanism: 'full', compatibility: 'prose', preserves: 'full' },
   state: {
     owner: 'full',
     access: 'full',

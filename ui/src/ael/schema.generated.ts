@@ -856,7 +856,6 @@ export type Mechanism = z.infer<typeof Mechanism>;
 
 export const InterfaceSpec = z.strictObject({
   compatibility: z.string().optional(),
-  delivery: z.string().optional(),
   mechanism: Mechanism,
   preserves: z.array(InvariantRef).optional(),
 });

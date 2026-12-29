@@ -408,11 +408,6 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                 {
                     details.push(DetailItem::line(format!("compatibility: {compat}")));
                 }
-                if let Some(delivery) = spec.delivery.as_deref()
-                    && !delivery.is_empty()
-                {
-                    details.push(DetailItem::line(format!("delivery: {delivery}")));
-                }
                 if !spec.preserves.is_empty() {
                     details.push(DetailItem::line(format!(
                         "preserves: {}",

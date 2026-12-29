@@ -81,7 +81,6 @@ schema Interface[_id: str](Entity):
     kind = "interface"
     mechanism: Mechanism # Boundary form (`api`, `wire`, `format`, `plugin`, or `stream`); changes are breaking in `ael diff`.
     compatibility?: str # Versioning, evolution, or deprecation contract (e.g. `"semver 1.x"`).
-    delivery?: str # Transport or messaging guarantee (e.g. `"at-least-once"`, `"ordered per partition"`).
     preserves?: [InvariantRef] # `Invariant`s guaranteed across every call or message on this interface.
 
 schema Phase[_name: str]:
