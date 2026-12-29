@@ -47,7 +47,7 @@ pub struct TypeAliasDoc {
     pub doc: Option<String>,
 }
 
-/// Documentation for a top-level KCL helper or constructor lambda (e.g. `ref.component`).
+/// Documentation for a top-level KCL helper or constructor lambda (e.g. `ref.Component`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionDoc {
     pub name: String,
@@ -197,7 +197,7 @@ impl OntologyReference {
         let dotted = query.rsplit_once('.');
 
         // Tier 1: exact case-sensitive item matches (unqualified `Ref`/`Change`, or qualified
-        // `ael.Ref`/`security.Label`/`ref.component`/`impl.Symbol`) take precedence over
+        // `ael.Ref`/`security.Label`/`ref.Component`/`impl.Symbol`) take precedence over
         // case-insensitive module collisions (e.g. `ael.Ref` vs module `ael.ref`).
         let mut exact_item_modules = Vec::new();
         for module in &self.modules {
@@ -791,13 +791,13 @@ impl OntologyReference {
 
 impl ModuleDoc {
     fn render_component_builders(&self, out: &mut String) {
-        if self.module == "ael.ref" && self.functions.iter().any(|f| f.name == "component") {
+        if self.module == "ael.ref" && self.functions.iter().any(|f| f.name == "Component") {
             out.push_str("\n**Component-scoped references:**\n");
             for kind in ["Operation", "State"] {
                 let method = kind.to_ascii_lowercase();
                 let _ = writeln!(
                     out,
-                    "- `ref.component(slug).{method}(slug) -> ael.{kind}Ref`"
+                    "- `ref.Component(slug).{method}(slug) -> ael.{kind}Ref`"
                 );
             }
         }

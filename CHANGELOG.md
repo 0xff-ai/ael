@@ -59,6 +59,17 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a reference is spelled like the declaration it refers to, with `ael`
+  replaced by `ref`: `ref.Component("wal")` for `ael.Component("wal")`,
+  `ref.Decision("log_first")`, `ref.Phase("open")`. The lowercase constructors, such
+  as `ref.component`, are gone, and `ael check` reports each leftover at its line.
+  `ref.Extern("etcd")` is new and refers to `ael.Extern("etcd")`. It takes the same
+  `purpose`, `per` and `reason` as `ref.Component`. `ael check` rejects
+  `ref.Component` for an extern and `ref.Extern` for a component, and names the one
+  to write. An extern can no longer be the `parent` of a component or own an
+  operation or a state. IDs, JSON reports, URLs and pins do not change:
+  `component.etcd` stays. `ael diff` cannot compare against a revision that still
+  uses the lowercase constructors.
 - **Breaking:** the anchors of `ael.impl` are written like every other declaration:
   `impl.Symbol("wal::append")`, `impl.Glob`, `impl.File`, `impl.Label` and
   `impl.Package`. The name, pattern, path or tag is the only argument, and a purpose
@@ -71,7 +82,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   functions.
 - **Breaking:** the phases of an `ael.State` are declarations, and transitions refer
   to them: `phases = [ael.Phase("open"), ael.Phase("sealed")]` and
-  `ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), ...}`. Plain
+  `ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), ...}`. Plain
   strings no longer compile. A phase can have a `statement` that says what is
   allowed or guaranteed in it, which `ael inspect` and the Workbench show and
   `ael diff` lists for review when it is reworded. `ael check` now rejects a
@@ -91,7 +102,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and cannot compare against a revision that still uses the removed fields.
 - **Breaking:** `exposed_on` replaces `interface` on `ael.Operation` and names the
   interface through which callers reach the operation:
-  `exposed_on = ref.interface("command_line")`. Rename the field. Its type and every
+  `exposed_on = ref.Interface("command_line")`. Rename the field. Its type and every
   rule stay the same, and `ael check` rejects a leftover `interface` at its line.
   JSON reports use `exposed_on` for the field and the relation, and an interface
   "exposes" its operations in `ael inspect` and the Workbench. `ael diff` cannot
@@ -104,8 +115,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `omitted` count beside `ids`.
 - **Breaking:** `ael.Extern("etcd")` declares a dependency outside the repository
   and replaces `external = True` on `ael.Component`, which no longer compiles. It
-  accepts `runtime` and `implements` besides the shared entity fields. References
-  stay `ref.component("etcd")`. `ael diff` refuses a base revision that still uses
+  accepts `runtime` and `implements` besides the shared entity fields. Refer to
+  it with `ref.Extern("etcd")`. `ael diff` refuses a base revision that still uses
   `external = True`.
 - A `forbids` entry can name a requirement as the reason for a boundary, besides
   an invariant or a decision.
@@ -126,8 +137,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Breaking:** `ael.Use` and `consumes` on `ael.Component` are gone, and `uses`
   takes over both. It lists components and interfaces, each with an optional
-  `purpose`: `ref.component("etcd", purpose = "Stores cluster objects.")` or
-  `ref.interface("cni", purpose = "Configures pod networking.")`. Move the
+  `purpose`: `ref.Extern("etcd", purpose = "Stores cluster objects.")` or
+  `ref.Interface("cni", purpose = "Configures pod networking.")`. Move the
   entries of `consumes` and `via` to `uses`, and drop `parts`. `ael check`
   rejects leftovers at their line and `purpose` outside `uses`, but no longer
   checks that the used component implements the interface. An interface in `uses`
@@ -143,7 +154,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Nothing protects a formerly internal component by default: a new component can
   use it until you forbid that, in the component or in a parent it shares with
   others. Unlike `visibility`, `forbids` is also checked against imports:
-  `forbids = [ref.component("etcd", reason = "Only the API server talks to etcd.")]`.
+  `forbids = [ref.Extern("etcd", reason = "Only the API server talks to etcd.")]`.
 - **Breaking:** a symbol anchor no longer takes a `file`. Delete the argument, and
   add the qualifiers that `ael check` lists if it then reports an ambiguity.
   `ael check` rejects a leftover `file` at its line. When no name is unique,
@@ -152,8 +163,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in the browser locates symbols from `.ael/ael.pins`, so it leaves out unpinned
   ones. `ael diff` cannot compare against a revision that still passes a `file`.
 - **Breaking:** `ael.Forbid` is gone. `forbids` is a list of references, and
-  the explanation is an argument: `ref.component("api", per = ref.decision("log_first"))`
-  or `ref.component("ui", reason = "...")`. `per` takes one reference, not a
+  the explanation is an argument: `ref.Component("api", per = ref.Decision("log_first"))`
+  or `ref.Component("ui", reason = "...")`. `per` takes one reference, not a
   list. `ael check` reports either argument outside `forbids`. In JSON reports,
   a `forbids` entry is the reference itself with `per` and `reason` beside its
   `id`, and `per` is one value. `ael diff` cannot compare against a revision

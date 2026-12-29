@@ -19,7 +19,7 @@ change.Change("migration") {
     rationale = "Test active waivers."
     waivers = [change.Waiver {
         rule = "arch/forbidden-effect"
-        scope = [ref.component("core")]
+        scope = [ref.Component("core")]
         reason = "During migration"
     }]
 }

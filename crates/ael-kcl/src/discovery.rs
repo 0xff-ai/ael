@@ -422,7 +422,7 @@ fn extract_ref_entity_key(
                         let id = EntityId::try_from(format!("{}::{arg_slug}", comp.id)).ok()?;
                         Some(EntityKey::from_id(kind, id))
                     } else {
-                        let kind = kind_from_ref_helper(attr)?;
+                        let kind = EntityKind::from_schema_name(attr)?;
                         let id = EntityId::try_from(arg_slug.to_owned()).ok()?;
                         Some(EntityKey::from_id(kind, id))
                     }
@@ -439,7 +439,7 @@ fn extract_ref_entity_key(
                         return Some(EntityKey::from_id(kind, id));
                     }
                     let leaf = full.rsplit('.').next().unwrap_or(&full);
-                    let kind = kind_from_ref_helper(leaf)?;
+                    let kind = EntityKind::from_schema_name(leaf)?;
                     let id = EntityId::try_from(arg_slug.to_owned()).ok()?;
                     Some(EntityKey::from_id(kind, id))
                 }
@@ -460,12 +460,6 @@ fn extract_ref_entity_key(
         }
         _ => None,
     }
-}
-
-fn kind_from_ref_helper(name: &str) -> Option<EntityKind> {
-    EntityKind::ALL
-        .into_iter()
-        .find(|kind| kind.as_str() == name)
 }
 
 fn find_config_value<'a>(expr: &'a Expr, key_name: &str) -> Option<&'a Expr> {
@@ -508,12 +502,12 @@ mod tests {
 import ael.impl
 import ael.ref
 
-core = ref.component("core")
+core = ref.Component("core")
 ael.Component("core") { title = "Core", statement = "Core." }
 ael.Operation(core, "run") { title = "Run", statement = "Run." }
 ael.Operation(core, "stop") { title = "Stop", statement = "Stop." }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("run")] }
 impl.Bind(core.operation("stop")) { code = [impl.Symbol("stop")] }
 extra = [impl.Bind(core) { code = [impl.File("src/extra.rs")] }]
 "#,
@@ -553,7 +547,7 @@ components = [
     ael.Component("alpha") { title = "Alpha", statement = "Alpha." }
     ael.Component("beta") { title = "Beta", statement = "Beta." }
 ]
-security.Label(ref.component("missing")) { privilege = "privileged" }
+security.Label(ref.Component("missing")) { privilege = "privileged" }
 "#,
         )
         .unwrap();

@@ -28,8 +28,8 @@ schema Change[slug: str](ael.Documented):
     change.Change("retire_v1_store") {
         statement = "Migrate callers from v1_store to v2_store."
         rationale = "v1_store lacks snapshot isolation required by the billing ledger."
-        deprecates = [ref.component("v1_store")]
-        waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("billing")], reason = "Dual-write bridge." }]
+        deprecates = [ref.Component("v1_store")]
+        waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("billing")], reason = "Dual-write bridge." }]
     }
     ```
     """

@@ -13,9 +13,9 @@ const PORTABLE_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
 ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
-ael.Operation(ref.component("fixture"), "tick") { title = "Tick", statement = "Run a tick." }
-impl.Bind(ref.component("fixture")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("fixture").operation("tick")) {
+ael.Operation(ref.Component("fixture"), "tick") { title = "Tick", statement = "Run a tick." }
+impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("fixture").operation("tick")) {
     code = [impl.File("src/lib.rs")]
 }
 "#;
@@ -150,17 +150,17 @@ fn routed_import_repairs_match_for_one_or_many_callers() {
         r#"ael.Component("legacy") { title = "Legacy", statement = "Legacy services." }
 ael.Component("caller") {
     title = "Caller", statement = "Independent caller."
-    forbids = [ref.component("legacy", per = ref.requirement("standalone"), reason = "Keep the caller independent.")]
-    satisfies = [ref.requirement("standalone")]
+    forbids = [ref.Component("legacy", per = ref.Requirement("standalone"), reason = "Keep the caller independent.")]
+    satisfies = [ref.Requirement("standalone")]
 }
 ael.Requirement("standalone") { title = "Standalone", statement = "Use standalone services." }
 ael.Decision("isolation") {
     title = "Isolation", statement = "Keep services separate."
     rationale = "Avoid coupling."
-    affects = [ref.requirement("standalone")]
+    affects = [ref.Requirement("standalone")]
 }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("caller/**")] }
-impl.Bind(ref.component("legacy")) { code = [impl.Glob("legacy/**")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("caller/**")] }
+impl.Bind(ref.Component("legacy")) { code = [impl.Glob("legacy/**")] }
 "#,
     );
     repo.with_kcl_mod("fixture", &[])
@@ -296,12 +296,12 @@ fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
     );
     let proof = r#"ael.Invariant("once") {
     category = "safety", title = "Once", statement = "Never duplicate ticks."
-    scope = [ref.component("fixture")]
+    scope = [ref.Component("fixture")]
 }
-impl.Bind(ref.component("fixture").operation("tick")) {
+impl.Bind(ref.Component("fixture").operation("tick")) {
     verifiers = [impl.File("tests/tick.rs") {purpose = "Exercises tick."}]
 }
-impl.Bind(ref.invariant("once")) {
+impl.Bind(ref.Invariant("once")) {
     verifiers = [impl.File("tests/tick.rs") {purpose = "Checks timing."}]
 }"#;
     repo.write("tests/tick.rs", "#[test] fn tick_test() {}")

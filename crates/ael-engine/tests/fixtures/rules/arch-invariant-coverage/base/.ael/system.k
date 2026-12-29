@@ -7,5 +7,5 @@ ael.Invariant("safe") {
     title = "Safe"
     statement = "Unclaimed invariant."
     category = "consistency"
-    scope = [ref.component("a")]
+    scope = [ref.Component("a")]
 }

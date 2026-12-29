@@ -69,16 +69,16 @@ An external fact often has a consequence for your code. Record that separately: 
 
 Give a `Component` a distinct responsibility or dependency boundary. A logical parent can leave ownership to its children. They inherit its `forbids`. A broad glob like `src/plugins/**` suits a subsystem that grows by adding siblings. A catch-all owner for leftover files hides missing boundaries.
 
-A `parent` does not restrict who may use its children. A component may use any other until an entry in its own or an inherited `forbids` rules it out, and `ael check` tests that entry against source imports as well as the spec. To reserve a component for some callers, forbid it in the others: `forbids = [ref.component("etcd", reason = "Only the API server talks to etcd.")]`. Put the entry on a parent that the excluded components share, so that children added later inherit it. A new component outside that parent can use the reserved one until someone adds the entry there too.
+A `parent` does not restrict who may use its children. A component may use any other until an entry in its own or an inherited `forbids` rules it out, and `ael check` tests that entry against source imports as well as the spec. To reserve a component for some callers, forbid it in the others: `forbids = [ref.Extern("etcd", reason = "Only the API server talks to etcd.")]`. Put the entry on a parent that the excluded components share, so that children added later inherit it. A new component outside that parent can use the reserved one until someone adds the entry there too.
 
-Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.component("etcd")`, and bind its packages with `impl.Package`.
+Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.Extern("etcd")`, and bind its packages with `impl.Package`.
 
 Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, its lifecycle or what its readers can count on affects a correct edit.
 
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
-- List in `uses` every component this one calls or imports, and every interface it depends on. Give the reason when the target's name does not: `ref.component("etcd", purpose = "Stores cluster objects.")` or `ref.interface("cni", purpose = "Configures pod networking.")`. `purpose` is valid only in `uses`. An interface there does not permit a call or an import into the component that implements it, so list that component too when the code reaches it directly.
-- Explain a prohibition on its reference. Use `per` when the boundary follows from a recorded requirement, invariant or decision: `ref.component("api", per = ref.decision("log_first"))`. Use `reason` for a local explanation that no entity records: `ref.component("ui", reason = "The store must work without the HTTP layer.")`. Both arguments are valid only in `forbids`. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
+- List in `uses` every component this one calls or imports, and every interface it depends on. Give the reason when the target's name does not: `ref.Extern("etcd", purpose = "Stores cluster objects.")` or `ref.Interface("cni", purpose = "Configures pod networking.")`. `purpose` is valid only in `uses`. An interface there does not permit a call or an import into the component that implements it, so list that component too when the code reaches it directly.
+- Explain a prohibition on its reference. Use `per` when the boundary follows from a recorded requirement, invariant or decision: `ref.Component("api", per = ref.Decision("log_first"))`. Use `reason` for a local explanation that no entity records: `ref.Component("ui", reason = "The store must work without the HTTP layer.")`. Both arguments are valid only in `forbids`. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
 - Read `forbids` as a rule about the running program. An import that is certain to be erased never counts, for files in the repository and for external packages alike: `import type`, `export type` and `import("x").T` in TypeScript, and an import under `if TYPE_CHECKING:` in Python. An inline `import { type T }` counts, because the compiler can keep it as `import {}` and still load the module. Write `import type { T }` if only the type is needed. A spec cannot forbid a type-only import. When a type dependency across a boundary matters, move the shared types to a component of their own that both sides use.
 - Declare `effects = { forbids = ["blocking", "io"] }` alongside positive `effects` when an event-loop, async or real-time hot-path operation must stay free of synchronous I/O or blocking calls.
 - Trace a `Flow` when ordering across operations matters. Point `Step.on_error` to the operation or flow that handles failure.
@@ -117,11 +117,11 @@ The state then lists the invariant in `preserves`, and the answer stays short. I
 
 ## Phases
 
-When a `State` goes through a lifecycle, declare its phases in order and the transitions between them. A transition names its two phases with `ref.phase`, which always means a phase of the same `State`.
+When a `State` goes through a lifecycle, declare its phases in order and the transitions between them. A transition names its two phases with `ref.Phase`, which always means a phase of the same `State`.
 
     phases = [ael.Phase("open"), ael.Phase("sealed") {statement = "Accepts no more entries."}]
     transitions = [
-        ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), via = [ref.component("store").operation("append")]}
+        ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Component("store").operation("append")]}
     ]
 
 - Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it. `sealed` leaves open whether reads still work or writes fail, so it needs one. `open` beside it does not.
@@ -152,7 +152,7 @@ Then list the regimes in `holds_in` on an `Invariant`. A `Requirement` has no `h
     ael.Invariant("wal_commit_durable") {
         title = "WAL commit durable"
         statement = "A transaction whose commit returned to the caller survives power loss."
-        scope = [ref.component("wal")]
+        scope = [ref.Component("wal")]
         holds_in = [ext.Regime {journal_mode = ["WAL"], synchronous = ["FULL", "EXTRA"]}]
     }
 
@@ -173,7 +173,7 @@ Write a limit in the `statement` of the requirement or invariant that promises i
         statement = "Payment confirmation completes within 400 ms at p99 under peak load."
     }
 
-    impl.Bind(ref.requirement("bounded_confirm_latency")) {
+    impl.Bind(ref.Requirement("bounded_confirm_latency")) {
         verifiers = [impl.Symbol("bench_confirm_p99_peak")]
     }
 
@@ -243,30 +243,30 @@ ael.Invariant("balanced_double_entry") {
     category = "safety"
     title = "Balanced double entry"
     statement = "Debits and credits balance in every entry the ledger accepts."
-    scope = [ref.component("ledger"), ref.component("accounts")]
+    scope = [ref.Component("ledger"), ref.Component("accounts")]
 }
 
 ael.Invariant("durable_before_ack") {
     category = "consistency"
     title = "Durable before ack"
     statement = "The ledger waits for fsync to succeed before acknowledging a posting."
-    scope = [ref.component("ledger")]
+    scope = [ref.Component("ledger")]
     holds_in = [ext.Regime {sync_mode = ["full"]}]
-    assumes = [ref.assumption("fsync_persists_to_media")]
+    assumes = [ref.Assumption("fsync_persists_to_media")]
 }
 
 ael.Component("ledger") {
     runtime = "single_writer_service"
     title = "Ledger"
     statement = "Validates and appends immutable double-entry postings before updating account views."
-    implements = [ref.interface("posting_api")]
-    satisfies = [ref.requirement("offline_posting")]
-    uses = [ref.component("accounts", purpose = "Updates account views after an append.")]
-    forbids = [ref.component("api", per = ref.decision("transport_independence"))]
-    preserves = [ref.invariant("balanced_double_entry"), ref.invariant("durable_before_ack")]
+    implements = [ref.Interface("posting_api")]
+    satisfies = [ref.Requirement("offline_posting")]
+    uses = [ref.Component("accounts", purpose = "Updates account views after an append.")]
+    forbids = [ref.Component("api", per = ref.Decision("transport_independence"))]
+    preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
 }
 
-ael.State(ref.component("ledger"), "journal") {
+ael.State(ref.Component("ledger"), "journal") {
     access = "owner_only"
     guarantees = {
         durability = "Acknowledged postings survive a process crash. `durable_before_ack` covers power loss."
@@ -278,26 +278,26 @@ ael.State(ref.component("ledger"), "journal") {
     ]
     transitions = [
         ael.Transition {
-            from = ref.phase("open")
-            to = ref.phase("flushing")
-            via = [ref.component("ledger").operation("post_entry")]
+            from = ref.Phase("open")
+            to = ref.Phase("flushing")
+            via = [ref.Component("ledger").operation("post_entry")]
             condition = "batch debits equal credits"
         }
         ael.Transition {
-            from = ref.phase("flushing")
-            to = ref.phase("open")
-            via = [ref.component("ledger").operation("post_entry")]
+            from = ref.Phase("flushing")
+            to = ref.Phase("open")
+            via = [ref.Component("ledger").operation("post_entry")]
             condition = "append and optional fsync complete"
         }
     ]
     title = "Journal"
     statement = "The journal retains every committed posting in the order the ledger accepts it."
-    preserves = [ref.invariant("balanced_double_entry"), ref.invariant("durable_before_ack")]
+    preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
 }
 
-ael.State(ref.component("accounts"), "balance_cache") {
+ael.State(ref.Component("accounts"), "balance_cache") {
     access = "owner_only"
-    derived_from = ref.component("ledger").state("journal")
+    derived_from = ref.Component("ledger").state("journal")
     guarantees = {
         durability = "None. Rebuilt from the journal on boot."
         isolation = "A reader sees every leg of a posting or none of them."
@@ -307,22 +307,22 @@ ael.State(ref.component("accounts"), "balance_cache") {
     statement = "The cache holds account balances derived from committed journal entries."
 }
 
-ael.Operation(ref.component("accounts"), "apply_posting") {
+ael.Operation(ref.Component("accounts"), "apply_posting") {
     title = "Apply posting"
     statement = "Applies a committed zero-sum ledger entry's leg deltas to the in-memory balance cache."
-    writes = [ref.component("accounts").state("balance_cache")]
+    writes = [ref.Component("accounts").state("balance_cache")]
     pre = ["Entry has already been appended to ledger::journal."]
     post = ["Cached balances reflect every leg of the committed entry."]
-    preserves = [ref.invariant("balanced_double_entry")]
+    preserves = [ref.Invariant("balanced_double_entry")]
 }
 
-ael.Operation(ref.component("ledger"), "post_entry") {
-    exposed_on = ref.interface("posting_api")
+ael.Operation(ref.Component("ledger"), "post_entry") {
+    exposed_on = ref.Interface("posting_api")
     title = "Post entry"
     statement = "The ledger posts balanced entries and rejects unequal totals before writing."
-    calls = [ref.component("accounts").operation("apply_posting")]
-    reads = [ref.component("ledger").state("journal")]
-    writes = [ref.component("ledger").state("journal")]
+    calls = [ref.Component("accounts").operation("apply_posting")]
+    reads = [ref.Component("ledger").state("journal")]
+    writes = [ref.Component("ledger").state("journal")]
     effects = ["io"]
     pre = ["Entry contains at least two legs."]
     post = ["Successful confirmation follows publication of the updated balances."]
@@ -330,14 +330,14 @@ ael.Operation(ref.component("ledger"), "post_entry") {
         UnbalancedEntry = "Unequal totals fail before I/O and leave state unchanged."
         JournalIoError = "Append or fsync failed. The entry may already exist on disk. Look up its ID before retrying."
     }
-    preserves = [ref.invariant("balanced_double_entry"), ref.invariant("durable_before_ack")]
+    preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
 }
 
-ael.Operation(ref.component("accounts"), "read_balance") {
-    exposed_on = ref.interface("posting_api")
+ael.Operation(ref.Component("accounts"), "read_balance") {
+    exposed_on = ref.Interface("posting_api")
     title = "Read balance"
     statement = "Serves point-in-time account balances from memory without blocking or disk I/O."
-    reads = [ref.component("accounts").state("balance_cache")]
+    reads = [ref.Component("accounts").state("balance_cache")]
     effects = { forbids = ["blocking", "io"] }
 }
 
@@ -345,8 +345,8 @@ ael.Decision("transport_independence") {
     title = "Transport independence"
     statement = "The ledger validates every posting independently of the transport that submits it."
     rationale = "Offline imports need the same checks as HTTP requests."
-    motivated_by = [ref.requirement("offline_posting")]
-    affects = [ref.component("ledger")]
+    motivated_by = [ref.Requirement("offline_posting")]
+    affects = [ref.Component("ledger")]
     rejected_alternatives = { http_validation = "Offline callers would have to duplicate the checks or link the server." }
 }
 
@@ -354,23 +354,23 @@ ael.Decision("append_only_ledger") {
     title = "Append-only ledger"
     statement = "The ledger records corrections as reversing entries and preserves the original rows."
     rationale = "Immutable postings keep audit trails and balance replay deterministic."
-    affects = [ref.component("ledger")]
+    affects = [ref.Component("ledger")]
     rejected_alternatives = { in_place_updates = "Overwriting historical rows breaks audit reconciliation." }
 }
 
-impl.Bind(ref.component("ledger")) {
+impl.Bind(ref.Component("ledger")) {
     code = [impl.Glob("src/ledger/**"), impl.Symbol("Ledger")]
 }
 
-impl.Bind(ref.component("accounts").operation("read_balance")) {
+impl.Bind(ref.Component("accounts").operation("read_balance")) {
     code = [impl.Symbol("read_balance")]
 }
 
-impl.Bind(ref.invariant("balanced_double_entry")) {
+impl.Bind(ref.Invariant("balanced_double_entry")) {
     verifiers = [impl.Symbol("rejects_unbalanced_entry") {purpose = "Submits unequal totals and asserts that the journal length stays unchanged."}]
 }
 
-impl.Bind(ref.invariant("durable_before_ack")) {
+impl.Bind(ref.Invariant("durable_before_ack")) {
     gaps = [impl.Gap { reason = "No test holds fsync pending to catch an early acknowledgment." }]
 }
 ```
@@ -408,7 +408,7 @@ Use the new kind in `.ael/api/endpoints.k` alongside the existing `component.api
 import ael.ref
 import ext
 
-ext.Endpoint(ref.component("api"), "put") {
+ext.Endpoint(ref.Component("api"), "put") {
     title = "Put"
     statement = "Accepts a client write and identifies retries by their key."
     idempotent = True

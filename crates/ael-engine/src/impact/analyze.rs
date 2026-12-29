@@ -1436,11 +1436,11 @@ mod tests {
             &ael_testkit::kcl(
                 r#"
 ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.component("core"), "alpha") { title = "Alpha", statement = "Alpha." }
-ael.Operation(ref.component("core"), "beta") { title = "Beta", statement = "Beta." }
-impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("core").operation("alpha")) { code = [impl.Label("alpha")] }
-impl.Bind(ref.component("core").operation("beta")) { code = [impl.Label("beta")] }
+ael.Operation(ref.Component("core"), "alpha") { title = "Alpha", statement = "Alpha." }
+ael.Operation(ref.Component("core"), "beta") { title = "Beta", statement = "Beta." }
+impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("core").operation("alpha")) { code = [impl.Label("alpha")] }
+impl.Bind(ref.Component("core").operation("beta")) { code = [impl.Label("beta")] }
 "#,
             ),
         );
@@ -1473,12 +1473,12 @@ impl.Bind(ref.component("core").operation("beta")) { code = [impl.Label("beta")]
             "system.k",
             &ael_testkit::kcl(
                 r#"
-ael.Component("caller") { title = "Caller", statement = "Caller.", uses = [ref.component("providers")] }
+ael.Component("caller") { title = "Caller", statement = "Caller.", uses = [ref.Component("providers")] }
 ael.Component("providers") { title = "Providers", statement = "Providers." }
 ael.Component("special") { title = "Special", statement = "Symbol-claimed component." }
-impl.Bind(ref.component("caller")) { code = [impl.Glob("src/caller.rs")] }
-impl.Bind(ref.component("providers")) { code = [impl.Glob("src/providers/**")] }
-impl.Bind(ref.component("special")) { code = [impl.Symbol("special_hook")] }
+impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/caller.rs")] }
+impl.Bind(ref.Component("providers")) { code = [impl.Glob("src/providers/**")] }
+impl.Bind(ref.Component("special")) { code = [impl.Symbol("special_hook")] }
 "#,
             ),
         )

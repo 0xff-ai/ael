@@ -1073,6 +1073,22 @@ impl Graph {
         }
     }
 
+    /// Name of the `ael.ref` constructor that refers to `key`, such as `Extern` for a component
+    /// declared with `ael.Extern`.
+    #[must_use]
+    pub(crate) fn ref_constructor(&self, key: &EntityKey) -> &'static str {
+        let external = self
+            .entities
+            .get(key)
+            .and_then(Entity::as_component)
+            .is_some_and(super::entity::ComponentSpec::is_external);
+        if external {
+            "Extern"
+        } else {
+            key.kind.schema_name()
+        }
+    }
+
     /// Top-level components (no `parent` and not `external`) for System Map zoom.
     #[must_use]
     pub fn root_components(&self) -> Vec<&Entity> {

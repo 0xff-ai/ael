@@ -77,17 +77,17 @@ change.Change("retire_legacy_signer") {
     statement = "Move payment signing from legacy_signer to kms_signer."
     rationale = "Static signing keys are retired across two PRs."
     base = "main"
-    deprecates = [ref.component("legacy_signer")]
+    deprecates = [ref.Component("legacy_signer")]
     waivers = [
         change.Waiver {
             rule = "arch/forbidden-dep"
-            scope = [ref.component("gateway").operation("refund")]
+            scope = [ref.Component("gateway").operation("refund")]
             reason = "PR 2 migrates the remaining refund caller."
         }
     ]
 }
 ```
 
-A waiver covers the findings attributed to the entities in its `scope`. The operation scope above covers what the operation declares, such as its `calls` and `reads`. A forbidden import is attributed to the component that owns the file, so waiving one takes `scope = [ref.component("gateway")]`.
+A waiver covers the findings attributed to the entities in its `scope`. The operation scope above covers what the operation declares, such as its `calls` and `reads`. A forbidden import is attributed to the component that owns the file, so waiving one takes `scope = [ref.Component("gateway")]`.
 
 Adding a change file requires human review. Check `ael doc rules` for waiver eligibility. Rules such as `spec/*`, `drift/label-modified` and `drift/verifier-modified` cannot be waived.

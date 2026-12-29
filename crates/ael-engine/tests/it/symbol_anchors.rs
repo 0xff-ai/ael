@@ -199,9 +199,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("a") { title = "A", statement = "Owns a." }
-ael.Operation(ref.component("a"), "run") { title = "Run", statement = "Runs." }
-impl.Bind(ref.component("a")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.component("a").operation("run")) {
+ael.Operation(ref.Component("a"), "run") { title = "Run", statement = "Runs." }
+impl.Bind(ref.Component("a")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.Component("a").operation("run")) {
     code = [impl.Symbol("go")]
     verifiers = [impl.Symbol("goes")]
 }
@@ -319,12 +319,12 @@ import ael.ref
 
 ael.Component("a") { title = "A", statement = "Owns a." }
 ael.Component("b") { title = "B", statement = "Owns b." }
-ael.Operation(ref.component("a"), "run") { title = "Run", statement = "Runs." }
-ael.Operation(ref.component("a"), "stop") { title = "Stop", statement = "Stops." }
-impl.Bind(ref.component("a")) { code = [impl.Glob("src/a/**")] }
-impl.Bind(ref.component("b")) { code = [impl.Glob("src/b/**")] }
-impl.Bind(ref.component("a").operation("run")) { code = [impl.Symbol("go")] }
-impl.Bind(ref.component("a").operation("stop")) { code = [impl.Symbol("halt")] }
+ael.Operation(ref.Component("a"), "run") { title = "Run", statement = "Runs." }
+ael.Operation(ref.Component("a"), "stop") { title = "Stop", statement = "Stops." }
+impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a/**")] }
+impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b/**")] }
+impl.Bind(ref.Component("a").operation("run")) { code = [impl.Symbol("go")] }
+impl.Bind(ref.Component("a").operation("stop")) { code = [impl.Symbol("halt")] }
 "#,
         )
         .write("src/a/io.rs", "pub fn halt() {}\n")

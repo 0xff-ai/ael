@@ -66,17 +66,17 @@ fn sarif_findings_across_commits() {
         r#"ael.Requirement("portable_core") { title="Core", statement="Every host runs the middleware." }
 ael.Component("middleware") {
     title="Middleware", statement="Portable."
-    forbids=[ref.component("adapter", per=ref.requirement("portable_core"))]
-    satisfies=[ref.requirement("portable_core")]
+    forbids=[ref.Component("adapter", per=ref.Requirement("portable_core"))]
+    satisfies=[ref.Requirement("portable_core")]
 }
 ael.Component("adapter") { title="Adapter", statement="Host." }
 ael.Decision("adapter_boundary") {
     title="Boundary", statement="Host types stay in adapters."
     rationale="Middleware should run on every host."
-    motivated_by=[ref.requirement("portable_core")], affects = [ref.component("adapter")]
+    motivated_by=[ref.Requirement("portable_core")], affects = [ref.Component("adapter")]
 }
-impl.Bind(ref.component("middleware")) { code = [impl.Glob("src/middleware.ts")] }
-impl.Bind(ref.component("adapter")) { code = [impl.Glob("src/adapter.ts")] }
+impl.Bind(ref.Component("middleware")) { code = [impl.Glob("src/middleware.ts")] }
+impl.Bind(ref.Component("adapter")) { code = [impl.Glob("src/adapter.ts")] }
 "#,
     );
     repo.with_kcl_mod("repo", &[])

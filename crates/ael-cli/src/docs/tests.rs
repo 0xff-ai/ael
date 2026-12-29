@@ -82,7 +82,7 @@ fn compact_and_full_schema_and_rule_docs_differ_as_documented() {
     for kind in ["Operation", "State"] {
         let method = kind.to_lowercase();
         assert!(schema.contains(&format!(
-            "ref.component(slug).{method}(slug) -> ael.{kind}Ref"
+            "ref.Component(slug).{method}(slug) -> ael.{kind}Ref"
         )));
     }
     assert_contains_all(&schema, ["Component"]);

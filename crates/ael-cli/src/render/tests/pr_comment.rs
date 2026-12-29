@@ -12,7 +12,7 @@ const FILE: &str = r#"verifiers = [impl.File("proof.txt")]"#;
 fn evidence(binding: &str) -> String {
     format!(
         r#"{REQUIREMENT}
-impl.Bind(ref.requirement("safe")) {{ {binding} }}"#
+impl.Bind(ref.Requirement("safe")) {{ {binding} }}"#
     )
 }
 
@@ -24,7 +24,7 @@ fn fixture(path: &str, spec: &str) -> TestRepo {
 
 #[test]
 fn routine_diff_is_silent() {
-    let owns = r#"impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }"#;
+    let owns = r#"impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }"#;
     let mut repo = fixture("owner.k", &format!("{CORE}\n{owns}"));
     repo.write("src/lib.rs", "fn run() {}");
     repo.commit("baseline");
@@ -104,9 +104,9 @@ fn verification_file_modified() {
 #[test]
 fn promise_and_proof_changes() {
     let spec = r#"ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation(ref.component("core"), "save") { title = "Save records", statement = "Save.", post = ["Persisted"] }
+ael.Operation(ref.Component("core"), "save") { title = "Save records", statement = "Save.", post = ["Persisted"] }
 ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
-impl.Bind(ref.requirement("safe")) { verifiers = [impl.Symbol("check_records"), impl.Symbol("check_backup")] }
+impl.Bind(ref.Requirement("safe")) { verifiers = [impl.Symbol("check_records"), impl.Symbol("check_backup")] }
 "#;
     let mut repo = fixture("system.k", spec);
     let old = r#"ael.Requirement("old") { title = "Offline mode", statement = "Work offline." }"#;
@@ -155,7 +155,7 @@ import ael.ref
 change.Change("migrate") {
     title = "Migration", statement = "Move core.", base = "HEAD"
     rationale = "In stages."
-    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("core")], reason = "Temporary dependency" }]
+    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("core")], reason = "Temporary dependency" }]
 }
 "#);
     let comment = comment_for(&repo);

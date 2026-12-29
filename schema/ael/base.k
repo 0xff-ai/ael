@@ -18,15 +18,15 @@ schema Ref:
         len(id) > 0, "reference id must be non-empty"
 
 schema RequirementRef(Ref):
-    """Ref to `Requirement` (`ref.requirement`)."""
+    """Ref to `Requirement` (`ref.Requirement`)."""
     kind = "requirement"
 
 schema InvariantRef(Ref):
-    """Ref to `Invariant` (`ref.invariant`)."""
+    """Ref to `Invariant` (`ref.Invariant`)."""
     kind = "invariant"
 
 schema InterfaceRef(Ref):
-    """Ref to `Interface` (`ref.interface`).
+    """Ref to `Interface` (`ref.Interface`).
 
     `purpose` describes one `Component.uses` entry. AEL rejects it on a reference in any other field.
     """
@@ -34,31 +34,31 @@ schema InterfaceRef(Ref):
     purpose?: str # Why the component depends on this interface, in the present tense. Must be non-empty when set.
 
 schema StateRef(Ref):
-    """Ref to `State` (`ref.component(...).state(...)`)."""
+    """Ref to `State` (`ref.Component(...).state(...)`)."""
     kind = "state"
 
 schema OperationRef(Ref):
-    """Ref to `Operation` (`ref.component(...).operation(...)`)."""
+    """Ref to `Operation` (`ref.Component(...).operation(...)`)."""
     kind = "operation"
 
 schema FlowRef(Ref):
-    """Ref to `Flow` (`ref.flow`)."""
+    """Ref to `Flow` (`ref.Flow`)."""
     kind = "flow"
 
 schema DecisionRef(Ref):
-    """Ref to `Decision` (`ref.decision`)."""
+    """Ref to `Decision` (`ref.Decision`)."""
     kind = "decision"
 
 schema TradeoffRef(Ref):
-    """Ref to `Tradeoff` (`ref.tradeoff`)."""
+    """Ref to `Tradeoff` (`ref.Tradeoff`)."""
     kind = "tradeoff"
 
 schema AssumptionRef(Ref):
-    """Ref to `Assumption` (`ref.assumption`)."""
+    """Ref to `Assumption` (`ref.Assumption`)."""
     kind = "assumption"
 
 schema ComponentRef(Ref):
-    """Ref to `Component` or `Extern` (`ref.component`) with `.operation()` and `.state()` builders.
+    """Ref to `Component` (`ref.Component`) with `.operation()` and `.state()` builders.
 
     `purpose` describes one `Component.uses` entry, `per` and `reason` one `Component.forbids` entry. AEL rejects
     them on a reference in any other field, and `.operation()` and `.state()` do not carry them over.
@@ -79,6 +79,18 @@ schema ComponentRef(Ref):
         assert len(slug) > 0, "state slug must be non-empty"
         StateRef { id = "${id}::${slug}" }
     }
+
+schema ExternRef(Ref):
+    """Ref to `Extern` (`ref.Extern`).
+
+    `purpose`, `per` and `reason` mean the same as on a `ComponentRef` and are valid in the same fields. An `Extern`
+    has no operations or states to refer to.
+    """
+    kind = "component"
+    external: True = True # Tells this reference from a `ComponentRef`. AEL compares it with the declaration, then drops it.
+    per?: RequirementRef | InvariantRef | DecisionRef # Recorded `Requirement`, `Invariant` or `Decision` the prohibition follows from.
+    reason?: str # Local explanation of the prohibition, for when no recorded entity states it. Must be non-empty when set.
+    purpose?: str # Why the component depends on this one, in the present tense. Must be non-empty when set.
 
 schema Documented:
     """Shared prose fields for `System`, `Entity`, and `Change`."""

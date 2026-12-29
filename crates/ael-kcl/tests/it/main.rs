@@ -7,6 +7,7 @@ mod compile_cache;
 mod compiler_pipeline;
 mod context;
 mod edge_arguments;
+mod extern_refs;
 mod fixture_specs;
 mod ontology_parity;
 mod phases;
