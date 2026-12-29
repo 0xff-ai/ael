@@ -41,7 +41,7 @@ describe('jumpResults', () => {
     expect(hits).not.toContain('operation.exec_cmd');
   });
 
-  it('finds reminders by category and slug', () => {
+  it('finds reminders by category and ID', () => {
     expect(labels(self, 'pin/needs')).toEqual(['rule:pin/needs-update']);
     expect(labels(self, 'rerun required')).toEqual(['rule:verify/rerun-required']);
   });

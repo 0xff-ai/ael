@@ -228,8 +228,8 @@ fn catchall_root_prefix(glob: &str) -> Option<&str> {
 }
 
 impl DepthAdvisory {
-    /// Slug and one-sentence statement of every advisory, in report order. `ael doc rules`
-    /// prints this table, and [`Self::slug`] reads it.
+    /// ID and one-sentence statement of every advisory, in report order. `ael doc rules`
+    /// prints this table, and [`Self::id`] reads it.
     pub const TABLE: [(&'static str, &'static str); 3] = [
         (
             "depth/no-transitions",
@@ -245,9 +245,9 @@ impl DepthAdvisory {
         ),
     ];
 
-    /// This advisory's slug, taken from [`Self::TABLE`].
+    /// This advisory's ID, taken from [`Self::TABLE`].
     #[must_use]
-    pub const fn slug(&self) -> &'static str {
+    pub const fn id(&self) -> &'static str {
         match self {
             Self::NoTransitions { .. } => Self::TABLE[0].0,
             Self::IsolatedPhase { .. } => Self::TABLE[1].0,
@@ -313,18 +313,18 @@ impl DepthAdvisory {
 
 impl std::fmt::Display for DepthAdvisory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let slug = self.slug();
+        let id = self.id();
         match self {
             Self::NoTransitions { entity } => {
-                write!(f, "{slug}: {entity} declares phases but has no transitions")
+                write!(f, "{id}: {entity} declares phases but has no transitions")
             }
             Self::IsolatedPhase { entity, phase } => write!(
                 f,
-                "{slug}: {entity} phase {phase:?} has no incoming or outgoing transition"
+                "{id}: {entity} phase {phase:?} has no incoming or outgoing transition"
             ),
             Self::CatchallComponent { entity, glob } => write!(
                 f,
-                "{slug}: {entity} owns top-level catch-all glob {glob:?} while other components own narrower paths beneath it; split distinct concerns into separate components instead of wrapping a directory"
+                "{id}: {entity} owns top-level catch-all glob {glob:?} while other components own narrower paths beneath it; split distinct concerns into separate components instead of wrapping a directory"
             ),
         }
     }

@@ -120,7 +120,7 @@ fn run_case(case: &FixtureCase) -> Result<(), Failed> {
     let expected_dir_name = case.expect.rule.as_str().replace('/', "-");
     if case.dir_name != expected_dir_name {
         return Err(Failed::from(format!(
-            "fixture dir `{}` must match rule slug `{expected_dir_name}`",
+            "fixture dir `{}` must match rule ID `{expected_dir_name}`",
             case.dir_name
         )));
     }

@@ -70,6 +70,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cannot have, such as `gaps` on a component, is now `spec/invalid-bind` instead of
   `spec/schema`. `ael diff` cannot compare against a revision that still uses the
   old blocks.
+- **Breaking:** AEL uses one word, ID, for what identifies an entity or a rule. The argument
+  of a declaration is called `_id`, and that of a `ref` function `id` (`_name` and `name`
+  for a phase). Positional arguments such as `ref.Component("wal")` work as before, and
+  `ael check` rejects the old keyword at its line. Rules in `ael doc rules --json` have an `id`.
 - **Breaking:** an `ael.Operation` or `ael.State` has its own ID and names its
   component in the new required field `owner`:
   `ael.Operation("append") {owner = ref.Component("wal"), ...}` replaces

@@ -10,7 +10,7 @@ type Mechanism = "api" | "wire" | "format" | "plugin" | "stream"
 # Cross-component `State` access policy (`arch/state-access`).
 type StateAccess = "owner_only" | "shared_read" | "shared_write"
 
-schema Component[slug: str](Entity):
+schema Component[_id: str](Entity):
     """Bounded subsystem, crate, package, or service that this repository owns.
 
     Bind repo files via `impl.Bind.code` globs. Declare a dependency outside this repository with `Extern`.
@@ -46,7 +46,7 @@ schema Component[slug: str](Entity):
     }
     ```
     """
-    id = slug
+    id = _id
     kind = "component"
     parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids`. Does not restrict who may use the children.
     runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
@@ -56,11 +56,11 @@ schema Component[slug: str](Entity):
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this component.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this component.
 
-schema Extern[slug: str](Entity):
+schema Extern[_id: str](Entity):
     """Dependency outside this repository that the spec needs to name, not every third-party package.
 
     Declare one when another entity refers to it, for example in `uses`, `forbids`, or `scope`: a database, an OS kernel, or a library behind a boundary.
-    An `Extern` is an entity of kind `component`: refer to it with `ref.Extern("<slug>")`, and do not reuse the slug of a `Component`.
+    An `Extern` is an entity of kind `component`: refer to it with `ref.Extern("<id>")`, and do not reuse the ID of a `Component`.
     Bind its packages via `impl.Package` entries in `impl.Bind.code`; it cannot claim repo files.
 
     Examples
@@ -73,21 +73,21 @@ schema Extern[slug: str](Entity):
     }
     ```
     """
-    id = slug
+    id = _id
     kind = "component"
     runtime?: str # Execution environment or integration form (e.g. `"os_kernel"`, `"distributed_raft_cluster"`).
     implements?: [InterfaceRef] # `Interface`s this dependency provides or serves.
 
-schema Interface[slug: str](Entity):
+schema Interface[_id: str](Entity):
     """Named boundary contract: API surface, wire protocol, durable format, plugin ABI, or stream."""
-    id = slug
+    id = _id
     kind = "interface"
     mechanism: Mechanism # Boundary form (`api`, `wire`, `format`, `plugin`, or `stream`); changes are breaking in `ael diff`.
     compatibility?: str # Versioning, evolution, or deprecation contract (e.g. `"semver 1.x"`).
     delivery?: str # Transport or messaging guarantee (e.g. `"at-least-once"`, `"ordered per partition"`).
     preserves?: [InvariantRef] # `Invariant`s guaranteed across every call or message on this interface.
 
-schema Phase[slug: str]:
+schema Phase[_name: str]:
     """Named phase of the state machine that a `State` goes through.
 
     A phase belongs to its `State` and is not an entity: it has no ID of its own. Transitions of the same
@@ -100,7 +100,7 @@ schema Phase[slug: str]:
     ael.Phase("sealed") {statement = "Accepts no more entries."}
     ```
     """
-    name: str = slug # Name unique within the `State`.
+    name: str = _name # Name unique within the `State`.
     statement?: str # What is allowed or guaranteed while the state is in this phase. Set it when the name does not say so. Must be non-empty when set.
 
     check:

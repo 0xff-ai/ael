@@ -11,7 +11,7 @@ At every tier, write a `Requirement` for each outcome callers rely on. Link the 
 
 ## Context (`ael.System` and `ael.Term`)
 
-Before modeling components or code, you can frame the workspace with optional, anonymous Context declarations. Context precedes the four facets, appears at the top of `ael map` and the Workbench, and carries no slugs, references, bindings, or pins.
+Before modeling components or code, you can frame the workspace with optional, anonymous Context declarations. Context precedes the four facets, appears at the top of `ael map` and the Workbench, and carries no IDs, references, bindings, or pins.
 
 - Declare at most one `ael.System` per workspace to name the system (its `title` replaces inferred root component names in `ael map`) and summarize its purpose, central design, and scope.
 - Declare repeatable `ael.Term` blocks for canonical domain concepts. Each `title` is unique across the workspace (case- and whitespace-folded). Use optional `avoid` for confused synonyms of that specific concept, not as a global word ban.

@@ -541,7 +541,7 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
 #[case::change_empty_id(
     r#"
         //- .ael/changes/fixture.k
-        change.Change("") { # error: spec/schema Change slug must be non-empty
+        change.Change("") { # error: spec/schema Change ID must be non-empty
             **_doc
             rationale = "Why."
         }
@@ -893,8 +893,8 @@ fn ext_and_stdlib_imports_are_permitted() {
     let repo = TestRepo::from_fixture(
         r#"
             //- .ael/ext/components.k
-            schema RootExt[slug: str](ael.Component):
-                id = slug
+            schema RootExt[_id: str](ael.Component):
+                id = _id
                 subtype = "root_ext"
 
             //- .ael/ext/ops.k
@@ -1421,12 +1421,12 @@ fn pack_materialization_never_writes_outside_gen_packs() {
 }
 
 #[test]
-fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() {
+fn main_k_and_target_dir_are_compiled_and_id_kwarg_component_ref_discovered() {
     let repo = TestRepo::from_fixture(
         r#"
             //- .ael/main.k
             ael.Component("auth") { **_doc }
-            ael.Operation("login") { owner = ref.Component(slug = "auth"), **_doc }
+            ael.Operation("login") { owner = ref.Component(id = "auth"), **_doc }
 
             //- .ael/target/mod.k
             ael.Component("target_mod") { title = "Fixture", statement = "Target subsystem." }
@@ -1446,7 +1446,7 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
         .expect("operation.login from main.k");
     assert!(
         login.loc.is_some(),
-        "Pass-1 discovery must extract source location for `ref.Component(slug = ...)`"
+        "Pass-1 discovery must extract source location for `ref.Component(id = ...)`"
     );
     assert!(
         ws.graph
@@ -1964,8 +1964,8 @@ fn unused_regime_fields_are_reported_at_their_declaration() {
 
 const VENDOR_EXT: &str = r#"import ael
 
-schema Vendor[slug: str](ael.Extern):
-    id = slug
+schema Vendor[_id: str](ael.Extern):
+    id = _id
     subtype = "vendor"
     tier: str
 "#;
@@ -2054,7 +2054,7 @@ fn invalid_extern_declarations_are_reported_at_the_authored_line() {
         let repo = workspace(&[
             (
                 ".ael/ext/flagged.k",
-                "import ael\n\nschema Flagged[slug: str](ael.Component):\n    id = slug\n    external: bool = False\n",
+                "import ael\n\nschema Flagged[_id: str](ael.Component):\n    id = _id\n    external: bool = False\n",
             ),
             (
                 ".ael/system.k",

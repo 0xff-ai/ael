@@ -208,7 +208,7 @@ impl MutSelfWalker for SiteWalker<'_> {
                 schema
                     .kwargs
                     .iter()
-                    .find(|kwarg| kwarg.node.arg.node.get_name() == "slug")
+                    .find(|kwarg| kwarg.node.arg.node.get_name() == "_name")
                     .and_then(|kwarg| kwarg.node.value.as_ref())
             });
             let name = name.and_then(|expr| string_literal(&expr.node));
@@ -240,7 +240,7 @@ impl MutSelfWalker for SiteWalker<'_> {
             None
         };
         if let Some(kind) = kind
-            && let Some(arg) = call.args.first().or_else(|| keyword(call, "slug"))
+            && let Some(arg) = call.args.first().or_else(|| keyword(call, "name"))
         {
             self.record(kind, string_literal(&arg.node), arg.line);
         }

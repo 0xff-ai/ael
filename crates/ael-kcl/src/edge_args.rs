@@ -247,7 +247,7 @@ impl SiteWalker<'_> {
         let target = call
             .args
             .first()
-            .or_else(|| keyword(call, "slug"))
+            .or_else(|| keyword(call, "id"))
             .and_then(|expr| string_literal(&expr.node));
         for argument in &EDGE_ARGUMENTS {
             let Some(&(constructor, position)) =

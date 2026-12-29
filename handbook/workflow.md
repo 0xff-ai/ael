@@ -64,7 +64,7 @@ ael check --allow-spec-edit --incremental --base origin/main --strict
 
 ## A migration across several pull requests
 
-To retire a component while callers still use it, put a `Change` in `.ael/changes/<slug>.k`. Deprecate the component to block new callers and waive a rule for the remaining caller. Delete the file and its waivers when the migration ends.
+To retire a component while callers still use it, put a `Change` in `.ael/changes/<id>.k`. Deprecate the component to block new callers and waive a rule for the remaining caller. Delete the file and its waivers when the migration ends.
 
 This example assumes a spec that declares `legacy_signer`, `gateway` and an operation `refund` owned by `gateway`, in a repository with a `main` branch.
 
