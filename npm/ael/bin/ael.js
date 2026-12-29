@@ -3,6 +3,11 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 const { arch, platform } = process;
+if (platform === 'linux') {
+  // The report is read only for its glibc version, so skip env var and network interface lookups.
+  process.report.excludeEnv = true;
+  process.report.excludeNetwork = true;
+}
 const gnu = platform === 'linux' && Boolean(process.report.getReport().header.glibcVersionRuntime);
 const supported =
   ((platform === 'darwin' || gnu) && (arch === 'arm64' || arch === 'x64')) ||

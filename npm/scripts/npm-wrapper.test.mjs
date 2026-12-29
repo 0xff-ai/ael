@@ -7,6 +7,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { rewriteReadme } from './stage-packages.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'ael-npm-'));
 const binaries = join(root, 'binaries');
@@ -96,6 +97,54 @@ exit "$2"
     'staged README should rewrite relative asset URLs to tag-pinned GitHub raw URLs',
   );
   assert.doesNotMatch(stagedReadme, /src(?:set)?="assets\//);
+  // npm has no repository to resolve relative links against.
+  assert.deepEqual(stagedReadme.match(/\]\((?!https?:|#|mailto:)[^)]+\)/g), null);
+  assert.deepEqual(stagedReadme.match(/href="(?!https?:|#|mailto:|assets\/)[^"]+"/g), null);
+  assert.ok(
+    stagedReadme.includes('https://github.com/0xff-ai/ael/blob/v2.3.4/EVOLUTION.md'),
+    'staged README should rewrite relative Markdown links to tag-pinned GitHub blob URLs',
+  );
+  assert.ok(
+    stagedReadme.includes('https://github.com/0xff-ai/ael/blob/v2.3.4/LICENSE'),
+    'staged README should rewrite LICENSE link to tag-pinned GitHub blob URL',
+  );
+
+  // Fixture check: any new relative Markdown link or HTML href is rewritten automatically,
+  // while absolute URLs, fragments, mailto:, and assets/ hrefs stay intact.
+  const fixture = [
+    '[Guide](docs/NEW_GUIDE.md#intro)',
+    '[DotRel](./CONTRIBUTING.md)',
+    '[Abs](https://ael.sh)',
+    '[Http](http://example.com)',
+    '[Frag](#section)',
+    '[Mail](mailto:hi@example.com)',
+    '<a href="docs/API.md#top">API</a>',
+    '<a href="./SECURITY.md">Security</a>',
+    '<a href="https://ael.sh/docs">Docs</a>',
+    '<a href="#top">Top</a>',
+    '<a href="mailto:hi@example.com">Mail</a>',
+    '<a href="assets/diagram.png">Asset</a>',
+    '<img src="assets/og.png" srcset="assets/og-dark.png">',
+  ].join('\n');
+  const rewritten = rewriteReadme(fixture, '9.8.7');
+  assert.equal(
+    rewritten,
+    [
+      '[Guide](https://github.com/0xff-ai/ael/blob/v9.8.7/docs/NEW_GUIDE.md#intro)',
+      '[DotRel](https://github.com/0xff-ai/ael/blob/v9.8.7/CONTRIBUTING.md)',
+      '[Abs](https://ael.sh)',
+      '[Http](http://example.com)',
+      '[Frag](#section)',
+      '[Mail](mailto:hi@example.com)',
+      '<a href="https://github.com/0xff-ai/ael/blob/v9.8.7/docs/API.md#top">API</a>',
+      '<a href="https://github.com/0xff-ai/ael/blob/v9.8.7/SECURITY.md">Security</a>',
+      '<a href="https://ael.sh/docs">Docs</a>',
+      '<a href="#top">Top</a>',
+      '<a href="mailto:hi@example.com">Mail</a>',
+      '<a href="assets/diagram.png">Asset</a>',
+      '<img src="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/og.png" srcset="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/og-dark.png">',
+    ].join('\n'),
+  );
 
   const [, host] = platforms.find(([, , os, cpu]) => os === process.platform && cpu === process.arch);
   const shim = join(scope, 'ael', wrapper.bin.ael);
