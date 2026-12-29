@@ -53,6 +53,43 @@ export interface Highlight {
 
 export const NO_HIGHLIGHT: Highlight = { keys: new Set(), edges: new Set(), steps: new Map() };
 
+/** How a card reads when a lit `forbids` edge ends at it. */
+export type ForbidRole = 'forbidden' | 'partial';
+
+/** What a highlight does to the drawn nodes. */
+export interface NodeFocus {
+  litKeys: ReadonlySet<string>;
+  forbids: ReadonlyMap<string, ForbidRole>;
+}
+
+/**
+ * The nodes `highlight` keeps lit and the ones it marks forbidden. With an `anchor` (the hovered or
+ * selected node), only the ends of the anchor's own `forbids` edges are lit and marked. If the
+ * anchor uses a container and forbids a collapsed child inside it, the container is `partial`: it
+ * stays a normal used card instead of contradicting its arrow.
+ */
+export function nodeFocus(
+  edges: readonly AtlasEdge[],
+  { keys, edges: litEdges }: Highlight,
+  anchor: string | undefined,
+): NodeFocus {
+  if (keys.size === 0) {
+    return { litKeys: keys, forbids: new Map() };
+  }
+  const lit = edges.filter((edge) => litEdges.has(edge.id));
+  const forbidden = lit.filter((edge) => edge.rel === 'forbids');
+  if (anchor === undefined) {
+    return { litKeys: keys, forbids: new Map(forbidden.map((edge) => [edge.dst, 'forbidden'])) };
+  }
+  const allowed = lit.filter((edge) => edge.rel !== 'forbids');
+  const used = new Set(allowed.filter((edge) => edge.src === anchor).map((edge) => edge.dst));
+  const ownForbids = forbidden.filter((edge) => edge.src === anchor).map((edge) => edge.dst);
+  return {
+    litKeys: new Set([anchor, ...allowed.flatMap((edge) => [edge.src, edge.dst]), ...ownForbids]),
+    forbids: new Map(ownForbids.map((key) => [key, used.has(key) ? 'partial' : 'forbidden'])),
+  };
+}
+
 /** Graph neighbours of `key` over every relation, both directions. */
 const neighbours = (graph: Graph, key: string): string[] => [
   ...graph.outgoing(key).map((e) => keyOf(e.dst)),
