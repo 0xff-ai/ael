@@ -257,6 +257,30 @@ mod suite {
     }
 
     #[test]
+    fn go_test_entries_follow_the_go_test_naming_rule() {
+        let spans = REGISTRY.extract_symbols(
+            "store_test.go".as_ref(),
+            "package store\n\nfunc Test(t *testing.T) {}\nfunc TestOpen(t *testing.T) {}\n\
+             func Test_open(t *testing.T) {}\nfunc Test2(t *testing.T) {}\n\
+             func BenchmarkOpen(b *testing.B) {}\nfunc FuzzKey(f *testing.F) {}\n\
+             func Testify(t *testing.T) {\n\tt.Run(\"nested\", func(t *testing.T) {})\n}\n\
+             func Benchmarking() {}\nfunc Fuzzy() {}\n",
+        );
+        let tests = spans
+            .iter()
+            .filter(|s| s.is_test())
+            .map(|s| s.name.as_str());
+        assert!(tests.eq([
+            "Test",
+            "TestOpen",
+            "Test_open",
+            "Test2",
+            "BenchmarkOpen",
+            "FuzzKey"
+        ]));
+    }
+
+    #[test]
     fn go_subtests_with_literal_names_are_nested_test_symbols() {
         let spans = REGISTRY.extract_symbols(
             "context_test.go".as_ref(),

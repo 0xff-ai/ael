@@ -340,11 +340,7 @@ fn extract(
                         },
                         _ => DeclKind::TypeAlias,
                     };
-                    let test = tag == "function"
-                        && is_test_file
-                        && ["Test", "Benchmark", "Fuzz"]
-                            .iter()
-                            .any(|prefix| name.starts_with(prefix));
+                    let test = tag == "function" && is_test_file && is_go_test_name(name);
                     let sig = if matches!(tag, "method" | "function") {
                         node.header_before(source, body)
                     } else {
@@ -527,6 +523,15 @@ fn unquote_go_string(raw: &str) -> Option<Cow<'_, str>> {
         }
     }
     Some(Cow::Owned(String::from_utf8(decoded).ok()?))
+}
+
+/// Whether `go test` runs a function called `name`: `Test`, `Benchmark` or `Fuzz`, alone or followed by
+/// anything but a lowercase letter. `Testify` is a helper.
+fn is_go_test_name(name: &str) -> bool {
+    ["Test", "Benchmark", "Fuzz"].iter().any(|prefix| {
+        name.strip_prefix(prefix)
+            .is_some_and(|rest| !rest.starts_with(char::is_lowercase))
+    })
 }
 
 fn go_is_exported(name: &str) -> bool {
