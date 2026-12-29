@@ -280,7 +280,7 @@ ael.Operation("post_ledger_journal") {
 ael.Flow("charge_with_recovery_points") {
     title = "Charge with recovery points"
     statement = "Idempotent payment confirmation pipeline across PCI card_vault authorization, ledger posting, and webhook dispatch."
-    trigger = ref.Operation("confirm_payment_intent")
+    triggered_by = [ref.Operation("confirm_payment_intent")]
     steps = [
         ael.Step {run = ref.Operation("confirm_payment_intent")}
         ael.Step {
@@ -299,8 +299,7 @@ ael.Flow("charge_with_recovery_points") {
 ael.Flow("t_plus_1_settlement_reconcile") {
     title = "T plus 1 settlement reconcile"
     statement = "Daily clearing-file reconciliation matching bank settlement records against immutable ledger entries."
-    trigger = "schedule: daily clearing & settlement file arrival from card_network"
-    watches = [ref.State("ledger_entries")]
+    triggered_by = [ref.Extern("card_network", condition = "The daily clearing and settlement file arrives.")]
     steps = [
         ael.Step {action = "1. settlement ingests authoritative bank clearing/settlement file"}
         ael.Step {action = "2. match every settled line item against state.ledger_entries"}

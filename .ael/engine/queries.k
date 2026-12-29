@@ -137,7 +137,7 @@ ael.Operation("compare_revisions") {
 ael.Flow("evidence_review") {
     title = "Review intentional drift"
     statement = "A maintainer investigates drift, updates accepted hashes and reviews the resulting differences against the same trusted base."
-    trigger = "A developer intentionally changes a bound signature or verifier."
+    description = "It starts when a developer intentionally changes a bound signature or verifier."
     steps = [
         ael.Step {run = ref.Operation("compare_revisions"), action = "Identify affected contracts and inspect the implementation and tests."}
         ael.Step {action = "Run the relevant verifiers separately. Stop on failure or unintended drift."}

@@ -4,6 +4,7 @@ import {
   type ComponentUse,
   EdgeRel,
   type EntityKey,
+  type FlowTrigger,
   type ResolvedAnchor,
   Rule,
   ShowReport,
@@ -45,6 +46,7 @@ export const RuleCategory = z.enum([
 ]);
 
 export const useTarget = ({ kind, id }: ComponentUse): EntityRef => ({ kind, id });
+export const triggerSource = ({ kind, id }: FlowTrigger): EntityRef => ({ kind, id });
 export const forbidTarget = ({ kind, id }: ComponentForbid): EntityRef => ({ kind, id });
 export const isExplained = (f: ComponentForbid): boolean =>
   f.per !== undefined || f.reason !== undefined;

@@ -1,8 +1,8 @@
-//! Placement of the arguments of `ref.Component(...)`, `ref.Extern(...)` and `ref.Interface(...)` that
-//! describe an edge.
+//! Placement of the arguments of `ref` constructors that describe an edge.
 //!
-//! `per` and `reason` belong to a `Component.forbids` entry and `purpose` to a `Component.uses`
-//! entry, but the schema records them on `ComponentRef`, `ExternRef` and `InterfaceRef`, which many fields accept.
+//! `per` and `reason` belong to a `Component.forbids` entry, `purpose` to a `Component.uses` entry
+//! and `condition` to a `Flow.triggered_by` entry, but the schema records them on the reference
+//! types, such as `ComponentRef`, which many fields accept.
 //! KCL cannot restrict an argument to one field, and it locates a `check` inside a reference
 //! constructor in the generated schema instead of the caller. So the
 //! compiler checks the evaluated values, which see through helpers and variables, and takes the
@@ -18,45 +18,55 @@ use serde_json::{Map, Value};
 use crate::extern_refs::reference_schema;
 use crate::layout::ParsedModule;
 
-/// Argument of a reference constructor that is valid only on the references of one `Component` field.
+/// Argument of a reference constructor that is valid only on the references of one field.
 #[derive(Debug)]
 struct EdgeArgument {
     name: &'static str,
     /// Each `ref` constructor that takes the argument, with its zero-based position in that
     /// signature (`schema/ael/ref/ref.k`).
     positions: &'static [(&'static str, usize)],
-    /// `Component` field whose references accept the argument.
+    /// Kind of entity and its field whose references accept the argument.
+    holder: EntityKind,
     field: &'static str,
 }
 
-static EDGE_ARGUMENTS: [EdgeArgument; 3] = [
+static EDGE_ARGUMENTS: [EdgeArgument; 4] = [
     EdgeArgument {
         name: "reason",
         positions: &[("Component", 1), ("Extern", 1)],
+        holder: EntityKind::Component,
         field: "forbids",
     },
     EdgeArgument {
         name: "per",
         positions: &[("Component", 2), ("Extern", 2)],
+        holder: EntityKind::Component,
         field: "forbids",
     },
     EdgeArgument {
         name: "purpose",
         positions: &[("Component", 3), ("Extern", 3), ("Interface", 1)],
+        holder: EntityKind::Component,
         field: "uses",
+    },
+    EdgeArgument {
+        name: "condition",
+        positions: &[("Operation", 1), ("State", 1), ("Extern", 4)],
+        holder: EntityKind::Flow,
+        field: "triggered_by",
     },
 ];
 
 /// `ref` constructor of an evaluated reference that can carry edge arguments. `None` for any other
 /// value.
 fn edge_constructor(value: &Map<String, Value>) -> Option<&'static str> {
-    let kind = value.get("kind")?.as_str()?;
-    if kind == EntityKind::Component.as_str() {
-        Some(reference_schema(value).name())
-    } else if kind == EntityKind::Interface.as_str() {
-        Some(EntityKind::Interface.schema_name())
-    } else {
-        None
+    let kind: EntityKind = value.get("kind")?.as_str()?.parse().ok()?;
+    match kind {
+        EntityKind::Component => Some(reference_schema(value).name()),
+        EntityKind::Interface | EntityKind::Operation | EntityKind::State => {
+            Some(kind.schema_name())
+        }
+        _ => None,
     }
 }
 
@@ -168,11 +178,14 @@ impl EdgeArgumentIndex {
             let accepted = field == argument.field
                 && declaration
                     .entity
-                    .is_some_and(|key| key.kind == EntityKind::Component);
+                    .is_some_and(|key| key.kind == argument.holder);
             let message = if !accepted {
                 format!(
-                    "`{}` on `ref.{constructor}(\"{target}\")` is valid only in `Component.{}`, not in `{field}` of {}",
-                    argument.name, argument.field, declaration.label
+                    "`{}` on `ref.{constructor}(\"{target}\")` is valid only in `{}.{}`, not in `{field}` of {}",
+                    argument.name,
+                    argument.holder.schema_name(),
+                    argument.field,
+                    declaration.label
                 )
             } else if text.is_some_and(|text| text.trim().is_empty()) {
                 format!(

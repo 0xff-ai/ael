@@ -581,8 +581,16 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         .filter_map(|flow| {
             let spec = flow.as_flow()?;
             let mut details = Vec::new();
-            if let Some(ael_model::entity::FlowTrigger::Prose(trigger)) = &spec.trigger {
-                details.push(DetailItem::line(format!("trigger: {trigger}")));
+            for trigger in &spec.triggered_by {
+                let condition = trigger
+                    .condition
+                    .as_deref()
+                    .map(|condition| format!(" — {condition}"))
+                    .unwrap_or_default();
+                details.push(DetailItem::line(format!(
+                    "triggered_by: `{}`{condition}",
+                    trigger.source
+                )));
             }
             let steps: Vec<String> = spec
                 .steps

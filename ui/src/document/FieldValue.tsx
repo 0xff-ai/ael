@@ -8,11 +8,13 @@ import {
   ComponentForbid,
   ComponentUse,
   EntityKindSchema,
+  FlowTrigger,
   forbidTarget,
   guaranteeAnswers,
   isExplained,
   Phase,
   StateGuarantees,
+  triggerSource,
   useTarget,
 } from '../ael/schema';
 import { Prose, Ref } from '../atoms';
@@ -40,6 +42,21 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
             </span>
           );
         })}
+      </span>
+    );
+  },
+  triggered_by: (value) => {
+    const triggers = z.array(FlowTrigger).safeParse(value);
+    if (!triggers.success) return undefined;
+    return (
+      <span className="flex flex-col gap-1.5">
+        {triggers.data.map((t, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: one source can appear with two conditions
+          <span key={i} className="flex flex-col gap-0.5">
+            <Ref entityKey={triggerSource(t)} />
+            {t.condition !== undefined && <Prose text={t.condition} className="t-note" />}
+          </span>
+        ))}
       </span>
     );
   },

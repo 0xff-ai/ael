@@ -34,7 +34,7 @@ const FIELD_ORDER = [
 /** Body fields a diagram draws: they are one `diagram` field, placed together. */
 const DIAGRAMMED: Partial<Record<EntityKind, ReadonlySet<string>>> = {
   state: new Set(['phases', 'transitions']),
-  flow: new Set(['steps', 'trigger', 'watches', 'recovers']),
+  flow: new Set(['steps', 'triggered_by', 'recovers']),
   tradeoff: new Set(['sides', 'via']),
 };
 

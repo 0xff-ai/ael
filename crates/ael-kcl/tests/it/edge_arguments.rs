@@ -2,7 +2,7 @@
 //! `Component.uses` entry.
 
 use ael_kcl::load_workspace;
-use ael_model::{EntityKey, Rule, Severity, SourceLoc, Workspace};
+use ael_model::{EntityKey, EntityKind, Rule, Severity, SourceLoc, Workspace};
 use ael_testkit::TestRepo;
 
 const COMPONENTS: &str = r#"import ael
@@ -331,6 +331,79 @@ fn unusable_use_forms_fail_at_the_authored_line() {
                 .iter()
                 .any(|(line, text)| *line == 4 && text.contains(message)),
             "{entry}: {errors:#?}"
+        );
+    }
+}
+
+const TRIGGERS: &str = r#"ael.Extern("bank") { title = "Bank", statement = "Sends settlement files." }
+ael.State("wal") { owner = ref.Component("api"), title = "WAL", statement = "Holds recent writes.", guarantees = { durability = "Survives a crash.", isolation = "One writer." } }
+ael.Operation("write") { owner = ref.Component("api"), title = "Write", statement = "Appends an entry." }
+"#;
+
+fn flow(field: &str) -> String {
+    format!(
+        "{TRIGGERS}ael.Flow(\"checkpoint\") {{\n    title = \"Checkpoint\", statement = \"Empties the WAL.\"\n    {field}\n    steps = [ael.Step {{action = \"Copies pages.\"}}]\n}}\n"
+    )
+}
+
+#[test]
+fn triggered_by_accepts_operations_states_and_externs_with_conditions() {
+    let (_repo, workspace) = compile(&flow(
+        r#"triggered_by = [ref.Operation("write"), ref.State("wal", condition = "It exceeds 1,000 frames."), ref.State("wal", "It is a day old."), ref.Extern("bank", condition = "A file arrives.")]"#,
+    ));
+    assert_eq!(schema_errors(&workspace), []);
+    let key = EntityKey::new(EntityKind::Flow, "checkpoint");
+    let flow = workspace.graph.entities[&key].as_flow().unwrap();
+    let triggers: Vec<_> = flow
+        .triggered_by
+        .iter()
+        .map(|trigger| (trigger.source.to_string(), trigger.condition.as_deref()))
+        .collect();
+    let expected = [
+        ("operation.write", None),
+        ("state.wal", Some("It exceeds 1,000 frames.")),
+        ("state.wal", Some("It is a day old.")),
+        ("component.bank", Some("A file arrives.")),
+    ];
+    assert_eq!(
+        triggers,
+        expected.map(|(source, condition)| (source.to_owned(), condition))
+    );
+}
+
+#[test]
+fn unusable_triggers_fail_at_the_authored_line() {
+    for (field, message) in [
+        (r#"trigger = ref.Operation("write")"#, "trigger"),
+        (r#"watches = [ref.State("wal")]"#, "watches"),
+        (
+            r#"triggered_by = ["Every night."]"#,
+            "got [str(Every night.)]",
+        ),
+        (
+            r#"triggered_by = [ref.Component("api")]"#,
+            "got [ComponentRef]",
+        ),
+        (
+            r#"triggered_by = [ref.State("wal", condition = " ")]"#,
+            "`condition` on `ref.State(\"wal\")` must be non-empty when set",
+        ),
+        (
+            r#"recovers = [ref.State("wal", condition = "It is corrupt.")]"#,
+            "`condition` on `ref.State(\"wal\")` is valid only in `Flow.triggered_by`, not in `recovers` of flow.checkpoint",
+        ),
+        (
+            r#"triggered_by = [ref.Extern("bank", purpose = "Sends files.")]"#,
+            "`purpose` on `ref.Extern(\"bank\")` is valid only in `Component.uses`, not in `triggered_by` of flow.checkpoint",
+        ),
+    ] {
+        let (_repo, workspace) = compile(&flow(field));
+        let errors = schema_errors(&workspace);
+        assert!(
+            errors
+                .iter()
+                .any(|(line, text)| *line == 6 && text.contains(message)),
+            "{field}: {errors:#?}"
         );
     }
 }

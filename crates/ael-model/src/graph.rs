@@ -54,8 +54,7 @@ pub enum EdgeRel {
     Reads,
     Writes,
     Sanitizes,
-    Trigger,
-    Watches,
+    TriggeredBy,
     Recovers,
     Steps,
     MotivatedBy,
@@ -98,8 +97,7 @@ impl EdgeRel {
             Self::Reads => Some("read by"),
             Self::Writes => Some("written by"),
             Self::Sanitizes => Some("sanitized by"),
-            Self::Trigger => Some("triggers"),
-            Self::Watches => Some("watched by"),
+            Self::TriggeredBy => Some("triggers"),
             Self::Recovers => Some("recovered by"),
             Self::Steps => Some("step of"),
             Self::MotivatedBy => Some("motivates"),
@@ -837,7 +835,7 @@ impl Graph {
                 let flow = edge.src.kind == EntityKind::Flow
                     && matches!(
                         edge.rel,
-                        EdgeRel::Steps | EdgeRel::Trigger | EdgeRel::Watches | EdgeRel::Recovers
+                        EdgeRel::Steps | EdgeRel::TriggeredBy | EdgeRel::Recovers
                     );
                 if edge.rel == EdgeRel::Scope || flow {
                     pending.push(&edge.src);

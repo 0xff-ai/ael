@@ -1130,7 +1130,7 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
             ael.Flow("serve_request") {
                 title = "Serve request"
                 statement = "Routes a request through cache lookup."
-                trigger = "Client connects."
+                triggered_by = [ref.Operation("fetch"), ref.State("records", condition = "A record changes on disk.")]
                 steps = [
                     ael.Step {action = "Decode request frame."}
                     ael.Step { run = ref.Operation("fetch"), action = "Resolve record." }
@@ -1212,7 +1212,7 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
     assert_md(
         &flow_compact,
         &[
-            "# Flow `flow.serve_request` — Serve request\n\nRoutes a request through cache lookup.\n\n- trigger: Client connects.\n- steps:\n  1. Decode request frame.\n  2. `operation.fetch` — Resolve record.",
+            "# Flow `flow.serve_request` — Serve request\n\nRoutes a request through cache lookup.\n\n- triggered_by: `operation.fetch`\n- triggered_by: `state.records` — A record changes on disk.\n- steps:\n  1. Decode request frame.\n  2. `operation.fetch` — Resolve record.",
         ],
         &[],
     );

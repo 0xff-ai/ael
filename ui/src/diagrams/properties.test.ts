@@ -173,20 +173,23 @@ describe('Hegel properties: diagram layouts', () => {
         });
       }
       const hasTrigger = tc.draw(gs.booleans());
-      const hasWatches = tc.draw(gs.booleans());
       const hasRecovers = tc.draw(gs.booleans());
       const hasPreserves = tc.draw(gs.booleans());
       const spec: FlowSpec = {
         steps,
         ...(hasTrigger
           ? {
-              trigger: tc.draw(
-                gs.oneOf<string | { kind: 'operation'; id: string }>(shortTextGen, opRefGen),
-              ),
+              triggered_by: tc
+                .draw(
+                  gs.arrays(
+                    gs.oneOf<{ kind: 'operation' | 'state'; id: string }>(opRefGen, stateRefGen),
+                    { minSize: 1, maxSize: 3 },
+                  ),
+                )
+                .map((source) =>
+                  tc.draw(gs.booleans()) ? { ...source, condition: tc.draw(shortTextGen) } : source,
+                ),
             }
-          : {}),
-        ...(hasWatches
-          ? { watches: tc.draw(gs.arrays(stateRefGen, { minSize: 1, maxSize: 3 })) }
           : {}),
         ...(hasRecovers
           ? { recovers: tc.draw(gs.arrays(opRefGen, { minSize: 1, maxSize: 2 })) }

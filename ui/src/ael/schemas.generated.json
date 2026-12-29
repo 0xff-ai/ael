@@ -2051,25 +2051,73 @@
             },
             "type": "array"
           },
-          "trigger": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/OperationRef"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Optional trigger for a `Flow` (`OperationRef | str`)."
-          },
-          "watches": {
+          "triggered_by": {
             "items": {
-              "$ref": "#/$defs/StateRef"
+              "$ref": "#/$defs/FlowTrigger"
             },
             "type": "array"
           }
         },
         "type": "object"
+      },
+      "FlowTrigger": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "condition": {
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["operation"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "condition": {
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["state"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "condition": {
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["component"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          }
+        ],
+        "description": "`Flow.triggered_by` entry: an operation that runs, a state that changes or an extern that acts,\nwith the condition under which it starts the flow (`schema/ael/base.k`).\n\nAn unset `condition` is absent from the wire form, so an entry without one serializes as a plain\nreference. Decoding rejects a blank `condition`."
       },
       "Gap": {
         "additionalProperties": false,
@@ -8437,25 +8485,73 @@
             },
             "type": "array"
           },
-          "trigger": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/OperationRef"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Optional trigger for a `Flow` (`OperationRef | str`)."
-          },
-          "watches": {
+          "triggered_by": {
             "items": {
-              "$ref": "#/$defs/StateRef"
+              "$ref": "#/$defs/FlowTrigger"
             },
             "type": "array"
           }
         },
         "type": "object"
+      },
+      "FlowTrigger": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "condition": {
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["operation"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "condition": {
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["state"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "condition": {
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["component"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          }
+        ],
+        "description": "`Flow.triggered_by` entry: an operation that runs, a state that changes or an extern that acts,\nwith the condition under which it starts the flow (`schema/ael/base.k`).\n\nAn unset `condition` is absent from the wire form, so an entry without one serializes as a plain\nreference. Decoding rejects a blank `condition`."
       },
       "Gap": {
         "additionalProperties": false,
@@ -11503,8 +11599,7 @@
               "reads",
               "writes",
               "sanitizes",
-              "trigger",
-              "watches",
+              "triggered_by",
               "recovers",
               "steps",
               "motivated_by",
@@ -11752,25 +11847,73 @@
             },
             "type": "array"
           },
-          "trigger": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/OperationRef"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Optional trigger for a `Flow` (`OperationRef | str`)."
-          },
-          "watches": {
+          "triggered_by": {
             "items": {
-              "$ref": "#/$defs/StateRef"
+              "$ref": "#/$defs/FlowTrigger"
             },
             "type": "array"
           }
         },
         "type": "object"
+      },
+      "FlowTrigger": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "condition": {
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["operation"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "condition": {
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["state"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+            "properties": {
+              "condition": {
+                "type": "string"
+              },
+              "id": {
+                "$ref": "#/$defs/EntityId"
+              },
+              "kind": {
+                "enum": ["component"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "type": "object"
+          }
+        ],
+        "description": "`Flow.triggered_by` entry: an operation that runs, a state that changes or an extern that acts,\nwith the condition under which it starts the flow (`schema/ael/base.k`).\n\nAn unset `condition` is absent from the wire form, so an entry without one serializes as a plain\nreference. Decoding rejects a blank `condition`."
       },
       "Gap": {
         "additionalProperties": false,

@@ -50,8 +50,7 @@ schema Flow[_id: str](Entity):
     """Multi-component pipeline, reconciliation loop, periodic loop, or crash-recovery path."""
     id = _id
     kind = "flow"
-    trigger?: OperationRef | str # Entry `Operation` or external event initiating the flow.
-    watches?: [StateRef] # `State` entities whose changes start this flow.
+    triggered_by?: [OperationRef | StateRef | ExternRef] # What starts this flow: an `Operation` that runs, a `State` that changes or an `Extern` that acts. Any one is enough. Set `condition` when it starts the flow only sometimes. Describe a timer or a person in `statement`.
     recovers?: [Ref] # Entities that this flow restores to a safe state.
     steps: [Step] # Non-empty ordered steps.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this flow.

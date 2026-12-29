@@ -88,10 +88,9 @@ export const PLACEMENT: Placements = {
     satisfies: 'table',
     preserves: 'table',
   },
-  // The flow line draws trigger, watches and recovers above the steps.
+  // The flow line draws triggered_by and recovers above the steps.
   flow: {
-    trigger: 'section',
-    watches: 'section',
+    triggered_by: 'section',
     recovers: 'section',
     steps: 'section',
     satisfies: 'table',
@@ -172,8 +171,7 @@ export const DENSITY: DensityTable = {
     preserves: 'full',
   },
   flow: {
-    trigger: 'full',
-    watches: 'full',
+    triggered_by: 'full',
     recovers: 'full',
     steps: 'full',
     satisfies: 'full',

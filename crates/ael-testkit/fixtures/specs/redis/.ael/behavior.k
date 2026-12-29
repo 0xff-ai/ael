@@ -106,7 +106,7 @@ ext.RedisCommand("psync_cmd") {
 ael.Flow("command_lifecycle") {
     title = "Command lifecycle"
     statement = "End-to-end main-thread lifecycle of a mutating Redis command from RESP parse to AOF/replica propagation."
-    trigger = ref.Operation("key_write_cmd")
+    triggered_by = [ref.Operation("key_write_cmd")]
     steps = [
         ael.Step {action = "1. networking reads socket & parses RESP frame (main thread or I/O thread)"}
         ael.Step {action = "2. command_table validates ACL, arity, and maxmemory eviction policy"}
@@ -121,7 +121,7 @@ ael.Flow("command_lifecycle") {
 ael.Flow("before_sleep") {
     title = "Before sleep"
     statement = "Event-loop pre-poll hook flushing AOF buffers, unblocking clients, and fanning out I/O replies."
-    trigger = "hook: aeMain beforeSleep (every event-loop iteration)"
+    description = "aeMain calls beforeSleep on every event-loop iteration."
     steps = [
         ael.Step {action = "1. unblock clients ready from blocking operations"}
         ael.Step {action = "2. flush state.aof_buf to disk (and fsync if appendfsync == always)"}
@@ -134,7 +134,6 @@ ael.Flow("before_sleep") {
 ael.Flow("server_cron") {
     title = "Server cron"
     statement = "Periodic 10Hz background maintenance loop for active key expiry, child reaping, and replication heartbeats."
-    trigger = "timer: serverCron (10Hz default)"
     steps = [
         ael.Step {action = "1. sample and delete expired keys in state.keyspace (active expiry)"}
         ael.Step {action = "2. reap finished RDB/AOF child processes (waitpid) and update state.rdb_child"}

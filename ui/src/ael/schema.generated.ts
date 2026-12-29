@@ -890,13 +890,19 @@ export const Step = z.strictObject({
 });
 export type Step = z.infer<typeof Step>;
 
+export const FlowTrigger = z.union([
+  z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('operation') }),
+  z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('state') }),
+  z.strictObject({ condition: z.string().optional(), id: EntityId, kind: z.literal('component') }),
+]);
+export type FlowTrigger = z.infer<typeof FlowTrigger>;
+
 export const FlowSpec = z.strictObject({
   preserves: z.array(InvariantRef).optional(),
   recovers: z.array(EntityKey).optional(),
   satisfies: z.array(RequirementRef).optional(),
   steps: z.array(Step).optional(),
-  trigger: z.union([OperationRef, z.string()]).optional(),
-  watches: z.array(StateRef).optional(),
+  triggered_by: z.array(FlowTrigger).optional(),
 });
 export type FlowSpec = z.infer<typeof FlowSpec>;
 
@@ -1637,8 +1643,7 @@ export const EdgeRel = z.union([
     'reads',
     'writes',
     'sanitizes',
-    'trigger',
-    'watches',
+    'triggered_by',
     'recovers',
     'steps',
     'motivated_by',

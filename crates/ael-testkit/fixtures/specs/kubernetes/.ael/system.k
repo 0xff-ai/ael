@@ -305,8 +305,7 @@ ael.Operation("bind_pod") {
 ael.Flow("deployment_reconcile") {
     title = "Deployment reconcile"
     statement = "Level-triggered reconciliation loop converging Deployment desired state with observed Pods."
-    trigger = "watch: state.deployments | state.pods changes in state.informer_cache"
-    watches = [ref.State("deployments"), ref.State("pods")]
+    triggered_by = [ref.State("deployments"), ref.State("pods")]
     steps = [
         ael.Step {action = "1. enqueue owning Deployment key on workqueue (deduplicated)"}
         ael.Step {action = "2. read desired Deployment spec and observed Pods from state.informer_cache"}
@@ -319,8 +318,8 @@ ael.Flow("deployment_reconcile") {
 ael.Flow("kubelet_pod_sync") {
     title = "kubelet pod sync"
     statement = "Node-level reconciliation loop syncing assigned Pod specs with CRI containers and CNI networking."
-    trigger = "watch: Pods assigned to this node OR periodic housekeeping sync"
-    watches = [ref.State("pods"), ref.State("node_containers")]
+    description = "It also runs periodically for housekeeping."
+    triggered_by = [ref.State("pods", condition = "A Pod is assigned to this node."), ref.State("node_containers")]
     steps = [
         ael.Step {action = "1. compare desired Pod spec against observed state.node_containers via CRI"}
         ael.Step {action = "2. create/start pod sandbox (CRI + CNI) and containers as needed"}
