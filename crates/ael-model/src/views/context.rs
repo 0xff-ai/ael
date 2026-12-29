@@ -403,6 +403,11 @@ pub struct ResolvedAnchor {
     pub pinned: Option<AnchorPinKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+    /// Primary owners of `file` when a `code` symbol resolved outside the files of the entity's
+    /// own component. Empty for every other anchor. The anchor changes neither ownership nor
+    /// boundaries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_owners: Vec<EntityKey>,
 }
 
 /// A declared symbol anchor with no matching live code location.

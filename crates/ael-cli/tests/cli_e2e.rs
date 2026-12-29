@@ -2140,10 +2140,7 @@ fn scan_anchor_recipes_work_before_and_after_init() {
     ];
     let before = ael!(&repo).args(args).ok().into_stdout();
     assert!(before.contains("owner: unavailable"), "{before}");
-    assert!(
-        before.contains(r#"impl.symbol("tick", file="src/main.c")"#),
-        "{before}"
-    );
+    assert!(before.contains(r#"impl.symbol("tick")"#), "{before}");
     assert!(!before.contains("tock"), "{before}");
     let fallback = ael!(&repo, "scan", "--anchors", "--path", "src/scenario.tcl")
         .ok()
@@ -2166,9 +2163,28 @@ impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
     );
     let after = ael!(&repo).args(args).ok().into_stdout();
     assert!(after.contains("owner: component."), "{after}");
+    assert!(after.contains(r#"impl.symbol("tick")"#), "{after}");
+}
+
+#[test]
+fn inspect_names_the_owner_of_code_anchored_in_another_components_file() {
+    let repo = portable_repo();
+    repo.write("src/lib.rs", "pub fn other() {}\n")
+        .write("engine/clock.rs", "pub fn tick() {}\n")
+        .spec(
+            "system.k",
+            &(PORTABLE_SYSTEM_K.replace(r#", file = "src/lib.rs""#, "")
+                + r#"
+ael.Component("engine") { title = "Engine", statement = "Owns the clock." }
+impl.Bind(ref.component("engine")) { code = [impl.glob("engine/**")] }
+"#),
+        );
+    let inspected = ael!(&repo, "inspect", "operation.fixture::tick")
+        .ok()
+        .into_stdout();
     assert!(
-        after.contains(r#"impl.symbol("tick", file="src/main.c")"#),
-        "{after}"
+        inspected.contains("`engine/clock.rs:1-1` (owned by `component.engine`)"),
+        "{inspected}"
     );
 }
 

@@ -66,6 +66,15 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `external = True`.
 - A `forbids` entry can name a requirement as the reason for a boundary, besides
   an invariant or a decision.
+- An `impl.symbol` of an operation, state, interface or flow now also finds code
+  in files that another component owns: `ael check` looks in the component's own
+  files first, and in all production code when nothing matches there. Ownership
+  and boundaries do not change, and `ael inspect` names the owner next to the
+  location.
+- `ael check` and `ael scan --anchors` suggest the shortest name that is unique,
+  such as `impl.symbol("wal::init")`, instead of adding `file`. This now works in
+  C too. For an ambiguous name, `ael check` lists each candidate with its longer
+  name and location, and no longer presents the first one as the fix.
 - `ael diff` lists added verification gaps and waivers that need review, and no
   longer reports a diff with only those as having no breaking changes
   ([#109](https://github.com/0xff-ai/ael/issues/109)).

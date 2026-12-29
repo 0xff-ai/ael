@@ -35,7 +35,8 @@ pub struct LanguageCapabilities {
     pub imports: ImportSupport,
     pub test_detection: TestDetection,
     pub known_limits: &'static [&'static str],
-    /// Whether declarations live in a flat global namespace (so anchor recipes qualify with `file = ...`).
+    /// Whether declarations live in a flat global namespace, so the module part of a qualified
+    /// name comes only from the file path.
     pub flat_namespace: bool,
     /// Whether forbidden-import precedent matching requires the candidate package to declare every symbol read.
     pub precedent_requires_all_names: bool,
