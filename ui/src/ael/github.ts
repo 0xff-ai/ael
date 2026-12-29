@@ -78,6 +78,40 @@ const GithubTreeResponse = z.object({
 
 type TreeEntry = z.infer<typeof GithubTreeEntry>;
 
+/**
+ * GET a GitHub API resource. Rejects with a `GithubFetchError` unless the answer is a 2xx;
+ * `action` ("resolving a/b@main") names the request in the message of an unexpected status.
+ */
+async function requestGithubApi(url: string, action: string, notFound: string): Promise<Response> {
+  const res = await fetch(url, {
+    headers: { accept: 'application/vnd.github+json' },
+  }).catch((cause: unknown) => {
+    throw new GithubFetchError(
+      502,
+      'github_network',
+      `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+  });
+  if (res.status === 404) {
+    throw new GithubFetchError(404, 'github_not_found', notFound);
+  }
+  if (res.status === 403 || res.status === 429) {
+    throw new GithubFetchError(
+      429,
+      'github_rate_limit',
+      'GitHub API rate limit reached for your browser IP. Try again later.',
+    );
+  }
+  if (!res.ok) {
+    throw new GithubFetchError(
+      res.status,
+      'github_error',
+      `GitHub returned ${res.status} while ${action}.`,
+    );
+  }
+  return res;
+}
+
 /** Resolve a GitHub branch, tag, or `HEAD` ref to a full commit SHA (SHA-1 or SHA-256) via the public API. */
 export async function resolveGithubRef(
   owner: string,
@@ -93,36 +127,12 @@ export async function resolveGithubRef(
     return { ...parsed, sha: lower };
   }
   const url = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/commits/${encodeURIComponent(ref)}`;
-  const res = await fetch(url, {
-    headers: { accept: 'application/vnd.github+json' },
-  }).catch((cause: unknown) => {
-    throw new GithubFetchError(
-      502,
-      'github_network',
-      `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
-  });
-  if (res.status === 404) {
-    throw new GithubFetchError(
-      404,
-      'github_not_found',
-      `Public repository ${parsed.owner}/${parsed.repo}@${ref} was not found.`,
-    );
-  }
-  if (res.status === 403 || res.status === 429) {
-    throw new GithubFetchError(
-      429,
-      'github_rate_limit',
-      'GitHub API rate limit reached for your browser IP. Try again later.',
-    );
-  }
-  if (!res.ok) {
-    throw new GithubFetchError(
-      res.status,
-      'github_error',
-      `GitHub returned ${res.status} while resolving ${parsed.owner}/${parsed.repo}@${ref}.`,
-    );
-  }
+  const target = `${parsed.owner}/${parsed.repo}@${ref}`;
+  const res = await requestGithubApi(
+    url,
+    `resolving ${target}`,
+    `Public repository ${target} was not found.`,
+  );
   const parsedBody = GithubCommitResponse.safeParse(await res.json());
   if (!parsedBody.success) {
     throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid commit SHA.');
@@ -152,37 +162,11 @@ export async function fetchGithubSpecFiles(
   commit: GithubCommit,
 ): Promise<Record<string, Uint8Array>> {
   const treeUrl = `https://api.github.com/repos/${commit.owner}/${commit.repo}/git/trees/${commit.sha}?recursive=1`;
-  const treeRes = await fetch(treeUrl, {
-    headers: { accept: 'application/vnd.github+json' },
-  }).catch((cause: unknown) => {
-    throw new GithubFetchError(
-      502,
-      'github_network',
-      `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
-  });
-  if (treeRes.status === 404) {
-    throw new GithubFetchError(
-      404,
-      'github_not_found',
-      `Public repository ${commit.owner}/${commit.repo} at ${commit.sha.slice(0, 7)} was not found.`,
-    );
-  }
-  if (treeRes.status === 403 || treeRes.status === 429) {
-    throw new GithubFetchError(
-      429,
-      'github_rate_limit',
-      'GitHub API rate limit reached for your browser IP. Try again later.',
-    );
-  }
-  if (!treeRes.ok) {
-    throw new GithubFetchError(
-      treeRes.status,
-      'github_error',
-      `GitHub returned ${treeRes.status} while listing ${commit.owner}/${commit.repo}.`,
-    );
-  }
-
+  const treeRes = await requestGithubApi(
+    treeUrl,
+    `listing ${commit.owner}/${commit.repo}`,
+    `Public repository ${commit.owner}/${commit.repo} at ${commit.sha.slice(0, 7)} was not found.`,
+  );
   const parsedTree = GithubTreeResponse.safeParse(await treeRes.json());
   if (!parsedTree.success) {
     throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid tree response.');

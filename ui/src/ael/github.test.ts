@@ -5,6 +5,7 @@ import {
   GithubFetchError,
   isGithubWorkspace,
   parseGithubWorkspace,
+  resolveGithubRef,
   SHA_PATTERN,
 } from './github';
 
@@ -94,5 +95,74 @@ describe('GitHub spec tree', () => {
 
     expect(error.code).toBe('github_error');
     expect(error.status).toBe(502);
+  });
+});
+
+describe('GitHub API failures', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [404, 404, 'github_not_found', 'Public repository 0xff-ai/ael@main was not found.'],
+    [
+      403,
+      429,
+      'github_rate_limit',
+      'GitHub API rate limit reached for your browser IP. Try again later.',
+    ],
+    [
+      429,
+      429,
+      'github_rate_limit',
+      'GitHub API rate limit reached for your browser IP. Try again later.',
+    ],
+    [500, 500, 'github_error', 'GitHub returned 500 while resolving 0xff-ai/ael@main.'],
+  ])('reports HTTP %i while resolving a ref', async (http, status, code, message) => {
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: http }));
+
+    const error = await captureError(() => resolveGithubRef('0xff-ai', 'ael', 'main'));
+
+    expect(error).toMatchObject({ status, code, message });
+  });
+
+  it.each([
+    [404, 404, 'github_not_found', 'Public repository 0xff-ai/ael at aaaaaaa was not found.'],
+    [
+      403,
+      429,
+      'github_rate_limit',
+      'GitHub API rate limit reached for your browser IP. Try again later.',
+    ],
+    [
+      429,
+      429,
+      'github_rate_limit',
+      'GitHub API rate limit reached for your browser IP. Try again later.',
+    ],
+    [500, 500, 'github_error', 'GitHub returned 500 while listing 0xff-ai/ael.'],
+  ])('reports HTTP %i while listing files', async (http, status, code, message) => {
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: http }));
+
+    const error = await captureError(() => fetchGithubSpecFiles(COMMIT));
+
+    expect(error).toMatchObject({ status, code, message });
+  });
+
+  it('reports an unreachable GitHub API', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('Failed to fetch');
+    });
+
+    for (const run of [
+      () => resolveGithubRef('0xff-ai', 'ael', 'main'),
+      () => fetchGithubSpecFiles(COMMIT),
+    ]) {
+      expect(await captureError(run)).toMatchObject({
+        status: 502,
+        code: 'github_network',
+        message: 'Could not reach GitHub: Failed to fetch',
+      });
+    }
   });
 });
