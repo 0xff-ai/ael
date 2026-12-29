@@ -502,7 +502,7 @@ fn resolve_target<'a>(
         (None, None) => unreachable!(),
     };
     if let Some(name) = name {
-        SymbolSpan::prefer_canonical(&mut decls, name);
+        SymbolSpan::prefer_anchors(&mut decls, name);
     }
     rank_declarations(&mut decls, name);
     if file.is_none() {

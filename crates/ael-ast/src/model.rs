@@ -1066,17 +1066,26 @@ impl SymbolSpan {
                 && eq_with_dot_alias(&self.canonical_name(), candidate))
     }
 
-    /// Narrow suffix matches only after applying the requested file or ownership scope.
-    pub fn prefer_canonical(matches: &mut Vec<&Self>, name: &str) {
-        if matches.len() < 2 || !matches.iter().all(|s| s.uses_canonical_names()) {
+    /// Apply the same precedence to bindings and read targets, after scoping.
+    pub fn prefer_anchors(matches: &mut Vec<&Self>, name: &str) {
+        if matches.len() < 2 {
             return;
         }
-        let exact = |s: &&Self| s.matches_canonical_anchor(name);
-        let source = |s: &&Self| eq_with_dot_alias(&s.source_anchor(), name);
-        if matches.iter().any(exact) {
-            matches.retain(exact);
-        } else if !matches.iter().any(|s| s.matches_anchor(name)) && matches.iter().any(source) {
-            matches.retain(source);
+        let direct = matches.iter().any(|s| s.matches_anchor(name));
+        if direct {
+            matches.retain(|s| s.matches_anchor(name) || !s.matches_package_anchor(name));
+        }
+        if matches.len() > 1 && matches.iter().all(|s| s.uses_canonical_names()) {
+            let exact = |s: &&Self| {
+                if direct {
+                    s.matches_canonical_anchor(name)
+                } else {
+                    eq_with_dot_alias(&s.source_anchor(), name)
+                }
+            };
+            if matches.iter().any(exact) {
+                matches.retain(exact);
+            }
         }
     }
 

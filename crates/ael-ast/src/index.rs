@@ -1713,17 +1713,11 @@ fn matching_anchor<'a>(
     spans: impl IntoIterator<Item = &'a SymbolSpan>,
     anchor: &str,
 ) -> Vec<&'a SymbolSpan> {
-    let mut direct = Vec::new();
-    let mut aliases = Vec::new();
-    for span in spans {
-        if span.matches_anchor(anchor) {
-            direct.push(span);
-        } else if direct.is_empty() && span.matches_package_anchor(anchor) {
-            aliases.push(span);
-        }
-    }
-    let mut matches = if direct.is_empty() { aliases } else { direct };
-    SymbolSpan::prefer_canonical(&mut matches, anchor);
+    let mut matches = spans
+        .into_iter()
+        .filter(|span| span.matches_anchor(anchor) || span.matches_package_anchor(anchor))
+        .collect();
+    SymbolSpan::prefer_anchors(&mut matches, anchor);
     matches
 }
 

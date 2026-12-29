@@ -388,6 +388,39 @@ fn blood_inline_tests_do_not_collide_with_production_anchor_recipes() {
 }
 
 #[test]
+fn blood_namespace_suffix_beats_a_source_alias_in_lookups() {
+    let repo = TestRepo::from_fixture(
+        r#"
+        //- src/web.blood
+        namespace app; pub fn run() {}
+        //- other.blood
+        namespace outer.web.app; pub fn run() {}
+    "#,
+    );
+    configure(&repo, "experimental=['lang:blood']");
+    let mut engine = open_engine(&repo);
+    let name = "web::app::run";
+    let refs = engine
+        .scan_refs_report(&RefsScanOptions {
+            target: name.into(),
+            direction: RefsDirection::In,
+        })
+        .unwrap();
+    assert_eq!(refs.target.file, "other.blood");
+    let anchors = engine
+        .scan_anchors_report(&AnchorScanOptions {
+            targets: vec![name.into()],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(anchors.targets[0].status, AnchorTargetStatus::Resolved);
+    assert_eq!(
+        anchors.targets[0].declarations[0].recipe.as_deref(),
+        Some(r#"impl.Symbol("web::app::run")"#)
+    );
+}
+
+#[test]
 fn blood_root_test_keeps_its_module_name_beside_a_nested_namesake() {
     let repo = TestRepo::from_fixture(
         r#"

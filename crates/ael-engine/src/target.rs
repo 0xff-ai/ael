@@ -189,7 +189,7 @@ impl TargetSpec {
         }
         matches.sort_by_key(|s| declaration_key(s));
         matches.dedup_by_key(|s| declaration_key(s));
-        SymbolSpan::prefer_canonical(&mut matches, name);
+        SymbolSpan::prefer_anchors(&mut matches, name);
         let span = match matches.as_slice() {
             [] => {
                 let scope = file
