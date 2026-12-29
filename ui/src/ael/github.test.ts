@@ -165,6 +165,21 @@ describe('GitHub API failures', () => {
       });
     }
   });
+
+  it('reports a body that is not JSON', async () => {
+    vi.stubGlobal('fetch', async () => new Response('<!doctype html><title>Sign in</title>'));
+
+    for (const run of [
+      () => resolveGithubRef('0xff-ai', 'ael', 'main'),
+      () => fetchGithubSpecFiles(COMMIT),
+    ]) {
+      expect(await captureError(run)).toMatchObject({
+        status: 502,
+        code: 'github_error',
+        message: 'GitHub returned an invalid response.',
+      });
+    }
+  });
 });
 
 /** Answers the tree request with `tree` and each raw file request with `raw(path)`. */

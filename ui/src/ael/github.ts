@@ -88,10 +88,10 @@ function unreachable(cause: unknown): never {
 }
 
 /**
- * GET a GitHub API resource. Rejects with a `GithubFetchError` unless the answer is a 2xx;
+ * GET a GitHub API resource as JSON. Rejects with a `GithubFetchError` unless a 2xx carries it;
  * `action` ("resolving a/b@main") names the request in the message of an unexpected status.
  */
-async function requestGithubApi(url: string, action: string, notFound: string): Promise<Response> {
+async function requestGithubApi(url: string, action: string, notFound: string): Promise<unknown> {
   const res = await fetch(url, {
     headers: { accept: 'application/vnd.github+json' },
   }).catch(unreachable);
@@ -112,7 +112,10 @@ async function requestGithubApi(url: string, action: string, notFound: string): 
       `GitHub returned ${res.status} while ${action}.`,
     );
   }
-  return res;
+  return res.json().catch((cause: unknown) => {
+    if (!(cause instanceof SyntaxError)) return unreachable(cause);
+    throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid response.');
+  });
 }
 
 /** Resolve a GitHub branch, tag, or `HEAD` ref to a full commit SHA (SHA-1 or SHA-256) via the public API. */
@@ -131,12 +134,12 @@ export async function resolveGithubRef(
   }
   const url = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/commits/${encodeURIComponent(ref)}`;
   const target = `${parsed.owner}/${parsed.repo}@${ref}`;
-  const res = await requestGithubApi(
+  const body = await requestGithubApi(
     url,
     `resolving ${target}`,
     `Public repository ${target} was not found.`,
   );
-  const parsedBody = GithubCommitResponse.safeParse(await res.json());
+  const parsedBody = GithubCommitResponse.safeParse(body);
   if (!parsedBody.success) {
     throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid commit SHA.');
   }
@@ -165,12 +168,12 @@ export async function fetchGithubSpecFiles(
   commit: GithubCommit,
 ): Promise<Record<string, Uint8Array>> {
   const treeUrl = `https://api.github.com/repos/${commit.owner}/${commit.repo}/git/trees/${commit.sha}?recursive=1`;
-  const treeRes = await requestGithubApi(
+  const tree = await requestGithubApi(
     treeUrl,
     `listing ${commit.owner}/${commit.repo}`,
     `Public repository ${commit.owner}/${commit.repo} at ${commit.sha.slice(0, 7)} was not found.`,
   );
-  const parsedTree = GithubTreeResponse.safeParse(await treeRes.json());
+  const parsedTree = GithubTreeResponse.safeParse(tree);
   if (!parsedTree.success) {
     throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid tree response.');
   }
