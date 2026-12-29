@@ -51,7 +51,7 @@ export function sourceChunks(after: number, total: number, size = SOURCE_CHUNK):
  * `run` over `items` with at most `limit` calls in flight, results in item order. The first
  * failure rejects and stops further calls from starting.
  */
-async function mapBounded<T, R>(
+export async function mapBounded<T, R>(
   items: readonly T[],
   limit: number,
   run: (item: T) => Promise<R>,

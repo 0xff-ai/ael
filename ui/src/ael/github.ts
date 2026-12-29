@@ -3,6 +3,7 @@
 // `raw.githubusercontent.com` (CORS-enabled and outside the GitHub API rate limit).
 import { z } from 'zod';
 import { ApiError } from './errors';
+import { mapBounded } from './source';
 
 interface GithubRepository {
   owner: string;
@@ -19,6 +20,8 @@ const REPO_PATTERN = /^[a-z0-9_.-]{1,100}$/i;
 
 const MAX_SPEC_FILES = 200;
 const MAX_TOTAL_BYTES = 5 * 1024 * 1024;
+/** Spec file downloads kept in flight at most. */
+const DOWNLOAD_CONCURRENCY = 8;
 
 function parseRepository(owner: string, repo: string): GithubRepository | undefined {
   if (!OWNER_PATTERN.test(owner) || !REPO_PATTERN.test(repo) || /^\.+$/.test(repo)) {
@@ -222,24 +225,22 @@ export async function fetchGithubSpecFiles(
 
   let totalBytes = 0;
   const files: Record<string, Uint8Array> = {};
-  await Promise.all(
-    entries.map(async (entry) => {
-      const encodedPath = entry.path.split('/').map(encodeURIComponent).join('/');
-      const rawUrl = `https://raw.githubusercontent.com/${commit.owner}/${commit.repo}/${commit.sha}/${encodedPath}`;
-      const res = await fetch(rawUrl).catch(unreachable);
-      if (!res.ok) {
-        throw new GithubFetchError(
-          res.status,
-          'github_error',
-          `Failed to fetch ${entry.path} from GitHub (${res.status}).`,
-        );
-      }
-      const bytes = new Uint8Array(await res.arrayBuffer().catch(unreachable));
-      totalBytes += bytes.byteLength;
-      checkTotalBytes(totalBytes);
-      files[entry.path] = bytes;
-    }),
-  );
+  await mapBounded(entries, DOWNLOAD_CONCURRENCY, async (entry) => {
+    const encodedPath = entry.path.split('/').map(encodeURIComponent).join('/');
+    const rawUrl = `https://raw.githubusercontent.com/${commit.owner}/${commit.repo}/${commit.sha}/${encodedPath}`;
+    const res = await fetch(rawUrl).catch(unreachable);
+    if (!res.ok) {
+      throw new GithubFetchError(
+        res.status,
+        'github_error',
+        `Failed to fetch ${entry.path} from GitHub (${res.status}).`,
+      );
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer().catch(unreachable));
+    totalBytes += bytes.byteLength;
+    checkTotalBytes(totalBytes);
+    files[entry.path] = bytes;
+  });
 
   return files;
 }

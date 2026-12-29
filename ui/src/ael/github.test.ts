@@ -275,4 +275,46 @@ describe('GitHub spec files', () => {
 
     expect(error).toMatchObject({ status: 413, code: 'spec_too_large' });
   });
+
+  it('keeps few downloads in flight and still fetches every file', async () => {
+    const paths = ['.ael/kcl.mod', ...Array.from({ length: 199 }, (_, i) => `.ael/${i}.k`)];
+    let inFlight = 0;
+    let peak = 0;
+    stubSpec(
+      paths.map((path) => ({ path })),
+      async (path) => {
+        peak = Math.max(peak, ++inFlight);
+        await new Promise((resolve) => setTimeout(resolve));
+        inFlight--;
+        return new Response(path);
+      },
+    );
+
+    const files = await fetchGithubSpecFiles(COMMIT);
+
+    expect(Object.keys(files).sort()).toEqual(paths.sort());
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(10);
+  });
+
+  it('starts no download after the first failure', async () => {
+    const requested = stubSpec(
+      ['.ael/kcl.mod', ...Array.from({ length: 99 }, (_, i) => `.ael/${i}.k`)].map((path) => ({
+        path,
+      })),
+      async (path) => new Response('', { status: path === '.ael/kcl.mod' ? 500 : 200 }),
+    );
+
+    const error = await captureError(() => fetchGithubSpecFiles(COMMIT));
+    const started = requested.length;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(error).toMatchObject({
+      status: 500,
+      code: 'github_error',
+      message: 'Failed to fetch .ael/kcl.mod from GitHub (500).',
+    });
+    expect(started).toBeLessThan(100);
+    expect(requested).toHaveLength(started);
+  });
 });
