@@ -166,3 +166,71 @@ describe('GitHub API failures', () => {
     }
   });
 });
+
+/** Answers the tree request with `tree` and each raw file request with `raw(path)`. */
+function stubSpec(
+  tree: { path: string; size?: number }[],
+  raw: (path: string) => Promise<Response>,
+) {
+  const requested: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.startsWith('https://api.github.com/')) {
+      return Response.json({ tree: tree.map((entry) => ({ ...entry, type: 'blob' })) });
+    }
+    const path = url.slice(url.indexOf('.ael/'));
+    requested.push(path);
+    return raw(path);
+  });
+  return requested;
+}
+
+describe('GitHub spec files', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns the bytes of every spec file', async () => {
+    stubSpec([{ path: '.ael/kcl.mod' }, { path: '.ael/system.k' }], async (path) => {
+      return new Response(path);
+    });
+
+    const files = await fetchGithubSpecFiles(COMMIT);
+
+    const text = Object.entries(files).map(([path, bytes]) => [
+      path,
+      new TextDecoder().decode(bytes),
+    ]);
+    expect(Object.fromEntries(text)).toEqual({
+      '.ael/kcl.mod': '.ael/kcl.mod',
+      '.ael/system.k': '.ael/system.k',
+    });
+  });
+
+  it.each([
+    [
+      'the request',
+      async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+    [
+      'the body',
+      async () =>
+        new Response(
+          new ReadableStream({
+            pull: (controller) => controller.error(new TypeError('Failed to fetch')),
+          }),
+        ),
+    ],
+  ])('reports a connection lost during %s of a file', async (_phase, raw) => {
+    stubSpec([{ path: '.ael/kcl.mod' }], raw);
+
+    const error = await captureError(() => fetchGithubSpecFiles(COMMIT));
+
+    expect(error).toMatchObject({
+      status: 502,
+      code: 'github_network',
+      message: 'Could not reach GitHub: Failed to fetch',
+    });
+  });
+});

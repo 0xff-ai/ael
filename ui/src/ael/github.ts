@@ -78,6 +78,15 @@ const GithubTreeResponse = z.object({
 
 type TreeEntry = z.infer<typeof GithubTreeEntry>;
 
+/** Rethrow a failed request or an interrupted body as a `GithubFetchError`. */
+function unreachable(cause: unknown): never {
+  throw new GithubFetchError(
+    502,
+    'github_network',
+    `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
+  );
+}
+
 /**
  * GET a GitHub API resource. Rejects with a `GithubFetchError` unless the answer is a 2xx;
  * `action` ("resolving a/b@main") names the request in the message of an unexpected status.
@@ -85,13 +94,7 @@ type TreeEntry = z.infer<typeof GithubTreeEntry>;
 async function requestGithubApi(url: string, action: string, notFound: string): Promise<Response> {
   const res = await fetch(url, {
     headers: { accept: 'application/vnd.github+json' },
-  }).catch((cause: unknown) => {
-    throw new GithubFetchError(
-      502,
-      'github_network',
-      `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
-  });
+  }).catch(unreachable);
   if (res.status === 404) {
     throw new GithubFetchError(404, 'github_not_found', notFound);
   }
@@ -207,7 +210,7 @@ export async function fetchGithubSpecFiles(
     entries.map(async (entry) => {
       const encodedPath = entry.path.split('/').map(encodeURIComponent).join('/');
       const rawUrl = `https://raw.githubusercontent.com/${commit.owner}/${commit.repo}/${commit.sha}/${encodedPath}`;
-      const res = await fetch(rawUrl);
+      const res = await fetch(rawUrl).catch(unreachable);
       if (!res.ok) {
         throw new GithubFetchError(
           res.status,
@@ -215,7 +218,7 @@ export async function fetchGithubSpecFiles(
           `Failed to fetch ${entry.path} from GitHub (${res.status}).`,
         );
       }
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const bytes = new Uint8Array(await res.arrayBuffer().catch(unreachable));
       totalBytes += bytes.byteLength;
       if (totalBytes > MAX_TOTAL_BYTES) {
         throw new GithubFetchError(
