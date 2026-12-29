@@ -5,9 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 pub use ael_ast::signature_compat::{CompatClass, SignatureCompat as PinnedChangeCompat};
-use ael_ast::{
-    IgnoreFilter, IndexConfig, SymbolIndex, SymbolKind, SymbolSpan, symbols_touching_lines,
-};
+use ael_ast::{IgnoreFilter, IndexConfig, SymbolKind, SymbolSpan, symbols_touching_lines};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedFile, Rule, Severity,
     SourceLoc, SymbolRef, VerifierRef,
@@ -437,8 +435,8 @@ impl<'a> BaseEntityReview<'a> {
 
     /// The base declaration a pinned signature was taken from, when exactly one matches.
     fn base_span(&self, name: &str, file: &str, after: &SymbolSpan) -> Option<&'a SymbolSpan> {
-        self.comparer
-            .before_index()
+        self.before
+            .index()
             .file(file)
             .iter()
             .filter(|span| span.kind() == after.kind() && symbol_pin_key(span) == name)
@@ -812,17 +810,15 @@ impl CodeDriftComparer<'_> {
     /// Reconstruct the trusted tree with its original production role.
     fn migration_projection(
         &self,
-        before_graph: &Graph,
-        trusted_index: &SymbolIndex,
+        trusted: &BoundWorkspace<'_>,
         head: &DiffTarget,
         base: &Pinfile,
         next: &Pinfile,
     ) -> Result<Option<Pinfile>> {
         let git = GitRepo::new(self.repo_root);
-        let trusted = BoundWorkspace::in_memory(before_graph, trusted_index);
         let revision = DiffTarget::Revision(self.base.clone());
         Ok((next.scheme == CURRENT_PIN_SCHEME
-            && matches_projection(&trusted, git, &revision, base)?
+            && matches_projection(trusted, git, &revision, base)?
             && matches_projection(self.after, git, head, next)?)
         .then(|| trusted.reproject_pins(base, CURRENT_PIN_SCHEME)))
     }
@@ -847,10 +843,11 @@ impl CodeDriftComparer<'_> {
         else {
             unreachable!("revision diff requires two bound revisions")
         };
+        let original = trusted_index.map(|index| BoundWorkspace::in_memory(before_graph, index));
+        let trusted = original.as_ref().unwrap_or(before_bound);
         let head_pin = pins.head.as_ref();
         let projection = if let Some((base, next)) = pins.migration() {
-            let projected =
-                self.migration_projection(before_graph, trusted_index, head, base, next)?;
+            let projected = self.migration_projection(trusted, head, base, next)?;
             match &projected {
                 Some(pin) if pin != next => review_migration(pin, next, &mut result.pinned_changes),
                 Some(_) => {}
@@ -865,7 +862,7 @@ impl CodeDriftComparer<'_> {
         };
         let base_pin = projection.as_ref().or(pins.base.as_ref());
         if let Some(base_pin) = base_pin {
-            self.evaluate_base_pinned_items(head, before_bound, base_pin, head_pin, &mut result)?;
+            self.evaluate_base_pinned_items(head, trusted, base_pin, head_pin, &mut result)?;
         }
 
         let evidence =

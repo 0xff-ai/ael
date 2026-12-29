@@ -513,6 +513,47 @@ fn blood_namespace_suffix_beats_a_source_alias_in_lookups() {
 }
 
 #[test]
+fn blood_pin_uses_base_visibility_when_an_ignored_namesake_enters_scope() {
+    let mut repo = TestRepo::new();
+    repo.write_fixture(
+        r#"
+        //- src/web.blood
+        namespace app; pub fn run() {}
+        //- other.blood
+        namespace outer.web.app; pub fn run() {}
+        //- copy.blood
+        namespace shadow.web.app; pub fn run() {}
+        //- .ael/system.k
+        ael.Component("web") {
+            **_doc, binds = [impl.Bind {code = [impl.File("src/web.blood"), impl.Symbol("web.app.run")]}]
+        }
+        ael.Component("copy") { **_doc, binds = [impl.Bind {code = [impl.File("copy.blood")]}] }
+        ael.Operation("run") {
+            **_doc, owner = ref.Component("web")
+            binds = [impl.Bind {code = [impl.Symbol("web.app.run"), impl.Symbol("src.web.app.run")]}]
+        }
+    "#,
+    );
+    configure(&repo, "experimental=['lang:blood']\nignore=['copy.blood']");
+    open_engine(&repo).pin().unwrap();
+    repo.commit("pin with copy ignored");
+    configure(&repo, "experimental=['lang:blood']");
+    repo.write("copy.blood", "namespace shadow.web.app; pub fn probe() {}");
+    repo.write(
+        "other.blood",
+        "namespace inner.web.app; pub fn run(x: i32) {}",
+    );
+    let diff = open_engine(&repo).diff(&GitRev::head(), &Worktree).unwrap();
+    assert!(
+        diff.drift_findings
+            .iter()
+            .any(|d| d.rule == Rule::DriftSignatureChanged),
+        "{:?}",
+        diff.pinned_changes
+    );
+}
+
+#[test]
 fn blood_root_test_keeps_its_module_name_beside_a_nested_namesake() {
     let repo = TestRepo::from_fixture(
         r#"

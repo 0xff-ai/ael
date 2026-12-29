@@ -78,7 +78,7 @@ pub(crate) enum DriftMode<'a> {
     Revisions {
         before: &'a BoundWorkspace<'a>,
         pins: RevisionPins,
-        trusted_index: &'a SymbolIndex,
+        trusted_index: Option<&'a SymbolIndex>,
     },
 }
 
@@ -115,7 +115,7 @@ impl<'a> CodeDriftComparer<'a> {
         before_bound: &'a BoundWorkspace<'a>,
         after_bound: &'a BoundWorkspace<'a>,
         pins: RevisionPins,
-        trusted_index: &'a SymbolIndex,
+        trusted_index: Option<&'a SymbolIndex>,
     ) -> Self {
         Self {
             repo_root,
@@ -126,13 +126,6 @@ impl<'a> CodeDriftComparer<'a> {
                 trusted_index,
             },
             after: after_bound,
-        }
-    }
-
-    pub(crate) const fn before_index(&self) -> &'a SymbolIndex {
-        match self.mode {
-            DriftMode::Workspace { before, .. } => before,
-            DriftMode::Revisions { before, .. } => before.index(),
         }
     }
 
