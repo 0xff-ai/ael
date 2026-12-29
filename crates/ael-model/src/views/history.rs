@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{GoverningDecision, SourceLoc};
-use crate::entity::{AssumptionStatus, Entity, EntityKey, EntityKind, Regime};
+use crate::entity::{Entity, EntityKey, EntityKind, Regime};
 use crate::graph::{EdgeRel, ParsedTradeoff};
 use crate::views::contract::ItemError;
 use crate::workspace::Workspace;
@@ -21,7 +21,6 @@ pub struct HistoryAssumption {
     pub title: String,
     pub statement: String,
     pub if_broken: String,
-    pub status: AssumptionStatus,
 }
 
 impl HistoryAssumption {
@@ -32,7 +31,6 @@ impl HistoryAssumption {
             title: entity.title.clone(),
             statement: entity.statement.clone(),
             if_broken: assumption.if_broken.clone(),
-            status: assumption.status,
         })
     }
 }

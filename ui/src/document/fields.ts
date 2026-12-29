@@ -110,7 +110,7 @@ export const PLACEMENT: Placements = {
     sides: 'section',
     assumes: 'table',
   },
-  assumption: { if_broken: 'prose', status: 'table' },
+  assumption: { if_broken: 'prose' },
 };
 
 /**
@@ -188,7 +188,7 @@ export const DENSITY: DensityTable = {
     assumes: 'full',
   },
   tradeoff: { via: 'full', sides: 'full', assumes: 'full' },
-  assumption: { if_broken: 'prose', status: 'full' },
+  assumption: { if_broken: 'prose' },
 };
 
 /** Whether `density` writes a field of density `field` inline. */

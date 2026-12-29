@@ -228,13 +228,6 @@ impl Scn {
     fn tradeoff(self, id: &str, raw: Value) -> Self {
         self.entity(K::Tradeoff, id, raw)
     }
-    fn assumption(self, id: &str, status: &str) -> Self {
-        self.entity(
-            K::Assumption,
-            id,
-            json!({ "statement": id, "if_broken": "broken", "status": status }),
-        )
-    }
     fn impl_bind(mut self, bind: ImplBinding) -> Self {
         self.impl_binds.push(bind);
         self
@@ -426,7 +419,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             ],
             "assumes": [rasm("asm_fsync")]
         })),
-        (K::Assumption, "asm_fsync", json!({ "statement": "Kernel honors fsync barriers", "if_broken": "Committed writes may disappear on power loss", "status": "active" })),
+        (K::Assumption, "asm_fsync", json!({ "statement": "Kernel honors fsync barriers", "if_broken": "Committed writes may disappear on power loss" })),
     ]
     .into_iter()
     .map(|(k, id, raw)| (k, make_entity(k, id, raw)))
@@ -933,13 +926,11 @@ fn call_state_access_and_lint_checks() {
             json!({ "calls": [ro("op_b")], "reads": [rs("secret_store")] }),
         )
         .req("orphan_req", json!({ "statement": "Must be fast" }))
-        .assumption("asm_broken", "challenged")
         .priv_of("a", Priv::Untrusted)
         .conf_of(K::State, "secret_store", Conf::Secret)
         .build();
 
     assert!(g.has_errors());
-    assert!(!g.has_rule(Rule::LintChallengedAssumption));
     let ws = Workspace::new(WorkspaceContext::default(), g, Vec::new());
     assert_eq!(
         ws.graph.rules(),
@@ -948,7 +939,6 @@ fn call_state_access_and_lint_checks() {
             Rule::ArchStateAccess,
             Rule::SecurityTaint,
             Rule::LintOrphanRequirement,
-            Rule::LintChallengedAssumption,
         ])
     );
     assert!(
@@ -2073,40 +2063,23 @@ fn waiver_rule_is_strict_explicit_id_only() {
 }
 
 #[test]
-fn challenged_assumptions_and_apply_waivers() {
+fn apply_waivers_and_canonical_workspace_validation() {
     use WaiverRule as WR;
-    let g = Scn::new()
-        .cmp("caller")
-        .assumption("old_asm", "challenged")
-        .assumption("untracked_asm", "challenged")
-        .build();
-    let (asm_old, asm_untracked, caller) = (
-        key(K::Assumption, "old_asm"),
-        key(K::Assumption, "untracked_asm"),
-        key(K::Component, "caller"),
-    );
+    let g = Scn::new().cmp("caller").build();
+    let caller = key(K::Component, "caller");
 
     let mut chg = make_change("change.migrate");
-    chg.motivated_by = vec![asm_old];
     chg.waivers = vec![
         waiver(WR::Rule(Rule::ArchForbiddenDep), vec![caller.clone()]),
         waiver(WR::Rule(Rule::LintOrphanRequirement), vec![caller.clone()]),
         waiver(WR::Rule(Rule::SpecUnresolvedRef), vec![caller.clone()]),
     ];
 
-    let mut ws = Workspace {
+    let ws = Workspace {
         graph: g,
         active_changes: vec![chg],
         ..Workspace::default()
     };
-
-    let asm_diags = ws.evaluate_challenged_assumptions();
-    assert_eq!(asm_diags.len(), 1);
-    assert_eq!(asm_diags[0].rule, Rule::LintChallengedAssumption);
-    assert_eq!(asm_diags[0].entity, Some(asm_untracked.clone()));
-
-    ws.active_changes[0].motivated_by.push(asm_untracked);
-    assert!(ws.evaluate_challenged_assumptions().is_empty());
 
     let mut diags = vec![
         Diagnostic::new(Rule::ArchForbiddenDep, "temp dep").with_entity(caller.clone()),
@@ -2124,31 +2097,14 @@ fn challenged_assumptions_and_apply_waivers() {
             .any(|u| u.rule == WR::Rule(Rule::LintOrphanRequirement))
     );
 
-    // Canonical `Workspace::new` static validation emits unaddressed challenged assumptions and
-    // invalid waivers exactly once, and omits addressed challenged assumptions.
-    let g2 = Scn::new()
-        .cmp("core")
-        .assumption("addressed", "challenged")
-        .assumption("unaddressed", "challenged")
-        .build();
+    // Canonical `Workspace::new` static validation emits invalid waivers exactly once.
+    let g2 = Scn::new().cmp("core").build();
     let mut migrate = make_change("change.migrate");
-    migrate.motivated_by = vec![key(K::Assumption, "addressed")];
     migrate.waivers = vec![waiver(
         WR::Unknown("spec/*".to_string()),
         vec![key(K::Component, "core")],
     )];
     let validated = Workspace::new(WorkspaceContext::default(), g2, vec![migrate]);
-    let challenged: Vec<_> = validated
-        .graph
-        .diagnostics
-        .iter()
-        .filter(|d| d.rule == Rule::LintChallengedAssumption)
-        .collect();
-    assert_eq!(challenged.len(), 1, "{challenged:#?}");
-    assert_eq!(
-        challenged[0].entity,
-        Some(key(K::Assumption, "unaddressed"))
-    );
     let invalid_waivers: Vec<_> = validated
         .graph
         .diagnostics

@@ -6,8 +6,8 @@ use ael_model::{ChangeReport, Diagnostic, Graph, Rule, Workspace};
 use crate::git::GitRev;
 
 /// Evaluate Git-backed `arch/deprecated-caller` across active `Change`s and apply scoped waivers
-/// (static `Change` reference/waiver validation and `lint/challenged-assumption` are already
-/// evaluated once on [`Workspace`]), delegating `base` graph compilation to `load_base_graph`.
+/// (static `Change` reference/waiver validation is already evaluated once on [`Workspace`]),
+/// delegating `base` graph compilation to `load_base_graph`.
 pub(crate) fn evaluate_changes_with_base_loader<F>(
     ws: &Workspace,
     diagnostics: &mut Vec<Diagnostic>,

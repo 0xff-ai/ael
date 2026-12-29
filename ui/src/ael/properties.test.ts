@@ -177,7 +177,7 @@ function stubBody(kind: EntityKind): EntityBody {
     case 'tradeoff':
       return { Tradeoff: {} };
     case 'assumption':
-      return { Assumption: { if_broken: 'breaks', status: 'active' } };
+      return { Assumption: { if_broken: 'breaks' } };
   }
 }
 

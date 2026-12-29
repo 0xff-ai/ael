@@ -120,7 +120,6 @@ export const Rule = z.enum([
   'verify/rerun-required',
   'lint/orphan-requirement',
   'lint/unverified-invariant',
-  'lint/challenged-assumption',
   'lint/unused-regime-field',
   'index/manifest-rejected',
   'index/source-decoded',
@@ -439,10 +438,7 @@ export type AnchoredSymbolDto = z.infer<typeof AnchoredSymbolDto>;
 export const AssumptionRef = z.strictObject({ id: EntityId, kind: z.literal('assumption') });
 export type AssumptionRef = z.infer<typeof AssumptionRef>;
 
-export const AssumptionStatus = z.enum(['active', 'challenged']);
-export type AssumptionStatus = z.infer<typeof AssumptionStatus>;
-
-export const AssumptionSpec = z.strictObject({ if_broken: z.string(), status: AssumptionStatus });
+export const AssumptionSpec = z.strictObject({ if_broken: z.string() });
 export type AssumptionSpec = z.infer<typeof AssumptionSpec>;
 
 export const BindingAdvisory = z.discriminatedUnion('kind', [
@@ -1705,7 +1701,6 @@ export const HistoryAssumption = z.strictObject({
   if_broken: z.string(),
   key: EntityKey,
   statement: z.string(),
-  status: AssumptionStatus,
   title: z.string(),
 });
 export type HistoryAssumption = z.infer<typeof HistoryAssumption>;

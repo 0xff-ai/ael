@@ -1176,26 +1176,17 @@ mod tests {
     }
 
     #[test]
-    fn wasm_check_evaluates_challenged_assumptions_and_waivers_once() {
+    fn wasm_check_evaluates_waivers_once() {
         let repo = TestRepo::non_git();
         repo.with_kcl_mod("demo", &[]).write_fixture(
             r#"
                 //- .ael/system.k
                 ael.Component("core") { title = "Core", statement = "Core service." }
-                ael.Assumption("addressed") {
-                    title = "Addressed", statement = "Single-node clock."
-                    if_broken = "Clock skew breaks ordering.", status = "challenged"
-                }
-                ael.Assumption("unaddressed") {
-                    title = "Unaddressed", statement = "Disk never stalls."
-                    if_broken = "Tail latency spikes.", status = "challenged"
-                }
 
                 //- .ael/changes/migrate.k
                 change.Change("migrate") {
-                    title = "Migrate", statement = "Replace clock assumption."
+                    title = "Migrate", statement = "Replace the wall clock."
                     rationale = "Adopt hybrid logical clocks."
-                    motivated_by = [ref.Assumption("addressed")]
                     waivers = [
                         change.Waiver {
                             rule = "spec/*"
@@ -1208,26 +1199,6 @@ mod tests {
         );
 
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
-        let challenged: Vec<_> = bundle
-            .check
-            .diagnostics
-            .iter()
-            .filter(|d| d.rule == ael_model::Rule::LintChallengedAssumption)
-            .collect();
-        assert_eq!(
-            challenged.len(),
-            1,
-            "expected only unaddressed challenged assumption once, got: {challenged:#?}"
-        );
-        assert_eq!(
-            challenged[0]
-                .entity
-                .as_ref()
-                .map(ToString::to_string)
-                .as_deref(),
-            Some("assumption.unaddressed")
-        );
-
         let invalid_waivers: Vec<_> = bundle
             .check
             .diagnostics

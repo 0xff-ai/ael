@@ -632,11 +632,10 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         .filter(|e| matches!(e.key.kind, EntityKind::Decision | EntityKind::Assumption))
         .map(|item| {
             let mut details = Vec::new();
-            if let Some(asm) = item.as_assumption() {
-                details.push(DetailItem::line(format!("status: {}", asm.status)));
-                if !asm.if_broken.is_empty() {
-                    details.push(DetailItem::line(format!("if_broken: {}", asm.if_broken)));
-                }
+            if let Some(asm) = item.as_assumption()
+                && !asm.if_broken.is_empty()
+            {
+                details.push(DetailItem::line(format!("if_broken: {}", asm.if_broken)));
             }
             if let Some(dec) = item.as_decision() {
                 if let Some(rationale) = item.rationale.as_deref()

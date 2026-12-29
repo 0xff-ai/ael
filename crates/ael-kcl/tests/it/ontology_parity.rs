@@ -9,8 +9,8 @@ use std::str::FromStr;
 
 use ael_kcl::{ONTOLOGY_FILES, PACK_FILES, load_ontology_reference};
 use ael_model::{
-    AssumptionStatus, Confidentiality, DataIntegrity, EntityKind, FlowMode, InvariantCategory,
-    Mechanism, Privilege, StateAccess, TradeoffDirection, VariantArray as _, VerifierKind,
+    Confidentiality, DataIntegrity, EntityKind, FlowMode, InvariantCategory, Mechanism, Privilege,
+    StateAccess, TradeoffDirection, VariantArray as _, VerifierKind,
 };
 use walkdir::WalkDir;
 
@@ -211,7 +211,6 @@ fn all_ontology_string_unions_match_ael_model_enums() {
     check_named!("StateAccess", StateAccess::VARIANTS);
     check_named!("FlowMode", FlowMode::VARIANTS);
     check_named!("TradeoffDirection", TradeoffDirection::VARIANTS);
-    check_named!("AssumptionStatus", AssumptionStatus::VARIANTS);
 
     let actual_named: BTreeSet<&str> = named_unions.keys().copied().collect();
     assert_eq!(

@@ -665,7 +665,7 @@ fn task_rules() -> TestRepo {
             }
             ael.Assumption("storage") {
                 title = "Stable medium", statement = "The device honors a sync."
-                status = "challenged", if_broken = "A confirmed job can disappear."
+                if_broken = "A confirmed job can disappear."
             }
             ael.Invariant("durable") {
                 title = "Durable", statement = "Confirm only after sync."
@@ -724,7 +724,6 @@ fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
             serde_json::json!([{ "confirm": ["synced"], "mode": ["local", "remote"] }])
         );
         assert_eq!(wire["invariants"][1]["holds_in"][0]["mode"][0], "offline");
-        assert_eq!(wire["assumptions"][0]["status"], "challenged");
         if path == "src/tasks.rs" {
             let publish = &wire["operations"]["operation.publish"];
             let confirm = &wire["operations"]["operation.confirm"];

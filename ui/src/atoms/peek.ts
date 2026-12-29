@@ -65,7 +65,7 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
       case 'tradeoff':
         return [...fact('via', body.spec.via), ...fact('assumes', body.spec.assumes)];
       case 'assumption':
-        return fact('status', body.spec.status, true);
+        return [];
     }
   })();
   return facts.slice(0, PEEK_FACTS);
