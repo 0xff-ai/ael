@@ -15,7 +15,7 @@
         "crates::ael-wasm::src::snapshot::tests::file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution": {
           "file": "crates/ael-wasm/src/snapshot.rs",
           "signature_hash": "6daa2bfcef82de0e61efae660a1b3c030876ca47018cdee212f77c3622a86639",
-          "body_hash": "7926e1ca58219f6c758b45746b3bb8ccfb8f90461c9e9c8d78a110fd5aa947de"
+          "body_hash": "53467d8973641f2b2dc0cea9bb75dee87a9a25f0514b38bf40fa5e15e20e4e71"
         },
         "crates::ael-wasm::src::snapshot::tests::wasm_bundle_matches_every_registered_workbench_schema": {
           "file": "crates/ael-wasm/src/snapshot.rs",

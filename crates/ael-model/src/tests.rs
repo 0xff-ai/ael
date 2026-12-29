@@ -207,7 +207,7 @@ impl Scn {
         self.flow_with(id, json!({ "steps": steps }))
     }
     fn flow_with(self, id: &str, raw: Value) -> Self {
-        self.merge(K::Flow, id, json!({ "mode": "pipeline" }), raw)
+        self.merge(K::Flow, id, json!({}), raw)
     }
     fn inv(self, id: &str, category: &str, scope: &[&str]) -> Self {
         let mut obj = json!({ "category": category, "statement": format!("{id} invariant") });
@@ -399,7 +399,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "arity": -3, "flags": ["write", "fast"], "ext_ref": { "id": "fs", "kind": "component" }
         })),
         (K::Flow, "write_path", json!({
-            "mode": "pipeline", "trigger": ro("append"), "watches": [rs("wal_log")], "recovers": [rs("wal_log")],
+            "trigger": ro("append"), "watches": [rs("wal_log")], "recovers": [rs("wal_log")],
             "steps": [step_err(ro("append"), ro("seal")), step(rc("storage")), step_text("emit metrics")],
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),

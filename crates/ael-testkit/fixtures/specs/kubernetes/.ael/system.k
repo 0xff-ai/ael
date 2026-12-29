@@ -303,7 +303,6 @@ ael.Operation("bind_pod") {
 }
 
 ael.Flow("deployment_reconcile") {
-    mode = "reconcile"
     title = "Deployment reconcile"
     statement = "Level-triggered reconciliation loop converging Deployment desired state with observed Pods."
     trigger = "watch: state.deployments | state.pods changes in state.informer_cache"
@@ -318,7 +317,6 @@ ael.Flow("deployment_reconcile") {
 }
 
 ael.Flow("kubelet_pod_sync") {
-    mode = "reconcile"
     title = "kubelet pod sync"
     statement = "Node-level reconciliation loop syncing assigned Pod specs with CRI containers and CNI networking."
     trigger = "watch: Pods assigned to this node OR periodic housekeeping sync"

@@ -103,12 +103,10 @@ rationale = "Middleware shares the parent transport."
 affects = [ref.Component("middleware")]
 }
 ael.Flow("validate") {
-mode = "pipeline"
 title = "Fixture", statement = "Validate."
 steps = [ael.Step {run = ref.Operation("authorize")}]
 }
 ael.Flow("request") {
-mode = "pipeline"
 title = "Fixture", statement = "Handle a request."
 steps = [ael.Step {run = ref.Flow("validate")}]
 }

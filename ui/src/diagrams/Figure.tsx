@@ -209,14 +209,12 @@ interface DiagramHeaderProps {
   title: ReactNode;
   /** The mono line under the title (the entity key). */
   sub?: string;
-  /** Right-aligned on the mono line (a flow's mode). */
-  aside?: string;
   /** Right-aligned on the title line (a link to another view of the same thing). */
   action?: ReactNode;
 }
 
 /** Kind icon, diagram title, and a mono line under it. */
-export function DiagramHeader({ kind, title, sub, aside, action }: DiagramHeaderProps) {
+export function DiagramHeader({ kind, title, sub, action }: DiagramHeaderProps) {
   return (
     <header className="mb-5 flex flex-col gap-1">
       <div className="flex items-center gap-2">
@@ -224,12 +222,7 @@ export function DiagramHeader({ kind, title, sub, aside, action }: DiagramHeader
         <h3 className="t-subtitle">{title}</h3>
         {action !== undefined && <span className="ml-auto">{action}</span>}
       </div>
-      {(sub !== undefined || aside !== undefined) && (
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="t-mono-s">{sub}</span>
-          {aside !== undefined && <span className="t-caps text-ink">{aside}</span>}
-        </div>
-      )}
+      {sub !== undefined && <span className="t-mono-s">{sub}</span>}
     </header>
   );
 }

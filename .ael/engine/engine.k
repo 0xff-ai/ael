@@ -142,7 +142,6 @@ ael.Operation("evaluate_changes") {
 ael.Flow("check_pipeline") {
     title = "Check pipeline"
     statement = "A native check combines compiled intent and indexed evidence before reporting which obligations fail."
-    mode = "pipeline"
     trigger = "A developer, hook or CI job requests verification."
     description = "These are logical stages. The engine resolves protection first and may reuse cached stages or read source concurrently."
     steps = [

@@ -55,11 +55,7 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
           ...fact('writes', body.spec.writes),
         ];
       case 'flow':
-        return [
-          ...fact('mode', body.spec.mode, true),
-          ...fact('trigger', body.spec.trigger),
-          ...fact('watches', body.spec.watches),
-        ];
+        return [...fact('trigger', body.spec.trigger), ...fact('watches', body.spec.watches)];
       case 'decision':
         return [...fact('affects', body.spec.affects), ...fact('assumes', body.spec.assumes)];
       case 'tradeoff':

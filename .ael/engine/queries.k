@@ -136,7 +136,6 @@ ael.Operation("compare_revisions") {
 
 ael.Flow("evidence_review") {
     title = "Review intentional drift"
-    mode = "pipeline"
     statement = "A maintainer investigates drift, updates accepted hashes and reviews the resulting differences against the same trusted base."
     trigger = "A developer intentionally changes a bound signature or verifier."
     steps = [

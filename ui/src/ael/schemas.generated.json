@@ -2008,11 +2008,6 @@
         ],
         "type": "string"
       },
-      "FlowMode": {
-        "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
-        "enum": ["pipeline", "reconcile", "loop", "recovery"],
-        "type": "string"
-      },
       "FlowRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -2032,9 +2027,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Flow` entity (`schema/ael/behavior.k`).",
         "properties": {
-          "mode": {
-            "$ref": "#/$defs/FlowMode"
-          },
           "preserves": {
             "items": {
               "$ref": "#/$defs/InvariantRef"
@@ -2077,7 +2069,6 @@
             "type": "array"
           }
         },
-        "required": ["mode"],
         "type": "object"
       },
       "Gap": {
@@ -8403,11 +8394,6 @@
         ],
         "type": "string"
       },
-      "FlowMode": {
-        "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
-        "enum": ["pipeline", "reconcile", "loop", "recovery"],
-        "type": "string"
-      },
       "FlowRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -8427,9 +8413,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Flow` entity (`schema/ael/behavior.k`).",
         "properties": {
-          "mode": {
-            "$ref": "#/$defs/FlowMode"
-          },
           "preserves": {
             "items": {
               "$ref": "#/$defs/InvariantRef"
@@ -8472,7 +8455,6 @@
             "type": "array"
           }
         },
-        "required": ["mode"],
         "type": "object"
       },
       "Gap": {
@@ -11727,11 +11709,6 @@
         ],
         "type": "string"
       },
-      "FlowMode": {
-        "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
-        "enum": ["pipeline", "reconcile", "loop", "recovery"],
-        "type": "string"
-      },
       "FlowRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -11751,9 +11728,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Flow` entity (`schema/ael/behavior.k`).",
         "properties": {
-          "mode": {
-            "$ref": "#/$defs/FlowMode"
-          },
           "preserves": {
             "items": {
               "$ref": "#/$defs/InvariantRef"
@@ -11796,7 +11770,6 @@
             "type": "array"
           }
         },
-        "required": ["mode"],
         "type": "object"
       },
       "Gap": {

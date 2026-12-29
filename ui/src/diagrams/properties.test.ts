@@ -5,7 +5,6 @@ import { buildGraph, type Graph } from '../ael/graph';
 import { type EntityKey, keyOf } from '../ael/keys';
 import type {
   Edge,
-  FlowMode,
   FlowSpec,
   FlowStep,
   OperationFootprint,
@@ -77,13 +76,6 @@ const shortWordGen = gs.fromRegex('[a-z][a-z0-9_]{0,10}');
 const shortTextGen = gs
   .arrays(shortWordGen, { minSize: 1, maxSize: 8 })
   .map((words) => words.join(' '));
-const flowModeGen: gs.PrintableGenerator<FlowMode> = gs.sampledFrom([
-  'pipeline',
-  'reconcile',
-  'loop',
-  'recovery',
-]);
-
 const opRefGen = shortWordGen.map((id) => ({ kind: 'operation' as const, id }));
 const stateRefGen = shortWordGen.map((id) => ({ kind: 'state' as const, id }));
 const compRefGen = shortWordGen.map((id) => ({ kind: 'component' as const, id }));
@@ -154,7 +146,6 @@ describe('Hegel properties: diagram layouts', () => {
   it('layoutFlowLine produces finite, non-negative, in-bounds geometry', () =>
     hegel.test((tc) => {
       const scale = tc.draw(measureScaleGen, 'scale');
-      const mode = tc.draw(flowModeGen, 'mode');
       const stepCount = tc.draw(gs.integers({ minValue: 0, maxValue: 6 }));
       const steps: FlowStep[] = [];
       for (let i = 0; i < stepCount; i++) {
@@ -186,7 +177,6 @@ describe('Hegel properties: diagram layouts', () => {
       const hasRecovers = tc.draw(gs.booleans());
       const hasPreserves = tc.draw(gs.booleans());
       const spec: FlowSpec = {
-        mode,
         steps,
         ...(hasTrigger
           ? {

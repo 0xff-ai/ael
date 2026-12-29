@@ -179,6 +179,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Breaking:** `mode` on `ael.Flow` and `FlowMode` are gone. Delete it. The
+  check that `recovery` requires `recovers` is gone; `recovers` stays optional.
 - **Breaking:** `impl.label`, `@ael-label` comments, label pins and the rule
   `drift/label-modified` are gone. Bind a test that fails without the marked
   code. To keep a hash of the code itself, list its function in `verifiers`.

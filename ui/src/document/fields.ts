@@ -90,7 +90,6 @@ export const PLACEMENT: Placements = {
   },
   // The flow line draws trigger, watches and recovers above the steps.
   flow: {
-    mode: 'table',
     trigger: 'section',
     watches: 'section',
     recovers: 'section',
@@ -173,7 +172,6 @@ export const DENSITY: DensityTable = {
     preserves: 'full',
   },
   flow: {
-    mode: 'full',
     trigger: 'full',
     watches: 'full',
     recovers: 'full',

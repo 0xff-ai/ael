@@ -833,7 +833,7 @@ mod tests {
                     ]
                 }
                 ael.Flow("submit") {
-                    title = "Submit", statement = "Submit a job.", mode = "pipeline"
+                    title = "Submit", statement = "Submit a job."
                     steps = [ael.Step {run = ref.Operation("enqueue")}]
                 }
                 ael.Operation("unrelated") {

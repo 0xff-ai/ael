@@ -597,7 +597,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                 details.push(DetailItem::ordered("steps:", steps));
             }
             append_extra_fields(&flow.extra, &[], &mut details);
-            Some(row(flow, &format!(" [mode: {}]", spec.mode), details))
+            Some(row(flow, "", details))
         })
         .collect();
 

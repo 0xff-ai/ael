@@ -73,7 +73,7 @@ export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
   return (
     <>
       {hasHead && (
-        // Continues the field table above it (`mode` is always there), so only the row gap.
+        // Continues the field table above it, so only the row gap.
         <div className="pt-1.5">
           <Rows>
             {trigger !== undefined && (
