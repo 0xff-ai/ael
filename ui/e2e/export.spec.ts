@@ -96,3 +96,15 @@ test('an exported site browses, reloads and switches workspaces from its files a
   await expect(map).toBeVisible();
   expect(failures).toEqual([]);
 });
+
+test('an exported site pins the theme its route names before first paint', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  // Without the app, what is on the page is what index.html decided.
+  await page.route('**/assets/*.js', (route) => route.abort());
+  const html = page.locator('html');
+  await page.goto(`${site}#/w/self/file/.ael/system.k?theme=dark#L65-L70`);
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await page.goto('about:blank');
+  await page.goto(`${site}#/w/self`);
+  await expect(html).toHaveAttribute('data-theme', 'light');
+});
