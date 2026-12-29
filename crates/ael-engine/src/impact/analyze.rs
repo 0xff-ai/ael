@@ -284,8 +284,22 @@ impl RawFileChange {
         } else {
             after
         };
+        // A workspace manifest can replace a source module at the same path.
+        let previous_owners = if before.has_spec
+            && let Some(path) = self.paths().0
+            && before.index.contains_file(path)
+        {
+            before
+                .bound
+                .file_components(path)
+                .into_iter()
+                .map(ToString::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
         if current.index.is_manifest(primary) {
-            return (ImpactFileClass::NonSource, Vec::new(), Vec::new());
+            return (ImpactFileClass::NonSource, Vec::new(), previous_owners);
         }
         if ael_langs::builtins()
             .language_for_path(Path::new(primary))
@@ -310,17 +324,6 @@ impl RawFileChange {
             after
                 .bound
                 .file_components(primary)
-                .into_iter()
-                .map(ToString::to_string)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let previous_owners: Vec<String> = if before.has_spec {
-            let path = old_path.unwrap_or(primary);
-            before
-                .bound
-                .file_components(path)
                 .into_iter()
                 .map(ToString::to_string)
                 .collect()
@@ -661,10 +664,7 @@ impl RawFileChange {
         before: &ImpactSnapshot<'_>,
         after: &ImpactSnapshot<'_>,
     ) -> Vec<ImpactSymbolChange> {
-        if matches!(
-            class,
-            ImpactFileClass::Spec | ImpactFileClass::NonSource | ImpactFileClass::Ignored
-        ) {
+        if matches!(class, ImpactFileClass::Spec | ImpactFileClass::Ignored) {
             return Vec::new();
         }
         let (old_file, new_file) = self.paths();

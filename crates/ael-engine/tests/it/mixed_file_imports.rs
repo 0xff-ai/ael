@@ -715,6 +715,63 @@ impl.Bind(ref.component("helpers")) { code=[impl.package("ui")] }
 }
 
 #[test]
+fn blood_workspace_module_can_become_a_manifest_and_back() {
+    let mut repo = TestRepo::new();
+    configure(&repo, "experimental=['lang:blood']");
+    let file = "tools/workspace.blood";
+    let code = "pub fn helper() {}\ntest \"workspace helper\" { helper() }";
+    repo.spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("tools") { title="Tools", statement="Manage workspaces." }
+impl.Bind(ref.component("tools")) { code=[impl.glob("tools/**/*.blood")] }
+"#,
+        ),
+    )
+    .write(file, code)
+    .write("tools/app/package.blood", r#"Package { name: "app" }"#)
+    .write("tools/app/main.blood", "pub fn main() {}");
+    let impact = |repo: &TestRepo| {
+        open_engine(repo)
+            .diff_impact(
+                &ael_engine::GitRev::head(),
+                &ael_engine::DiffTarget::Worktree,
+                &[file.into()],
+            )
+            .unwrap()
+    };
+    repo.commit("ordinary source");
+    repo.write(file, r#"Workspace { members: ["app"] }"#);
+    let removed = impact(&repo);
+    assert_eq!(
+        removed.files[0].class,
+        ael_engine::ImpactFileClass::NonSource
+    );
+    assert!(removed.files[0].owners.is_empty());
+    assert_eq!(removed.files[0].previous_owners, ["component.tools"]);
+    assert_eq!(removed.symbols.len(), 2);
+    assert!(
+        removed
+            .symbols
+            .iter()
+            .all(|s| s.change == ael_engine::ImpactSymbolChangeKind::Deleted)
+    );
+    repo.commit("workspace manifest");
+    repo.write(file, code);
+    let added = impact(&repo);
+    assert!(added.files[0].previous_owners.is_empty());
+    assert_eq!(added.files[0].owners, ["component.tools"]);
+    assert_eq!(added.symbols.len(), 2);
+    assert!(
+        added
+            .symbols
+            .iter()
+            .all(|s| s.change == ael_engine::ImpactSymbolChangeKind::Added)
+    );
+}
+
+#[test]
 fn blood_manifest_edits_refresh_ownership_and_report_lost_edges_without_claiming_the_manifest() {
     let mut repo = TestRepo::new();
     configure(&repo, "experimental=['lang:blood']");
