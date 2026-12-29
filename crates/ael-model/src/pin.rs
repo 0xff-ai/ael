@@ -218,15 +218,40 @@ impl PinnedEntity {
     }
 }
 
+impl SymbolRef {
+    /// Rank a stored name without a source index. For file#symbol keys a direct
+    /// namespace match wins over the module alias, as it does during binding.
+    #[must_use]
+    pub fn pin_match_rank(&self, key: &str, file: &str) -> Option<u8> {
+        let Some(symbol) = key.strip_prefix(file).and_then(|s| s.strip_prefix('#')) else {
+            return self.matches_canonical(key).then_some(1);
+        };
+        let name = self.name.replace('.', "::");
+        if self.matches_canonical(symbol) {
+            return Some(u8::from(symbol != name));
+        }
+        let (stem, _) = file.rsplit_once('.')?;
+        let alias = format!("{}::{symbol}", stem.replace(['/', '.'], "::"));
+        self.matches_canonical(&alias)
+            .then_some(2 + u8::from(alias != name))
+    }
+}
+
 fn only_match<'a>(
     symbol: &SymbolRef,
     files: impl Iterator<Item = (&'a String, &'a String)>,
 ) -> Option<&'a str> {
-    let mut matches = files.filter(|(canonical, _)| symbol.matches_canonical(canonical));
-    match (matches.next(), matches.next()) {
-        (Some((_, file)), None) => Some(file),
-        _ => None,
+    let mut best = u8::MAX;
+    let mut found = None;
+    for (key, file) in files {
+        if let Some(rank) = symbol.pin_match_rank(key, file)
+            && rank <= best
+        {
+            found = (rank < best).then_some(file.as_str());
+            best = rank;
+        }
     }
+    found
 }
 
 /// Pinned BLAKE3 file content digest for an `impl.File(...)` verifier.
@@ -236,7 +261,7 @@ pub struct PinnedFile {
 }
 
 /// Pinned BLAKE3 signature digest for an anchored `code` `impl.Symbol(...)` entry, keyed by
-/// canonical AST symbol name (including the source module when namespaces span files).
+/// canonical AST symbol name (file#symbol when namespaces span files).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PinnedSignature {
     /// Scheme-1 header of a contract, for distinguishing member-only drift.

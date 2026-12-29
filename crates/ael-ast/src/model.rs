@@ -1093,7 +1093,8 @@ impl SymbolSpan {
 
     /// A namespace can span files, each with its own test titles and private declarations.
     /// Qualify the anchor, not the language name used to resolve references.
-    pub fn source_anchor(&self, file: &str) -> String {
+    fn source_anchor(&self) -> String {
+        let file = self.file.as_str();
         let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
         format!(
             "{}::{}",
@@ -1106,7 +1107,7 @@ impl SymbolSpan {
     pub fn package_names(&self) -> Vec<String> {
         match &self.details {
             SymbolDetails::Decl(_) if self.uses_canonical_names() => {
-                vec![self.source_anchor(self.file.as_str())]
+                vec![self.source_anchor()]
             }
             SymbolDetails::Decl(decl) => decl
                 .package_paths

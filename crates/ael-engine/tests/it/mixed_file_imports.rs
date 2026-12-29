@@ -388,6 +388,38 @@ fn blood_inline_tests_do_not_collide_with_production_anchor_recipes() {
 }
 
 #[test]
+fn blood_pins_keep_source_paths_separate_from_namespaces() {
+    let repo = TestRepo::from_fixture(
+        r#"
+        //- src/net.blood
+        namespace http.app; fn run() {} test "smoke" { run() }
+        //- src/net/http.blood
+        namespace app; test "smoke" { assert true }
+        //- .ael/system.k
+        ael.Component("app") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+        ael.Operation("run") {
+            **_doc, owner = ref.Component("app")
+            binds = [impl.Bind {
+                code = [impl.Symbol("run")]
+                verifiers = [impl.Symbol("http.app.smoke"), impl.Symbol("app.smoke")]
+            }]
+        }
+    "#,
+    );
+    configure(&repo, "experimental=['lang:blood']");
+    assert_eq!(open_engine(&repo).pin().unwrap().verifiers, 2);
+    let pins = ael_engine::SpecDir::new(repo.root())
+        .read_pins()
+        .unwrap()
+        .unwrap();
+    let entry = pins.entities.values().next().unwrap();
+    assert_eq!(
+        entry.verifier_file(&ael_model::SymbolRef::new("app.smoke")),
+        Some("src/net/http.blood")
+    );
+}
+
+#[test]
 fn blood_qualified_pins_track_unique_moves_and_independent_verifiers() {
     let mut repo = TestRepo::new();
     configure(&repo, "experimental=['lang:blood']");
@@ -501,7 +533,10 @@ fn blood_qualified_pins_track_unique_moves_and_independent_verifiers() {
             shortened.pinned_changes[0].status,
             PinnedChangeStatus::RemovedOrRepointed
         );
-        assert_eq!(shortened.pinned_changes[0].target, format!("a::{removed}"));
+        assert_eq!(
+            shortened.pinned_changes[0].target,
+            format!("a.blood#{removed}")
+        );
     }
 
     repo.write("a.blood", code);

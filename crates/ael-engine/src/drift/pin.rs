@@ -203,10 +203,11 @@ impl PinnedInFile for PinnedSignature {
     }
 }
 
-// Namespaces can repeat across independent packages, and test titles across files.
+// A module suffix is a lookup alias, not an identity: net.blood#http::run and
+// net/http.blood#run have the same flattened spelling.
 pub(super) fn symbol_pin_key(span: &SymbolSpan) -> std::borrow::Cow<'_, str> {
     if span.uses_canonical_names() {
-        span.source_anchor(span.file.as_str()).into()
+        format!("{}#{}", span.file, span.canonical_name()).into()
     } else {
         span.canonical_name()
     }
@@ -272,14 +273,18 @@ pub(super) fn find_bound_pin<'p, 's, V: PinnedInFile>(
         .collect();
     let saved: BTreeSet<_> = pins
         .iter()
-        .filter(|(key, pin)| **key == span.source_anchor(pin.pinned_file()))
+        .filter(|(key, pin)| {
+            key.strip_prefix(pin.pinned_file())
+                .and_then(|s| s.strip_prefix('#'))
+                == Some(canonical.as_ref())
+        })
         .map(|(_, pin)| pin.pinned_file())
         .collect();
     if *live.difference(&saved).exactly_one().ok()? != span.file.as_str() {
         return None;
     }
     let from = saved.difference(&live).exactly_one().ok()?;
-    pins.get_key_value(&span.source_anchor(from))
+    pins.get_key_value(&format!("{from}#{canonical}"))
 }
 
 /// Prefer the exact pin, with a unique cross-file relocation fallback for ordinary names.

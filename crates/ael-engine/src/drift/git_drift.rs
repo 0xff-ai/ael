@@ -340,7 +340,10 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
                     AnchorResolution::Unique(span) => original_pin(span),
                     _ => None,
                 };
-                if !previous.map_or_else(|| sym.matches_canonical(key), |p| p == key) {
+                if !previous.map_or_else(
+                    || sym.pin_match_rank(key, saved.pinned_file()).is_some(),
+                    |p| p == key,
+                ) {
                     return None;
                 }
                 // A shortened binding can now select a survivor that has its own pin.
