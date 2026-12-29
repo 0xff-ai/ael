@@ -39,7 +39,9 @@ fn condition_scope(mut node: Node<'_>) -> (usize, Option<Range<usize>>) {
             "binary_expr" if parent.has_child_kind(if negated { "||" } else { "&&" }) => {
                 chained = true;
             }
-            "if_expr" | "while_expr" if !negated => {
+            "if_expr" | "while_expr"
+                if !negated && parent.child_by_field_name("condition") == Some(node) =>
+            {
                 if let Some(body) = parent.child_by_field_name("then").or_else(|| parent.body()) {
                     return (body.end_byte(), None);
                 }
@@ -66,17 +68,22 @@ fn quote_scope(node: Node<'_>) -> Option<usize> {
         .map(|n| n.start_byte())
 }
 
-fn in_pattern(node: Node<'_>) -> bool {
-    node.ancestors().any(|parent| {
-        let field = if parent.kind() == "binary_expr" && parent.has_child_kind("is") {
-            "right"
-        } else {
-            "pattern"
-        };
-        parent
-            .child_by_field_name(field)
-            .is_some_and(|pat| pat.byte_range().contains(&node.start_byte()))
-    })
+fn pattern_of(node: Node<'_>) -> Option<Node<'_>> {
+    if node.kind() != "binary_expr" || !node.has_child_kind("is") {
+        return node.child_by_field_name("pattern");
+    }
+    // The grammar puts comparisons inside the right operand of is. Only | joins patterns.
+    let mut pattern = node.child_by_field_name("right")?;
+    while pattern.kind() == "binary_expr" && !pattern.has_child_kind("|") {
+        pattern = pattern.child_by_field_name("left")?;
+    }
+    Some(pattern)
+}
+
+pub(super) fn in_pattern(node: Node<'_>) -> bool {
+    node.ancestors()
+        .filter_map(pattern_of)
+        .any(|pat| pat.byte_range().contains(&node.start_byte()))
 }
 
 fn bind_pattern<'s>(
@@ -391,7 +398,7 @@ pub(super) fn collect(
                 if node
                     .child_iter()
                     .any(|op| op.kind() == "is" && !is_call(op, src.as_bytes()))
-                    && let Some(pattern) = node.child_by_field_name("right")
+                    && let Some(pattern) = pattern_of(node)
                 {
                     bind_pattern(node, pattern, src, &mut locals, item_paths);
                 }

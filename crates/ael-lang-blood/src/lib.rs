@@ -1592,7 +1592,8 @@ fn significant_gap(prev: Node<'_>, node: Node<'_>, source: &[u8]) -> Option<&'st
     // Grouping is blanked only for parsing. A brace attaches to the closing parenthesis.
     if node.kind() == "{" && node.parent().is_some_and(|p| p.kind() == "construct_expr") {
         let tail = gap.rsplit(|b| *b == b')').next()?;
-        return (tail.contains(&b'\n') || tail.contains(&b'\r')).then_some("\n");
+        return ((tail.contains(&b'\n') || tail.contains(&b'\r')) && !references::in_pattern(node))
+            .then_some("\n");
     }
     let newline = gap.contains(&b'\n') || gap.contains(&b'\r');
     if node.kind() == "." && prev.kind() == "assert" {
@@ -1618,7 +1619,8 @@ fn significant_gap(prev: Node<'_>, node: Node<'_>, source: &[u8]) -> Option<&'st
         "-" | "|" => {
             node.parent().is_some_and(|p| p.kind() == "binary_expr")
                 && next().is_some_and(|n| n.start_byte() == node.end_byte())
-                && (node.kind() == "-" || pipe_parameters(node, source))
+                && (node.kind() == "-"
+                    || (!references::in_pattern(node) && pipe_parameters(node, source)))
         }
         // Only an implicit variant or struct literal can begin with a new-line dot.
         "." if !next()

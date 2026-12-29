@@ -422,6 +422,11 @@ fn verifier_hashes_follow_blood_line_boundaries() {
         ("xs[..=limit]", "xs[..limit]", true),
         ("xs[..=1]", "xs[ ..= 1 ]", false),
         (
+            "match p { Point { n } => n }",
+            "match p { Point\n { n } => n }",
+            false,
+        ),
+        (
             "pick((Packet\n) { value })",
             "pick(Packet\n { value })",
             true,
@@ -461,6 +466,7 @@ fn verifier_hashes_follow_blood_line_boundaries() {
         ("1 |0xff", "1\n|0xff", false),
         ("calc(1 |MASK, add: 2)", "calc(1\n|MASK, add: 2)", false),
         ("a |b |c", "a\n|b\n|c", false),
+        ("n is 1 |LIMIT|3", "n is 1\n|LIMIT|3", false),
         ("// note\r assert true", "// note\r assert false", true),
         (
             "std.os.filter { s, mut o => o.push_bytes(s) }?",
@@ -2177,6 +2183,47 @@ fn forwarded_failure_markers_are_not_references_to_a_type_named_e() {
 }
 
 #[test]
+fn a_newline_before_pattern_alternatives_does_not_start_a_closure() {
+    let i = REGISTRY.test_index(&[
+        ("limits.blood", "pub const LIMIT: u64 = 2"),
+        (
+            "check.blood",
+            "fn accepts(n: u64) -> bool { n is 1\n|LIMIT|3 }",
+        ),
+    ]);
+    assert_eq!(i.imports("check.blood"), [vec!["limits.blood"]]);
+}
+
+#[test]
+fn comparisons_after_is_are_outside_the_pattern() {
+    let i = REGISTRY.test_index(&[
+        ("policy.blood", "pub fn allowed(v: bool) -> bool { v }"),
+        (
+            "check.blood",
+            "fn same(v: bool) -> bool { v is true == allowed(v) }",
+        ),
+    ]);
+    assert_eq!(i.imports("check.blood"), [vec!["policy.blood"]]);
+}
+
+#[test]
+fn a_multiline_destructuring_pattern_still_binds_its_fields() {
+    let i = REGISTRY.test_index(&[
+        ("point.blood", "pub struct Point { n: u64 }"),
+        ("data.blood", "pub const n: u64 = 123"),
+        (
+            "read.blood",
+            "fn read(p: Point) -> u64 { match p { Point\n { n } => n } }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    assert_eq!(
+        i.imports("read.blood"),
+        [vec!["point.blood"], vec!["point.blood"]]
+    );
+}
+
+#[test]
 fn positional_patterns_only_reference_an_explicit_owner() {
     let i = REGISTRY.test_index(&[
         (
@@ -2222,6 +2269,9 @@ fn pattern_heads_and_interpolated_constants_are_uses_but_binders_are_not() {
                 return (x is .Some(sec)) && sec > 0
             }
             fn ok(x: i32) -> bool { x is .Some(sec) && sec > 0 }
+            fn otherwise(skip: bool, x: Option<u64>) -> bool {
+                if skip { true } else { x is .Some(sec) && sec > 0 }
+            }
             fn grouped(x: i32) -> bool { {{ x is .Some(sec); }} && sec > 0 }
             fn fallback(x: i32) -> bool { x is .Some(sec) || sec() > 0 }
             fn filtered(xs: [Option<i32>]) { [sec for x in xs if (x is .Some(sec)) && sec > 0] }
@@ -2247,8 +2297,8 @@ fn pattern_heads_and_interpolated_constants_are_uses_but_binders_are_not() {
     assert_eq!(
         uses,
         [
-            "LIMIT", "sec", "LIMIT", "Fault", "sec", "Option", "LIMIT", "LIMIT", "Fault", "Fault",
-            "LIMIT", "LIMIT"
+            "LIMIT", "sec", "LIMIT", "Fault", "Option", "sec", "Option", "LIMIT", "LIMIT", "Fault",
+            "Fault", "LIMIT", "LIMIT"
         ]
     );
     assert_eq!(i.resolve("app.require").count(), 1);
