@@ -11,6 +11,8 @@ const PATHS: &[(&str, &str)] = &[
     ("src/module.lua", "luau"),
     ("kernels/add.cu", "cuda"),
     ("kernels/add.cuh", "cuda"),
+    ("lib/app.ex", "elixir"),
+    ("test/app_test.exs", "elixir"),
     ("src/core.c", "c"),
     ("include/core.h", "c"),
     ("src/app.ts", "typescript"),
@@ -105,6 +107,7 @@ fn multilingual_syntax(tc: TestCase) {
         "gdscript" => format!("func {id}():\n    var value = {value}\n"),
         "luau" => format!("local function {id}()\n    local value = {value}\nend\n"),
         "python" => format!("def {id}():\n    return {value}\n"),
+        "elixir" => format!("defmodule Sample do\n  def {id} do\n    {value}\n  end\nend\n"),
         _ => unreachable!(),
     };
     assert_valid(path, &source);

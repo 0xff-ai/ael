@@ -33,6 +33,12 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Experimental Elixir language support (`.ex`, `.exs`) behind
+  `experimental = ["lang:elixir"]` in `.ael/kcl.mod`: extracts modules,
+  protocols, implementations, functions, macros, guards, delegates, types, and
+  ExUnit test entries, and resolves lexical aliases, module references, and
+  `mix.exs` projects and dependencies. Contributed by `@towry`
+  ([#151](https://github.com/0xff-ai/ael/pull/151)).
 - Invariants can state when they hold. Declare the settings that
   matter by extending `ael.Regime` in `.ael/ext/`, then list the combinations in
   `holds_in`; any one is enough. `ael inspect`, `ael contract`, `ael map`,

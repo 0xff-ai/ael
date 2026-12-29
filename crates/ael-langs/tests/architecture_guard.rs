@@ -18,7 +18,7 @@ fn core_reference(kind: &str, name: &str) -> bool {
             .trim_start_matches('r')
             .trim_matches('#')
             .trim_matches('"');
-        return "c go rust cargo typescript npm solidity foundry python pyproject gomod java csharp gdscript luau cuda"
+        return "c go rust cargo typescript npm solidity foundry python pyproject gomod java csharp gdscript luau cuda elixir mix"
             .split_whitespace()
             .any(|word| word == id);
     }
@@ -248,4 +248,5 @@ fn language_boundaries_and_pack_crate_isolation() {
         .filter(|d| d.starts_with("ael-lang-"))
         .collect();
     assert_eq!(packs, registered);
+    assert_eq!(packs.len(), 12, "expected 12 ael-lang-* pack crates");
 }

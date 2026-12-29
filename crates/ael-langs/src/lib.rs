@@ -26,6 +26,8 @@ pub fn register_builtins(b: &mut ael_ast::RegistryBuilder) {
     ael_lang_luau::register(b);
     #[cfg(feature = "lang-cuda")]
     ael_lang_cuda::register(b);
+    #[cfg(feature = "lang-elixir")]
+    ael_lang_elixir::register(b);
 }
 
 pub fn builtins() -> &'static ael_ast::Registry {

@@ -6361,6 +6361,7 @@ fn features_with_and_without_workspace() {
             "lang:gdscript",
             "lang:luau",
             "lang:cuda",
+            "lang:elixir",
         ] {
             let language = rows.iter().find(|r| r["id"] == id).unwrap();
             assert_eq!(language["maturity"], "experimental");

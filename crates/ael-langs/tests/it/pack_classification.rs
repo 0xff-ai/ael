@@ -334,3 +334,26 @@ fn python_classification_recognizes_conftest_at_any_path() {
         assert_eq!(index.classify_path(path), expected, "{path}");
     }
 }
+
+#[test]
+fn elixir_classification_separates_tests_manifests_and_ignored_dirs() {
+    let index = ael_langs::builtins().new_index();
+    for (path, expected) in [
+        ("lib/app.ex", Role::Production),
+        ("test/app_test.exs", Role::Test),
+        ("test/test_helper.exs", Role::Test),
+        ("test/support/case.ex", Role::Test),
+        ("mix.exs", Role::Irrelevant),
+        ("config/runtime.exs", Role::Irrelevant),
+    ] {
+        assert_eq!(index.classify_path(path), expected, "{path}");
+    }
+    assert_eq!(
+        index.suggested_ignore("_build/dev/lib/app.ex"),
+        Some("_build/**".to_owned())
+    );
+    assert_eq!(
+        index.suggested_ignore("deps/jason/lib/jason.ex"),
+        Some("deps/**".to_owned())
+    );
+}
