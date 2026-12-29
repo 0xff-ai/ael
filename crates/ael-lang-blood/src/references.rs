@@ -308,6 +308,10 @@ pub(super) fn collect(
             "construct_expr" | "applied_head" | "attribute" => {
                 item_paths.insert(node.start_byte());
             }
+            // A grouped object shifts the first identifier inside an item path like (ns).Type.
+            "tuple_expr" if item_paths.contains(&node.start_byte()) => {
+                item_paths.insert(ungroup(node).start_byte());
+            }
             "assignment_expr"
                 if node
                     .ancestors()

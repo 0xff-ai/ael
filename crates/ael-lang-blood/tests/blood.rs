@@ -465,6 +465,30 @@ fn self_references_name_the_enclosing_function_unless_shadowed() {
 }
 
 #[test]
+fn grouped_namespace_prefixes_do_not_capture_constructor_fields() {
+    let source = "namespace demo; pub fn read(model: u64) -> u64 {
+        let packet = (model).Packet { value: model }
+        let next = ((model).inner).Packet { value: model }
+        let last = (model).Wrap<u64> { value: model }
+        packet.value + next.value + last.value
+    }";
+    let i = REGISTRY.test_index(&[
+        (
+            "model.blood",
+            "namespace model; pub struct Packet { value: u64 }
+            pub struct Wrap<T> { value: T }
+            namespace model.inner; pub struct Packet { value: u64 }",
+        ),
+        ("read.blood", source),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    assert_eq!(i.imports("read.blood"), vec![vec!["model.blood"]; 3]);
+    for site in i.file_imports("read.blood") {
+        assert!(source[site.bytes.start..].starts_with("model)"));
+    }
+}
+
+#[test]
 fn constructor_heads_use_item_scope_only_on_the_same_line() {
     let file = "run.blood";
     let i = REGISTRY.test_index(&[
