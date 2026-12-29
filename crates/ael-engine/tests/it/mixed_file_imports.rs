@@ -488,6 +488,16 @@ fn blood_namespace_suffix_beats_a_source_alias_in_lookups() {
             .replace("outer.web.app.run", "src.web.app.run"),
     );
     repo.commit("change ownership without repinning");
+    let mut stale = open_engine(&repo);
+    let preview = stale.preview_pins().unwrap();
+    assert!(!preview.delta.unwrap().items.is_empty());
+    let report = stale.check(&CheckOptions::default()).unwrap();
+    assert!(
+        report
+            .diagnostics()
+            .iter()
+            .any(|d| d.rule == Rule::PinNeedsUpdate)
+    );
     repo.write(
         "other.blood",
         "namespace inner.web.app; pub fn run(x: i32) {}",

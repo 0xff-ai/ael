@@ -2227,6 +2227,20 @@ impl PinDelta {
                 new.map(|e| &e.verifier_files),
                 PartialEq::ne,
             );
+            delta.record_map_changes(
+                "signature binding",
+                entity,
+                old.map(|e| &e.signature_bindings),
+                new.map(|e| &e.signature_bindings),
+                PartialEq::ne,
+            );
+            delta.record_map_changes(
+                "verifier binding",
+                entity,
+                old.map(|e| &e.verifier_bindings),
+                new.map(|e| &e.verifier_bindings),
+                PartialEq::ne,
+            );
         }
 
         delta

@@ -615,6 +615,8 @@ impl<'a> PinVerifier<'a> {
                 continue;
             }
             let pinned = pin.entities.get(entity_key);
+            let mut signature_bindings = BTreeMap::new();
+            let mut verifier_bindings = BTreeMap::new();
 
             if entity_key.kind.is_anchorable()
                 && entity_key.kind != EntityKind::Component
@@ -625,6 +627,10 @@ impl<'a> PinVerifier<'a> {
                         self.unresolved.insert(entity_key.clone());
                         continue;
                     };
+                    if span.uses_canonical_names() {
+                        signature_bindings
+                            .insert(sym.name.clone(), symbol_pin_key(span).into_owned());
+                    }
                     self.verify_signature(entity, sym, span, pinned.map(|e| &e.signatures));
                 }
                 groups.record_entity(&self.changed);
@@ -650,6 +656,10 @@ impl<'a> PinVerifier<'a> {
                             self.unresolved.insert(entity_key.clone());
                             continue;
                         };
+                        if span.uses_canonical_names() {
+                            verifier_bindings
+                                .insert(sym.name.clone(), symbol_pin_key(span).into_owned());
+                        }
                         self.verify_verifier_symbol(
                             entity,
                             sym,
@@ -659,6 +669,25 @@ impl<'a> PinVerifier<'a> {
                     }
                     _ => {}
                 }
+            }
+            // Ownership can change which alias selects a pin without changing any target.
+            if has_source
+                && let Some(saved) = pinned
+                && !self.unresolved.contains(entity_key)
+                && (signature_bindings != saved.signature_bindings
+                    || verifier_bindings != saved.verifier_bindings)
+                && signature_bindings
+                    .values()
+                    .all(|k| saved.signatures.contains_key(k))
+                && verifier_bindings
+                    .values()
+                    .all(|k| saved.verifier_symbols.contains_key(k))
+            {
+                self.needs_pin(
+                    entity_key,
+                    format!("symbol bindings for {entity_key} changed since `{PINS_REL_PATH}`. Run `ael pin`."),
+                    graph.impl_bind_loc(entity_key),
+                );
             }
         }
 
