@@ -5470,7 +5470,7 @@ fn serve_refuses_a_named_workspace_without_a_spec_before_listening() {
         &workspace
     )
     .env("XDG_RUNTIME_DIR", runtime.root())
-    .exits(70);
+    .exits(2);
     let stderr = output.stderr();
     assert!(stderr.contains("workspace `bare`"), "{stderr}");
     assert!(stderr.contains("has no .ael/ directory"), "{stderr}");

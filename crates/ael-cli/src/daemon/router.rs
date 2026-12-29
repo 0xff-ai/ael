@@ -985,21 +985,23 @@ impl std::str::FromStr for NamedWorkspace {
 /// Returns an error when a name repeats, or a directory cannot be resolved or has no `.ael/`.
 pub(crate) fn resolve_named_workspaces(
     named: &[NamedWorkspace],
-) -> anyhow::Result<BTreeMap<String, PathBuf>> {
+) -> ael_engine::EngineResult<BTreeMap<String, PathBuf>> {
     let mut resolved = BTreeMap::new();
     for NamedWorkspace { name, dir } in named {
+        let invalid =
+            |problem: String| EngineError::InvalidInput(format!("workspace `{name}`{problem}"));
         let root = dir
             .canonicalize()
-            .map_err(|err| anyhow::anyhow!("workspace `{name}`: {}: {err}", dir.display()))?;
-        anyhow::ensure!(
-            root.join(".ael").is_dir(),
-            "workspace `{name}`: {} has no .ael/ directory",
-            root.display()
-        );
-        anyhow::ensure!(
-            resolved.insert(name.clone(), root).is_none(),
-            "workspace `{name}` is given more than once"
-        );
+            .map_err(|err| invalid(format!(": {}: {err}", dir.display())))?;
+        if !root.join(".ael").is_dir() {
+            return Err(invalid(format!(
+                ": {} has no .ael/ directory",
+                root.display()
+            )));
+        }
+        if resolved.insert(name.clone(), root).is_some() {
+            return Err(invalid(" is given more than once".to_owned()));
+        }
     }
     Ok(resolved)
 }

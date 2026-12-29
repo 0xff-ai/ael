@@ -819,7 +819,7 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("error: {err:#}");
-                    ExitCode::from(INTERNAL_ERROR_EXIT_CODE)
+                    command_error_exit(&err, CommandFailurePolicy::Default)
                 }
             }
         }
