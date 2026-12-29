@@ -9,10 +9,10 @@ import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import { atDocument, atMap, carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
+import { atPerspective, useWorkbenchPerspectives } from '../app/perspective';
 import { partsText } from '../atlas/geometry';
 import type { AtlasNode, Projection } from '../atlas/projection';
 import { HoldsIn, KindIcon, kindLabel, layerText, Ref, RefHandlerProvider } from '../atoms';
-import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 
 function findNode(nodes: readonly AtlasNode[], key: string): AtlasNode | undefined {
   for (const atlasNode of nodes) {

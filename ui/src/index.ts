@@ -26,6 +26,7 @@ export { titleOf } from './ael/title';
 export { useShellLayout } from './app/document';
 export { oneColumn } from './app/frame';
 export { useMarks } from './app/marks';
+export { atPerspective, definePerspective, type WorkbenchPerspective } from './app/perspective';
 export { DelayedReading } from './app/states';
 export { Canvas } from './atlas/Canvas';
 export { type Highlight, rollMarks, visibleEdges } from './atlas/focus';
@@ -34,9 +35,4 @@ export { levelOf, openParam, type Projection, project, systemView } from './atla
 export { HazardSwatch } from './atoms';
 export { Path } from './atoms/Path';
 export { SWITCH } from './chrome/controls';
-export {
-  atPerspective,
-  definePerspective,
-  Workbench,
-  type WorkbenchPerspective,
-} from './Workbench';
+export { Workbench } from './Workbench';

@@ -9,8 +9,8 @@ import { useLayoutEffect, useRef } from 'react';
 import { match } from 'ts-pattern';
 import { staticDemo } from '../ael/api';
 import { carried, shellSearch } from '../ael/search';
+import { atPerspective, useWorkbenchPerspectives } from '../app/perspective';
 import { useScope } from '../atoms';
-import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 import type { Subject } from './Explorer';
 
 /** Only the page a link leads to is current: the router's own match is by prefix. */

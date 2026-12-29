@@ -45,12 +45,12 @@ import { SectionsProvider, sections } from '../document';
 import { itemId } from '../reading/DocItem';
 import type { Section } from '../reading/order';
 import { entitiesOf, orderDocument } from '../reading/order';
-import { atPerspective, findPerspective, useWorkbenchPerspectives } from '../Workbench';
 import { ShellLayoutProvider } from './document';
 import { EXPLORER, MAIN_WIDTH, oneColumn, SIDEMAP, SPEC_PANE, shellLayout } from './frame';
 import { useEntitiesInView } from './inView';
 import { useShellKeys } from './keyboard';
 import { MarksProvider, useMarkData } from './marks';
+import { atPerspective, findPerspective, useWorkbenchPerspectives } from './perspective';
 import { workbenchSections } from './sections';
 
 const subscribeResize = (onChange: () => void) => {
