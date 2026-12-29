@@ -854,15 +854,24 @@ fn is_static_asset_request(req_path: &str) -> bool {
     )
 }
 
+/// The media type of every extension [`is_static_asset_request`] recognizes. Responses carry
+/// `nosniff`, so a browser refuses to render an asset sent as `application/octet-stream`.
 fn content_type_for(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()) {
         Some("html") => "text/html; charset=utf-8",
-        Some("js" | "mjs") => "application/javascript; charset=utf-8",
+        Some("js" | "mjs" | "cjs") => "application/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
-        Some("json") => "application/json; charset=utf-8",
+        Some("json" | "map") => "application/json; charset=utf-8",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("xml") => "application/xml; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("woff") => "font/woff",
         Some("woff2") => "font/woff2",
+        Some("ttf") => "font/ttf",
         Some("wasm") => "application/wasm",
         _ => "application/octet-stream",
     }
@@ -1259,6 +1268,37 @@ mod tests {
                     .lines()
                     .any(|line| line.eq_ignore_ascii_case("x-content-type-options: nosniff")),
                 "{response}"
+            );
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn static_assets_carry_their_media_type() {
+        let repo = fixture_repo();
+        let types = [
+            ("favicon.ico", "image/x-icon"),
+            ("photo.jpg", "image/jpeg"),
+            ("photo.jpeg", "image/jpeg"),
+            ("photo.webp", "image/webp"),
+            ("font.woff", "font/woff"),
+            ("font.ttf", "font/ttf"),
+            ("app.js.map", "application/json; charset=utf-8"),
+            ("worker.cjs", "application/javascript; charset=utf-8"),
+            ("robots.txt", "text/plain; charset=utf-8"),
+            ("sitemap.xml", "application/xml; charset=utf-8"),
+        ];
+        for (file, _) in types {
+            repo.write(&format!("ui/{file}"), "x");
+        }
+        let (addr, server) = workspace_api(&repo).await;
+        for (file, media_type) in types {
+            let response = http_get(addr, &format!("/{file}")).await;
+            assert!(
+                response
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case(&format!("content-type: {media_type}"))),
+                "{file}: {response}"
             );
         }
         server.abort();
