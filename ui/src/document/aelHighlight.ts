@@ -47,6 +47,21 @@ const KIND_COLOR: Record<string, string> = {
   Assumption: C.reasoning,
 };
 
+const KEYWORDS = new Set([
+  'import',
+  'as',
+  'schema',
+  'rule',
+  'check',
+  'if',
+  'else',
+  'for',
+  'in',
+  'not',
+  'and',
+  'or',
+]);
+
 /** Clickable target inside an AEL `.k` line, keyed by token character offset on that line. */
 export type AelLink = { kind: 'entity'; key: string } | { kind: 'file'; path: string };
 
@@ -352,13 +367,7 @@ function tokenizeCodeSlice(
       const wordMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
       const word = wordMatch?.[0] ?? ch;
       const after = slice.slice(i + word.length);
-      if (
-        word === 'import' ||
-        word === 'as' ||
-        word === 'schema' ||
-        word === 'rule' ||
-        word === 'check'
-      ) {
+      if (KEYWORDS.has(word)) {
         push(word, baseOffset + i, C.secondary, BOLD);
       } else if (word === 'True' || word === 'False' || word === 'None') {
         push(word, baseOffset + i, C.architecture);

@@ -39,6 +39,26 @@ describe('tokenizeAel', () => {
   });
 });
 
+describe('keyword colours', () => {
+  it('colors conditions, comprehensions and operators like the other keywords', () => {
+    const keyword = tokenizeAel('import ael')[0]?.[0];
+    const words = ['if', 'else', 'for', 'in', 'not', 'and', 'or'];
+    const tokens = tokenizeAel(
+      '[x for x in xs if x not in ys and a or b] if order else notes',
+    ).flat();
+    for (const word of words) {
+      expect(tokens.find((token) => token.content === word)).toMatchObject({
+        color: keyword?.color,
+        fontStyle: keyword?.fontStyle,
+      });
+    }
+    // A name that only starts with a keyword is not one.
+    for (const name of ['order', 'notes']) {
+      expect(tokens.find((token) => token.content === name)?.fontStyle).toBeUndefined();
+    }
+  });
+});
+
 describe('reference colours', () => {
   it('gives a reference the colour of its declaration', () => {
     const color = (line: string, content: string) =>
