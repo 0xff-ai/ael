@@ -40,7 +40,7 @@ export function Overview({
           {owns.length > 0 && (
             <span className="flex min-w-0 flex-wrap gap-x-3 pl-6 sm:pl-0">
               {owns.map((glob) => (
-                <FileLink key={glob} path={glob} />
+                <FileLink key={glob} path={glob} pattern />
               ))}
             </span>
           )}
