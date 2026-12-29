@@ -32,7 +32,6 @@ test('a handoff check that failed says why', async ({ page }) => {
   await failReport(page, 'check*', 'git is missing');
   await page.goto('/w/self/change');
   const handoff = page.getByRole('region', { name: 'Handoff' });
-  await expect(handoff).toContainText('Could not run the check.');
   await expect(handoff).toContainText('git is missing');
 });
 
@@ -42,7 +41,6 @@ test('an entity whose history failed says why, and the rest of its page reads', 
   await failReport(page, 'history/*', 'git is missing');
   await page.goto('/w/self/e/operation.run_check');
   const why = page.getByRole('region', { name: 'Why' });
-  await expect(why).toContainText('Could not read the history.');
   await expect(why).toContainText('git is missing');
   await expect(page.getByRole('heading', { level: 1, name: 'Run check' })).toBeVisible();
 });

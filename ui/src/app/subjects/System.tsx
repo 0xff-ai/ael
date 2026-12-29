@@ -85,7 +85,9 @@ function RepoScanPanel({ ws }: { ws: string }) {
       className="min-w-0 border-t border-rail pt-4"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="t-subtitle cursor-pointer">Repository scan</summary>
+      <summary data-testid="repository-scan" className="t-subtitle cursor-pointer">
+        Repository scan
+      </summary>
       {open && (
         <div className="pt-4">
           {scan.isPending && <DelayedReading />}
