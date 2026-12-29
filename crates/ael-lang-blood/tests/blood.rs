@@ -523,6 +523,65 @@ fn dotted_self_uses_the_complete_path_before_recursion() {
 }
 
 #[test]
+fn self_type_paths_outside_trait_dispatch_resolve_as_expressions() {
+    let i = REGISTRY.test_index(&[
+        (
+            "values.blood",
+            "namespace p.r#Self; pub fn read() -> u64 { 7 }",
+        ),
+        (
+            "calls.blood",
+            "namespace p
+            pub fn run() -> u64 { Self.read() }
+            pub trait Readable {
+                fn read() -> u64
+                fn again() -> u64 { Self.read() }
+            }",
+        ),
+    ]);
+    assert_eq!(i.imports("calls.blood"), [vec!["values.blood"]]);
+    assert_eq!(
+        i.file_imports("calls.blood").next().unwrap().start_line(),
+        2
+    );
+}
+
+#[test]
+fn self_patterns_name_the_impl_target_not_a_namespace() {
+    let i = REGISTRY.test_index(&[
+        ("other.blood", "namespace p.r#Self; pub const Shut: u64 = 7"),
+        (
+            "types.blood",
+            "namespace p
+            pub enum Door { Open { n: i32 }, Shut }
+            pub struct Tf { fd: i32, extra: i32 }
+            pub trait Read { fn read(move d: Self) -> i32 }",
+        ),
+        (
+            "read.blood",
+            "namespace p
+            impl Read for Door {
+                fn read(move d: Self) -> i32 {
+                    match move d { Self.Open { n } => n, Self.Shut => 0i32 }
+                }
+            }
+            impl Read for Tf {
+                fn read(move d: Self) -> i32 {
+                    let Self { fd, .. } = move d
+                    fd
+                }
+            }",
+        ),
+    ]);
+    assert_eq!(i.imports("read.blood"), vec![vec!["types.blood"]; 7]);
+    let names = i.import_names("read.blood");
+    for use_site in &names[2..4] {
+        assert_eq!(use_site["types.blood"].as_deref().unwrap(), ["p::Door"]);
+    }
+    assert_eq!(names[6]["types.blood"].as_deref().unwrap(), ["p::Tf"]);
+}
+
+#[test]
 fn constants_and_tests_look_up_names_without_a_recursive_self_binding() {
     let file = "alias.blood";
     let i = REGISTRY.test_index(&[

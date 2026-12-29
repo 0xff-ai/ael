@@ -65,6 +65,19 @@ fn quote_scope(node: Node<'_>) -> Option<usize> {
         .map(|n| n.start_byte())
 }
 
+fn in_pattern(node: Node<'_>) -> bool {
+    node.ancestors().any(|parent| {
+        let field = if parent.kind() == "binary_expr" && parent.has_child_kind("is") {
+            "right"
+        } else {
+            "pattern"
+        };
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|pat| pat.byte_range().contains(&node.start_byte()))
+    })
+}
+
 fn bind_pattern<'s>(
     node: Node<'_>,
     pattern: Node<'_>,
@@ -423,9 +436,16 @@ pub(super) fn collect(
             "is" if is_call(node, src.as_bytes()) && !local("is", quote_scope(node)) => {
                 record(node, &["is"]);
             }
-            "self" | "path" | "interpolation_name" | "field_initializer" => {
+            "self" | "self_type" | "path" | "interpolation_name" | "field_initializer" => {
                 let mut parts = match node.kind() {
                     "self" => vec!["self"],
+                    "self_type"
+                        if node
+                            .parent()
+                            .is_some_and(|p| matches!(p.kind(), "primary" | "construct_expr")) =>
+                    {
+                        vec!["Self"]
+                    }
                     "interpolation_name" => vec![node.text(src).trim_start_matches('$')],
                     "field_initializer" if node.child_by_field_name("value").is_some() => {
                         return true;
@@ -441,6 +461,15 @@ pub(super) fn collect(
                     parts[0] = target;
                 } else if local(head, quote) && !item_paths.contains(&node.start_byte()) {
                     return false;
+                }
+                // In an impl pattern Self is the nominal target, not a namespace.
+                if head == "Self"
+                    && item.kind() == "impl_item"
+                    && in_pattern(node)
+                    && let Some(ty) = item.child_by_field_name("type").map(ungroup)
+                    && ty.kind() == "type_path"
+                {
+                    parts.splice(..1, identifiers(ty, src));
                 }
                 // The grammar can split a dotted name between path and member_expr nodes.
                 let mut path = node;
@@ -469,12 +498,12 @@ pub(super) fn collect(
                 if node.kind() == "path" && src[path.end_byte()..].starts_with('"') {
                     parts.push("begin");
                 }
-                // Only an unapplied call such as T.default() dispatches on a type parameter.
-                let parameter_call = parts.len() == 2
-                    && generic(head)
+                // Unapplied calls on a type parameter or a trait's Self use dispatch.
+                let dispatch = parts.len() == 2
+                    && (generic(head) || (head == "Self" && item.kind() == "trait_item"))
                     && ungroup(path).kind() != "applied_member_expr"
                     && path.parent().is_some_and(|p| p.kind() == "call_expr");
-                if quote.is_some() || !parameter_call {
+                if quote.is_some() || !dispatch {
                     record(site, &parts);
                 }
             }
