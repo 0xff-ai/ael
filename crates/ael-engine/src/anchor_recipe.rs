@@ -350,12 +350,13 @@ impl AnchorDeclRow {
         bound: Option<&BoundWorkspace<'_>>,
         pin: Option<&Pinfile>,
     ) -> AnchorDeclRow {
-        let is_verification = span.is_test() || !index.contains_file(span.file.as_str());
-        let matches: Vec<&SymbolSpan> = if is_verification {
-            index.resolve_verification_target_in(None, &span.name)
+        let empty_files = BTreeSet::new();
+        let scope = if span.is_test() || !index.contains_file(span.file.as_str()) {
+            AnchorScope::Verification
         } else {
-            index.resolve(&span.name).collect()
+            AnchorScope::Code(&empty_files)
         };
+        let (_, matches) = scope.resolve(index, &SymbolRef::new(&span.name));
         let key = declaration_key(span);
         let colliding_files: Vec<_> = matches
             .iter()
@@ -365,23 +366,11 @@ impl AnchorDeclRow {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let unique_short = !is_flat_namespace(span)
-            && {
-                let mut eligible = matches
-                    .iter()
-                    .copied()
-                    .filter(|s| !is_verification || s.is_verifier_eligible());
-                matches!((eligible.next(), eligible.next()), (Some(found), None) if declaration_key(found) == key)
-            };
-        let recipe = if unique_short {
+        let recipe = if !is_flat_namespace(span)
+            && matches!(matches.as_slice(), [found] if declaration_key(found) == key)
+        {
             Some(format!("impl.symbol({})", quoted(&span.name)))
         } else {
-            let empty_files = BTreeSet::new();
-            let scope = if is_verification {
-                AnchorScope::Verification
-            } else {
-                AnchorScope::Code(&empty_files)
-            };
             scope.file_scoped_recipe(index, span)
         };
         let resolution_status = match (&recipe, colliding_files.is_empty()) {

@@ -325,6 +325,33 @@ test "mock" { Mock.go() }"#);
 }
 
 #[test]
+fn blood_inline_tests_do_not_collide_with_production_anchor_recipes() {
+    let repo = TestRepo::non_git();
+    configure(&repo, "experimental=['lang:blood']");
+    repo.write(
+        "app.blood",
+        "test \"run\" { assert true }\nnamespace a\npub fn run() {}",
+    );
+    let report = open_engine(&repo)
+        .scan_anchors_report(&AnchorScanOptions {
+            path: Some("app.blood".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let row = report
+        .declarations
+        .items
+        .iter()
+        .find(|s| !s.is_test_entry)
+        .unwrap();
+    assert_eq!(
+        row.resolution_status,
+        ael_engine::AnchorResolutionStatus::Unique
+    );
+    assert_eq!(row.recipe.as_deref(), Some(r#"impl.symbol("run")"#));
+}
+
+#[test]
 fn blood_file_scoped_pins_track_unique_moves_and_independent_verifiers() {
     let mut repo = TestRepo::new();
     configure(&repo, "experimental=['lang:blood']");
@@ -414,6 +441,31 @@ impl.Bind(ref.component("app").operation("read")) {
             .is_some_and(|s| s.contains("a.blood#app::read_me"))
     }));
     let spec = std::fs::read_to_string(repo.path(".ael/system.k")).unwrap();
+    repo.write("a.blood", code);
+    for (ambiguous, suggestion) in [
+        (
+            r#""read_me", file="a.blood""#,
+            "across app::read_me (a.blood:",
+        ),
+        (
+            r#""read_me""#,
+            r#"impl.symbol("app::read_me", file = "a.blood")"#,
+        ),
+    ] {
+        repo.spec(
+            "system.k",
+            &spec.replace(r#""app.read_me", file="a.blood""#, ambiguous),
+        );
+        let report = open_engine(&repo).check(&CheckOptions::default()).unwrap();
+        assert!(
+            report
+                .diagnostics()
+                .iter()
+                .any(|d| d.rule == Rule::BindMissingVerifier && d.message.contains(suggestion)),
+            "{:?}",
+            report.diagnostics()
+        );
+    }
     // The survivor's shortened spelling selected its namesake or was ambiguous in the base.
     for (deleted, spelling, removed) in [
         ("read()", "app.read_me", "app::read_me"),

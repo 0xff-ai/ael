@@ -105,20 +105,19 @@ impl<'a> AnchorResolution<'a> {
     fn shortest_unique_suffixes(matches: &[&SymbolSpan]) -> Vec<String> {
         matches
             .iter()
-            .enumerate()
-            .map(|(idx, span)| {
+            .map(|&span| {
                 for cand in span.anchor_suffixes() {
-                    let unique = matches
-                        .iter()
-                        .enumerate()
-                        .all(|(other_idx, other)| other_idx == idx || !other.matches_anchor(&cand));
-                    if unique {
+                    let hits = ael_ast::index::matching_anchor(matches.iter().copied(), &cand);
+                    if let [found] = hits.as_slice()
+                        && std::ptr::eq(*found, span)
+                    {
                         return cand;
                     }
                 }
                 format!(
                     "impl.symbol(\"{}\", file = \"{}\")",
-                    span.qualified, span.file
+                    span.reference_name(),
+                    span.file
                 )
             })
             .collect()

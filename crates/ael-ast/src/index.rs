@@ -1741,8 +1741,8 @@ impl<'a> FilesView<'a> {
     }
 }
 
-/// Package aliases only participate if no module name matches.
-fn matching_anchor<'a>(
+/// Resolve an anchor among eligible spans. Package aliases only participate if no module name matches.
+pub fn matching_anchor<'a>(
     spans: impl IntoIterator<Item = &'a SymbolSpan>,
     anchor: &str,
 ) -> Vec<&'a SymbolSpan> {
