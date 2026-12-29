@@ -213,27 +213,65 @@ pub(super) fn symbol_pin_key(span: &SymbolSpan) -> std::borrow::Cow<'_, str> {
     }
 }
 
-impl BoundWorkspace<'_> {
+impl<'a> BoundWorkspace<'a> {
+    fn unique_span(&self, loc: &AnchorLoc) -> Option<&'a SymbolSpan> {
+        match loc {
+            AnchorLoc::Unique(loc) => Some(self.span_at(loc)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn signature_bindings(
+        &self,
+        key: &EntityKey,
+    ) -> impl Iterator<Item = (&'a SymbolRef, Option<&'a SymbolSpan>)> {
+        let resolved = self
+            .resolved_bindings()
+            .per_entity
+            .get(key)
+            .map_or(&[][..], |b| &b.code);
+        self.graph()
+            .code_refs(key)
+            .iter()
+            .zip(resolved)
+            .filter_map(|(raw, item)| match (raw, item) {
+                (CodeRef::Symbol(sym), ResolvedCodeAnchor::Symbol { resolution, .. }) => {
+                    Some((sym, self.unique_span(resolution)))
+                }
+                _ => None,
+            })
+    }
+
+    pub(super) fn verifier_bindings(
+        &self,
+        key: &EntityKey,
+    ) -> impl Iterator<Item = (&'a VerifierRef, Option<&'a SymbolSpan>)> {
+        self.graph()
+            .verifier_refs(key)
+            .iter()
+            .zip(self.entity_resolved_verifiers(key))
+            .map(|(raw, item)| {
+                (
+                    raw,
+                    match item {
+                        ResolvedVerifier::Symbol { resolution, .. } => self.unique_span(resolution),
+                        ResolvedVerifier::File { .. } => None,
+                    },
+                )
+            })
+    }
+
     pub(crate) fn pinned_signature<'p>(
         &self,
         entity: &EntityKey,
         pins: &'p BTreeMap<String, PinnedSignature>,
         span: &SymbolSpan,
     ) -> Option<(&'p String, &'p PinnedSignature)> {
-        let live = self
-            .resolved_bindings()
-            .per_entity
-            .get(entity)?
-            .code
-            .iter()
-            .filter_map(|item| match item {
-                ResolvedCodeAnchor::Symbol {
-                    resolution: AnchorLoc::Unique(loc),
-                    ..
-                } => Some(self.span_at(loc)),
-                _ => None,
-            });
-        find_bound_pin(pins, span, live)
+        find_bound_pin(
+            pins,
+            span,
+            self.signature_bindings(entity).filter_map(|(_, s)| s),
+        )
     }
 
     pub(crate) fn pinned_verifier<'p>(
@@ -242,29 +280,30 @@ impl BoundWorkspace<'_> {
         pins: &'p BTreeMap<String, PinnedSymbol>,
         span: &SymbolSpan,
     ) -> Option<(&'p String, &'p PinnedSymbol)> {
-        let live = self
-            .entity_resolved_verifiers(entity)
-            .iter()
-            .filter_map(|v| match v {
-                ResolvedVerifier::Symbol {
-                    resolution: AnchorLoc::Unique(loc),
-                    ..
-                } => Some(self.span_at(loc)),
-                _ => None,
-            });
-        find_bound_pin(pins, span, live)
+        find_bound_pin(
+            pins,
+            span,
+            self.verifier_bindings(entity).filter_map(|(_, s)| s),
+        )
     }
 }
 
-/// Infer a file-local move only when one file on each side lacks an exact counterpart.
+/// Prefer identity. Infer a source-qualified move only when exactly one file
+/// on each side lacks an exact counterpart.
 pub(super) fn find_bound_pin<'p, 's, V: PinnedInFile>(
     pins: &'p BTreeMap<String, V>,
     span: &SymbolSpan,
     live: impl Iterator<Item = &'s SymbolSpan>,
 ) -> Option<(&'p String, &'p V)> {
-    let found = find_pinned_symbol(pins, span);
-    if found.is_some() || !span.uses_canonical_names() {
-        return found;
+    if let Some(exact) = pins.get_key_value(symbol_pin_key(span).as_ref()) {
+        return Some(exact);
+    }
+    if !span.uses_canonical_names() {
+        return pins
+            .iter()
+            .filter(|(key, pin)| span.is_relocated_from(key, pin.pinned_file()))
+            .exactly_one()
+            .ok();
     }
     let canonical = span.canonical_name();
     let live: BTreeSet<_> = live
@@ -285,24 +324,6 @@ pub(super) fn find_bound_pin<'p, 's, V: PinnedInFile>(
     }
     let from = saved.difference(&live).exactly_one().ok()?;
     pins.get_key_value(&format!("{from}#{canonical}"))
-}
-
-/// Prefer the exact pin, with a unique cross-file relocation fallback for ordinary names.
-fn find_pinned_symbol<'a, V: PinnedInFile>(
-    pinned_map: &'a BTreeMap<String, V>,
-    span: &SymbolSpan,
-) -> Option<(&'a String, &'a V)> {
-    let exact = pinned_map.get_key_value(symbol_pin_key(span).as_ref());
-    if exact.is_some() || span.uses_canonical_names() {
-        return exact;
-    }
-    pinned_map
-        .iter()
-        .filter(|(pinned_canonical, pinned_sym)| {
-            span.is_relocated_from(pinned_canonical, pinned_sym.pinned_file())
-        })
-        .exactly_one()
-        .ok()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -581,7 +602,6 @@ impl<'a> PinVerifier<'a> {
     fn verify_all(mut self, pin: &Pinfile) -> PinVerifyOutcome {
         let graph = self.bound.graph();
         let has_source = self.bound.index().has_source();
-        let rb = self.bound.resolved_bindings();
         let mut groups = SignatureGroups::default();
 
         self.report_renamed_entities();
@@ -589,32 +609,20 @@ impl<'a> PinVerifier<'a> {
         let renamed: BTreeSet<EntityKey> = self.renamed.values().cloned().collect();
         for entity in graph.entities.values() {
             let entity_key = &entity.key;
-            if renamed.contains(entity_key) {
+            if renamed.contains(entity_key) || !graph.impl_bindings.contains_key(entity_key) {
                 continue;
             }
             let pinned = pin.entities.get(entity_key);
-            let Some(bind) = graph.impl_bindings.get(entity_key) else {
-                continue;
-            };
-            let Some(entity_bindings) = rb.per_entity.get(entity_key) else {
-                continue;
-            };
 
             if entity_key.kind.is_anchorable()
                 && entity_key.kind != EntityKind::Component
                 && has_source
             {
-                for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
-                    let (CodeRef::Symbol(sym), ResolvedCodeAnchor::Symbol { resolution, .. }) =
-                        (raw, item)
-                    else {
-                        continue;
-                    };
-                    let AnchorLoc::Unique(loc) = resolution else {
+                for (sym, span) in self.bound.signature_bindings(entity_key) {
+                    let Some(span) = span else {
                         self.unresolved.insert(entity_key.clone());
                         continue;
                     };
-                    let span = self.bound.span_at(loc);
                     self.verify_signature(entity, sym, span, pinned.map(|e| &e.signatures));
                 }
                 groups.record_entity(&self.changed);
@@ -626,24 +634,20 @@ impl<'a> PinVerifier<'a> {
                 }
             }
 
-            for (check, item) in bind.verifiers.iter().zip(&entity_bindings.verifiers) {
-                match (check, item) {
-                    (VerifierRef::File(file_ref), _) => {
+            for (check, span) in self.bound.verifier_bindings(entity_key) {
+                match check {
+                    VerifierRef::File(file_ref) => {
                         self.verify_verifier_file(
                             entity,
                             &file_ref.path,
                             pinned.map(|e| &e.verifier_files),
                         );
                     }
-                    (VerifierRef::Symbol(sym), ResolvedVerifier::Symbol { resolution, .. }) => {
-                        if !has_source {
-                            continue;
-                        }
-                        let AnchorLoc::Unique(loc) = resolution else {
+                    VerifierRef::Symbol(sym) if has_source => {
+                        let Some(span) = span else {
                             self.unresolved.insert(entity_key.clone());
                             continue;
                         };
-                        let span = self.bound.span_at(loc);
                         self.verify_verifier_symbol(
                             entity,
                             sym,
@@ -982,29 +986,19 @@ impl BoundWorkspace<'_> {
         };
         let graph = self.graph();
         let index = self.index();
-        let rb = self.resolved_bindings();
 
         for entity in graph.entities.values() {
-            let (Some(bind), Some(entity_bindings)) = (
-                graph.impl_bindings.get(&entity.key),
-                rb.per_entity.get(&entity.key),
-            ) else {
+            if !graph.impl_bindings.contains_key(&entity.key) {
                 continue;
-            };
+            }
             let mut entry = PinnedEntity::default();
 
             if entity.key.kind.is_anchorable()
                 && entity.key.kind != EntityKind::Component
                 && index.has_source()
             {
-                for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
-                    let (CodeRef::Symbol(sym), ResolvedCodeAnchor::Symbol { resolution, .. }) =
-                        (raw, item)
-                    else {
-                        continue;
-                    };
-                    if let AnchorLoc::Unique(loc) = resolution {
-                        let span = self.span_at(loc);
+                for (sym, span) in self.signature_bindings(&entity.key) {
+                    if let Some(span) = span {
                         let (canonical, mut pinned) = pin_signature(span, scheme);
                         pinned.signature_text = readable_signature_text(index, span);
                         projection.insert(&entity.key, &mut entry.signatures, (canonical, pinned));
@@ -1016,9 +1010,9 @@ impl BoundWorkspace<'_> {
                 }
             }
 
-            for (check, item) in bind.verifiers.iter().zip(&entity_bindings.verifiers) {
-                match (check, item) {
-                    (VerifierRef::File(file_ref), _) => {
+            for (check, span) in self.verifier_bindings(&entity.key) {
+                match check {
+                    VerifierRef::File(file_ref) => {
                         if let Some(pinned_file) = read_file(&entity.key, &file_ref.path)? {
                             entry
                                 .verifier_files
@@ -1030,11 +1024,8 @@ impl BoundWorkspace<'_> {
                             ));
                         }
                     }
-                    (VerifierRef::Symbol(sym), ResolvedVerifier::Symbol { resolution, .. })
-                        if index.has_source() =>
-                    {
-                        if let AnchorLoc::Unique(loc) = resolution {
-                            let span = self.span_at(loc);
+                    VerifierRef::Symbol(sym) if index.has_source() => {
+                        if let Some(span) = span {
                             projection.insert(
                                 &entity.key,
                                 &mut entry.verifier_symbols,

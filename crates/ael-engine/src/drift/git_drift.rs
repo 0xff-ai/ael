@@ -294,17 +294,14 @@ enum PinBinding<'a> {
 fn match_bindings<'a, 'p, V: PinnedInFile>(
     base: &'p BTreeMap<String, V>,
     head: Option<&BTreeMap<String, V>>,
-    bindings: impl Iterator<Item = (&'a SymbolRef, AnchorResolution<'a>)>,
+    bindings: impl Iterator<Item = (&'a SymbolRef, Option<&'a SymbolSpan>)>,
     before: impl Fn(&SymbolRef) -> AnchorResolution<'a>,
     original_pin: impl Fn(&SymbolSpan) -> Option<&'p String>,
 ) -> impl Iterator<Item = (&'p String, &'p V, PinBinding<'a>)> {
     let bindings: Vec<_> = bindings.collect();
     let live: BTreeMap<_, _> = bindings
         .iter()
-        .filter_map(|(_, resolution)| match resolution {
-            AnchorResolution::Unique(span) => Some((symbol_pin_key(span), *span)),
-            _ => None,
-        })
+        .filter_map(|(_, span)| span.map(|s| (symbol_pin_key(s), s)))
         .collect();
     let mut replacements = BTreeSet::new();
     base.iter().map(move |(key, saved)| {
@@ -348,7 +345,7 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
                 }
                 // A shortened binding can now select a survivor that has its own pin.
                 // Still flag a stale pin if this binding uniquely selected it in the base.
-                if let AnchorResolution::Unique(span) = resolution
+                if let Some(span) = resolution
                     && (previous.is_none() || repinned(span))
                     && (bound_pin(span).is_some_and(|(other, _)| other != key)
                         || replacements.contains(&symbol_pin_key(span)))
@@ -356,10 +353,7 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
                     return None;
                 }
                 retained = true;
-                match resolution {
-                    AnchorResolution::Unique(span) => Some(*span),
-                    _ => None,
-                }
+                *resolution
             })
             .unique_by(|span| symbol_pin_key(span))
             .exactly_one()
@@ -452,20 +446,10 @@ impl<'a> BaseEntityReview<'a> {
 
     fn check_signatures(&self, out: &mut DiffDriftResult) {
         let after_bound = self.comparer.after;
-        let after_graph = after_bound.graph();
-        let bindings = after_graph
-            .symbol_refs(&self.display_key)
-            .into_iter()
-            .map(|sym| {
-                (
-                    sym,
-                    after_bound.resolve_symbol_for(&self.display_key, sym).0,
-                )
-            });
         for (name, saved, binding) in match_bindings(
             &self.base_entry.signatures,
             self.head_pinned_entry.map(|e| &e.signatures),
-            bindings,
+            after_bound.signature_bindings(&self.display_key),
             |sym| self.before.resolve_symbol_for(self.base_key, sym).0,
             |span| {
                 self.before
@@ -530,11 +514,14 @@ impl<'a> BaseEntityReview<'a> {
     }
 
     fn check_verifier_symbols(&self, out: &mut DiffDriftResult) {
-        let after_bound = self.comparer.after;
-        let bindings = self.head_check_refs.iter().filter_map(|c| match c {
-            VerifierRef::Symbol(sym) => Some((sym, after_bound.resolve_verification_symbol(sym).0)),
-            _ => None,
-        });
+        let bindings = self
+            .comparer
+            .after
+            .verifier_bindings(&self.display_key)
+            .filter_map(|(c, span)| match c {
+                VerifierRef::Symbol(sym) => Some((sym, span)),
+                _ => None,
+            });
         for (base_canonical, base_sym, binding) in match_bindings(
             &self.base_entry.verifier_symbols,
             self.head_pinned_entry.map(|e| &e.verifier_symbols),
