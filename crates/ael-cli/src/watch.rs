@@ -356,7 +356,7 @@ impl Event<'_> {
                 .as_secs();
             write!(
                 out,
-                "[{:02}:{:02}:{:02}] ",
+                "[{:02}:{:02}:{:02} UTC] ",
                 seconds / 3600 % 24,
                 seconds / 60 % 60,
                 seconds % 60

@@ -5228,6 +5228,34 @@ async fn watch_streams_barrel_violation_and_resolution() {
     .expect("watch must stream three events and exit");
 }
 
+#[tokio::test]
+async fn watch_text_labels_change_times_as_utc() {
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+    let repo = portable_repo();
+    let mut child = tokio::process::Command::new(ael_bin())
+        .env_remove("AEL_BASE")
+        .env("AEL_NO_DAEMON", "1")
+        .arg("--root")
+        .arg(repo.root())
+        .args(["watch", "--interval-ms", "50", "--max-events", "2"])
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let initial = lines.next_line().await.unwrap().expect("initial event");
+        assert!(initial.starts_with("ael watch | "), "{initial}");
+        repo.write("loose/new.rs", "pub fn new() {}\n");
+        let change = lines.next_line().await.unwrap().expect("change event");
+        let (time, _) = change.split_once("] ").expect("time prefix");
+        assert!(time.starts_with('[') && time.ends_with(" UTC"), "{change}");
+    })
+    .await
+    .expect("watch must print the change");
+}
+
 #[test]
 fn check_ndjson_emits_only_compact_diagnostic_lines() {
     let repo = portable_repo();
