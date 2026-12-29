@@ -771,7 +771,8 @@ async fn serve_static(State(state): State<Arc<DaemonState>>, uri: Uri) -> Respon
 
 async fn serve_ui_dir(ui_dir: &Path, req_path: &str) -> Response {
     let candidate = ui_dir.join(req_path);
-    let target = if candidate.is_file() {
+    let is_asset = candidate.is_file();
+    let target = if is_asset {
         candidate
     } else if is_static_asset_request(req_path) {
         return StatusCode::NOT_FOUND.into_response();
@@ -785,7 +786,11 @@ async fn serve_ui_dir(ui_dir: &Path, req_path: &str) -> Response {
         return StatusCode::FORBIDDEN.into_response();
     }
     match tokio::fs::read(&canonical_target).await {
-        Ok(bytes) => static_response(&canonical_target, Body::from(bytes), false),
+        Ok(bytes) => static_response(
+            &canonical_target,
+            Body::from(bytes),
+            is_asset && is_hashed_asset(req_path),
+        ),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -1300,6 +1305,30 @@ mod tests {
                     .any(|line| line.eq_ignore_ascii_case(&format!("content-type: {media_type}"))),
                 "{file}: {response}"
             );
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn ui_dir_assets_with_a_content_hash_are_immutable() {
+        let repo = fixture_repo();
+        repo.write("ui/index.html", "<h1>Workbench</h1>");
+        repo.write("ui/assets/index-DzI7OxEM.js", "ok();");
+        repo.write("ui/assets/app.js", "ok();");
+        let (addr, server) = workspace_api(&repo).await;
+        for (path, cache_control) in [
+            (
+                "/assets/index-DzI7OxEM.js",
+                Some("public, max-age=31536000, immutable"),
+            ),
+            ("/assets/app.js", None),
+            ("/w/self", Some("no-cache")),
+        ] {
+            let response = http_get(addr, path).await;
+            let sent = response
+                .lines()
+                .find_map(|line| line.strip_prefix("cache-control: "));
+            assert_eq!(sent, cache_control, "{path}");
         }
         server.abort();
     }
