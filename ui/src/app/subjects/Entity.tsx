@@ -18,7 +18,7 @@ import { entitiesOf, orderDocument } from '../../reading/order';
 import { HistoryPanel, historyParts } from '../../review';
 import { Document, DocumentRow } from '../document';
 import { useMarks } from '../marks';
-import { DocumentMessage } from '../states';
+import { DocumentMessage, ErrorMessage } from '../states';
 import { ContextPanel } from './Context';
 
 /** Entities listed after the page, to continue reading. */
@@ -157,8 +157,16 @@ function ContinueReading({
  */
 function HistoryGroup({ ws, detail }: { ws: string; detail: ShowEntityDetail }) {
   const key = keyOf(detail.entity.key);
-  const history = useQuery(historyQuery(ws, key)).data;
-  if (history === undefined) return null;
+  const { data: history, error } = useQuery(historyQuery(ws, key));
+  if (history === undefined) {
+    if (error === null) return null;
+    return (
+      <section aria-label="Why" className="flex flex-col gap-1.5 pt-10">
+        <p className="t-body">Could not read the history.</p>
+        <ErrorMessage error={error} />
+      </section>
+    );
+  }
   const { spec } = bodyOf(detail.entity.body);
   const assumes = 'assumes' in spec ? (spec.assumes ?? []).map(keyOf) : [];
   const shown = [key, ...assumes];
