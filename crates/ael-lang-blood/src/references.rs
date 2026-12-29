@@ -694,6 +694,7 @@ pub(super) fn resolve(
     let test = span.is_test() || cx.files.role(&span.file) == Some(Role::Test);
     let raw = import.specifier.as_str();
     let path = raw.replace('.', "::");
+    let type_path = import.mode == LookupMode::Type;
     let dependency = origin
         .and_then(|(_, pkg)| pkg.external_name(raw, test))
         .or_else(|| {
@@ -730,9 +731,10 @@ pub(super) fn resolve(
                     && (head == path || !s.kind().is_callable())
             }) {
                 if head != path && decl.kind() == SymbolKind::Const {
-                    if cx
-                        .file_data(&span.file)
-                        .is_some_and(|data| data.item_paths.contains(&span.bytes.start))
+                    if type_path
+                        || cx
+                            .file_data(&span.file)
+                            .is_some_and(|data| data.item_paths.contains(&span.bytes.start))
                         || suffix.is_some_and(|fields| !constant_fields(cx, decl, fields, test))
                     {
                         continue;
@@ -801,15 +803,15 @@ pub(super) fn resolve(
                 return resolution.into();
             }
         }
-        // A type path has no trailing fields or variants. A shorter type isn't its provider.
-        if import.mode == LookupMode::Type {
+        // A written type can end in a single declared enum variant, never a field chain.
+        if type_path && suffix.is_some() {
             break;
         }
         let Some((owner, _)) = head.rsplit_once("::") else {
             break;
         };
         // Every prefix within a dependency needs a real field or variant to shadow it.
-        suffix = dependency.map(|_| &path[owner.len() + 2..]);
+        suffix = (type_path || dependency.is_some()).then(|| &path[owner.len() + 2..]);
         head = owner;
     }
     if let Some(package) = dependency {

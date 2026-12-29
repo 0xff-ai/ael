@@ -1750,6 +1750,35 @@ fn quotes_link_written_globals_and_splices_keep_local_scope() {
 }
 
 #[test]
+fn written_variant_types_resolve_only_to_enums_that_declare_them() {
+    let i = REGISTRY.test_index(&[
+        (
+            "package.blood",
+            r#"Package { name: "probe", deps: [Dep { name: "ui" }] }"#,
+        ),
+        (
+            "state.blood",
+            "namespace probe; pub enum State { Open, Closed } priv enum ui { Off }",
+        ),
+        (
+            "slot.blood",
+            "namespace probe
+            pub struct OpenSlot { state: State.Open }
+            pub trait Observer { fn see(x: Self, state: probe.State.Closed) }
+            pub struct Screen { body: ui.Widget }",
+        ),
+    ]);
+    let mut sites = i.file_imports("slot.blood");
+    for _ in 0..2 {
+        assert_eq!(
+            i.resolve_import_targets(sites.next().unwrap()),
+            ["state.blood"]
+        );
+    }
+    i.assert_external(sites.next().unwrap(), "ui.Widget");
+}
+
+#[test]
 fn qualified_declarations_see_siblings_and_variant_uses_name_the_enum() {
     let file = "submit.blood";
     let i = REGISTRY.test_index(&[
