@@ -42,7 +42,7 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
   }
   const rows = provenanceRows(git, id);
   const thisYear = new Date().getFullYear();
-  const summary = historySummary(rows, thisYear);
+  const { latest, events } = historySummary(rows);
   return (
     <section aria-label={label ?? 'History'} className="flex flex-col">
       <button
@@ -54,9 +54,15 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
       >
         {label !== undefined && <h3 className="t-caps shrink-0 text-secondary">{label}</h3>}
         <span className="t-body flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
-          <span className="font-medium text-ink">{summary.count}</span>
-          {summary.latest !== undefined && (
-            <span className="min-w-0 truncate text-secondary">{summary.latest}</span>
+          <span className="font-medium text-ink">
+            {rows.length === 1 ? '1 change' : `${rows.length} changes`}
+          </span>
+          {latest !== undefined && (
+            <span className="min-w-0 truncate text-secondary">
+              latest
+              {latest.date !== undefined && ` ${shortDate(latest.date, thisYear)}`}
+              {latest.author !== undefined && ` by ${latest.author}`}
+            </span>
           )}
         </span>
         <CaretDownIcon
@@ -71,7 +77,7 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
         className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
       >
         <div className="min-h-0 overflow-hidden">
-          {open && <Timeline rows={rows} events={summary.events} thisYear={thisYear} />}
+          {open && <Timeline rows={rows} events={events} thisYear={thisYear} />}
         </div>
       </div>
     </section>

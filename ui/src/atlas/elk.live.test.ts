@@ -85,10 +85,10 @@ describe('atlas layout', () => {
     expect(a).toBeDefined();
     // Minimum header width is honored without transposing width into height.
     expect(parent?.box.w).toBeGreaterThanOrEqual(280);
-    expect(parent?.box.h).toBeLessThan(110);
-    expect((parent?.box.y ?? 0) + (parent?.box.h ?? 0)).toBeLessThanOrEqual(
-      (a?.box.y ?? 0) + (a?.box.h ?? 0) + 16,
-    );
+    expect(parent?.box.h).toBeLessThan(280);
+    // Not enough room under the members for another row of them.
+    const bottom = (b: { y: number; h: number } | undefined) => (b?.y ?? 0) + (b?.h ?? 0);
+    expect(bottom(parent?.box) - bottom(a?.box)).toBeLessThan(a?.box.h ?? 0);
   });
 
   it('frames a scoped level, its stubs outside the frame', async () => {

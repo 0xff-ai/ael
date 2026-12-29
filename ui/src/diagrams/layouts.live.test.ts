@@ -12,6 +12,7 @@ import {
   type OperationFootprint,
   type ParsedTradeoff,
   type StateSpec,
+  triggerSource,
   useTarget,
 } from '../ael/schema';
 import { fixture, fixtureGraph, WORKSPACES } from '../testing/live';
@@ -139,16 +140,31 @@ describe('layoutFlowLine', () => {
         }
         expect(g.labels).toContain(row.content);
       }
-      // Each on_error branch once, naming its handler.
-      const handlers = steps.flatMap((s) => (s.on_error === undefined ? [] : [s.on_error]));
-      const branches = g.labels.filter(
-        (l) => l.content.kind === 'text' && l.content.lines.join(' ') === 'On error',
+      // Every entity the flow names, as often as it names it.
+      expect(refs(g.labels)).toEqual(
+        tally(
+          [
+            ...(c.spec.triggered_by ?? []).map(triggerSource),
+            ...(c.spec.recovers ?? []),
+            ...steps.flatMap((s) => [s.run, s.on_error].filter((k) => k !== undefined)),
+            ...(c.spec.preserves ?? []),
+          ].map(keyOf),
+        ),
       );
-      expect(branches).toHaveLength(handlers.length);
-      const handlerRefs = g.labels.flatMap((l) =>
-        l.content.kind === 'ref' ? [keyOf(l.content.key)] : [],
-      );
-      for (const h of handlers) expect(handlerRefs).toContain(keyOf(h));
+      // A handler branches off below its own step, before the next one.
+      for (const [i, row] of g.rows.entries()) {
+        const handler = steps[row.step]?.on_error;
+        if (handler === undefined) continue;
+        const next = g.rows[i + 1]?.y ?? g.height;
+        const branch = g.labels.filter(
+          (l) =>
+            l.content.kind === 'ref' &&
+            keyOf(l.content.key) === keyOf(handler) &&
+            l.box.y > row.y &&
+            l.box.y < next,
+        );
+        expect(branch).toHaveLength(1);
+      }
       // Within the declared width, the steps stacked top to bottom.
       expect(g.width).toBe(FLOW_WIDTH);
       const ys = g.rows.map((r) => r.y);
@@ -257,14 +273,13 @@ describe('layoutBlastRadius', () => {
       for (const l of Object.values(s).flat()) {
         expect(g.labels.filter((x) => x === l)).toHaveLength(1);
       }
-      // A side is captioned only when it has refs, reads left of the plate and writes right of it.
-      const captions = g.labels.flatMap((l) =>
-        l.content.kind === 'text' && l.content.role === 'caps' ? l.content.lines : [],
+      // A side holds a caption over its refs, and nothing at all when it has none.
+      const beside = g.labels.filter(
+        (l) => l.content.kind !== 'plate' && l.box.y < g.plate.y + g.plate.h,
       );
-      expect([captions.includes('Reads'), captions.includes('Writes')]).toEqual([
-        (c.spec.reads ?? []).length > 0,
-        (c.spec.writes ?? []).length > 0,
-      ]);
+      const count = (n: number) => (n === 0 ? 0 : n + 1);
+      expect(beside.filter((l) => l.box.x < g.plate.x)).toHaveLength(count(s.reads.length));
+      expect(beside.filter((l) => l.box.x > g.plate.x)).toHaveLength(count(s.writes.length));
       for (const l of s.reads) expect(l.box.x + l.box.w).toBeLessThan(g.plate.x);
       for (const l of s.writes) expect(l.box.x).toBeGreaterThan(g.plate.x + g.plate.w);
     },

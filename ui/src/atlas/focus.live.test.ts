@@ -143,13 +143,12 @@ describe('rollMarks', () => {
     expect(rollMarks(p, { on: new Set() }).size).toBe(0);
   });
 
-  it('says the marks in words', () => {
-    expect(markWords({ findings: 2, diff: 'added', pinned: true })).toEqual([
-      '2 findings',
-      'added',
-      'pinned',
-    ]);
-    expect(markWords({ findings: 1, pinned: false })).toEqual(['1 finding']);
+  it('gives each mark that is on its own words, and none to a node without marks', () => {
+    const words = markWords({ findings: 2, diff: 'added', pinned: true });
+    expect(new Set(words).size).toBe(3);
+    expect(markWords({ findings: 2, pinned: false })).toEqual(words.slice(0, 1));
+    expect(markWords({ findings: 0, pinned: true })).toEqual(words.slice(2));
+    expect(markWords({ findings: 0, pinned: false })).toEqual([]);
     expect(markWords(undefined)).toEqual([]);
   });
 });

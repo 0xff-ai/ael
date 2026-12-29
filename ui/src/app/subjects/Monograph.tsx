@@ -48,11 +48,11 @@ const DENSITY_LABEL: Record<Density, string> = {
 const TEXT = { min: 504, max: 640 };
 const MARGIN_W = { min: 280, max: 360 };
 /** Between the text and the margin: the gutter the connector runs down. */
-const GAP = 32;
+export const GAP = 32;
 /** The least air left of the text (its hanging icons and hover band) and right of the margin. */
 const AIR = { left: 36, right: 12 };
 /** The margin shows once the page holds it beside the text: from a 1200 window, Explorer at rest. */
-const MARGIN_AT = AIR.left + TEXT.min + GAP + MARGIN_W.min + AIR.right;
+export const MARGIN_AT = AIR.left + TEXT.min + GAP + MARGIN_W.min + AIR.right;
 
 /**
  * The spread for a page `width`: text and margin widths, and the air left of the text that sets

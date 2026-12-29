@@ -56,42 +56,47 @@ describe('provenanceRows', () => {
   });
 });
 
-describe('shortDate and historySummary', () => {
-  it('reads the month and day off the string, with the year only when it is another', () => {
-    expect(shortDate('2026-12-06', 2026)).toBe('Dec 6');
-    expect(shortDate('2025-01-31', 2026)).toBe('Jan 31, 2025');
+describe('shortDate', () => {
+  it('names the year only when it is another', () => {
+    expect(shortDate('2026-12-06', 2026)).not.toContain('2026');
+    expect(shortDate('2025-01-31', 2026)).toContain('2025');
+  });
+
+  it('gives every day of a year its own text, and passes through what is not a date', () => {
+    const days = Array.from({ length: 365 }, (_, i) =>
+      new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+    );
+    expect(new Set(days.map((day) => shortDate(day, 2026))).size).toBe(days.length);
     expect(shortDate('garbage', 2026)).toBe('garbage');
   });
-  it('says how many changes, the latest and by whom, and tallies the events', () => {
+});
+
+describe('historySummary', () => {
+  it('takes the newest commit and tallies every commit under its event', () => {
     const rows = provenanceRows(history(runCheck), 'run_check');
-    const year = Number(rows[0]?.date.slice(0, 4));
-    const s = historySummary(rows, year);
-    expect(s.count).toBe(rows.length === 1 ? '1 change' : `${rows.length} changes`);
-    expect(s.latest).toBe(
-      `latest ${shortDate(rows[0]?.date ?? '', year)} by ${rows[0]?.commit.author}`,
-    );
-    expect(s.events.reduce((n, [, k]) => n + k, 0)).toBe(rows.length);
-    expect(s.events.map(([e]) => e)).toEqual(
+    const { latest, events } = historySummary(rows);
+    expect(latest).toEqual({ date: rows[0]?.date, author: rows[0]?.commit.author });
+    expect(events.reduce((n, [, k]) => n + k, 0)).toBe(rows.length);
+    expect(events.map(([e]) => e)).toEqual(
       ['introduced', 'renamed', 'amended', 'referenced'].filter((e) =>
         rows.some((r) => r.commit.event === e),
       ),
     );
   });
 
-  it('omits the date slot when the newest commit is undated', () => {
+  it('leaves out the date or author the newest commit lacks', () => {
     const git = history(runCheck);
     const seed = git.value[0];
     if (seed === undefined) throw new Error('expected at least one commit');
-    const rows = provenanceRows(
-      { ...git, value: [{ ...commit(seed, 1, ''), author: 'alice' }] },
-      'run_check',
-    );
-    expect(historySummary(rows, 2026).latest).toBe('latest by alice');
+    const latest = (date: string, author: string) =>
+      historySummary(
+        provenanceRows({ ...git, value: [{ ...commit(seed, 1, date), author }] }, 'run_check'),
+      ).latest;
+    expect(latest('', 'alice')).toEqual({ author: 'alice' });
+    expect(latest('2026-12-01T03:00:00+00:00', '')).toEqual({ date: '2026-12-01' });
   });
 
-  it('says one change in the singular, and nothing latest without commits', () => {
-    const rows = provenanceRows(history(runCheck), 'run_check').slice(0, 1);
-    expect(historySummary(rows, 2026).count).toBe('1 change');
-    expect(historySummary([], 2026)).toEqual({ count: '0 changes', events: [] });
+  it('has nothing latest without commits', () => {
+    expect(historySummary([])).toEqual({ latest: undefined, events: [] });
   });
 });

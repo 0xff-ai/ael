@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KIND_ORDER, LAYER_ORDER, layerOf, parseKey } from './keys';
+import { KIND_ORDER, kindPlural, LAYER_ORDER, layerOf, parseKey } from './keys';
 import { EntityKind } from './schema.generated';
 
 // `properties.test.ts` fuzzes the `<kind>.<id>` round trip and the rejected forms; what is left
@@ -17,6 +17,10 @@ describe('keys', () => {
     const ranks = KIND_ORDER.map((kind) => LAYER_ORDER.indexOf(layerOf(kind)));
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
     expect(new Set(ranks)).toEqual(new Set(LAYER_ORDER.map((_, i) => i)));
+  });
+
+  it('heads every kind apart from the others', () => {
+    expect(new Set(KIND_ORDER.map(kindPlural)).size).toBe(KIND_ORDER.length);
   });
 
   // `KIND_ORDER` is spelled out so the atlas need not load zod; the schema is its source.

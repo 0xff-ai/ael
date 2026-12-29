@@ -8,7 +8,11 @@ export function HoldsIn({ regimes }: { regimes: readonly Regime[] | undefined })
   return (
     <span className="flex flex-col gap-0.5">
       {regimes.map((regime, i) => (
-        <span key={JSON.stringify(regime)} className="t-body wrap-anywhere text-secondary">
+        <span
+          key={JSON.stringify(regime)}
+          data-regime
+          className="t-body wrap-anywhere text-secondary"
+        >
           {i === 0 ? 'Holds only when' : 'or when'}{' '}
           {Object.entries(regime).map(([field, values], j) => (
             <Fragment key={field}>

@@ -21,9 +21,14 @@ test.describe('Workbench journeys', () => {
     await page.goto(`/w/self?view=graph&spot=${key}`);
     const scope = page.getByRole('combobox', { name: 'Context scope' });
     await expect(scope).toHaveValue('essential');
+    const nodes = (spot: string) => page.locator(`[data-atlas-node][data-spot="${spot}"]`);
+    // What only the full scope reaches is set apart until the scope is full, then joins the rest.
+    await expect(nodes('related')).not.toHaveCount(0);
+    const [kept, related] = [await nodes('kept').count(), await nodes('related').count()];
     await scope.selectOption('full');
     await expect(page).toHaveURL(/contextScope=full/);
-    await expect(page.getByText('in scope', { exact: true }).first()).toBeVisible();
+    await expect(nodes('related')).toHaveCount(0);
+    await expect(nodes('kept')).toHaveCount(kept + related);
     await testInfo.attach('spotlight', { body: await page.screenshot(), contentType: 'image/png' });
     await page.goto(`/w/self/e/${key}?view=context`);
     const context = page.getByRole('region', { name: 'Agent context' });

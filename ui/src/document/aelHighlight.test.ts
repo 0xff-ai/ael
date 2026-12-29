@@ -28,14 +28,17 @@ describe('tokenizeAel', () => {
     }
   });
 
-  it('gives the `Bind` of every pack the color of a binding', () => {
+  it('gives the `Bind` of every pack one color, apart from the `binds` field', () => {
     const binds = tokenizeAel(SPEC)
       .flat()
       .filter((token) => token.content === 'Bind');
     expect(binds).toHaveLength(2);
-    expect(new Set(binds.map((token) => token.color))).toEqual(new Set(['var(--ael-binding)']));
+    const [color, ...others] = new Set(binds.map((token) => token.color));
+    expect(color).toBeDefined();
+    expect(others).toEqual([]);
     const field = tokenizeAel('    binds = [')[0]?.find((token) => token.content === 'binds');
-    expect(field?.color).toBe('var(--ael-field)');
+    expect(field?.color).toBeDefined();
+    expect(field?.color).not.toBe(color);
   });
 });
 

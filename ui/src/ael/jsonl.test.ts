@@ -48,6 +48,8 @@ describe('an exported data file', () => {
         { path: 'w/a/pool', data: [] },
       ]),
     );
-    expect(() => read('w/a/entity/0')).toThrow(/does not hold/);
+    expect(() => read('w/a/entity/0')).toThrow(
+      expect.objectContaining({ code: 'invalid_response' }),
+    );
   });
 });

@@ -42,28 +42,22 @@ export function shortDate(date: string, thisYear: number): string {
 }
 
 interface HistorySummary {
-  /** `8 changes`. */
-  count: string;
-  /** `latest Dec 6 by alice`; absent without commits. */
-  latest?: string;
+  /** The newest commit's date and author, each absent when Git has none; absent without commits. */
+  latest?: { date?: string; author?: string };
   /** How many commits of each event, in `EVENTS` order, events with none left out. */
   events: [ProvenanceEvent, number][];
 }
 
-function latestSummary(row: ProvenanceRow, thisYear: number): string {
-  const when = row.date === '' ? '' : ` ${shortDate(row.date, thisYear)}`;
-  const who = row.commit.author === '' ? '' : ` by ${row.commit.author}`;
-  return `latest${when}${who}`;
-}
-
-/** The history in one line: how much, how recent, by whom. `rows` newest first. */
-export function historySummary(rows: readonly ProvenanceRow[], thisYear: number): HistorySummary {
+/** What the folded history says: how recent, by whom, which events. `rows` newest first. */
+export function historySummary(rows: readonly ProvenanceRow[]): HistorySummary {
   const first = rows[0];
   const tally = new Map<ProvenanceEvent, number>();
   for (const r of rows) tally.set(r.commit.event, (tally.get(r.commit.event) ?? 0) + 1);
   return {
-    count: rows.length === 1 ? '1 change' : `${rows.length} changes`,
-    latest: first === undefined ? undefined : latestSummary(first, thisYear),
+    latest: first && {
+      date: first.date === '' ? undefined : first.date,
+      author: first.commit.author === '' ? undefined : first.commit.author,
+    },
     events: EVENTS.flatMap((e) => {
       const n = tally.get(e);
       return n === undefined ? [] : [[e, n] as [ProvenanceEvent, number]];

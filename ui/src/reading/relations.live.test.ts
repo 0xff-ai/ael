@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
+import { CORE_EDGE_RELS } from '../ael/schema';
+import { relationPhrase } from '../document/references';
 import { fixtureGraph } from '../testing/live';
 import { summarizeFindings } from './FindingsButton';
-import { relationGroups } from './relations';
+import { activeVerb, relationGroups } from './relations';
 
 const self = fixtureGraph('self');
 const redis = fixtureGraph('redis');
@@ -14,24 +16,32 @@ const detail = (graph: typeof self, key: string) => {
 };
 
 describe('relationGroups', () => {
-  it('reads outgoing edges with active verbs and incoming ones with passive phrases', () => {
-    const verbs = relationGroups(detail(redis, 'operation.bgsave_cmd')).map(
-      (g) => `${g.dir}:${g.verb}:${g.refs.length}`,
-    );
-    expect(verbs).toContain('out:reads:2');
-    expect(verbs).toContain('out:writes:1');
-    expect(verbs).toContain('out:satisfies:1');
-    expect(verbs).toContain('in:affected by:1');
+  it('groups each direction by relation, over the entities on the other end', () => {
+    for (const graph of [self, redis]) {
+      for (const d of graph.all) {
+        for (const g of relationGroups(d)) {
+          const others =
+            g.dir === 'out'
+              ? (d.outgoing ?? []).filter((e) => e.rel === g.rel).map((e) => e.dst)
+              : (d.incoming ?? []).filter((e) => e.rel === g.rel).map((e) => e.src);
+          expect(g.id).toBe(`${g.dir}.${g.rel}`);
+          expect(new Set(g.refs.map(keyOf))).toEqual(new Set(others.map(keyOf)));
+        }
+      }
+    }
   });
 
-  it('reads the owner edge from both sides', () => {
+  it('shows the owner edge from both sides', () => {
     for (const key of ['operation.bgsave_cmd', 'state.rdb_child']) {
       const owner = relationGroups(detail(redis, key)).find((g) => g.id === 'out.owner');
-      expect(owner?.verb).toBe('owned by');
       expect(owner?.refs.map(keyOf)).toEqual(['component.rdb']);
+      const owned = relationGroups(detail(redis, 'component.rdb')).find((g) => g.id === 'in.owner');
+      expect(owned?.refs.map(keyOf)).toContain(key);
     }
-    const owned = relationGroups(detail(redis, 'component.rdb')).find((g) => g.id === 'in.owner');
-    expect(owned?.verb).toBe('owns');
+  });
+
+  it('never names a relation the same from both ends', () => {
+    for (const rel of CORE_EDGE_RELS) expect(activeVerb(rel), rel).not.toBe(relationPhrase(rel));
   });
 
   it('keeps every edge: refs per group sum to the distinct (dir, rel, other) triples', () => {
@@ -62,26 +72,18 @@ describe('summarizeFindings', () => {
     expect(summarizeFindings([])).toBeUndefined();
   });
 
-  it.each([
-    [warning, 'unbound file'],
-    [error, 'broken anchor'],
-  ] as const)('names a single $severity by rule', (finding, text) => {
-    expect(summarizeFindings([finding])).toEqual({
-      tone: finding.severity,
-      label: `${finding.severity}s: ${text}`,
-      text,
-    });
+  it.each([warning, error])('takes the tone of a single $severity', (finding) => {
+    expect(summarizeFindings([finding])).toEqual({ tone: finding.severity, rules: [finding.rule] });
   });
 
-  it('keeps a repeated rule singular', () => {
-    expect(summarizeFindings([warning, warning])?.text).toBe('unbound file');
+  it('names a repeated rule once', () => {
+    expect(summarizeFindings([warning, warning])?.rules).toEqual([warning.rule]);
   });
 
   it('prioritizes errors and lists distinct rules in encounter order', () => {
     expect(summarizeFindings([warning, error, warning])).toEqual({
       tone: 'error',
-      label: 'errors: unbound file, broken anchor',
-      text: 'rules',
+      rules: [warning.rule, error.rule],
     });
   });
 });
