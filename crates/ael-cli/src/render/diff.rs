@@ -252,8 +252,9 @@ pub fn pr_comment(report: &DiffReport) -> String {
     }
     for c in &report.diff.contract_text_changes {
         items.push(format!(
-            "{} — **Contract wording changed**<br>Before — {}<br>After — {}",
+            "{} — **Contract wording changed** in `{}`<br>Before — {}<br>After — {}",
             name(&c.key),
+            c.field,
             escape(&c.before),
             escape(&c.after)
         ));

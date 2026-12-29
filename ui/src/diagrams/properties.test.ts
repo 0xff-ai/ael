@@ -129,8 +129,7 @@ describe('Hegel properties: diagram layouts', () => {
       const spec: StateSpec = {
         access: 'owner_only',
         component: { kind: 'component', id: 'c0' },
-        form: 'store',
-        persistence: 'memory',
+        guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
         phases: pool,
         transitions: drawStateTransitions(tc, pool, 6),
       };
@@ -146,8 +145,7 @@ describe('Hegel properties: diagram layouts', () => {
       const spec: StateSpec = {
         access: 'owner_only',
         component: { kind: 'component', id: 'c0' },
-        form: 'store',
-        persistence: 'memory',
+        guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
         phases,
         transitions: drawStateTransitions(tc, pool, 4),
       };

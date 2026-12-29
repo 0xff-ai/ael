@@ -10,9 +10,11 @@ import {
   ComponentUse,
   EffectSpec,
   forbidTarget,
+  guaranteeAnswers,
   isExplained,
   Regime,
   type ShowEntityDetail,
+  StateGuarantees,
   useTarget,
 } from '../ael/schema';
 import {
@@ -166,6 +168,16 @@ function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
           <FieldValue field={name} value={value} />
         </Labelled>
       );
+    }
+  }
+  if (name === 'guarantees') {
+    const guarantees = StateGuarantees.safeParse(value);
+    if (guarantees.success) {
+      return guaranteeAnswers(guarantees.data).map(([field, answer]) => (
+        <Labelled key={field} label={field}>
+          <Prose text={answer} />
+        </Labelled>
+      ));
     }
   }
   const refs = Refs.safeParse(value);

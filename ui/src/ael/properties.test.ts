@@ -165,8 +165,7 @@ function stubBody(kind: EntityKind): EntityBody {
         State: {
           access: 'owner_only',
           component: dummyComp,
-          form: 'store',
-          persistence: 'memory',
+          guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
         },
       };
     case 'operation':

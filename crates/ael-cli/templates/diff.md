@@ -12,7 +12,7 @@ Status: {{ status }}{% if let Some(verdict) = gate %} | **Gate:** {{ verdict }}{
 
 ## Contract text changed — review required
 {% for ctc in contract_text_changes %}
-- `{{ ctc.key }}`:
+- `{{ ctc.key }}` `{{ ctc.field }}`:
   - before: {{ ctc.before }}
   - after:  {{ ctc.after }}
 {%- endfor %}

@@ -49,8 +49,8 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
       case 'state':
         return [
           ...fact('component', body.spec.component),
-          ...fact('form', body.spec.form, true),
           ...fact('access', body.spec.access, true),
+          ...fact('durability', body.spec.guarantees.durability),
         ];
       case 'operation':
         return [

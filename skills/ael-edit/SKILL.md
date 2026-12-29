@@ -20,6 +20,7 @@ Use `ael diff` locally or `ael diff --base <merge-base> HEAD` for a PR. Trace af
 | Code breaks an active promise | Keep the spec. For an authorized fix, follow `ael skill show code`. |
 | Description or binding lags a legitimate change | Correct it while preserving the claim. |
 | Intent or a decision changed | Revise affected claims. Record a reversed choice in `rejected_alternatives` with its documented reason. |
+| A state's `guarantees` name a mechanism or promise more than the code does | Rewrite the answer as what a reader can count on, using the table in step 3 of `ael skill show init`. |
 | Evidence is weaker than the claim | Keep `verifiers` for partial proof. Add a gap in `gaps` naming the missed regression. Drop the binding only if the test proves none of the claim. |
 | A claim has the wrong kind | Choose again with the questions in step 3 of `ael skill show init`, then repair its references. |
 | An area lacks a model | Apply the authoring guidance in `ael skill show init`. |

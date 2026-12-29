@@ -7,7 +7,10 @@ ael.Component("b") { title = "B", statement = "Owner component." }
 ael.State(ref.component("b"), "store") {
     title = "Store"
     statement = "Private state."
-    form = "store"
+    guarantees = {
+        durability = "None. Lost when the process exits."
+        isolation = "Readers see only complete updates."
+    }
     access = "owner_only"
 }
 ael.Operation(ref.component("a"), "read") {

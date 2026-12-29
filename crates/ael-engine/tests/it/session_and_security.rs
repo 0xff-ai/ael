@@ -1235,7 +1235,8 @@ const WORKFLOW_HOSTS_SPEC: &str = r#"
 ael.Component("legacy_signer") { title = "Fixture", statement = "Legacy static signing key component." }
 ael.State(ref.component("legacy_signer"), "signing_key") {
     title = "Fixture", statement = "Legacy static signing key material."
-    form = "store", persistence = "memory", access = "shared_read"
+    access = "shared_read"
+    guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
 }
 ael.Component("gateway") {
     title = "Fixture", statement = "Payment gateway handling refunds."

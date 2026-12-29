@@ -149,6 +149,11 @@ fn waiver(rule: WaiverRule, scope: Vec<EntityKey>) -> Waiver {
     }
 }
 
+/// Answers for a `State` whose guarantees a test does not look at.
+fn guarantees() -> Value {
+    json!({ "durability": "Lost on exit.", "isolation": "Whole updates." })
+}
+
 #[derive(Clone, Default)]
 struct Scn {
     entities: Vec<Entity>,
@@ -184,14 +189,14 @@ impl Scn {
     fn iface(self, id: &str, mechanism: &str) -> Self {
         self.entity(K::Interface, id, json!({ "mechanism": mechanism }))
     }
-    fn state(self, id: &str, cmp: &str, form: &str) -> Self {
-        self.state_with(id, cmp, form, json!({}))
+    fn state(self, id: &str, cmp: &str) -> Self {
+        self.state_with(id, cmp, json!({}))
     }
-    fn state_with(self, id: &str, cmp: &str, form: &str, raw: Value) -> Self {
+    fn state_with(self, id: &str, cmp: &str, raw: Value) -> Self {
         self.merge(
             K::State,
             id,
-            json!({ "component": rc(cmp), "form": form }),
+            json!({ "component": rc(cmp), "guarantees": guarantees() }),
             raw,
         )
     }
@@ -390,8 +395,12 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         })),
         (K::Interface, "kv_api", json!({ "mechanism": "api", "compatibility": "semver", "delivery": "at_least_once", "preserves": [rinv("inv_wal")] })),
         (K::State, "wal_log", json!({
-            "component": rc("storage"), "form": "log", "persistence": "disk", "access": "owner_only",
-            "concurrency": "append_only", "derived_from": null, "consistency": "linearizable",
+            "component": rc("storage"), "access": "owner_only", "derived_from": rs("memtable"),
+            "guarantees": {
+                "durability": "Synced entries survive power loss.",
+                "isolation": "Readers see complete entries.",
+                "freshness": "Includes every acknowledged entry."
+            },
             "phases": ["open", "sealed"], "preserves": [rinv("inv_wal")],
             "transitions": [{ "from": "open", "to": "sealed", "via": [ro("seal")], "condition": "size >= max" }]
         })),
@@ -825,8 +834,8 @@ fn reverse_indices_and_exact_resolution() {
 fn transitive_closure_handles_diamonds_and_cycles() {
     let g = Scn::new()
         .cmp("core")
-        .state("s1", "core", "store")
-        .state("s2", "core", "store")
+        .state("s1", "core")
+        .state("s2", "core")
         .op_with(
             "d",
             "core",
@@ -970,12 +979,7 @@ fn call_state_access_and_lint_checks() {
         .sec_packs()
         .cmp("a")
         .cmp("b")
-        .state_with(
-            "secret_store",
-            "b",
-            "store",
-            json!({ "access": "owner_only" }),
-        )
+        .state_with("secret_store", "b", json!({ "access": "owner_only" }))
         .op("op_b", "b")
         .op_with(
             "op_a",
@@ -1051,7 +1055,7 @@ fn visibility_propagation_cases() {
                 .cmp_child("sub", "root", "internal")
                 .cmp_child("leaf", "sub", "public")
                 .op("leaf::work", "leaf")
-                .state_with("leaf::buf", "leaf", "store", json!({ "access": "shared_read" }))
+                .state_with("leaf::buf", "leaf", json!({ "access": "shared_read" }))
                 .cmp_with("sibling", json!({ "parent": rc("root"), "uses": [rc("leaf")] }))
                 .op_with("sibling::call_leaf", "sibling", json!({ "calls": [ro("leaf::work")], "reads": [rs("leaf::buf")] }))
                 .cmp_with("outsider", json!({ "uses": [rc("leaf")] }))
@@ -1096,7 +1100,6 @@ fn hierarchy_helpers_guard_missing_keys_and_prevent_spurious_arch_cascades() {
         .state_with(
             "real_cmp::secret",
             "real_cmp",
-            "store",
             json!({ "access": "owner_only" }),
         )
         .op_with(
@@ -1198,7 +1201,7 @@ fn security_taint_cases() {
         .op("clean", "storage")
         .op("sanitize", "mid")
         .op("priv_op", "priv")
-        .state("secure_st", "priv", "store")
+        .state("secure_st", "priv")
         .op_with("priv_write", "priv", json!({ "writes": [rs("secure_st")] }))
         .inv("sec_inv", "security", &["storage"])
         .inv("mid_inv", "security", &["mid"])
@@ -1224,7 +1227,6 @@ fn security_taint_cases() {
         .state_with(
             "vault::raw_secret",
             "vault",
-            "store",
             json!({ "access": "shared_read" }),
         )
         .inv("redact_secrets", "security", &["edge"])
@@ -1279,7 +1281,7 @@ fn security_taint_cases() {
                 .sec_packs()
                 .cmp("a")
                 .iface("http_in", "wire")
-                .state("clean_db", "a", "store")
+                .state("clean_db", "a")
                 .op_with("launder", "a", json!({ "interface": ri("http_in"), "writes": [rs("clean_db")] }))
                 .integrity_of(K::Interface, "http_in", Int::Untrusted)
                 .integrity_of(K::State, "clean_db", Int::Validated),
@@ -1335,8 +1337,8 @@ fn security_taint_cases() {
                 .sec_packs()
                 .cmp("app")
                 .iface("ext_in", "wire")
-                .state("app::auth_table", "app", "store")
-                .state("app::scratch_log", "app", "log")
+                .state("app::auth_table", "app")
+                .state("app::scratch_log", "app")
                 .inv("validate_writes", "safety", &["app"])
                 .op_with("app::write_auth", "app", json!({ "writes": [rs("app::auth_table")] }))
                 .op_with("app::write_scratch", "app", json!({ "writes": [rs("app::scratch_log")] }))
@@ -1364,7 +1366,7 @@ fn security_taint_cases() {
                 .cmp_with("edge", json!({ "uses": [rc("mid")] }))
                 .cmp("mid")
                 .iface("kms_rpc", "wire")
-                .state("mid::api_keys", "mid", "store")
+                .state("mid::api_keys", "mid")
                 .inv("redact_out", "security", &["mid"])
                 .op_with("edge::direct_kms", "edge", json!({ "interface": ri("kms_rpc") }))
                 .op_with("mid::load_keys", "mid", json!({ "reads": [rs("mid::api_keys")] }))
@@ -1715,7 +1717,7 @@ fn multi_bind_merge_and_scalar_conflict_detection() {
             Scn::new()
                 .sec_packs()
                 .cmp("vault")
-                .state("vault::s", "vault", "store")
+                .state("vault::s", "vault")
                 .data_sec(K::State, "vault::s", Int::Untrusted, Conf::Public)
                 .data_sec(K::State, "vault::s", Int::Validated, Conf::Secret),
             &["state.vault::s", "state.vault::s"],
@@ -1938,7 +1940,6 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
         .state_with(
             "svc::store",
             "svc",
-            "store",
             json!({ "phases": ["draft", "active"] }),
         );
     let sec_defaults = sec_base
@@ -1955,12 +1956,7 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
         .sec_packs()
         .cmp("svc")
         .iface("rpc", "api")
-        .state_with(
-            "svc::store",
-            "svc",
-            "store",
-            json!({ "phases": ["active"] }),
-        )
+        .state_with("svc::store", "svc", json!({ "phases": ["active"] }))
         .priv_of("svc", Priv::Privileged)
         .data_sec(K::Interface, "rpc", Int::Validated, Conf::Internal)
         .data_sec(K::State, "svc::store", Int::Trusted, Conf::Internal);
@@ -2289,12 +2285,12 @@ fn component_use_rules_and_target_keyed_diff() {
     let st_shared = ent(
         K::State,
         "rdb::snapshot_buf",
-        json!({ "component": rc("rdb"), "form": "store", "access": "shared_read" }),
+        json!({ "component": rc("rdb"), "guarantees": guarantees(), "access": "shared_read" }),
     );
     let st_private = ent(
         K::State,
         "rdb::private_lock",
-        json!({ "component": rc("rdb"), "form": "model", "access": "owner_only" }),
+        json!({ "component": rc("rdb"), "guarantees": guarantees(), "access": "owner_only" }),
     );
     let okay_use = json!({
         "target": rc("persistence"),
@@ -2899,6 +2895,71 @@ fn statement_edits_route_to_contract_text_changes_while_structural_weakening_bre
     assert!(breaking.contains(&("invariant.wal_flush".to_string(), "category".to_string())));
     assert!(breaking.contains(&("invariant.wal_flush".to_string(), "scope".to_string())));
     assert_eq!(diff_weak.contract_text_changes.len(), 1);
+}
+
+#[test]
+fn reworded_state_guarantees_need_review_while_access_and_owner_changes_break() {
+    let graph = |owner: &str, raw: Value| {
+        Scn::new()
+            .cmp("ledger")
+            .cmp("audit")
+            .state("ledger::journal", "ledger")
+            .state_with("ledger::balances", owner, raw)
+            .build()
+    };
+    let copy = |durability: &str, freshness: &str| {
+        json!({
+            "derived_from": rs("ledger::journal"),
+            "guarantees": {
+                "durability": durability, "isolation": "Whole updates.", "freshness": freshness
+            }
+        })
+    };
+    let base = graph("ledger", copy("Lost on exit.", "Current."));
+
+    let diff = base.diff(
+        &graph("ledger", copy("Survives a crash.", "Up to 1 s old.")),
+        &[],
+    );
+    assert!(diff.breaking_changes.is_empty(), "{diff:#?}");
+    let edits: Vec<_> = diff
+        .contract_text_changes
+        .iter()
+        .map(|c| (c.field.as_str(), c.before.as_str(), c.after.as_str()))
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            (
+                "guarantees.durability",
+                "Lost on exit.",
+                "Survives a crash."
+            ),
+            ("guarantees.freshness", "Current.", "Up to 1 s old."),
+        ]
+    );
+
+    // A state that stops being a copy loses `freshness`, which is still listed.
+    let diff = base.diff(&graph("ledger", json!({})), &[]);
+    assert!(diff.breaking_changes.is_empty(), "{diff:#?}");
+    let dropped = diff.contract_text_changes.last().unwrap();
+    assert_eq!(
+        (dropped.field.as_str(), dropped.after.as_str()),
+        ("guarantees.freshness", "")
+    );
+
+    let mut moved = copy("Lost on exit.", "Current.");
+    moved["access"] = json!("shared_write");
+    let diff = base.diff(&graph("audit", moved), &[]);
+    let state = "state.ledger::balances".to_string();
+    assert_eq!(
+        breaking_field_set(&diff),
+        BTreeSet::from([
+            (state.clone(), "access".to_string()),
+            (state, "component".to_string()),
+        ])
+    );
+    assert!(diff.contract_text_changes.is_empty());
 }
 
 #[test]

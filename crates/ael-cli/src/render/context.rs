@@ -481,22 +481,11 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         .map(|st| {
             let mut details = Vec::new();
             if let Some(spec) = st.as_state() {
-                details.push(DetailItem::line(format!(
-                    "form: {} | persistence: {} | access: {}",
-                    spec.form, spec.persistence, spec.access
-                )));
-                if let Some(model) = spec.concurrency {
-                    details.push(DetailItem::line(format!("concurrency: {model}")));
-                }
+                details.push(DetailItem::line(format!("access: {}", spec.access)));
                 details.extend(
-                    spec.consistency
-                        .iter()
-                        .map(|s| DetailItem::line(format!("consistency: {s}"))),
-                );
-                details.extend(
-                    spec.invalidation
-                        .iter()
-                        .map(|s| DetailItem::line(format!("invalidation: {s}"))),
+                    spec.guarantees
+                        .answers()
+                        .map(|(field, answer)| DetailItem::line(format!("{field}: {answer}"))),
                 );
                 if !spec.phases.is_empty() {
                     details.push(DetailItem::line(format!(

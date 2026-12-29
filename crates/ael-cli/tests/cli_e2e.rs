@@ -2356,12 +2356,12 @@ fn vet_reports_non_blocking_phase_advisories() {
     spec.push_str(r#"
 ael.State(ref.component("fixture"), "cold") {
     title = "Fixture", statement = "Cold."
-    form = "model"
+    guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
     phases = ["idle"]
 }
 ael.State(ref.component("fixture"), "cycle") {
     title = "Fixture", statement = "Cycle."
-    form = "model"
+    guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
     phases = ["idle", "active", "isolated"]
     transitions = [ael.Transition { from = "idle", to = "active", via = [ref.component("fixture").operation("tick")] }]
 }
@@ -5576,12 +5576,17 @@ fn vet_asks_about_states_that_nothing_reads_writes_or_derives() {
     let repo = portable_repo();
     let extra = r#"
 ael.Component("quiet") { title = "Quiet", statement = "No operations." }
-ael.State(ref.component("quiet"), "idle") { title = "Idle", statement = "Idle.", form = "model" }
-ael.State(ref.component("fixture"), "free") { title = "Free", statement = "Free.", form = "model" }
-ael.State(ref.component("fixture"), "source") { title = "Source", statement = "Source.", form = "model" }
+ael.State(ref.component("quiet"), "idle") { title = "Idle", statement = "Idle.", guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." } }
+ael.State(ref.component("fixture"), "free") { title = "Free", statement = "Free.", guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." } }
+ael.State(ref.component("fixture"), "source") { title = "Source", statement = "Source.", guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." } }
 ael.State(ref.component("fixture"), "derived") {
-    title = "Derived", statement = "Derived.", form = "model"
+    title = "Derived", statement = "Derived."
     derived_from = ref.component("fixture").state("source")
+    guarantees = {
+        durability = "None. Lost when the process exits."
+        isolation = "Readers see only complete updates."
+        freshness = "Includes every update to the source."
+    }
 }
 "#;
     repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{extra}"));
@@ -7070,7 +7075,8 @@ impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
 impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
 ael.Operation(ref.component("a"), "tick") { title = "Tick", statement = "Tick." }
 ael.State(ref.component("a"), "dead_state") {
-    title = "Dead", statement = "Dead.", form = "model", phases = ["ready", "done"]
+    title = "Dead", statement = "Dead.", phases = ["ready", "done"]
+    guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
 }
 ael.Invariant("no_evidence") { title = "I", statement = "I.", scope = [ref.component("a")] }
 ael.Invariant("broken_verifier") { title = "B", statement = "B.", scope = [ref.component("b")] }

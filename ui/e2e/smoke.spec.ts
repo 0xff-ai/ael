@@ -21,3 +21,13 @@ test('entity URLs with a dotted key load directly, an unknown path says so', asy
   await page.goto('/');
   await expect(page).toHaveURL(/\/w\/self\/?\?view=graph$/);
 });
+
+test('a state page sets each guarantee as readable prose beside its name', async ({ page }) => {
+  await page.goto('/w/sqlite/e/state.pager::page_cache');
+  const row = page.getByTestId('document').locator('dl dl');
+  await expect(row.locator('dt')).toHaveText(['durability', 'isolation', 'freshness']);
+  for (const answer of await row.locator('dd').all()) {
+    const box = await answer.boundingBox();
+    expect(box?.width).toBeGreaterThan(200);
+  }
+});

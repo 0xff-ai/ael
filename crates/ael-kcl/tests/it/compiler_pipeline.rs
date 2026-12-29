@@ -480,11 +480,60 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "title must be non-empty",
         ),
         (
-            "cache_missing_invalidation",
+            "state_removed_field",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"cache\") { form = \"cache\", title = \"Fixture\", statement = \"Cache.\" }\n",
-            "Cache state must declare an invalidation policy",
+             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", form = \"cache\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
+            "Cannot add member 'form' to schema 'State'",
+        ),
+        (
+            "state_missing_guarantees",
+            "import ael\nimport ael.ref\n\
+             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
+             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", access = \"owner_only\" }\n",
+            "attribute 'guarantees' of State is required",
+        ),
+        (
+            "state_missing_isolation",
+            "import ael\nimport ael.ref\n\
+             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
+             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\" } }\n",
+            "State must answer `guarantees.isolation`",
+        ),
+        (
+            "state_blank_durability",
+            "import ael\nimport ael.ref\n\
+             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
+             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \" \", isolation = \"Whole.\" } }\n",
+            "State must answer `guarantees.durability`",
+        ),
+        (
+            "state_copy_without_freshness",
+            "import ael\nimport ael.ref\n\
+             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
+             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", derived_from = ref.component(\"c\").state(\"copy\"), guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
+            "State with `derived_from` must answer `guarantees.freshness`",
+        ),
+        (
+            "state_freshness_without_source",
+            "import ael\nimport ael.ref\n\
+             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
+             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", freshness = \"Current.\" } }\n",
+            "`guarantees.freshness` is only for a copy",
+        ),
+        (
+            "state_unknown_guarantee",
+            "import ael\nimport ael.ref\n\
+             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
+             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", ordering = \"FIFO.\" } }\n",
+            "Cannot add member 'ordering' to `guarantees`",
+        ),
+        (
+            "state_guarantees_not_a_block",
+            "import ael\nimport ael.ref\n\
+             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
+             ael.State(ref.component(\"c\"), \"copy\") { title = \"Fixture\", statement = \"Copy.\", guarantees = \"Lost.\" }\n",
+            "expected a `guarantees` block",
         ),
         (
             "impl_bind_code_on_unanchorable_target",
@@ -544,7 +593,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "empty_component_scoped_slug",
             "import ael\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(ref.component(\"c\"), \"\") { form = \"store\", title = \"Fixture\", statement = \"Empty slug\" }\n",
+             ael.State(ref.component(\"c\"), \"\") { title = \"Fixture\", statement = \"Empty slug\", guarantees = { durability = \"None.\", isolation = \"None.\" } }\n",
             "Entity id must be non-empty",
         ),
         (
@@ -998,7 +1047,7 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
             ".ael/system.k",
             "import ael\nimport ael.ref\nimport ext\n\n\
              ael.Component(\"svc\") { title = \"Fixture\", statement = \"Core service.\" }\n\
-             ext.DomainState(ref.component(\"svc\"), \"store\") { form = \"store\", title = \"Fixture\", statement = \"Sharded state store.\" }\n\
+             ext.DomainState(ref.component(\"svc\"), \"store\") { title = \"Fixture\", statement = \"Sharded state store.\", guarantees = { durability = \"None.\", isolation = \"Readers see whole entries.\" } }\n\
              ext.ChildOp(ref.component(\"svc\"), \"handle\") {\n    \
                  title = \"Fixture\", statement = \"Handle inbound request.\"\n    \
                  reads = [ref.component(\"svc\").state(\"store\")]\n    \
@@ -1066,7 +1115,7 @@ fn ref_constructors_and_impl_bind_slots() {
          ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.component(\"auth\")]\n}\n\
          ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.requirement(\"req_1\")]\n    preserves = [ref.invariant(\"inv_1\")]\n}\n\
          ael.Extern(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n}\n\
-         ael.State(ref.component(\"auth\"), \"tokens\") {\n    form = \"store\"\n    title = \"Fixture\", statement = \"Token store.\"\n}\n\
+         ael.State(ref.component(\"auth\"), \"tokens\") {\n    title = \"Fixture\", statement = \"Token store.\"\n    guarantees = { durability = \"None.\", isolation = \"None.\" }\n}\n\
          ael.Operation(ref.component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.component(\"auth\").state(\"tokens\")]\n}\n\n\
          impl.Bind(ref.component(\"auth\").operation(\"issue\")) {\n    \
              code = [\n        \
