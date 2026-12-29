@@ -825,6 +825,9 @@ fn main() -> ExitCode {
         }
         other => {
             let policy = match &other {
+                Commands::Hook {
+                    client: HookClient::Manage(_),
+                } => CommandFailurePolicy::Default,
                 Commands::Hook { .. } => CommandFailurePolicy::Hook,
                 Commands::Pin { .. }
                 | Commands::Vet { .. }

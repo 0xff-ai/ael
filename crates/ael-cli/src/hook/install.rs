@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ael_engine::GitRev;
+use ael_engine::{EngineError, GitRev};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -340,11 +340,13 @@ pub(super) fn git_hook_path(root: &Path) -> Result<Option<PathBuf>> {
         ),
     };
     // A custom hooks directory can be shared by unrelated repositories.
-    ensure!(
-        dir.starts_with(allowed.canonicalize()?),
-        "Git hooks directory {} is outside the repository; choose a repository-local core.hooksPath",
-        dir.display()
-    );
+    if !dir.starts_with(allowed.canonicalize()?) {
+        return Err(EngineError::InvalidInput(format!(
+            "Git hooks directory {} is outside the repository; choose a repository-local core.hooksPath",
+            dir.display()
+        ))
+        .into());
+    }
     Ok(Some(dir.join("pre-commit")))
 }
 

@@ -5349,6 +5349,21 @@ fn check_internal_error_uses_software_exit_code() {
 }
 
 #[test]
+fn git_hook_outside_the_repository_is_a_usage_error() {
+    let repo = portable_repo();
+    let shared = tempfile::tempdir().unwrap();
+    repo.git(&["config", "core.hooksPath", shared.path().to_str().unwrap()]);
+    for operation in ["install", "uninstall"] {
+        let out = ael!(&repo, "hook", operation, "git-pre-commit").exits(2);
+        assert!(
+            out.stderr().contains("outside the repository"),
+            "{operation}: {out}"
+        );
+    }
+    assert_eq!(fs::read_dir(shared.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn root_that_is_a_file_is_a_usage_error() {
     let repo = portable_repo();
     let file = repo.path("Cargo.toml");
