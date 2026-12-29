@@ -267,9 +267,7 @@ impl<'a> TsExtractor<'a> {
                 bindings,
                 type_only_names,
                 type_only,
-                explicit_type: !is_module_call
-                    && (ts_explicit_type_only(node, self.src)
-                        || is_type_import_require(node, self.src)),
+                explicit_type: !is_module_call && ts_explicit_type_only(node, self.src),
                 type_position: is_module_call && type_only,
             },
         );
@@ -534,7 +532,8 @@ struct TsResolveOutcome {
 impl<'a> ImportResolveCtx<'a> {
     fn resolve_request(&self, import: &ImportRef) -> TsResolveOutcome {
         let type_only = import.mode == LookupMode::Type;
-        let omit_external = type_only && import.is_erased();
+        let erased_caller = import.is_erased();
+        let omit_external = type_only && erased_caller;
         let data = import.data::<TsImportData>().unwrap();
         let raw = import.specifier.as_str();
         let bindings = data.bindings.as_ref();
@@ -629,7 +628,7 @@ impl<'a> ImportResolveCtx<'a> {
             selections,
             retain_file,
             type_only,
-            omit_external,
+            erased_caller,
         );
         if target.is_none()
             && outcome.resolution.files.is_empty()
@@ -647,11 +646,12 @@ impl<'a> ImportResolveCtx<'a> {
         selections: Vec<(ExportSelection<'_>, bool)>,
         retain_file: bool,
         type_only: bool,
-        omit_external: bool,
+        erased_caller: bool,
     ) -> TsResolveOutcome {
         let mut resolver = BarrelResolver {
             ctx: self,
-            omit_external,
+            erased_caller,
+            omit_external: type_only && erased_caller,
             active: BTreeSet::new(),
             cache: BTreeMap::new(),
             cycle_cuts: 0,
@@ -662,7 +662,9 @@ impl<'a> ImportResolveCtx<'a> {
         for (selection, binding_type_only) in selections {
             // Forwarding can change lookup mode, never the original request's runtime status.
             let type_request = type_only || binding_type_only;
-            if let Some(targets) = resolver.resolve(file.clone(), selection, type_request) {
+            if let Some(targets) =
+                resolver.resolve(file.clone(), selection, type_request, type_request)
+            {
                 type_only_proven = type_only_proven
                     && !targets.is_empty()
                     && targets
@@ -766,7 +768,7 @@ fn ts_imports(node: Node<'_>, src: &str) -> TsImports {
 }
 
 fn ts_explicit_type_only(node: Node<'_>, src: &str) -> bool {
-    if has_keyword(node, src, "type") {
+    if has_keyword(node, src, "type") || is_type_import_require(node, src) {
         return true;
     }
     // The pinned grammar recovers TS 5.x `export type * [as X]` as an ERROR
@@ -853,12 +855,14 @@ struct TypeScriptReexport {
     line: usize,
     exports: TypeScriptExports,
     type_only: bool,
+    explicit_type: bool,
 }
 
 struct TsImportBinding {
     specifier: String,
     source: Option<String>,
     type_only: bool,
+    explicit_type: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -905,6 +909,7 @@ impl TypeScriptModule {
                     && let Some(spec) = ts_module_specifier(source_node, src)
                 {
                     es_module = true;
+                    let explicit_type = ts_explicit_type_only(node, src);
                     let TsImports { bindings, named } = ts_imports(node, src);
                     for binding in &bindings {
                         let type_only = binding.type_only
@@ -917,6 +922,7 @@ impl TypeScriptModule {
                                 specifier: spec.clone(),
                                 source: binding.source.clone(),
                                 type_only,
+                                explicit_type,
                             },
                         );
                     }
@@ -924,7 +930,6 @@ impl TypeScriptModule {
                         && !spec.is_empty()
                         && !spec.starts_with('/')
                     {
-                        let explicit_type = ts_explicit_type_only(node, src);
                         let type_only = explicit_type || ts_statement_is_type_only(node, src);
                         let (import_bindings, type_only_names) =
                             ts_import_bindings(bindings, type_only);
@@ -988,12 +993,14 @@ impl TypeScriptModule {
                     line,
                     exports,
                     type_only,
+                    explicit_type,
                 });
             } else if let Some(TypeScriptExports::Named(names)) = ts_exports(node, src) {
-                let stmt_type_only = ts_statement_is_type_only(node, src);
+                let stmt_explicit_type = ts_explicit_type_only(node, src);
+                let stmt_type_only = stmt_explicit_type || ts_statement_is_type_only(node, src);
                 for mut export in names {
                     export.type_only |= stmt_type_only;
-                    module.export_binding(export, line, &imports);
+                    module.export_binding(export, line, stmt_explicit_type, &imports);
                 }
             } else if has_keyword(node, src, "default") {
                 let source = node
@@ -1010,6 +1017,7 @@ impl TypeScriptModule {
                         type_only: false,
                     },
                     line,
+                    false,
                     &imports,
                 );
             } else if let Some(decl) = node.child_by_field_name("declaration") {
@@ -1027,6 +1035,7 @@ impl TypeScriptModule {
         &mut self,
         mut export: Binding,
         line: usize,
+        stmt_explicit_type: bool,
         imports: &BTreeMap<String, TsImportBinding>,
     ) {
         if let Some(binding) = export.source.as_deref().and_then(|name| imports.get(name)) {
@@ -1037,6 +1046,7 @@ impl TypeScriptModule {
                 line,
                 exports: TypeScriptExports::Named(vec![export]),
                 type_only: binding.type_only,
+                explicit_type: binding.explicit_type || stmt_explicit_type,
             });
         } else {
             let binding = export.source.unwrap_or_else(|| export.name.clone());
@@ -1540,10 +1550,13 @@ struct ExportCacheKey<'a> {
     file: String,
     selection: ExportSelection<'a>,
     route_type_only: bool,
+    caller_type_request: bool,
 }
 
 struct BarrelResolver<'a> {
     ctx: &'a ImportResolveCtx<'a>,
+    /// The caller statement itself is syntactically erased (e.g. `import type`).
+    erased_caller: bool,
     /// The request is an erased type import, for which package edges are not recorded.
     omit_external: bool,
     active: BTreeSet<ExportCacheKey<'a>>,
@@ -1559,6 +1572,7 @@ impl<'a> BarrelResolver<'a> {
         file: String,
         selection: ExportSelection<'a>,
         type_only: bool,
+        caller_type_request: bool,
     ) -> Option<ExportTargets> {
         let ctx = self.ctx;
         if file == ctx.from_file {
@@ -1577,6 +1591,7 @@ impl<'a> BarrelResolver<'a> {
             file,
             selection,
             route_type_only: type_only,
+            caller_type_request,
         };
         if let Some(cached) = self.cache.get(&key) {
             return cached.clone();
@@ -1586,7 +1601,8 @@ impl<'a> BarrelResolver<'a> {
             return Some(ExportTargets::default());
         }
         let cycle_cuts = self.cycle_cuts;
-        let result = self.resolve_routes(&key.file, module, selection, type_only);
+        let result =
+            self.resolve_routes(&key.file, module, selection, type_only, caller_type_request);
         self.active.remove(&key);
         // A path pruned by an ancestor may be usable from a different branch.
         if self.cycle_cuts == cycle_cuts && matches!(selection, ExportSelection::Named(_)) {
@@ -1601,6 +1617,7 @@ impl<'a> BarrelResolver<'a> {
         module: &'a TypeScriptModule,
         selection: ExportSelection<'a>,
         type_only: bool,
+        caller_type_request: bool,
     ) -> Option<ExportTargets> {
         let local = match selection {
             ExportSelection::All => !module.local_exports.is_empty(),
@@ -1618,12 +1635,22 @@ impl<'a> BarrelResolver<'a> {
                 matches!(&route.exports, TypeScriptExports::Named(names) if names.iter().any(|export| export.name == name))
             }));
         let mut resolved = ExportTargets::default();
+        let mut blocked_erased_reexport = false;
         for route in routes {
             let star = route.exports == TypeScriptExports::Star;
             if explicit && star {
                 continue;
             }
             for (source, binding_type_only) in route.exports.sources_for(selection) {
+                // An `export type` statement in a barrel is erased from the emitted module.
+                // Do not attribute runtime dependencies across it for inline type imports or
+                // wildcard/namespace imports; keep forwarding for explicit value requests
+                // (so a type re-export cannot hide a runtime request) and for already-erased
+                // callers (so `TypeOnlyOrigin::ExplicitTypeDeclaration` still resolves).
+                if !self.erased_caller && route.explicit_type && (caller_type_request || !named) {
+                    blocked_erased_reexport = true;
+                    continue;
+                }
                 let route_type_only = type_only || route.type_only || binding_type_only;
                 let specifier = &route.specifier;
                 let bare = is_bare_ts_spec(specifier);
@@ -1643,11 +1670,13 @@ impl<'a> BarrelResolver<'a> {
                     })
                 };
                 let mut targets = match target {
-                    Some(file) => match self.resolve(file, source, route_type_only) {
-                        Some(targets) => targets,
-                        None if named => return None,
-                        None => continue,
-                    },
+                    Some(file) => {
+                        match self.resolve(file, source, route_type_only, caller_type_request) {
+                            Some(targets) => targets,
+                            None if named => return None,
+                            None => continue,
+                        }
+                    }
                     None if bare && !self.omit_external => {
                         let dest =
                             ImportDestination::External(self.ctx.index.external(specifier.clone()));
@@ -1684,6 +1713,9 @@ impl<'a> BarrelResolver<'a> {
                 )
                 && self.ctx.index.file_is_esm_package(barrel));
         if (local && (resolved.is_empty() || self.ctx.index.files.contains_production(barrel)))
+            || (blocked_erased_reexport
+                && resolved.is_empty()
+                && self.ctx.index.files.contains_production(barrel))
             || (routes.is_empty() && (!exports_known || selection == ExportSelection::All))
         {
             let binding = selection

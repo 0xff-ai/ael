@@ -103,7 +103,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   duplicate name with both locations. An extension of either kind takes
   `[_id: str]` and sets `id = _id`. Run `ael pin` after the change: it renames the entries
   of `.ael/ael.pins`, keeps their hashes, and lists any that differ. Until
-  then `ael check` warns that it does not compare the old entries with the code.
+  then `ael check` still compares the old entries with the code and warns that
+  they need renaming.
   `ael history` follows an entity across the change. Moving an operation to another component
   no longer changes its ID, and `ael diff` lists it as a breaking change of `owner`.
   JSON reports use `owner` for the field and the relation, and operations in
@@ -187,7 +188,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Breaking:** `mode` on `ael.Flow` and `FlowMode` are gone. Delete it. The
   check that `recovery` requires `recovers` is gone; `recovers` stays optional.
-- **Breaking:** `impl.label`, `@ael-label` comments, label pins and the rule
+- **Breaking:** `impl.Label`, `@ael-label` comments, label pins and the rule
   `drift/label-modified` are gone. Bind a test that fails without the marked
   code. To keep a hash of the code itself, list its function in `verifiers`.
 - **Breaking:** `status` on `ael.Assumption`, `AssumptionStatus` and the rule
@@ -293,9 +294,22 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the reference, not at the start of the declaration. Errors in a `change.Change`
   point to the reference, the waiver or the Change, instead of line 1 of the file.
 - `ael check` and `ael pin` accept a pin file with entries for a kind of entity
-  that AEL no longer has, such as `constraint.wal_only`. `ael check` warns about them and
-  `ael pin` removes and lists them. Before, both stopped with an error, and the
-  entries had to be deleted by hand.
+  that AEL no longer has, such as `constraint.wal_only`, or leftover `impl.Label`
+  pins. `ael check` warns about them and `ael pin` removes and lists them (including
+  in repositories without an indexed source language when no source-backed entry is
+  lost). Before, removed kinds stopped with an error and leftover label entries
+  could block `ael pin --migrate`.
+- TypeScript `import type X = require("...")` and erased `export type` barrel
+  re-exports now follow the type-only rule, and `ael vet` keeps erased imports
+  out of cycles, cohesion, one-way edge checks and divergence samples.
+- Repo-wide symbol anchors exclude non-production test helpers, component symbol
+  ambiguities suggest disambiguating qualifiers, and dotted filenames such as
+  `user.service.ts` match their canonical pin keys.
+- `ael check` reports computed references inside nested `Flow.steps`,
+  `State.transitions` and `Tradeoff.sides` at their own lines without cross-file
+  or cross-waiver location leaks, checks untrusted state and extern flow triggers
+  in `security/taint`, rejects `ael.Extern` as a component parent or owner, and
+  deduplicates repeated `Flow.triggered_by` sources and `Transition.via` entries.
 
 ## [0.3.0] - 2026-12-16
 

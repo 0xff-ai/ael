@@ -5,7 +5,7 @@
 //! KCL locates a `check` on `Entity` at the first line of the declaration. So the compiler splits
 //! `binds` off the evaluated entity, checks it here, and takes the lines from the parsed source.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::path::Path;
 
 use ael_model::{
@@ -151,6 +151,8 @@ pub(crate) struct BindIndex {
 pub(crate) struct ModuleScope<'a> {
     /// Import alias to pack name.
     packs: BTreeMap<&'a str, &'a str>,
+    /// Import aliases for `ael`.
+    ael_aliases: Vec<&'a str>,
     /// Top-level variables.
     variables: BTreeMap<String, &'a Expr>,
 }
@@ -158,11 +160,19 @@ pub(crate) struct ModuleScope<'a> {
 impl<'a> ModuleScope<'a> {
     pub(crate) fn new(parsed: &'a ParsedModule) -> Self {
         let mut packs = BTreeMap::new();
+        let mut ael_aliases = Vec::new();
         let mut variables = BTreeMap::new();
         for stmt in &parsed.module.body {
             match &stmt.node {
                 Stmt::Import(import) => {
                     let path = import.path.node.as_str();
+                    if path == "ael" {
+                        let alias = import
+                            .asname
+                            .as_ref()
+                            .map_or("ael", |name| name.node.as_str());
+                        ael_aliases.push(alias);
+                    }
                     let pack = if path == "ael.impl" {
                         Some(IMPL)
                     } else {
@@ -181,7 +191,11 @@ impl<'a> ModuleScope<'a> {
                 _ => {}
             }
         }
-        Self { packs, variables }
+        Self {
+            packs,
+            ael_aliases,
+            variables,
+        }
     }
 
     /// Pack of a schema named `<module>.Bind`.
@@ -191,6 +205,16 @@ impl<'a> ModuleScope<'a> {
                 self.packs.get(module.node.as_str()).copied()
             }
             _ => None,
+        }
+    }
+
+    /// True when `name` is `<ael_alias>.Bind`.
+    fn is_core_bind(&self, name: &Identifier) -> bool {
+        match name.names.as_slice() {
+            [module, schema] if schema.node == "Bind" => {
+                self.ael_aliases.contains(&module.node.as_str())
+            }
+            _ => false,
         }
     }
 }
@@ -359,15 +383,17 @@ impl EvaluatedBind {
                 .find(|(of, written, _)| *of == field && *written == anchor)
                 .map(|(_, _, loc)| loc.clone())
         };
-        let locs = out.anchor_locs.entry(self.key).or_default();
-        for item in &bind.code {
-            if let Some(loc) = line_of(AnchorField::Code, item.to_string()) {
-                locs.insert_code(item, loc);
+        if let Entry::Vacant(slot) = out.anchor_locs.entry(self.key) {
+            let locs = slot.insert(AnchorLocs::default());
+            for item in &bind.code {
+                if let Some(loc) = line_of(AnchorField::Code, item.to_string()) {
+                    locs.insert_code(item, loc);
+                }
             }
-        }
-        for item in &bind.verifiers {
-            if let Some(loc) = line_of(AnchorField::Verifiers, item.to_string()) {
-                locs.insert_verifier(item, loc);
+            for item in &bind.verifiers {
+                if let Some(loc) = line_of(AnchorField::Verifiers, item.to_string()) {
+                    locs.insert_verifier(item, loc);
+                }
             }
         }
         bind.loc = Some(self.loc);
@@ -376,8 +402,8 @@ impl EvaluatedBind {
     }
 }
 
-/// Report every `Bind` that is a top-level statement of `parsed`, alone or in a list. KCL accepts
-/// it, but no entity has it.
+/// Report every `Bind` that is a top-level statement of `parsed`, alone, inside an `if`, or in a
+/// list (with or without a config block). KCL accepts it, but no entity has it.
 ///
 /// `target_of` resolves a reference argument to the entity it names.
 pub(crate) fn detached_binds(
@@ -385,47 +411,78 @@ pub(crate) fn detached_binds(
     scope: &ModuleScope<'_>,
     target_of: impl Fn(&Expr) -> Option<EntityKey>,
 ) -> Vec<Diagnostic> {
-    fn collect<'a>(expr: &'a Expr, out: &mut Vec<&'a SchemaExpr>) {
+    fn collect_expr<'a>(expr: &'a Expr, out: &mut Vec<(&'a Identifier, u64, Option<&'a Expr>)>) {
         match expr {
-            Expr::Schema(schema) => out.push(schema),
-            Expr::Paren(paren) => collect(&paren.expr.node, out),
-            Expr::List(list) => {
-                for item in &list.elts {
-                    collect(&item.node, out);
+            Expr::Schema(schema) => out.push((
+                &schema.name.node,
+                schema.name.line,
+                schema.args.first().map(|arg| &arg.node),
+            )),
+            Expr::Call(call) => {
+                if let Expr::Identifier(ident) = &call.func.node {
+                    out.push((
+                        ident,
+                        call.func.line,
+                        call.args.first().map(|arg| &arg.node),
+                    ));
                 }
             }
-            Expr::ListComp(comp) => collect(&comp.elt.node, out),
+            Expr::Paren(paren) => collect_expr(&paren.expr.node, out),
+            Expr::List(list) => {
+                for item in &list.elts {
+                    collect_expr(&item.node, out);
+                }
+            }
+            Expr::ListComp(comp) => collect_expr(&comp.elt.node, out),
             _ => {}
         }
     }
 
-    let mut schemas = Vec::new();
-    for stmt in &parsed.module.body {
-        if let Stmt::Expr(stmt) = &stmt.node {
-            for expr in &stmt.exprs {
-                collect(&expr.node, &mut schemas);
+    fn collect_stmts<'a>(
+        stmts: &'a [NodeRef<Stmt>],
+        out: &mut Vec<(&'a Identifier, u64, Option<&'a Expr>)>,
+    ) {
+        for stmt in stmts {
+            match &stmt.node {
+                Stmt::Expr(stmt) => {
+                    for expr in &stmt.exprs {
+                        collect_expr(&expr.node, out);
+                    }
+                }
+                Stmt::If(if_stmt) => {
+                    collect_stmts(&if_stmt.body, out);
+                    collect_stmts(&if_stmt.orelse, out);
+                }
+                _ => {}
             }
         }
     }
-    schemas
+
+    let mut sites = Vec::new();
+    collect_stmts(&parsed.module.body, &mut sites);
+    sites
         .into_iter()
-        .filter_map(|schema| {
-            let pack = scope.bind_pack(&schema.name.node)?;
-            let target = schema.args.first().and_then(|arg| target_of(&arg.node));
+        .filter_map(|(name, line, first_arg)| {
+            let target = first_arg.and_then(&target_of);
             let entity = target.map_or_else(
                 || "the entity it describes".to_owned(),
                 |key| format!("{key}"),
             );
-            Some(
-                Diagnostic::new(
-                    Rule::SpecSchema,
-                    format!(
-                        "`{pack}.Bind` stands outside an entity, so it binds nothing. Move it into {entity}: `binds = [{pack}.Bind {{...}}]`"
-                    ),
+            let message = if let Some(pack) = scope.bind_pack(name) {
+                format!(
+                    "`{pack}.Bind` stands outside an entity, so it binds nothing. Move it into {entity}: `binds = [{pack}.Bind {{...}}]`"
                 )
-                .with_loc(Some(SourceLoc {
+            } else if scope.is_core_bind(name) {
+                format!(
+                    "`ael.Bind` stands outside an entity and belongs to no pack, so it binds nothing. Move a pack's `Bind`, such as `impl.Bind`, into {entity}: `binds = [impl.Bind {{...}}]`"
+                )
+            } else {
+                return None;
+            };
+            Some(
+                Diagnostic::new(Rule::SpecSchema, message).with_loc(Some(SourceLoc {
                     file: parsed.path.clone(),
-                    line: schema.name.line,
+                    line,
                 })),
             )
         })

@@ -936,6 +936,7 @@ pub struct Step {
 impl<'de> Deserialize<'de> for Step {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct RawStep {
             run: Option<StepTarget>,
             action: Option<String>,
@@ -1814,8 +1815,12 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Preserves, &o.preserves);
             }
             EntityBody::Flow(f) => {
+                let mut seen_triggers = BTreeSet::new();
                 for trigger in &f.triggered_by {
-                    refs.push((EdgeRel::TriggeredBy, trigger.source.key()));
+                    let key = trigger.source.key();
+                    if seen_triggers.insert(key.clone()) {
+                        refs.push((EdgeRel::TriggeredBy, key));
+                    }
                 }
                 push_keys(&mut refs, EdgeRel::Recovers, &f.recovers);
                 for step in &f.steps {

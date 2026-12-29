@@ -116,9 +116,11 @@ export function verifierFile(
 ): string | undefined {
   if (verifier.kind === 'file') return verifier.path;
   const own = keyOf(entity);
-  return envelope?.resolved_anchors.find(
-    (a) => keyOf(a.entity) === own && a.anchor === verifier.name && a.pinned !== 'signature',
-  )?.file;
+  const candidates =
+    envelope?.resolved_anchors.filter(
+      (a) => keyOf(a.entity) === own && a.anchor === verifier.name && a.pinned !== 'signature',
+    ) ?? [];
+  return (candidates.find((a) => a.pinned === 'verifier') ?? candidates.at(-1))?.file;
 }
 
 export function codeAnchors(
@@ -131,7 +133,9 @@ export function codeAnchors(
   const unresolved = envelope?.unresolved_anchors.filter((a) => keyOf(a.entity) === own) ?? [];
   const symbols = code.flatMap((ref) => (ref.kind === 'symbol' ? [refText(ref)] : []));
   return symbols.map((symbol): CodeAnchor => {
-    const hit = resolved.find((a) => a.anchor === symbol);
+    const hit =
+      resolved.find((a) => a.anchor === symbol && a.pinned === 'signature') ??
+      resolved.find((a) => a.anchor === symbol && a.pinned !== 'verifier');
     if (hit !== undefined) {
       return {
         state: hit.dirty ? 'dirty' : 'clean',

@@ -377,10 +377,13 @@ impl WorkspaceLayout {
                 diagnostics.extend(found);
             }
         }
+        let ext_failed = invalid_files
+            .iter()
+            .any(|path| self.ext_files.contains(path));
         failed_live_dirs.extend(
-            invalid_files
+            self.live_files
                 .iter()
-                .filter(|path| self.live_files.contains(path))
+                .filter(|path| ext_failed || invalid_files.contains(*path))
                 .map(|path| path.parent().unwrap_or(&self.ael_dir).to_path_buf()),
         );
 
@@ -402,8 +405,10 @@ impl WorkspaceLayout {
 
         bundle.split_binds(&bind_index, &prepared.layout.ael_dir, &mut diagnostics);
 
-        let references =
-            ReferenceIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
+        let references = ReferenceIndex::from_modules(
+            &prepared.layout.ael_dir,
+            live_and_ext.modules.iter().chain(&changes.modules),
+        );
         let reference_checks = ReferenceChecks {
             edge_arguments: EdgeArgumentIndex::from_modules(
                 live_and_ext.modules.iter().chain(&changes.modules),
@@ -873,8 +878,8 @@ impl PreparedWorkspace {
                 reference_checks.run(&mut val, &declaration, diagnostics);
                 let mut chg: Change = serde_json::from_value(val)
                     .with_context(|| format!("deserializing Change from {}", file.display()))?;
-                let waiver_lines = site.as_ref().map_or(&[][..], |site| &site.waiver_lines);
-                chg.locs = change_locs(&chg, loc, waiver_lines, references);
+                let waiver_spans = site.as_ref().map_or(&[][..], |site| &site.waiver_spans);
+                chg.locs = change_locs(&chg, loc, waiver_spans, references);
                 if !seen_ids.insert(chg.id.clone()) {
                     diagnostics.push(
                         Diagnostic::new(
@@ -964,6 +969,11 @@ impl LiveEvalBundle {
             file: ael_dir.to_path_buf(),
             line: 1,
         };
+        let known_states: BTreeSet<(&Path, u64)> = discovered
+            .iter()
+            .filter(|item| item.key.kind == EntityKind::State)
+            .map(|item| (item.loc.file.as_path(), item.loc.line))
+            .collect();
         for value in &mut self.entities {
             let Ok(key) = EntityKey::deserialize(&*value) else {
                 continue;
@@ -972,7 +982,14 @@ impl LiveEvalBundle {
                 .iter()
                 .find(|item| item.key == key)
                 .map(|item| &item.loc);
-            phases.check(value, &key, declared, &unknown_loc, diagnostics);
+            phases.check(
+                value,
+                &key,
+                declared,
+                &known_states,
+                &unknown_loc,
+                diagnostics,
+            );
         }
     }
 
@@ -1132,42 +1149,44 @@ fn claim_change(
 
 /// Authored lines of `change`, declared at `declaration`.
 ///
-/// `waiver_lines` holds the line of each authored entry of `waivers`. When their number differs
-/// from the evaluated one, as with a comprehension, a waiver has the line of the declaration.
+/// `waiver_spans` holds the inclusive `(start, end)` line span of each authored entry of `waivers`.
+/// When their number differs from the evaluated one, as with a comprehension, a waiver has the line
+/// of the declaration.
 fn change_locs(
     change: &Change,
     declaration: &SourceLoc,
-    waiver_lines: &[u64],
+    waiver_spans: &[(u64, u64)],
     references: &ReferenceIndex,
 ) -> ChangeLocs {
-    let locate = |targets: &[EntityKey], field: &str, from: u64| {
+    let locate = |targets: &[EntityKey], field: &str, from: u64, until: Option<u64>| {
         targets
             .iter()
             .filter_map(|target| {
-                let loc = references.locate(target, field, declaration, from)?;
+                let loc = references.locate_in_range(target, field, declaration, from, until)?;
                 Some((target.clone(), loc.clone()))
             })
             .collect()
     };
-    let has_lines = waiver_lines.len() == change.waivers.len();
+    let has_lines = waiver_spans.len() == change.waivers.len();
     let waivers = change.waivers.iter().enumerate().map(|(index, waiver)| {
-        let line = if has_lines {
-            waiver_lines[index]
+        let (start, until) = if has_lines {
+            let (start, end) = waiver_spans[index];
+            (start, Some(end))
         } else {
-            declaration.line
+            (declaration.line, None)
         };
         WaiverLocs {
             declaration: Some(SourceLoc {
                 file: declaration.file.clone(),
-                line,
+                line: start,
             }),
-            scope: locate(&waiver.scope, "scope", line),
+            scope: locate(&waiver.scope, "scope", start, until),
         }
     });
     ChangeLocs {
         declaration: Some(declaration.clone()),
-        motivated_by: locate(&change.motivated_by, "motivated_by", declaration.line),
-        deprecates: locate(&change.deprecates, "deprecates", declaration.line),
+        motivated_by: locate(&change.motivated_by, "motivated_by", declaration.line, None),
+        deprecates: locate(&change.deprecates, "deprecates", declaration.line, None),
         waivers: waivers.collect(),
     }
 }

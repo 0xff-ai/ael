@@ -172,3 +172,138 @@ fn a_waiver_from_a_comprehension_is_reported_at_its_change() {
         "#,
     );
 }
+
+#[test]
+fn computed_references_in_nested_schemas_report_at_their_own_lines() {
+    check(
+        r#"
+            //- .ael/system.k
+            _p = "missing_"
+            ael.Component("core") {**_doc}
+            ael.Component("other") {
+                **_doc
+                forbids = [
+                    ref.Component(
+                        "core"
+                        per = ref.Decision(_p + "dec") # error: spec/unresolved-ref decision.missing_dec in `forbids_per`
+                    )
+                ]
+            }
+            ael.State("log") {
+                **_doc
+                owner = ref.Component("core")
+                guarantees = {durability = "None.", isolation = "None."}
+                phases = [ael.Phase("open")]
+                transitions = [
+                    ael.Transition {
+                        from = ref.Phase("open")
+                        to = ref.Phase("open")
+                        via = [ref.Operation(_p + "op")] # error: spec/unresolved-ref operation.missing_op in `transitions`
+                    }
+                ]
+            }
+            ael.Flow("sync") {
+                **_doc
+                steps = [
+                    ael.Step {
+                        run = ref.Operation(_p + "run") # error: spec/unresolved-ref operation.missing_run in `steps`
+                        on_error = ref.Flow(_p + "rec") # error: spec/unresolved-ref flow.missing_rec in `steps`
+                    }
+                ]
+            }
+            ael.Requirement("fast") {**_doc}
+            ael.Tradeoff("speed_vs_safety") {
+                **_doc
+                rationale = "R."
+                sides = [
+                    ael.TradeoffSide {item = ref.Requirement("fast"), direction = "improves", explanation = "Fast."}
+                    ael.TradeoffSide {
+                        item = ref.Requirement(_p + "req") # error: spec/unresolved-ref requirement.missing_req in `sides`
+                        direction = "degrades"
+                        explanation = "Slow."
+                    }
+                ]
+            }
+        "#,
+    );
+}
+
+#[test]
+fn lambda_and_other_directory_literals_do_not_leak_error_locations() {
+    check(
+        r#"
+            //- .ael/ext/shared.k
+            import ael.ref
+
+            shared_missing = ref.Component("ext_gone") # error: spec/unresolved-ref component.from_ext references unresolved target component.ext_gone
+
+            //- .ael/changes/other.k
+            _leaked = ref.Component("gone")
+
+            //- .ael/sub/other.k
+            _dir_leaked = ref.Component("dir_gone")
+            ael.Component("sub_comp") {**_doc}
+
+            //- .ael/system.k
+            import ael
+            import ael.ref
+            import ext
+
+            _fn = lambda _unused: str { ref.Component("lam_gone") }
+            _mk = lambda id: str { ref.Component(id) }
+
+            ael.Component("from_change") { # error: spec/unresolved-ref component.gone
+                title = "From change", statement = "Uses lambda."
+                uses = [_mk("gone")]
+            }
+            ael.Component("from_other_dir") { # error: spec/unresolved-ref component.dir_gone
+                title = "From other dir", statement = "Uses lambda."
+                uses = [_mk("dir_gone")]
+            }
+            ael.Component("from_lambda") { # error: spec/unresolved-ref component.lam_gone
+                title = "From lambda", statement = "Uses lambda."
+                uses = [_mk("lam_gone")]
+            }
+            ael.Component("from_ext") {
+                title = "From ext", statement = "Uses ext variable."
+                uses = [ext.shared_missing]
+            }
+        "#,
+    );
+}
+
+#[test]
+fn waivers_in_one_change_do_not_steal_each_others_error_lines() {
+    check(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {**_doc}
+
+            //- .ael/changes/retire.k
+            _mk = lambda id: str {
+                ref.Component(id)
+            }
+            change.Change("retire") {
+                **_doc
+                rationale = "R."
+                waivers = [
+                    change.Waiver { # error: spec/unresolved-ref component.gone
+                        rule = "arch/forbidden-dep"
+                        scope = [_mk("gone")]
+                        reason = "First."
+                    }
+                    change.Waiver {
+                        rule = "arch/forbidden-dep"
+                        scope = [ref.Component("gone")] # error: spec/unresolved-ref component.gone
+                        reason = "Second."
+                    }
+                    change.Waiver { # error: spec/unresolved-ref component.gone
+                        rule = "arch/forbidden-dep"
+                        scope = [_mk("gone")]
+                        reason = "Third."
+                    }
+                ]
+            }
+        "#,
+    );
+}

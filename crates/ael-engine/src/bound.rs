@@ -92,11 +92,7 @@ impl<'a> AnchorResolution<'a> {
         index: &'a SymbolIndex,
         sym: &SymbolRef,
     ) -> (Self, Vec<&'a SymbolSpan>) {
-        let matches: Vec<&'a SymbolSpan> = index
-            .resolve_verification_target_in(None, &sym.name)
-            .into_iter()
-            .filter(|span| span.is_verifier_eligible())
-            .collect();
+        let matches = index.resolve_verification_targets(&sym.name);
         let resolution = Self::classify(&matches);
         (resolution, matches)
     }
@@ -128,11 +124,7 @@ pub(crate) fn resolve_component_symbol<'a>(
     index: &'a SymbolIndex,
     sym: &SymbolRef,
 ) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
-    let matches: Vec<&SymbolSpan> = index
-        .resolve_scoped_in(&EMPTY_FILES, &sym.name)
-        .into_iter()
-        .filter(|span| span.is_production())
-        .collect();
+    let matches = index.resolve_scoped_in(&EMPTY_FILES, &sym.name);
     let resolution = AnchorResolution::classify(&matches);
     (resolution, matches)
 }

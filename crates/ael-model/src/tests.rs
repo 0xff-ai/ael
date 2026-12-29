@@ -3015,3 +3015,97 @@ fn a_waiver_on_a_component_covers_the_operations_it_owns() {
     let entities: Vec<_> = findings.iter().filter_map(|d| d.entity.clone()).collect();
     assert_eq!(entities, [key(K::Operation, "import")]);
 }
+
+#[test]
+fn step_rejects_unknown_fields_and_flow_deduplicates_triggered_by_refs() {
+    let err = serde_json::from_value::<Step>(json!({"target": ro("run"), "action": "Runs."}))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("unknown field `target`"), "{err}");
+
+    let flow = make_entity(
+        K::Flow,
+        "sync",
+        json!({
+            "triggered_by": [
+                {"kind": "operation", "id": "append", "condition": "When full."},
+                rs("wal"),
+                {"kind": "operation", "id": "append", "condition": "On shutdown."}
+            ],
+            "steps": [step_text("Flushes buffer.")]
+        }),
+    );
+    assert_eq!(
+        flow.outgoing_refs(),
+        [
+            (EdgeRel::TriggeredBy, key(K::Operation, "append")),
+            (EdgeRel::TriggeredBy, key(K::State, "wal")),
+        ]
+    );
+}
+
+#[test]
+fn external_component_cannot_be_parent_or_owner() {
+    let g = Scn::new()
+        .cmp_with("etcd", json!({ "external": true }))
+        .cmp("core")
+        .cmp_child("child_bad", "etcd")
+        .cmp_child("child_ok", "core")
+        .op("op_bad", "etcd")
+        .state("state_bad", "etcd")
+        .build();
+    assert_eq!(
+        g.entities_with(Rule::SpecSchema),
+        ["component.child_bad", "operation.op_bad", "state.state_bad"]
+    );
+}
+
+#[test]
+fn flow_triggered_by_untrusted_state_or_component_taints_privileged_sink() {
+    let g = Scn::new()
+        .sec_packs()
+        .cmp("app")
+        .cmp("priv")
+        .cmp_with("webhook", json!({ "external": true }))
+        .state("inbox", "app")
+        .op("execute", "priv")
+        .flow_with(
+            "from_state",
+            json!({ "triggered_by": [rs("inbox")], "steps": [step(ro("execute"))] }),
+        )
+        .flow_with(
+            "from_extern",
+            json!({ "triggered_by": [rc("webhook")], "steps": [step(ro("execute"))] }),
+        )
+        .flow_with(
+            "from_internal",
+            json!({ "triggered_by": [rc("app")], "steps": [step(ro("execute"))] }),
+        )
+        .priv_of("priv", Priv::Privileged)
+        .priv_of("webhook", Priv::Untrusted)
+        .integrity_of(K::State, "inbox", Int::Untrusted)
+        .build();
+    assert_eq!(
+        g.entities_with(Rule::SecurityTaint),
+        ["flow.from_extern", "flow.from_state"]
+    );
+}
+
+#[test]
+fn duplicate_via_in_one_transition_does_not_count_as_other_transition() {
+    let g = Scn::new()
+        .cmp("core")
+        .op("seal", "core")
+        .state_with(
+            "log",
+            "core",
+            json!({
+                "phases": [{"name": "open"}, {"name": "sealed"}],
+                "transitions": [{"from": {"name": "open"}, "to": {"name": "sealed"}, "via": [ro("seal"), ro("seal")]}]
+            }),
+        )
+        .build();
+    let msgs = g.msgs_with(Rule::ArchUndeclaredWrite);
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(!msgs[0].contains("other transition"), "{}", msgs[0]);
+}

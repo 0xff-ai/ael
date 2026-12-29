@@ -1766,7 +1766,6 @@ impl Engine {
         if !bound.index().has_source()
             && prior.is_some_and(|pin| {
                 pin.requires_source()
-                    || !pin.unknown_entities.is_empty()
                     || (!pin.entities.is_empty() && projection.pin.entities.is_empty())
             })
         {
@@ -1808,6 +1807,14 @@ impl Engine {
                 .flat_map(|old| &old.unknown_entities)
                 .map(|key| {
                     format!("entity `{key}` (removed: AEL no longer has this kind of entity)")
+                }),
+        );
+        delta.items.extend(
+            prior
+                .into_iter()
+                .flat_map(|old| &old.removed_labels)
+                .map(|key| {
+                    format!("labels on `{key}` (removed: AEL no longer has `impl.Label` bindings)")
                 }),
         );
         if mode == PinMode::Migrate && prior != Some(snapshot) {

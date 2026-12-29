@@ -1420,6 +1420,14 @@ impl SymbolIndex {
         }
     }
 
+    /// Resolve a verification target repo-wide across verifier-eligible declarations only.
+    /// Filtering runs inside [`FileItems::resolve_where`] so an ineligible direct match never
+    /// hides a package alias.
+    pub fn resolve_verification_targets(&self, sym: &str) -> Vec<&SymbolSpan> {
+        self.verification
+            .resolve_where(sym, SymbolSpan::is_verifier_eligible)
+    }
+
     /// Resolve a `file#name` target in that file only, or a bare name with
     /// [`Self::resolve_scoped_in`].
     pub fn resolve_scoped(&self, owned_files: &BTreeSet<String>, anchor: &str) -> Vec<&SymbolSpan> {
@@ -1431,16 +1439,18 @@ impl SymbolIndex {
 
     /// Resolve `sym` in `owned_files`, falling back to every production declaration.
     ///
-    /// An empty `owned_files` scopes nothing: every indexed declaration is searched at once.
+    /// Non-production declarations (such as Rust `#[cfg(test)]` helpers) are excluded from both
+    /// tiers so a test helper never shadows or collides with a production declaration or hides a
+    /// package alias. An empty `owned_files` searches every production declaration at once.
     /// Several results from one tier are an ambiguity for the caller to report. The fallback
     /// is never consulted to break it.
     pub fn resolve_scoped_in(&self, owned_files: &BTreeSet<String>, sym: &str) -> Vec<&SymbolSpan> {
         if owned_files.is_empty() {
-            return self.spans.resolve(sym);
+            return self.spans.resolve_where(sym, SymbolSpan::is_production);
         }
-        let owned = self
-            .spans
-            .resolve_where(sym, |span| owned_files.contains(span.file.as_str()));
+        let owned = self.spans.resolve_where(sym, |span| {
+            span.is_production() && owned_files.contains(span.file.as_str())
+        });
         if !owned.is_empty() {
             return owned;
         }

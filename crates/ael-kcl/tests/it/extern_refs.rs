@@ -257,3 +257,58 @@ fn lowercase_constructors_are_gone() {
         );
     }
 }
+
+#[test]
+fn a_component_in_triggered_by_names_the_accepted_schemas() {
+    let workspace = compile(
+        r#"ael.Flow("sync") {
+    title = "Sync", statement = "Copies objects."
+    triggered_by = [ref.Extern("wal")]
+    steps = [ael.Step {action = "Copies objects."}]
+}
+"#,
+        "",
+    );
+    assert_eq!(
+        schema_errors(&workspace),
+        [(
+            3,
+            "`wal` is declared with `ael.Component`: `triggered_by` accepts only an `ael.Operation`, `ael.State`, or `ael.Extern`"
+                .to_owned(),
+        )]
+    );
+}
+
+#[test]
+fn a_literal_mismatch_in_one_entity_does_not_suppress_a_computed_mismatch_in_another() {
+    let workspace = compile(
+        r#"_as_component = lambda id: str -> ael.ComponentRef {
+    ref.Component(id)
+}
+ael.Component("api") {
+    title = "API", statement = "Serves requests."
+    uses = [ref.Component("etcd")]
+}
+ael.Component("worker") {
+    title = "Worker", statement = "Runs jobs."
+    parent = _as_component("etcd")
+}
+ael.Operation("put") {
+    title = "Put", statement = "Writes an object."
+    owner = _as_component("etcd")
+}
+"#,
+        "",
+    );
+    let component_only = |field: &str| {
+        format!("`etcd` is declared with `ael.Extern`: `{field}` accepts only an `ael.Component`")
+    };
+    assert_eq!(
+        schema_errors(&workspace),
+        [
+            (2, component_only("owner")),
+            (2, component_only("parent")),
+            (6, write_extern("etcd")),
+        ]
+    );
+}

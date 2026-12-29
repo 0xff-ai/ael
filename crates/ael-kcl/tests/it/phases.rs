@@ -223,3 +223,49 @@ computed = [ael.State("shard_${n}") {
     let lines: Vec<_> = errors.iter().map(|(line, _)| *line).collect();
     assert_eq!(lines, [3, 18, 27], "{errors:?}");
 }
+
+#[test]
+fn repeated_undeclared_phase_references_point_to_their_own_lines() {
+    let spec = r#"ael.State("log") {
+    owner = ref.Component("store")
+    title = "Log", statement = "Keeps entries in order."
+    guarantees = { durability = "None.", isolation = "None." }
+    phases = [
+        ael.Phase(_name = "open")
+        ael.Phase(_name = "open")
+    ]
+    transitions = [
+        ael.Transition { from = ref.Phase(name = "open"), to = ref.Phase(name = "ghost"), via = [ref.Operation("append")] }
+        ael.Transition { from = ref.Phase(name = "ghost"), to = ref.Phase(name = "open"), via = [ref.Operation("append")] }
+    ]
+}
+"#;
+    let mut errors = schema_errors(&compile(&["log"], spec));
+    errors.sort();
+    let lines: Vec<_> = errors.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [7, 10, 11], "{errors:?}");
+}
+
+#[test]
+fn computed_state_does_not_steal_phase_locations_from_discovered_states() {
+    let spec = r#"ael.State("other") {
+    owner = ref.Component("store")
+    title = "Other", statement = "Has a valid transition using `raedy`."
+    guarantees = { durability = "None.", isolation = "None." }
+    phases = [ael.Phase("raedy")]
+    transitions = [ael.Transition { from = ref.Phase("raedy"), to = ref.Phase("raedy"), via = [ref.Operation("append")] }]
+}
+computed = [ael.State("shard_${n}") {
+    owner = ref.Component("store")
+    title = "Shard", statement = "Keeps a part of the entries."
+    guarantees = { durability = "None.", isolation = "None." }
+    phases = [ael.Phase("ready")]
+    transitions = [
+        ael.Transition { from = ref.Phase("ready"), to = ref.Phase("raedy"), via = [ref.Operation("append")] }
+    ]
+} for n in ["a"]]
+"#;
+    let errors = schema_errors(&compile(&["other", "shard_a"], spec));
+    let lines: Vec<_> = errors.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [14], "{errors:?}");
+}

@@ -16,6 +16,8 @@ use crate::layout::ParsedModule;
 #[derive(Debug, Clone, Default)]
 pub struct SchemaHierarchy {
     parents: BTreeMap<String, String>,
+    /// Schemas whose direct parent is `<ael_alias>.Regime`.
+    ael_regime_children: BTreeSet<String>,
 }
 
 impl SchemaHierarchy {
@@ -23,18 +25,44 @@ impl SchemaHierarchy {
     #[must_use]
     pub fn from_modules(modules: &[ParsedModule]) -> Self {
         let mut parents = BTreeMap::new();
+        let mut ael_regime_children = BTreeSet::new();
         for parsed in modules {
+            let ael_modules = parsed.names_of_import("ael");
             for stmt in &parsed.module.body {
                 if let Stmt::Schema(schema_stmt) = &stmt.node
                     && let Some(parent_ident) = &schema_stmt.parent_name
                 {
                     let child = schema_stmt.name.node.clone();
                     let parent = parent_ident.node.get_name();
+                    if is_ael_schema(&parent, "Regime", &ael_modules) {
+                        ael_regime_children.insert(child.clone());
+                    }
                     parents.insert(child, parent);
                 }
             }
         }
-        Self { parents }
+        Self {
+            parents,
+            ael_regime_children,
+        }
+    }
+
+    fn is_ael_regime(&self, parent: &str, ael_modules: &[String]) -> bool {
+        if is_ael_schema(parent, "Regime", ael_modules) {
+            return true;
+        }
+        let mut cur = parent.rsplit('.').next().unwrap_or(parent);
+        let mut visited = BTreeSet::new();
+        while visited.insert(cur) {
+            if self.ael_regime_children.contains(cur) {
+                return true;
+            }
+            let Some(next) = self.parents.get(cur) else {
+                break;
+            };
+            cur = next.rsplit('.').next().unwrap_or(next);
+        }
+        false
     }
 
     fn resolve_via<T>(&self, schema_name: &str, parse: impl Fn(&str) -> Option<T>) -> Option<T> {
@@ -120,14 +148,18 @@ impl SchemaHierarchy {
                     if self.resolve_via(&name, is_change).is_none() {
                         continue;
                     }
-                    let waiver_lines = match find_config_value(&schema_expr.config.node, "waivers")
+                    let waiver_spans = match find_config_value(&schema_expr.config.node, "waivers")
                     {
-                        Some(Expr::List(list)) => list.elts.iter().map(|item| item.line).collect(),
+                        Some(Expr::List(list)) => list
+                            .elts
+                            .iter()
+                            .map(|item| (item.line, item.end_line.max(item.line)))
+                            .collect(),
                         _ => Vec::new(),
                     };
                     out.push(DiscoveredChange {
                         id: extract_entity_id(schema_expr),
-                        waiver_lines,
+                        waiver_spans,
                         loc: SourceLoc {
                             file: parsed.path.clone(),
                             line,
@@ -143,24 +175,25 @@ impl SchemaHierarchy {
     /// declaration order.
     #[must_use]
     pub(crate) fn discover_regime_fields(&self, modules: &[ParsedModule]) -> Vec<RegimeField> {
-        let is_regime = |name: &str| (name.rsplit('.').next() == Some("Regime")).then_some(());
         let mut out = Vec::new();
         for parsed in modules {
+            let ael_modules = parsed.names_of_import("ael");
             for stmt in &parsed.module.body {
                 let Stmt::Schema(schema) = &stmt.node else {
                     continue;
                 };
                 // Resolve the parent: the extension itself is usually named `Regime` too.
-                if schema
+                if !schema
                     .parent_name
                     .as_ref()
-                    .and_then(|parent| self.resolve_via(&parent.node.get_name(), is_regime))
-                    .is_none()
+                    .is_some_and(|parent| self.is_ael_regime(&parent.node.get_name(), &ael_modules))
                 {
                     continue;
                 }
                 for member in &schema.body {
-                    if let Stmt::SchemaAttr(attr) = &member.node {
+                    if let Stmt::SchemaAttr(attr) = &member.node
+                        && !attr.name.node.starts_with('_')
+                    {
                         out.push(RegimeField {
                             name: attr.name.node.clone(),
                             loc: SourceLoc {
@@ -288,9 +321,16 @@ pub struct DiscoveredEntity {
 pub(crate) struct DiscoveredChange {
     /// Argument of the declaration, when written as a string literal.
     pub(crate) id: Option<String>,
-    /// Line of each entry of `waivers`, when written as a list.
-    pub(crate) waiver_lines: Vec<u64>,
+    /// Inclusive `(start_line, end_line)` span of each entry of `waivers`, when written as a list.
+    pub(crate) waiver_spans: Vec<(u64, u64)>,
     pub(crate) loc: SourceLoc,
+}
+
+fn is_ael_schema(name: &str, schema_name: &str, ael_modules: &[String]) -> bool {
+    let Some((module, leaf)) = name.split_once('.') else {
+        return false;
+    };
+    leaf == schema_name && ael_modules.iter().any(|alias| alias == module)
 }
 
 /// Field declared by a repo-local extension of `ael.Regime`.

@@ -387,15 +387,21 @@ pub fn normalize_vet_section(raw: &str) -> EngineResult<&'static str> {
 }
 
 #[derive(Default)]
-struct DirectEdgeAcc {
-    /// Whether any import on the edge survives to run time.
-    at_run_time: bool,
+struct EdgeStats {
     files: BTreeSet<String>,
     samples: Vec<String>,
     has_transitive_includes: bool,
 }
 
-impl DirectEdgeAcc {
+impl EdgeStats {
+    fn record(&mut self, file: &str, sample: &str, has_transitive_includes: bool) {
+        self.files.insert(file.to_owned());
+        self.has_transitive_includes |= has_transitive_includes;
+        if self.samples.len() < 3 && !self.samples.iter().any(|s| s == sample) {
+            self.samples.push(sample.to_owned());
+        }
+    }
+
     fn row(&self, from: &str, to: &str, transitive: usize) -> VetEdgeRow {
         VetEdgeRow {
             from: from.to_owned(),
@@ -405,6 +411,18 @@ impl DirectEdgeAcc {
             samples: self.samples.clone(),
             precision: EdgePrecision::for_c_presence(self.has_transitive_includes),
         }
+    }
+}
+
+#[derive(Default)]
+struct DirectEdgeAcc {
+    all: EdgeStats,
+    runtime: EdgeStats,
+}
+
+impl DirectEdgeAcc {
+    fn at_run_time(&self) -> bool {
+        !self.runtime.files.is_empty()
     }
 }
 
@@ -753,23 +771,26 @@ impl VetReport {
             direct_file_links.extend(links);
             for (span, direct_target_comps, transitive_target_comps) in span_hits {
                 let line = span.start_line();
+                let at_run_time = !span.is_erased_import();
                 for &src_id in &src_owners {
                     for &dst_id in &direct_target_comps {
                         if dst_id == src_id {
-                            *internal_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
+                            if at_run_time {
+                                *internal_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
+                            }
                             continue;
                         }
                         // Skip ancestor/descendant self-containment if src and dst share the same file.
-                        *external_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
+                        if at_run_time {
+                            *external_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
+                        }
                         let entry = direct_edges
                             .entry((src_id.to_owned(), dst_id.to_owned()))
                             .or_default();
-                        entry.files.insert(file.to_owned());
-                        entry.at_run_time |= !span.is_erased_import();
-                        entry.has_transitive_includes |= has_transitive_includes;
                         let sample = format!("{file}:{line}");
-                        if entry.samples.len() < 3 && !entry.samples.contains(&sample) {
-                            entry.samples.push(sample);
+                        entry.all.record(file, &sample, has_transitive_includes);
+                        if at_run_time {
+                            entry.runtime.record(file, &sample, has_transitive_includes);
                         }
                     }
                     for &dst_id in &transitive_target_comps {
@@ -813,7 +834,7 @@ impl VetReport {
                 .get(&(from.clone(), to.clone()))
                 .map_or(0, BTreeSet::len);
             if let Some(acc) = direct_edges.get(&(from.clone(), to.clone())) {
-                agreements.push(acc.row(from, to, transitive));
+                agreements.push(acc.all.row(from, to, transitive));
             } else {
                 absences.push(DeclaredEdgeRow {
                     from: from.clone(),
@@ -830,11 +851,11 @@ impl VetReport {
             }
             // An erased import confirms a declared edge above, but it creates no dependency that
             // the spec would have to declare: `forbids` may even name the same target.
-            if acc.at_run_time && !declared_uses.contains_key(&(from.clone(), to.clone())) {
+            if acc.at_run_time() && !declared_uses.contains_key(&(from.clone(), to.clone())) {
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
                     .map_or(0, BTreeSet::len);
-                divergences.push(acc.row(from, to, transitive));
+                divergences.push(acc.runtime.row(from, to, transitive));
             }
         }
 
@@ -877,7 +898,9 @@ impl VetReport {
             .filter(|edge| {
                 !external_components.contains(&edge.from)
                     && !external_components.contains(&edge.to)
-                    && !direct_edges.contains_key(&(edge.to.clone(), edge.from.clone()))
+                    && !direct_edges
+                        .get(&(edge.to.clone(), edge.from.clone()))
+                        .is_some_and(DirectEdgeAcc::at_run_time)
             })
             .cloned()
             .collect();
@@ -952,7 +975,11 @@ impl VetReport {
         }
 
         // 8. Component cohesion, fan-in/fan-out, instability, and Tarjan SCC cycles (internal only).
-        let dependencies = DependencyGraph::new(&internal_components, direct_edges.keys());
+        let runtime_edges = direct_edges
+            .iter()
+            .filter(|(_, acc)| acc.at_run_time())
+            .map(|(edge, _)| edge);
+        let dependencies = DependencyGraph::new(&internal_components, runtime_edges);
         let mut cycle_members: BTreeSet<String> = BTreeSet::new();
         let mut cycles = Vec::new();
         for (scc, crossing_edges) in dependencies.cycles() {

@@ -81,7 +81,6 @@ impl BoundWorkspace<'_> {
                 continue;
             };
             if entity.key.kind == EntityKind::Component {
-                let owned_files = self.owned_files_for_entity(&entity.key);
                 for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {
                     match (raw, item) {
                         (
@@ -127,7 +126,7 @@ impl BoundWorkspace<'_> {
                                 matches,
                             },
                         ) if expect_source => {
-                            let scope = AnchorScope::Code(owned_files);
+                            let scope = AnchorScope::Component;
                             let detail = match resolution {
                                 AnchorLoc::Unique(_) => continue,
                                 AnchorLoc::Missing => format!(

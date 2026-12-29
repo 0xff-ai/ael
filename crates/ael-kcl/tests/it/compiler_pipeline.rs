@@ -2134,3 +2134,83 @@ fn removed_operation_interface_is_reported_at_the_authored_line() {
         (Path::new(".ael/system.k"), 10)
     );
 }
+
+#[test]
+fn step_subclass_passes_while_aliased_exec_reports_migration_hint() {
+    check(
+        r#"
+            //- .ael/ext/step.k
+            import ael
+            schema Step[_run: ael.OperationRef](ael.Step):
+                run = _run
+
+            //- .ael/ok/ok.k
+            import ael
+            import ael.ref
+            import ext
+            ael.Component("core") { title = "Core", statement = "Runs." }
+            ael.Operation("run") { owner = ref.Component("core"), title = "Run", statement = "Runs." }
+            ael.Flow("ok") { title = "Ok", statement = "Ok.", steps = [ext.Step(ref.Operation("run")) {}] }
+
+            //- .ael/system.k
+            import ael as core
+            import ael.ref
+            core.Flow("bad") {
+                title = "Bad", statement = "Bad."
+                steps = [
+                    core.Step(exec = ref.Operation("run")) {} # error: spec/schema `ael.Step` has no argument: write `ael.Step {run = ref.Operation("run")}`
+                    core.Step(exec = ref.Operation("run")) # error: spec/schema `ael.Step` has no argument: write `ael.Step {run = ref.Operation("run")}`
+                ]
+            }
+        "#,
+    );
+}
+
+#[test]
+fn unrelated_regime_schema_and_private_regime_attrs_are_ignored() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/ext/other.k
+            schema Regime:
+                unrelated?: [str]
+            schema Child(Regime):
+                child_unrelated?: [str]
+
+            //- .ael/ext/real.k
+            import ael as core
+            schema Base(core.Regime):
+                _private?: str
+                active?: [str]
+                unused_base?: [str]
+            schema Sub(Base):
+                _sub_private?: str
+                unused_sub?: [str]
+
+            //- .ael/system.k
+            import ael
+            import ael.ref
+            import ext
+            ael.Component("core") { title = "Core", statement = "Runs." }
+            ael.Invariant("safe") {
+                title = "Safe", statement = "Stays safe.", category = "safety"
+                scope = [ref.Component("core")]
+                holds_in = [ext.Sub { active = ["on"] }]
+            }
+        "#,
+    );
+    let ws = load_workspace(repo.root()).unwrap();
+    let unused: Vec<_> = ws
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::LintUnusedRegimeField)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        unused,
+        [
+            "regime field `unused_base` is not set by any `holds_in`",
+            "regime field `unused_sub` is not set by any `holds_in`",
+        ]
+    );
+}

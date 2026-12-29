@@ -201,3 +201,61 @@ fn vet_ignores_an_interface_in_uses_that_shares_its_id_with_a_component() {
         .collect();
     assert_eq!(undeclared, [("api", "store")]);
 }
+
+#[test]
+fn vet_excludes_erased_imports_from_cycles_cohesion_one_way_and_divergence_samples() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- src/a/erased.ts
+            import type { BType } from '../b/b';
+            export type AType = BType;
+
+            //- src/a/runtime.ts
+            import { bVal } from '../b/b';
+            export const aVal = bVal;
+
+            //- src/b/b.ts
+            import type { AType } from '../a/erased';
+            export type BType = string;
+            export const bVal = 1;
+            export type Check = AType;
+
+            //- .ael/system.k
+            ael.Component("a") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/a/**")]}] }
+            ael.Component("b") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/b/**")]}] }
+        "#,
+    );
+    let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();
+    assert!(report.cycles.is_empty(), "{:?}", report.cycles);
+    let [div] = report.divergences.items.as_slice() else {
+        panic!("{:?}", report.divergences.items);
+    };
+    assert_eq!(
+        (div.from.as_str(), div.to.as_str(), div.importing_files),
+        ("a", "b", 1)
+    );
+    assert_eq!(div.samples, ["src/a/runtime.ts:1"]);
+    let [one] = report.one_way_edges.items.as_slice() else {
+        panic!("{:?}", report.one_way_edges.items);
+    };
+    assert_eq!((one.from.as_str(), one.to.as_str()), ("a", "b"));
+    let stats = |id| {
+        let r = report
+            .cohesion
+            .items
+            .iter()
+            .find(|r| r.component == id)
+            .unwrap();
+        (
+            r.internal_edges,
+            r.external_edges,
+            r.fan_in,
+            r.fan_out,
+            r.in_cycle,
+        )
+    };
+    assert_eq!(
+        (stats("a"), stats("b")),
+        ((0, 1, 0, 1, false), (0, 0, 1, 0, false))
+    );
+}

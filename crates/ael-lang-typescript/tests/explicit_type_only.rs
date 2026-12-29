@@ -100,3 +100,81 @@ fn erasure_does_not_depend_on_the_target_declaration() {
         assert_eq!(span.is_erased_import(), erased, "{source}");
     }
 }
+
+#[test]
+fn type_import_require_sets_type_mode_and_omits_external() {
+    let index = REGISTRY.test_index(&[(
+        "app.ts",
+        "import type Legacy = require('forbidden-pkg');\n\
+         import Runtime = require('forbidden-pkg');\n",
+    )]);
+    let spans: Vec<_> = index.file_imports("app.ts").collect();
+    assert_eq!(spans.len(), 2);
+
+    for (span, mode, erased, ext) in [
+        (spans[0], LookupMode::Type, true, &[][..]),
+        (spans[1], LookupMode::Value, false, &["forbidden-pkg"][..]),
+    ] {
+        let imp = span.import_ref().unwrap();
+        assert_eq!((imp.mode, span.is_erased_import()), (mode, erased));
+        assert_eq!(imp.flags.contains(ImportFlags::EXPLICIT_TYPE_DECL), erased);
+        let res = index.resolve_import(span);
+        let got_ext: Vec<_> = res.external.iter().map(|e| e.import.specifier()).collect();
+        assert_eq!((res.files.is_empty(), got_ext.as_slice()), (true, ext));
+    }
+}
+
+#[test]
+fn inline_type_import_does_not_attribute_runtime_dep_through_erased_barrel_reexport() {
+    let index = REGISTRY.test_index(&[
+        (
+            "private/api.ts",
+            "export type Foo = string; export const value = 1;",
+        ),
+        ("allowed/api.ts", "export const safe = 1;"),
+        (
+            "barrel/index.ts",
+            "export type { Foo } from '../private/api';\n\
+             export type { Stats } from 'forbidden-pkg';\n\
+             export { safe } from '../allowed/api';\n",
+        ),
+        (
+            "star_barrel/index.ts",
+            "export type * from '../private/api';\nexport { safe } from '../allowed/api';\n",
+        ),
+        (
+            "inline_barrel/index.ts",
+            "export { type Foo } from '../private/api';\n",
+        ),
+        (
+            "app/main.ts",
+            "import { type Foo } from '../barrel';\n\
+             import { type Stats } from '../barrel';\n\
+             import { type Foo as F, safe } from '../barrel';\n\
+             import { type Foo as S } from '../star_barrel';\n\
+             import { type Foo as I } from '../inline_barrel';\n",
+        ),
+    ]);
+    let spans: Vec<_> = index.file_imports("app/main.ts").collect();
+    assert_eq!(spans.len(), 5);
+    for (span, has_private, has_allowed) in [
+        (spans[0], false, false),
+        (spans[1], false, false),
+        (spans[2], false, true),
+        (spans[3], false, false),
+        (spans[4], true, false),
+    ] {
+        let res = index.resolve_import(span);
+        assert!(res.external.is_empty(), "{res:?}");
+        assert_eq!(
+            res.files.iter().any(|t| t.file == "private/api.ts"),
+            has_private,
+            "{res:?}"
+        );
+        assert_eq!(
+            res.files.iter().any(|t| t.file == "allowed/api.ts"),
+            has_allowed,
+            "{res:?}"
+        );
+    }
+}

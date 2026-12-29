@@ -360,3 +360,80 @@ fn an_anchor_in_another_components_file_reports_the_owner_and_changes_no_ownersh
         [("go", vec!["component.b".to_owned()]), ("halt", vec![])]
     );
 }
+
+#[test]
+fn scoped_and_verification_lookups_filter_ineligible_matches_before_package_aliases() {
+    let mut idx = index(&[
+        (
+            "src/a/pkg.rs",
+            "#[cfg(test)]\nmod t { fn helper() {} }\n#[cfg(test)]\npub fn Target() {}\n",
+        ),
+        ("src/b/other.rs", "pub fn helper() {}\n"),
+        ("internal/impl.go", "package pkg\nfunc Target() {}\n"),
+    ]);
+    idx.insert_test("tests/pkg.rs", "pub struct Check;\n");
+    idx.insert_test("internal/impl_test.go", "package pkg\nfunc Check() {}\n");
+
+    let owned = std::collections::BTreeSet::from(["src/a/pkg.rs".to_owned()]);
+    let empty = std::collections::BTreeSet::new();
+    let only = |spans: Vec<&ael_ast::SymbolSpan>| {
+        assert_eq!(spans.len(), 1);
+        spans[0].file.to_string()
+    };
+    // `#[cfg(test)]` helpers are excluded in owned and empty scopes and never shadow package aliases.
+    assert_eq!(
+        only(idx.resolve_scoped_in(&owned, "helper")),
+        "src/b/other.rs"
+    );
+    assert_eq!(
+        only(idx.resolve_scoped_in(&empty, "helper")),
+        "src/b/other.rs"
+    );
+    assert_eq!(
+        only(idx.resolve_scoped_in(&empty, "pkg::Target")),
+        "internal/impl.go"
+    );
+    // Ineligible declarations are filtered before package aliases for verification targets.
+    assert_eq!(
+        only(idx.resolve_verification_targets("pkg::Check")),
+        "internal/impl_test.go"
+    );
+}
+
+#[test]
+fn component_symbol_ambiguity_requires_qualification_while_operation_uses_owned_tier() {
+    let idx = index(&[
+        (
+            "src/a/io.rs",
+            "pub fn run() {}\n#[cfg(test)]\nmod t { fn helper() {} }\n",
+        ),
+        ("src/b/io.rs", "pub fn run() {}\npub fn helper() {}\n"),
+    ]);
+    let g = graph(
+        vec![
+            component("a"),
+            component("b"),
+            entity(
+                json!({"kind": "operation", "id": "op", "statement": "R.", "owner": {"kind": "component", "id": "a"}}),
+            ),
+        ],
+        vec![
+            crate::impl_bind(EntityKind::Component, "a", &["src/a/**"], &["run"]),
+            bind_code("b", &["src/b/**"]),
+            bind_symbols(EntityKind::Operation, "op", &["run", "helper"]),
+        ],
+    );
+    let diags = BoundWorkspace::in_memory(&g, &idx).verify_anchors();
+    let [broken] = diags.as_slice() else {
+        panic!("{diags:?}");
+    };
+    assert_eq!(broken.rule, Rule::BindBrokenAnchor);
+    assert_eq!(broken.entity.as_ref().unwrap().to_string(), "component.a");
+    let m = &broken.message;
+    assert!(
+        !m.contains(r#"impl.Symbol("run")"#)
+            && m.contains(r#"impl.Symbol("a::io::run")"#)
+            && m.contains(r#"impl.Symbol("b::io::run")"#),
+        "{m}"
+    );
+}

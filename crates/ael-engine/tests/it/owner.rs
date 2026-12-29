@@ -128,13 +128,118 @@ fn an_entry_for_a_removed_kind_is_reported_and_dropped_by_pin() {
 fn pin_lists_a_signature_that_changed_under_an_old_key() {
     let (repo, _) = repo_with_old_pins();
     repo.write("src/lib.rs", &LIB.replace("x: i32", "x: i64"));
-    let delta = open_engine(&repo).pin().unwrap().delta.unwrap();
+    let mut engine = open_engine(&repo);
+
+    let report = engine.check(&accepted_opts()).unwrap();
+    assert!(
+        report
+            .diagnostics()
+            .iter()
+            .any(|d| d.rule == Rule::DriftSignatureChanged
+                && d.entity
+                    .as_ref()
+                    .is_some_and(|e| e.to_string() == "operation.run")),
+        "{:#?}",
+        report.diagnostics()
+    );
+
+    let delta = engine.pin().unwrap().delta.unwrap();
     let (renamed, changed): (Vec<_>, Vec<_>) = delta
         .items
         .iter()
         .partition(|item| item.contains("renamed to"));
     assert_eq!((renamed.len(), changed.len()), (2, 1), "{delta:?}");
     assert!(changed[0].contains("operation.run"), "{delta:?}");
+}
+
+#[test]
+fn legacy_label_pin_entries_are_reported_and_removed_by_pin() {
+    let (mut repo, current) = repo_with_old_pins();
+    let with_labels = current.replacen(
+        "\"operation.run\": {",
+        "\"invariant.safe\": {\"labels\": {\"guard\": {\"scope_hashes\": [\"aa\"]}}},\n    \"operation.run\": {\n      \"labels\": {\"entry\": {\"scope_hashes\": [\"bb\"]}},",
+        1,
+    );
+    assert_ne!(with_labels, current);
+    repo.write(PINS_REL_PATH, &with_labels);
+    repo.commit("pins with legacy labels");
+    let mut engine = open_engine(&repo);
+
+    let report = engine.check(&accepted_opts()).unwrap();
+    let warnings = needs_update(report.diagnostics());
+    let [warning] = warnings.as_slice() else {
+        panic!("{warnings:#?}")
+    };
+    assert_eq!(warning.severity, Severity::Warning);
+    assert!(warning.message.contains("impl.Label"), "{warning:?}");
+    assert!(!engine.pins_are_current().unwrap());
+    engine.migrate_pins().unwrap_err();
+
+    let preview = engine.preview_pins().unwrap().delta.unwrap();
+    assert_eq!(preview.items.len(), 2, "{preview:?}");
+    assert!(
+        preview.items.iter().all(|item| item.contains("impl.Label")),
+        "{preview:?}"
+    );
+
+    let delta = engine.pin().unwrap().delta.unwrap();
+    assert_eq!(delta.items, preview.items);
+    let written = fs::read_to_string(repo.path(PINS_REL_PATH)).unwrap();
+    assert_eq!(written, current);
+    assert!(engine.pins_are_current().unwrap());
+}
+
+#[test]
+fn non_source_repo_can_drop_file_only_removed_kind_but_refuses_source_backed_one() {
+    let mut repo = TestRepo::new();
+    repo.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("api") { **_doc }
+            ael.Invariant("safe") {
+                **_doc, category = "safety", scope = [ref.Component("api")]
+                binds = [impl.Bind {verifiers = [impl.File("proof.txt")]}]
+            }
+
+            //- proof.txt
+            original
+        "#,
+    );
+    open_engine(&repo).pin().unwrap();
+    let current = fs::read_to_string(repo.path(PINS_REL_PATH)).unwrap();
+    let inject = |body| {
+        current.replacen(
+            "\"entities\": {",
+            &format!("\"entities\": {{\"constraint.wal_only\": {{{body}}},"),
+            1,
+        )
+    };
+
+    // Source-backed removed kind is refused without an indexed language; file-only is dropped.
+    repo.write(
+        PINS_REL_PATH,
+        &inject(r#""signatures":{"src::run":{"file":"src/lib.rs","signature_hash":"00"}}"#),
+    );
+    repo.commit("source-backed unknown kind");
+    assert!(open_engine(&repo).pin().is_err());
+
+    repo.write(
+        PINS_REL_PATH,
+        &inject(r#""verifier_files":{"proof.txt":{"content_hash":"00"}}"#),
+    );
+    repo.commit("file-only unknown kind");
+    let delta = open_engine(&repo).pin().unwrap().delta.unwrap();
+    assert!(
+        delta
+            .items
+            .iter()
+            .any(|i| i.contains("`constraint.wal_only` (removed")),
+        "{delta:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.path(PINS_REL_PATH)).unwrap(),
+        current
+    );
 }
 
 /// Subject and event of each commit in the history of `operation.write`, when `old` is the spec of

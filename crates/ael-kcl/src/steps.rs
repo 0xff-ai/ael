@@ -19,6 +19,7 @@ use crate::layout::ParsedModule;
 pub(crate) fn invalid_steps(parsed: &ParsedModule, hierarchy: &SchemaHierarchy) -> Vec<Diagnostic> {
     let mut walker = FlowWalker {
         file: &parsed.path,
+        ael_modules: parsed.names_of_import("ael"),
         ref_modules: parsed.names_of_import("ael.ref"),
         hierarchy,
         diagnostics: Vec::new(),
@@ -29,6 +30,8 @@ pub(crate) fn invalid_steps(parsed: &ParsedModule, hierarchy: &SchemaHierarchy) 
 
 struct FlowWalker<'a> {
     file: &'a Path,
+    /// Names under which the module imports `ael`.
+    ael_modules: Vec<String>,
     /// Names under which the module imports `ael.ref`.
     ref_modules: Vec<String>,
     hierarchy: &'a SchemaHierarchy,
@@ -36,6 +39,15 @@ struct FlowWalker<'a> {
 }
 
 impl FlowWalker<'_> {
+    fn is_ael_step(&self, names: &[kcl_ast::ast::Node<String>]) -> bool {
+        matches!(
+            names,
+            [module, name]
+                if self.ael_modules.iter().any(|alias| alias == &module.node)
+                    && name.node == "Step"
+        )
+    }
+
     /// `ref` call that `expr` is, as an author would write it.
     fn reference(&self, expr: &Expr) -> Option<String> {
         let Expr::Call(call) = expr else {
@@ -50,6 +62,12 @@ impl FlowWalker<'_> {
         ))
     }
 
+    fn step_arg_hint(&self, argument: &Expr) -> String {
+        let run = self.reference(argument);
+        let run = run.as_deref().unwrap_or("...");
+        format!("`ael.Step` has no argument: write `ael.Step {{run = {run}}}`")
+    }
+
     fn check(&mut self, step: &NodeRef<Expr>) {
         let message = match &step.node {
             Expr::StringLit(_) | Expr::JoinedString(_) => {
@@ -57,20 +75,39 @@ impl FlowWalker<'_> {
                     .to_owned()
             }
             Expr::Schema(schema) => {
-                let is_step = schema.name.node.get_name().rsplit('.').next() == Some("Step");
-                let Some(argument) = schema.args.first().filter(|_| is_step) else {
+                let is_step = self.is_ael_step(&schema.name.node.names);
+                let Some(argument) = schema
+                    .args
+                    .first()
+                    .or_else(|| {
+                        schema
+                            .kwargs
+                            .iter()
+                            .find(|k| k.node.arg.node.get_name() == "exec")
+                            .and_then(|k| k.node.value.as_ref())
+                    })
+                    .filter(|_| is_step)
+                else {
                     return;
                 };
-                let run = self.reference(&argument.node);
-                let run = run.as_deref().unwrap_or("...");
-                format!("`ael.Step` has no argument: write `ael.Step {{run = {run}}}`")
+                self.step_arg_hint(&argument.node)
             }
-            expr => {
-                let Some(run) = self.reference(expr) else {
-                    return;
-                };
-                format!("a step is an `ael.Step`: write `ael.Step {{run = {run}}}`")
+            Expr::Call(call) => {
+                if let Expr::Identifier(ident) = &call.func.node
+                    && self.is_ael_step(&ident.names)
+                {
+                    let Some(argument) = call.args.first().or_else(|| keyword(call, "exec")) else {
+                        return;
+                    };
+                    self.step_arg_hint(&argument.node)
+                } else {
+                    let Some(run) = self.reference(&step.node) else {
+                        return;
+                    };
+                    format!("a step is an `ael.Step`: write `ael.Step {{run = {run}}}`")
+                }
             }
+            _ => return,
         };
         let loc = SourceLoc {
             file: self.file.to_path_buf(),

@@ -57,6 +57,14 @@ pub struct Pinfile {
     /// with the code, and writing the pinfile drops it.
     #[serde(skip)]
     pub unknown_entities: BTreeSet<String>,
+    /// True when any discarded entry in [`Self::unknown_entities`] recorded `signatures` or
+    /// `verifier_symbols` (which require parsing source ASTs).
+    #[serde(skip)]
+    pub unknown_requires_source: bool,
+    /// Entities whose pinfile entries carried legacy `"labels"` from removed `impl.Label`
+    /// bindings. Writing the pinfile drops them.
+    #[serde(skip)]
+    pub removed_labels: BTreeSet<EntityKey>,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +72,26 @@ struct WirePinfile {
     #[serde(default = "default_pin_scheme")]
     scheme: u32,
     #[serde(default)]
-    entities: BTreeMap<String, PinnedEntity>,
+    entities: BTreeMap<String, WirePinnedEntity>,
+}
+
+#[derive(Deserialize)]
+struct WirePinnedEntity {
+    #[serde(flatten)]
+    entry: PinnedEntity,
+    #[serde(default)]
+    labels: BTreeMap<String, serde_json::Value>,
+}
+
+fn is_removed_entity_key(key: &str) -> bool {
+    let Some((kind, id)) = key.split_once('.') else {
+        return false;
+    };
+    !kind.is_empty()
+        && kind
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !id.is_empty()
 }
 
 impl TryFrom<WirePinfile> for Pinfile {
@@ -72,12 +99,21 @@ impl TryFrom<WirePinfile> for Pinfile {
 
     fn try_from(wire: WirePinfile) -> Result<Self, Self::Error> {
         let mut pin = Self::with_scheme(wire.scheme);
-        for (key, entry) in wire.entities {
-            match key.parse() {
-                Ok(key) => {
-                    pin.entities.insert(key, entry);
+        for (key, WirePinnedEntity { entry, labels }) in wire.entities {
+            let has_labels = !labels.is_empty();
+            match key.parse::<EntityKey>() {
+                Ok(entity_key) => {
+                    if has_labels {
+                        pin.removed_labels.insert(entity_key.clone());
+                    }
+                    if !has_labels || !entry.is_empty() {
+                        pin.entities.insert(entity_key, entry);
+                    }
                 }
-                Err(ModelParseError::UnknownEnumValue { .. }) => {
+                Err(ModelParseError::UnknownEnumValue { .. }) if is_removed_entity_key(&key) => {
+                    if !entry.signatures.is_empty() || !entry.verifier_symbols.is_empty() {
+                        pin.unknown_requires_source = true;
+                    }
                     pin.unknown_entities.insert(key);
                 }
                 Err(err) => return Err(err),
@@ -111,6 +147,8 @@ impl Pinfile {
             scheme,
             entities: BTreeMap::new(),
             unknown_entities: BTreeSet::new(),
+            unknown_requires_source: false,
+            removed_labels: BTreeSet::new(),
         }
     }
 
@@ -119,12 +157,15 @@ impl Pinfile {
         PinScheme::try_from(self.scheme)
     }
 
-    /// True when any pinned entry requires parsing source ASTs (signatures or verifier symbols).
+    /// True when any pinned entry (including entries for removed entity kinds) requires parsing
+    /// source ASTs (signatures or verifier symbols).
     #[must_use]
     pub fn requires_source(&self) -> bool {
-        self.entities
-            .values()
-            .any(|entry| !entry.signatures.is_empty() || !entry.verifier_symbols.is_empty())
+        self.unknown_requires_source
+            || self
+                .entities
+                .values()
+                .any(|entry| !entry.signatures.is_empty() || !entry.verifier_symbols.is_empty())
     }
 
     /// Entries keyed by `<owner>::<id>`, the ID that operations and states had before `owner` was a
@@ -276,4 +317,60 @@ pub struct PinnedSymbol {
     pub signature_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_hash: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::EntityKind;
+
+    #[test]
+    fn pinfile_rejects_malformed_keys_tracks_unknown_source_and_drops_labels() {
+        let parse = |entities| {
+            serde_json::from_value::<Pinfile>(json!({
+                "scheme": CURRENT_PIN_SCHEME,
+                "entities": entities,
+            }))
+        };
+        for bad in [".", ":", ".foo", "constraint.", "foo:bar", "foo:bar.baz"] {
+            assert!(parse(json!({ bad: {} })).is_err(), "{bad}");
+        }
+        for (entry, needs_source) in [
+            (
+                json!({"verifier_files": {"t.txt": {"content_hash": "00"}}}),
+                false,
+            ),
+            (
+                json!({"signatures": {"src::run": {"file": "src/lib.rs", "signature_hash": "aa"}}}),
+                true,
+            ),
+        ] {
+            let pin = parse(json!({"constraint.wal_only": entry})).unwrap();
+            assert!(pin.unknown_entities.contains("constraint.wal_only"));
+            assert_eq!(
+                (pin.unknown_requires_source, pin.requires_source()),
+                (needs_source, needs_source)
+            );
+        }
+        let op = EntityKey::new(EntityKind::Operation, "run");
+        let inv = EntityKey::new(EntityKind::Invariant, "safe");
+        let pin = parse(json!({
+            "operation.run": {
+                "signatures": {"src::run": {"file": "src/lib.rs", "signature_hash": "aa"}},
+                "labels": {"critical": {"scope_hashes": ["11"]}}
+            },
+            "invariant.safe": {"labels": {"guard": {"scope_hashes": ["22"]}}}
+        }))
+        .unwrap();
+        assert_eq!(
+            pin.removed_labels,
+            BTreeSet::from([inv.clone(), op.clone()])
+        );
+        assert!(pin.entities.contains_key(&op) && !pin.entities.contains_key(&inv));
+        let mut clean = Pinfile::new();
+        clean.entities = pin.entities.clone();
+        assert_ne!(pin, clean);
+    }
 }

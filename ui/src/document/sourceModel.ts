@@ -74,14 +74,29 @@ export interface SourceFinding {
   entity?: string;
 }
 
-/** Whether an entity binds `name` as a verifier (`impl.Bind.verifiers`), not as code. */
+const normalizeSymbol = (name: string): string => name.replaceAll('.', '::');
+
+function matchesCanonical(refName: string, qualified: string): boolean {
+  const normalized = normalizeSymbol(refName);
+  return qualified === normalized || qualified.endsWith(`::${normalized}`);
+}
+
+/** Whether an entity binds this symbol as a verifier (`impl.Bind.verifiers`), not as code. */
 function bindsVerifier(
   detail: Pick<ShowEntityDetail, 'impl_binding'> | undefined,
-  name: string,
+  qualified: string,
+  anchor?: string,
 ): boolean {
-  return (detail?.impl_binding?.verifiers ?? []).some(
-    (c) => c.kind === 'symbol' && (c.name === name || c.name.endsWith(`::${name}`)),
-  );
+  const binding = detail?.impl_binding;
+  if (binding === undefined) return false;
+  const matches = (name: string) =>
+    anchor !== undefined
+      ? normalizeSymbol(name) === normalizeSymbol(anchor)
+      : matchesCanonical(name, qualified);
+  const inVerifiers = (binding.verifiers ?? []).some((c) => c.kind === 'symbol' && matches(c.name));
+  if (!inVerifiers) return false;
+  const inCode = (binding.code ?? []).some((c) => c.kind === 'symbol' && matches(c.name));
+  return !inCode;
 }
 
 const byPlace = (a: SourceAnchor, b: SourceAnchor) =>
@@ -104,7 +119,13 @@ export function sourceAnchors(
     if (a.file !== file) continue;
     const entity = keyOf(a.entity);
     const kind: AnchorKind =
-      a.pinned === 'verifier' || bindsVerifier(detailOf(entity), a.anchor) ? 'verifier' : 'code';
+      a.pinned === 'verifier'
+        ? 'verifier'
+        : a.pinned === 'signature'
+          ? 'code'
+          : bindsVerifier(detailOf(entity), a.qualified, a.anchor)
+            ? 'verifier'
+            : 'code';
     const key = id(entity, a.qualified, a.start_line);
     if (anchors.has(key)) continue;
     anchors.set(key, {
@@ -120,7 +141,6 @@ export function sourceAnchors(
   }
   for (const s of contract) {
     const [start = 0, end = start] = s.lines;
-    const name = s.symbol.slice(s.symbol.lastIndexOf('::') + 2);
     for (const entity of s.entities) {
       const key = id(entity, s.symbol, start);
       const purpose = s.purposes?.[entity]?.join(' ');
@@ -131,7 +151,7 @@ export function sourceAnchors(
       }
       anchors.set(key, {
         entity,
-        kind: bindsVerifier(detailOf(entity), name) ? 'verifier' : 'code',
+        kind: bindsVerifier(detailOf(entity), s.symbol) ? 'verifier' : 'code',
         symbol: s.symbol,
         start,
         end: Math.max(start, end),
