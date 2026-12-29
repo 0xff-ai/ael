@@ -288,10 +288,9 @@ impl Workspace {
             .map(|d| format!("  - {}", d.compile_error_line()))
             .collect();
         if errors.len() > MAX_SHOWN {
-            lines.push(format!(
-                "  - ... and {} more compile error(s)",
-                errors.len() - MAX_SHOWN
-            ));
+            let more = errors.len() - MAX_SHOWN;
+            let noun = if more == 1 { "error" } else { "errors" };
+            lines.push(format!("  - ... and {more} more compile {noun}"));
         }
         Some(lines.join("\n"))
     }
@@ -349,6 +348,6 @@ mod tests {
         let summary = ws.compile_error_summary().expect("summary expected");
         assert!(summary.contains("err 5"));
         assert!(!summary.contains("err 6"));
-        assert!(summary.contains("... and 2 more compile error(s)"));
+        assert!(summary.contains("... and 2 more compile errors"));
     }
 }

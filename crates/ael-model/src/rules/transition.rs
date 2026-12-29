@@ -19,7 +19,13 @@ impl RuleRunner<'_> {
             let mut made: BTreeMap<EntityKey, Vec<&Transition>> = BTreeMap::new();
             for transition in &state.transitions {
                 for operation in &transition.via {
-                    made.entry(operation.key()).or_default().push(transition);
+                    let list = made.entry(operation.key()).or_default();
+                    if !list
+                        .last()
+                        .is_some_and(|prev| std::ptr::eq(*prev, transition))
+                    {
+                        list.push(transition);
+                    }
                 }
             }
             for (key, transitions) in made {

@@ -59,6 +59,16 @@ enum PinMode {
     Migrate,
 }
 
+fn compile_error_detail(ws: &Workspace) -> Option<String> {
+    let summary = ws.compile_error_summary()?;
+    let noun = if ws.compile_errors().len() == 1 {
+        "error"
+    } else {
+        "errors"
+    };
+    Some(format!("`.ael/` compile {noun}:\n{summary}"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BaseResolution {
     Resolved(String),
@@ -623,12 +633,9 @@ impl Engine {
                     .get_or_load_workspace(repo_root, rev)
                     .map_err(|err| format!("{err:#}"))
             };
-            workspace.and_then(|rev_ws| {
-                if let Some(summary) = rev_ws.compile_error_summary() {
-                    Err(format!("`.ael/` compile error(s):\n{summary}"))
-                } else {
-                    Ok(rev_ws.graph.clone())
-                }
+            workspace.and_then(|rev_ws| match compile_error_detail(rev_ws) {
+                Some(detail) => Err(detail),
+                None => Ok(rev_ws.graph.clone()),
             })
         });
 
@@ -1015,9 +1022,9 @@ impl Engine {
             .git_cache
             .workspace(&base_oid)
             .expect("base workspace loaded");
-        if let Some(msg) = base_workspace.compile_error_summary() {
+        if let Some(detail) = compile_error_detail(base_workspace) {
             return Err(EngineError::Compile(anyhow!(
-                "refusing to diff: base revision `{base}` has `.ael/` compile error(s):\n{msg}"
+                "refusing to diff: base revision `{base}` has {detail}"
             )));
         }
         if let Some(err) = missing
@@ -1038,9 +1045,9 @@ impl Engine {
             }
             None => self.live.workspace().unwrap_or(&empty),
         };
-        if let Some(msg) = target.compile_error_summary() {
+        if let Some(detail) = compile_error_detail(target) {
             return Err(EngineError::Compile(anyhow!(
-                "refusing to diff: head target `{head}` has `.ael/` compile error(s):\n{msg}"
+                "refusing to diff: head target `{head}` has {detail}"
             )));
         }
         let head_config = build_head_index_config(target)?;
@@ -1747,7 +1754,10 @@ impl Engine {
                 .len()
                 .checked_sub(5)
                 .filter(|&n| n > 0)
-                .map(|n| format!("\n  - ... and {n} more anchor/verifier error(s)"))
+                .map(|n| {
+                    let noun = if n == 1 { "error" } else { "errors" };
+                    format!("\n  - ... and {n} more anchor/verifier {noun}")
+                })
                 .unwrap_or_default();
             return Err(EngineError::Compile(anyhow!(
                 "refusing to {verb} `.ael/ael.pins` with unresolved anchors or verifiers:\n{}{extra}",
@@ -1766,7 +1776,6 @@ impl Engine {
         if !bound.index().has_source()
             && prior.is_some_and(|pin| {
                 pin.requires_source()
-                    || !pin.unknown_entities.is_empty()
                     || (!pin.entities.is_empty() && projection.pin.entities.is_empty())
             })
         {
@@ -1805,9 +1814,17 @@ impl Engine {
         delta.items.extend(
             prior
                 .into_iter()
-                .flat_map(|old| &old.unknown_entities)
+                .flat_map(|old| old.unknown_entities.keys())
                 .map(|key| {
                     format!("entity `{key}` (removed: AEL no longer has this kind of entity)")
+                }),
+        );
+        delta.items.extend(
+            prior
+                .into_iter()
+                .flat_map(|old| &old.removed_labels)
+                .map(|key| {
+                    format!("labels on `{key}` (removed: AEL no longer has `impl.Label` bindings)")
                 }),
         );
         if mode == PinMode::Migrate && prior != Some(snapshot) {

@@ -175,8 +175,8 @@ function Loaded({
   const check = useCheckReport(ws);
   const lines = useMemo(() => displayLines(all), [all]);
   const anchors = useMemo(
-    () => sourceAnchors(file, resolved?.resolved ?? [], terms?.anchors ?? [], (k) => graph.get(k)),
-    [file, resolved, terms, graph],
+    () => sourceAnchors(file, resolved?.resolved ?? [], terms?.anchors ?? []),
+    [file, resolved, terms],
   );
   const findings = useMemo(
     () => (check === undefined ? [] : sourceFindings(file, check.diagnostics)),

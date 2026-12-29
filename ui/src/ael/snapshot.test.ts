@@ -123,7 +123,7 @@ const envelope = { ...entity.context.envelope, entities };
 const context = { markdown: '# Queue', envelope };
 const carried = [key, 'component.worker'];
 const location = { anchor: path, file: path, start_line: 1, end_line: 1 };
-const anchor = { ...location, qualified: 'q', dirty: false };
+const anchor = { ...location, kind: 'code' as const, qualified: 'q', dirty: false };
 const anchors = [{ ...anchor, entity: entity.history.entity }];
 const hidden = { index: 0, hasSource: false };
 const ghost = { ...entry, index: 7 };
@@ -281,7 +281,7 @@ it.each([0, 120])('batches %i anchors in order without duplicate neighbours', as
     return {
       ...context.envelope,
       resolved_anchors: entities.map((entity) => ({ ...anchor, entity })),
-      unresolved_anchors: entities.map((entity) => ({ entity, anchor: 'missing' })),
+      unresolved_anchors: entities.map((entity) => ({ entity, anchor: 'missing', kind: 'code' })),
     };
   };
   const result = await readLiveQuery(get, 'demo', { kind: 'anchors', keys });

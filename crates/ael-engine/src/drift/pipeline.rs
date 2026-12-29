@@ -312,13 +312,13 @@ impl<'a> SignatureChange<'a> {
         }
     }
 
-    fn saved<'p>(&self, pin: &'p Pinfile) -> Option<&'p PinnedSignature> {
-        let entry = pin.entities.get(self.owner)?;
+    fn saved<'p>(&self, pin: &'p Pinfile, graph: &Graph) -> Option<&'p PinnedSignature> {
+        let entry = pin.entry_for(self.owner, graph)?;
         find_pinned_symbol(&entry.signatures, &self.canonical, self.span).map(|(_, saved)| saved)
     }
 
-    fn repinned(&self, pin: &Pinfile) -> bool {
-        let Some(saved) = self.saved(pin) else {
+    fn repinned(&self, pin: &Pinfile, graph: &Graph) -> bool {
+        let Some(saved) = self.saved(pin, graph) else {
             return false;
         };
         let span = self.span;
@@ -362,13 +362,16 @@ impl<'a> SemanticChanges<'a> {
     pub(crate) fn apply_check_policy(
         &self,
         base: &GitRev,
+        graph: &Graph,
         pin: Option<&Pinfile>,
         diagnostics: &mut Vec<Diagnostic>,
         groups: &mut super::pin::SignatureGroups,
     ) {
         for change in &self.0 {
             match change {
-                SemanticChange::Signature(s) if pin.and_then(|pin| s.saved(pin)).is_none() => {
+                SemanticChange::Signature(s)
+                    if pin.and_then(|pin| s.saved(pin, graph)).is_none() =>
+                {
                     groups.record((s.diagnostic(base), s.canonical.clone()), diagnostics)
                 }
                 _ => {}
@@ -386,7 +389,9 @@ impl<'a> SemanticChanges<'a> {
         let findings = &mut result.findings;
         for change in &self.0 {
             match change {
-                SemanticChange::Signature(s) if head_pin.is_some_and(|pin| s.repinned(pin)) => {
+                SemanticChange::Signature(s)
+                    if head_pin.is_some_and(|pin| s.repinned(pin, graph)) =>
+                {
                     let SignatureChange {
                         owner,
                         file,

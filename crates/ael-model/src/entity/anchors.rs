@@ -56,17 +56,33 @@ impl SymbolRef {
         }
     }
 
-    /// Whether this name is a `::`-aligned suffix of `canonical`, reading `.` as `::`.
+    /// Whether this name is a `::`-aligned suffix of `canonical`, reading `.` as a separator
+    /// alias for `::` while preserving literal dots inside canonical segments (such as
+    /// `user.service::createUser` or `MapView.live.test::renders`).
     ///
     /// For names recorded without their source, such as pin keys. It knows neither which
     /// languages accept `.` nor package aliases (`gin.Context`), so an alias never matches.
     #[must_use]
     pub fn matches_canonical(&self, canonical: &str) -> bool {
-        let name = self.name.replace('.', "::");
-        canonical
-            .strip_suffix(name.as_str())
-            .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with("::"))
+        std::iter::successors(Some(canonical), |rest| {
+            rest.split_once("::").map(|(_, tail)| tail)
+        })
+        .any(|suffix| eq_with_dot_alias(suffix, &self.name))
     }
+}
+
+/// Match `candidate` against `canonical`, allowing `.` in `candidate` to match `::` in
+/// `canonical` without turning literal `.` inside a canonical segment into `::`.
+fn eq_with_dot_alias(canonical: &str, candidate: &str) -> bool {
+    let mut parts = canonical.split("::");
+    let Some(rest) = candidate.strip_prefix(parts.next().unwrap()) else {
+        return false;
+    };
+    parts.try_fold(rest, |rest, part| {
+        rest.strip_prefix("::")
+            .or_else(|| rest.strip_prefix('.'))?
+            .strip_prefix(part)
+    }) == Some("")
 }
 
 impl fmt::Display for SymbolRef {
@@ -287,4 +303,32 @@ impl AnchorLocs {
 pub struct VerifierAnchor {
     pub kind: VerifierKind,
     pub target: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SymbolRef;
+
+    #[test]
+    fn matches_canonical_preserves_dotted_segments_and_supports_dot_separators() {
+        let svc = "src::user.service::createUser";
+        let view = "ui::src::review::MapView.live.test::renders";
+        for (sym, canonical, expected) in [
+            ("user.service::createUser", svc, true),
+            ("user.service.createUser", svc, true),
+            ("MapView.live.test::renders", view, true),
+            ("MapView.live.test.renders", view, true),
+            ("foo.bar", "a::foo::bar", true),
+            ("a::foo.bar", "a::foo::bar", true),
+            ("myuser.service::createUser", svc, false),
+            ("service::createUser", svc, false),
+            ("user::service::createUser", svc, false),
+        ] {
+            assert_eq!(
+                SymbolRef::new(sym).matches_canonical(canonical),
+                expected,
+                "{sym} vs {canonical}"
+            );
+        }
+    }
 }
