@@ -8,7 +8,8 @@ fn annotated_forbid_type_only_mode_roundtrips_without_changing_defaults() {
     assert!(!bare.allow_explicit_type_only_imports);
     assert_eq!(serde_json::to_value(bare).unwrap(), target);
     for skip in [false, true] {
-        let mut wire = json!({"target": target, "reason": "Preserve package rank"});
+        let mut wire =
+            json!({"kind": "component", "id": "private", "reason": "Preserve package rank"});
         if skip {
             wire["allow_explicit_type_only_imports"] = json!(true);
         }
@@ -16,12 +17,6 @@ fn annotated_forbid_type_only_mode_roundtrips_without_changing_defaults() {
         assert_eq!(entry.allow_explicit_type_only_imports, skip);
         assert_eq!(serde_json::to_value(entry).unwrap(), wire);
     }
-    assert!(
-        serde_json::from_value::<ComponentForbid>(json!({
-            "target": target, "allow_explicit_type_only_imports": true
-        }))
-        .is_err()
-    );
 }
 
 #[test]
@@ -31,7 +26,7 @@ fn changing_type_only_mode_is_visible_and_breaking_in_semantic_diff() {
         let entities = [
             json!({
                 "kind": "component", "id": "caller", "title": "Caller", "statement": "Caller.",
-                "forbids": [{"target": {"kind": "component", "id": target},
+                "forbids": [{"kind": "component", "id": target,
                     "reason": "Preserve rank", "allow_explicit_type_only_imports": skip}]
             }),
             json!({
@@ -70,7 +65,7 @@ fn inherited_overrides_and_target_reparenting_cannot_hide_weakening() {
         }
         Entity::from_raw_map(raw.as_object().unwrap().clone()).unwrap()
     };
-    let forbid = |target: &str, allow| json!({"target":{"kind":"component","id":target},"reason":"Rank boundary","allow_explicit_type_only_imports":allow});
+    let forbid = |target: &str, allow| json!({"kind":"component","id":target,"reason":"Rank boundary","allow_explicit_type_only_imports":allow});
     for new_child in [false, true] {
         let mut before = vec![
             component("root", None, vec![forbid("target", false)]),

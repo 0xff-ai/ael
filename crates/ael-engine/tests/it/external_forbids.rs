@@ -114,10 +114,7 @@ fn internal_forbid_can_skip_explicit_type_only_import_export_declarations() {
             &kcl(r#"
 ael.Component("caller") {
     title = "Fixture", statement = "Caller."
-    forbids = [ael.Forbid(ref.component("private")) {
-        reason = "Keep implementation details private."
-        allow_explicit_type_only_imports = True
-    }]
+    forbids = [ref.component("private", reason = "Keep implementation details private.", allow_explicit_type_only_imports = True)]
 }
 ael.Component("private") { title = "Fixture", statement = "Private implementation." }
 impl.Bind(ref.component("caller")) { code = [impl.glob("app/**")] }
@@ -153,9 +150,7 @@ fn internal_forbid_counts_type_only_imports_by_default() {
             &kcl(r#"
 ael.Component("caller") {
     title = "Fixture", statement = "Caller."
-    forbids = [ael.Forbid(ref.component("private")) {
-        reason = "Keep implementation details private."
-    }]
+    forbids = [ref.component("private", reason = "Keep implementation details private.")]
 }
 ael.Component("private") { title = "Fixture", statement = "Private implementation." }
 impl.Bind(ref.component("caller")) { code = [impl.glob("app/**")] }
@@ -1067,7 +1062,7 @@ fn explicit_type_only_star_exports_and_mixed_barrel_chains_preserve_value_checks
     repo.with_kcl_mod("repo", &[]).spec("system.k", &kcl(r#"
 ael.Component("caller") {
     title = "Caller", statement = "Caller."
-    forbids = [ael.Forbid(ref.component("private")) {reason = "Rank", allow_explicit_type_only_imports = True}]
+    forbids = [ref.component("private", reason = "Rank", allow_explicit_type_only_imports = True)]
 }
 ael.Component("strict") {title = "Strict", statement = "Strict.", forbids = [ref.component("private")]}
 ael.Component("private") {title = "Private", statement = "Private."}
@@ -1137,7 +1132,7 @@ fn exempt_type_import_on_a_value_violation_line_is_not_a_precedent_request() {
     let graph = super::graph(
         vec![
             entity(
-                serde_json::json!({"kind":"component","id":"caller","title":"Caller","statement":"Caller.","forbids":[{"target":{"kind":"component","id":"private"},"reason":"Rank","allow_explicit_type_only_imports":true}]}),
+                serde_json::json!({"kind":"component","id":"caller","title":"Caller","statement":"Caller.","forbids":[{"kind":"component","id":"private","reason":"Rank","allow_explicit_type_only_imports":true}]}),
             ),
             super::entity(serde_json::json!({"kind":"component","id":"private"})),
             super::entity(serde_json::json!({"kind":"component","id":"allowed"})),

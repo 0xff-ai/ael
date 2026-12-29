@@ -5,19 +5,25 @@ use ael_wasm::{GitMetadata, build_workbench_bundle};
 #[test]
 fn native_and_wasi_contracts_and_maps_expose_type_only_boundary_options() {
     let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).spec("system.k", r#"
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            r#"
 import ael
 import ael.impl
 import ael.ref
 ael.Component("parent") {
     title = "Parent", statement = "Parent."
-    forbids = [ael.Forbid(ref.component("target")) {reason = "Rank", allow_explicit_type_only_imports = True}]
+    forbids = [ref.component("target", reason = "Rank", allow_explicit_type_only_imports = True)]
 }
 ael.Component("child") {title = "Child", statement = "Child.", parent = ref.component("parent")}
 ael.Component("target") {title = "Target", statement = "Target."}
 impl.Bind(ref.component("child")) {code = [impl.glob("app/**"), impl.file("app/main.ts")]}
 impl.Bind(ref.component("target")) {code = [impl.glob("private/**")]}
-"#).write("app/main.ts", "export const value = 1;").write("private/main.ts", "export const target = 1;");
+"#,
+        )
+        .write("app/main.ts", "export const value = 1;")
+        .write("private/main.ts", "export const target = 1;");
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let native_map = serde_json::to_value(engine.map().unwrap()).unwrap();
     let native_contract =

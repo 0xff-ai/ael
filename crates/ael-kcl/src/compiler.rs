@@ -5,8 +5,9 @@
 //!   `spec/import-isolation`, resolve repo-local extension subclasses, discover entities,
 //!   detect `id` collisions, and materialize `.gen/ael` and `.gen/packs`.
 //! - **Pass 2**: Evaluate live entity directories via `kcl-runner` (`ael_live_bundle` collecting
-//!   `ael.Entity.instances(True)`, `impl.Bind.instances(True)`, and enabled pack bindings) and
-//!   decode into typed [`ael_model`] values.
+//!   `ael.Entity.instances(True)`, `impl.Bind.instances(True)`, and enabled pack bindings), report
+//!   `ref.component(...)` arguments outside the field they describe, and decode into typed
+//!   [`ael_model`] values.
 //! - **Pass 3**: Separately evaluate `.ael/changes/*.k` (`change.Change.instances(True)`), then
 //!   build [`Graph::build_with_overlays`].
 
@@ -26,6 +27,7 @@ use kcl_ast::ast::{ExternalPkg, Stmt};
 use kcl_error::{Diagnostic as KclDiagnostic, Level as KclLevel, RenderedError};
 use kcl_parser::{ParseSession, load_program, parse_file_with_global_session};
 use kcl_runner::{ExecProgramArgs, exec_program, execute};
+use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::KclError;
@@ -35,6 +37,7 @@ use crate::discovery::{
     ContextKind, DiscoveredContext, DiscoveredEntity, DiscoveredOverlays, RegimeField,
     SchemaHierarchy,
 };
+use crate::edge_args::{Declaration, EdgeArgumentIndex};
 use crate::isolation::{KCL_STDLIB_PACKAGES, KclImportPath};
 use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
@@ -370,8 +373,18 @@ impl WorkspaceLayout {
         prepared.portable = snapshot.is_some();
 
         // Pass 2: Evaluate live entity directories (excluding `.gen/**`, `ext/**`, `changes/**`).
-        let bundle =
+        let mut bundle =
             prepared.evaluate_live(&entity_by_loc, &mut failed_live_dirs, &mut diagnostics)?;
+
+        let edge_arguments =
+            EdgeArgumentIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
+        diagnostics.extend(edge_arguments.dropped_by_builders());
+        bundle.check_edge_arguments(
+            &edge_arguments,
+            &discovered,
+            &prepared.layout.ael_dir,
+            &mut diagnostics,
+        );
 
         let failed_dir_keys: BTreeSet<EntityKey> = if failed_live_dirs.is_empty() {
             BTreeSet::new()
@@ -400,8 +413,12 @@ impl WorkspaceLayout {
             WorkspaceContext::build(declarations.systems, declarations.terms, &mut diagnostics);
 
         // Pass 3: Evaluate active change files with `.gen/ael` in scope.
-        let active_changes =
-            prepared.evaluate_changes(&changes.failed_files, &entity_by_loc, &mut diagnostics)?;
+        let active_changes = prepared.evaluate_changes(
+            &changes.failed_files,
+            &entity_by_loc,
+            &edge_arguments,
+            &mut diagnostics,
+        )?;
 
         dedup_schema_diagnostics(&mut diagnostics);
 
@@ -785,6 +802,7 @@ impl PreparedWorkspace {
         &self,
         failed_change_files: &BTreeSet<PathBuf>,
         entity_by_loc: &BTreeMap<SourceLoc, EntityKey>,
+        edge_arguments: &EdgeArgumentIndex,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Vec<Change>> {
         if self.layout.change_files.is_empty() {
@@ -823,7 +841,13 @@ impl PreparedWorkspace {
                 continue;
             };
 
-            for val in values {
+            for mut val in values {
+                let declaration = Declaration {
+                    label: "change.Change".to_owned(),
+                    entity: None,
+                    loc: &file_loc,
+                };
+                edge_arguments.check(&mut val, &declaration, diagnostics);
                 let mut chg: Change = serde_json::from_value(val)
                     .with_context(|| format!("deserializing Change from {}", file.display()))?;
                 chg.source_file = Some(file.clone());
@@ -845,6 +869,48 @@ impl PreparedWorkspace {
 }
 
 impl LiveEvalBundle {
+    /// Report and remove arguments of `ref.component(...)` used outside the field they describe.
+    fn check_edge_arguments(
+        &mut self,
+        edge_arguments: &EdgeArgumentIndex,
+        discovered: &[DiscoveredEntity],
+        ael_dir: &Path,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let entity_locs: BTreeMap<&EntityKey, &SourceLoc> = discovered
+            .iter()
+            .map(|item| (&item.key, &item.loc))
+            .collect();
+        let unknown_loc = SourceLoc {
+            file: ael_dir.to_path_buf(),
+            line: 1,
+        };
+        for value in &mut self.entities {
+            let Ok(key) = EntityKey::deserialize(&*value) else {
+                continue;
+            };
+            let declaration = Declaration {
+                label: key.to_string(),
+                entity: Some(&key),
+                loc: entity_locs.get(&key).copied().unwrap_or(&unknown_loc),
+            };
+            edge_arguments.check(value, &declaration, diagnostics);
+        }
+        for (label, binds) in [
+            (IMPL_BINDS.schema, &mut self.impl_binds),
+            (SECURITY_BINDS.schema, &mut self.security_binds),
+        ] {
+            for (value, loc) in binds {
+                let declaration = Declaration {
+                    label: label.to_owned(),
+                    entity: None,
+                    loc,
+                };
+                edge_arguments.check(value, &declaration, diagnostics);
+            }
+        }
+    }
+
     fn decode(
         self,
         discovered: Vec<DiscoveredEntity>,

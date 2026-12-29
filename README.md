@@ -147,7 +147,7 @@ ael.Component("event_loop") {
     title = "AE event loop"
     statement = "Portable epoll/kqueue/select reactor driving all file and timer events."
     forbids = [
-        ael.Forbid(ref.component("networking")) { per = [ref.decision("threaded_io_not_execution")] }
+        ref.component("networking", per = ref.decision("threaded_io_not_execution"))
     ]
 }
 

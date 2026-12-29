@@ -582,24 +582,14 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "Use purpose must be non-empty when set",
         ),
         (
-            "forbid_empty_context",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge.\" }\n\
-             ael.Component(\"core\") {\n\
-                 title = \"Fixture\", statement = \"Core.\"\n\
-                 forbids = [ael.Forbid(ref.component(\"edge\")) {}]\n\
-             }\n",
-            "Forbid must declare at least one of per or reason",
-        ),
-        (
             "forbid_blank_reason",
             "import ael\nimport ael.ref\n\
              ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge.\" }\n\
              ael.Component(\"core\") {\n\
                  title = \"Fixture\", statement = \"Core.\"\n\
-                 forbids = [ael.Forbid(ref.component(\"edge\")) { reason = \"   \" }]\n\
+                 forbids = [ref.component(\"edge\", reason = \"   \")]\n\
              }\n",
-            "Forbid reason must be non-empty when set",
+            "`reason` on `ref.component(\"edge\")` must be non-empty when set",
         ),
         (
             "step_empty_context",
@@ -1436,10 +1426,7 @@ ael.Component("edge") {
 ael.Component("core") {
     title = "Fixture", statement = "Pure core domain."
     forbids = [
-        ael.Forbid(ref.component("edge")) {
-            per = [ref.requirement("layering")]
-            reason = "Prevents circular layering."
-        }
+        ref.component("edge", per = ref.requirement("layering"), reason = "Prevents circular layering.")
     ]
 }
 
@@ -1461,8 +1448,8 @@ ael.Flow("request_pipeline") {
 "#,
     )]);
 
-    let ws =
-        load_workspace(repo.root()).expect("compile workspace with ael.Forbid and bare Flow.steps");
+    let ws = load_workspace(repo.root())
+        .expect("compile workspace with an explained forbid and bare Flow.steps");
     assert!(!ws.graph.has_errors(), "{:#?}", ws.graph.diagnostics);
 
     let core = ws
@@ -1472,7 +1459,10 @@ ael.Flow("request_pipeline") {
         .and_then(ael_model::Entity::as_component)
         .expect("core component");
     assert_eq!(core.forbids.len(), 1);
-    assert_eq!(core.forbids[0].per.len(), 1);
+    assert_eq!(
+        core.forbids[0].per.as_ref().map(ael_model::ForbidRule::key),
+        Some(EntityKey::new(EntityKind::Requirement, "layering"))
+    );
     assert_eq!(
         core.forbids[0].reason.as_deref(),
         Some("Prevents circular layering.")
@@ -1506,7 +1496,7 @@ ael.Component("core") {
     title = "Fixture", statement = "Core."
     forbids = [
         ref.component("edge")
-        ael.Forbid(ref.component("edge")) { reason = "Duplicate target." }
+        ref.component("edge", reason = "Duplicate target.")
     ]
 }
 "#,

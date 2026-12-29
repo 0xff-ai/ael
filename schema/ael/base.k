@@ -54,8 +54,15 @@ schema AssumptionRef(Ref):
     kind = "assumption"
 
 schema ComponentRef(Ref):
-    """Ref to `Component` (`ref.component`) with `.operation()` and `.state()` builders."""
+    """Ref to `Component` (`ref.component`) with `.operation()` and `.state()` builders.
+
+    `per`, `reason` and `allow_explicit_type_only_imports` describe one `Component.forbids` entry. AEL rejects
+    them on a reference in any other field, and `.operation()` and `.state()` do not carry them over.
+    """
     kind = "component"
+    per?: RequirementRef | InvariantRef | DecisionRef # Recorded `Requirement`, `Invariant` or `Decision` the prohibition follows from.
+    reason?: str # Local explanation of the prohibition, for when no recorded entity states it. Must be non-empty when set.
+    allow_explicit_type_only_imports?: bool # Ignore explicit TypeScript `import type` / `export type` declarations at this boundary only.
 
     # Build an `OperationRef` with `id = "<component>::<slug>"`.
     operation: (str) -> OperationRef = lambda slug: str -> OperationRef {

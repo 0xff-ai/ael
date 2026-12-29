@@ -9,6 +9,7 @@ import {
   EffectSpec,
   EntityKindSchema,
   forbidTarget,
+  isExplained,
   useTarget,
 } from '../ael/schema';
 import { Prose, Ref } from '../atoms';
@@ -55,14 +56,13 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
   forbids: (value) => {
     const forbids = z.array(ComponentForbid).safeParse(value);
     if (!forbids.success) return undefined;
-    if (forbids.data.every((f) => !('target' in f))) {
+    if (!forbids.data.some(isExplained)) {
       return <RefList keys={forbids.data.map(forbidTarget)} tone="forbid" />;
     }
     return (
       <span className="flex flex-col gap-1.5">
         {forbids.data.map((f) => {
           const target = forbidTarget(f);
-          if (!('target' in f)) return <Ref key={target.id} entityKey={target} tone="forbid" />;
           return (
             <span key={target.id} className="flex flex-col gap-0.5">
               <Ref entityKey={target} tone="forbid" />
@@ -70,10 +70,10 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
                 <span className="t-note">Allows explicit type-only imports/exports.</span>
               )}
               {f.reason !== undefined && <Prose text={f.reason} className="t-note" />}
-              {f.per !== undefined && f.per.length > 0 && (
+              {f.per !== undefined && (
                 <span className="flex flex-wrap items-baseline gap-x-2">
                   <span className="t-label">per</span>
-                  <RefList keys={f.per} />
+                  <Ref entityKey={f.per} />
                 </span>
               )}
             </span>

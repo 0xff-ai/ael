@@ -134,9 +134,7 @@ ael.Component("kubelet") {
         }
     ]
     forbids = [
-        ael.Forbid(ref.component("etcd")) {
-            reason = "Only apiserver talks to etcd; kubelet reconciles strictly via k8s_api."
-        }
+        ref.component("etcd", reason = "Only apiserver talks to etcd; kubelet reconciles strictly via k8s_api.")
     ]
     consumes = [ref.interface("cni")]
     satisfies = [ref.requirement("declarative_convergence"), ref.requirement("pluggable_node_runtime")]

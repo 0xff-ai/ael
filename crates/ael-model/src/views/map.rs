@@ -645,7 +645,7 @@ mod tests {
                 "id": "scheduler",
                 "parent": comp("runtime"),
                 "statement": "Drives task polling.",
-                "forbids": [{"target": comp("io"), "reason": "Independent of reactor."}]
+                "forbids": [{"kind": "component", "id": "io", "reason": "Independent of reactor."}]
             }),
             Some((".ael/arch.k", 10)),
         );

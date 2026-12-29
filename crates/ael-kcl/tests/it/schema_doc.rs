@@ -50,7 +50,6 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
 
     for (module, name, args) in [
         ("ael.arch", "Use", &["comp: ComponentRef"][..]),
-        ("ael.arch", "Forbid", &["comp: ComponentRef"]),
         (
             "ael.behavior",
             "Step",
@@ -62,7 +61,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         let item = schema(&reference, module, name);
         assert_eq!(item.args, args, "{name}");
         assert!(!item.checks.is_empty(), "{name}");
-        if matches!(name, "Use" | "Forbid" | "Step") {
+        if matches!(name, "Use" | "Step") {
             let example = format!("ael.{name}(");
             assert!(item.examples.as_deref().unwrap().contains(&example));
         }
@@ -92,8 +91,8 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         (
             "ael.ref",
             "requirement invariant component interface flow decision tradeoff assumption",
-            "component",
-            "(slug: str) -> ael.ComponentRef",
+            "decision",
+            "(slug: str) -> ael.DecisionRef",
         ),
         (
             "ael.impl",
@@ -252,7 +251,7 @@ fn render_markdown_is_deterministic_and_free_of_broken_placeholders() {
     }
     let ref_md = reference.filter("ael.ref").unwrap().render_markdown();
     assert!(ref_md.contains("### Functions"));
-    assert!(ref_md.contains("| `component` | `(slug: str) -> ael.ComponentRef` |"));
+    assert!(ref_md.contains("| `decision` | `(slug: str) -> ael.DecisionRef` |"));
     assert!(!ref_md.contains("## Module `ael.base`"));
     assert!(!first.contains("Attributes\n----------"));
 }
@@ -318,6 +317,6 @@ fn compact_templates_include_field_comments_and_writing_guidance() {
     assert!(!render("Documented").contains(guidance));
     let component = render("Component");
     assert!(component.contains("purpose, via, or parts"));
-    assert!(component.contains("per or reason"));
+    assert!(component.contains(r#"`ref.component("x", per = ref.decision("y"))`"#));
     assert!(!component.contains(".strip()"));
 }

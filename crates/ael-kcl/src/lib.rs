@@ -4,6 +4,7 @@ mod cache;
 mod codegen;
 mod compiler;
 mod discovery;
+mod edge_args;
 mod isolation;
 mod layout;
 mod schema_doc;

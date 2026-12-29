@@ -325,13 +325,12 @@ impl ForbiddenBoundary {
     }
 
     pub(crate) fn governing_decisions(&self, graph: &Graph) -> Vec<GoverningDecision> {
-        let per: Vec<_> = self
+        let per = self
             .origin
             .entry
             .per
-            .iter()
-            .map(ael_model::ForbidRule::key)
-            .collect();
+            .as_ref()
+            .map(ael_model::ForbidRule::key);
         // A bare forbid cites no rule, so no decision explains it.
         let keys: BTreeSet<_> = per
             .iter()

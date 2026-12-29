@@ -101,13 +101,15 @@ mod tests {
         for (id, parent, glob) in catalog {
             let forbids = if id == "auth_middleware" {
                 json!([{
-                    "target": component_ref("jsx"),
-                    "per": [{"kind": "requirement", "id": "web_api"}],
+                    "kind": "component",
+                    "id": "jsx",
+                    "per": {"kind": "requirement", "id": "web_api"},
                     "reason": "Authentication runs independently of rendering."
                 }])
             } else if parent.is_some() && !["jsx", "jsx_dom"].contains(&id) {
                 json!([{
-                    "target": component_ref("jsx"),
+                    "kind": "component",
+                    "id": "jsx",
                     "reason": format!("{id} is available to applications that render responses outside the framework. Depending on rendering internals would couple request processing to an optional output format and pull renderer code into applications that never use it.")
                 }])
             } else {

@@ -782,9 +782,6 @@ export const ComponentCycle = z.strictObject({
 });
 export type ComponentCycle = z.infer<typeof ComponentCycle>;
 
-export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
-export type ComponentRef = z.infer<typeof ComponentRef>;
-
 export const RequirementRef = z.strictObject({ id: EntityId, kind: z.literal('requirement') });
 export type RequirementRef = z.infer<typeof RequirementRef>;
 
@@ -794,19 +791,17 @@ export type InvariantRef = z.infer<typeof InvariantRef>;
 export const DecisionRef = z.strictObject({ id: EntityId, kind: z.literal('decision') });
 export type DecisionRef = z.infer<typeof DecisionRef>;
 
-export const ForbidRule = z.union([RequirementRef, InvariantRef, DecisionRef]);
-export type ForbidRule = z.infer<typeof ForbidRule>;
-
-export const ComponentForbid = z.union([
-  ComponentRef,
-  z.strictObject({
-    allow_explicit_type_only_imports: z.boolean().optional(),
-    per: z.array(ForbidRule).optional(),
-    reason: z.string().optional(),
-    target: ComponentRef,
-  }),
-]);
+export const ComponentForbid = z.strictObject({
+  allow_explicit_type_only_imports: z.boolean().optional(),
+  id: EntityId,
+  kind: z.literal('component'),
+  per: z.union([RequirementRef, InvariantRef, DecisionRef]).optional(),
+  reason: z.string().optional(),
+});
 export type ComponentForbid = z.infer<typeof ComponentForbid>;
+
+export const ComponentRef = z.strictObject({ id: EntityId, kind: z.literal('component') });
+export type ComponentRef = z.infer<typeof ComponentRef>;
 
 export const OperationRef = z.strictObject({ id: EntityId, kind: z.literal('operation') });
 export type OperationRef = z.infer<typeof OperationRef>;
@@ -1768,7 +1763,7 @@ export type EffectForbidDto = z.infer<typeof EffectForbidDto>;
 export const ForbidRuleDto = z.strictObject({
   allow_explicit_type_only_imports: z.boolean().optional(),
   declared_by: z.string(),
-  per: z.array(z.string()),
+  per: z.string().nullable(),
   reason: z.string().nullable(),
   target: z.string(),
 });

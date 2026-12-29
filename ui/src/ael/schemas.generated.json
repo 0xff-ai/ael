@@ -1662,34 +1662,40 @@
         "type": "object"
       },
       "ComponentForbid": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ComponentRef"
+        "additionalProperties": false,
+        "description": "`Component.forbids` entry: a `ComponentRef` with the arguments that describe the prohibition\n(`schema/ael/base.k`).\n\nUnset arguments are absent from the wire form, so an entry without them serializes as a plain\n`ComponentRef`. Decoding rejects a blank `reason`.",
+        "properties": {
+          "allow_explicit_type_only_imports": {
+            "description": "Ignore explicit TypeScript `import type` / `export type` declarations at this boundary.\nValue imports and inline type specifiers still count.",
+            "type": "boolean"
           },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "allow_explicit_type_only_imports": {
-                "type": "boolean"
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["component"],
+            "type": "string"
+          },
+          "per": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RequirementRef"
               },
-              "per": {
-                "items": {
-                  "$ref": "#/$defs/ForbidRule"
-                },
-                "type": "array"
+              {
+                "$ref": "#/$defs/InvariantRef"
               },
-              "reason": {
-                "type": "string"
-              },
-              "target": {
-                "$ref": "#/$defs/ComponentRef"
+              {
+                "$ref": "#/$defs/DecisionRef"
               }
-            },
-            "required": ["target"],
-            "type": "object"
+            ],
+            "description": "Recorded entity that a prohibition follows from ([`ComponentForbid::per`],\n`ComponentRef.per` in `schema/ael/base.k`)."
+          },
+          "reason": {
+            "type": "string"
           }
-        ],
-        "description": "Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying\n`per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing\nunannotated corpora produce identical JSON representations."
+        },
+        "required": ["kind", "id"],
+        "type": "object"
       },
       "ComponentRef": {
         "additionalProperties": false,
@@ -2190,20 +2196,6 @@
         },
         "required": ["mode"],
         "type": "object"
-      },
-      "ForbidRule": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/RequirementRef"
-          },
-          {
-            "$ref": "#/$defs/InvariantRef"
-          },
-          {
-            "$ref": "#/$defs/DecisionRef"
-          }
-        ],
-        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`RequirementRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
       },
       "Gap": {
         "additionalProperties": false,
@@ -5683,10 +5675,8 @@
             "type": "string"
           },
           "per": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
+            "description": "Requirement, invariant or decision the prohibition follows from.",
+            "type": ["string", "null"]
           },
           "reason": {
             "type": ["string", "null"]
@@ -8226,34 +8216,40 @@
         "type": "object"
       },
       "ComponentForbid": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ComponentRef"
+        "additionalProperties": false,
+        "description": "`Component.forbids` entry: a `ComponentRef` with the arguments that describe the prohibition\n(`schema/ael/base.k`).\n\nUnset arguments are absent from the wire form, so an entry without them serializes as a plain\n`ComponentRef`. Decoding rejects a blank `reason`.",
+        "properties": {
+          "allow_explicit_type_only_imports": {
+            "description": "Ignore explicit TypeScript `import type` / `export type` declarations at this boundary.\nValue imports and inline type specifiers still count.",
+            "type": "boolean"
           },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "allow_explicit_type_only_imports": {
-                "type": "boolean"
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["component"],
+            "type": "string"
+          },
+          "per": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RequirementRef"
               },
-              "per": {
-                "items": {
-                  "$ref": "#/$defs/ForbidRule"
-                },
-                "type": "array"
+              {
+                "$ref": "#/$defs/InvariantRef"
               },
-              "reason": {
-                "type": "string"
-              },
-              "target": {
-                "$ref": "#/$defs/ComponentRef"
+              {
+                "$ref": "#/$defs/DecisionRef"
               }
-            },
-            "required": ["target"],
-            "type": "object"
+            ],
+            "description": "Recorded entity that a prohibition follows from ([`ComponentForbid::per`],\n`ComponentRef.per` in `schema/ael/base.k`)."
+          },
+          "reason": {
+            "type": "string"
           }
-        ],
-        "description": "Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying\n`per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing\nunannotated corpora produce identical JSON representations."
+        },
+        "required": ["kind", "id"],
+        "type": "object"
       },
       "ComponentRef": {
         "additionalProperties": false,
@@ -8840,20 +8836,6 @@
         },
         "required": ["mode"],
         "type": "object"
-      },
-      "ForbidRule": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/RequirementRef"
-          },
-          {
-            "$ref": "#/$defs/InvariantRef"
-          },
-          {
-            "$ref": "#/$defs/DecisionRef"
-          }
-        ],
-        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`RequirementRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
       },
       "Gap": {
         "additionalProperties": false,
@@ -11738,34 +11720,40 @@
         ]
       },
       "ComponentForbid": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ComponentRef"
+        "additionalProperties": false,
+        "description": "`Component.forbids` entry: a `ComponentRef` with the arguments that describe the prohibition\n(`schema/ael/base.k`).\n\nUnset arguments are absent from the wire form, so an entry without them serializes as a plain\n`ComponentRef`. Decoding rejects a blank `reason`.",
+        "properties": {
+          "allow_explicit_type_only_imports": {
+            "description": "Ignore explicit TypeScript `import type` / `export type` declarations at this boundary.\nValue imports and inline type specifiers still count.",
+            "type": "boolean"
           },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "allow_explicit_type_only_imports": {
-                "type": "boolean"
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["component"],
+            "type": "string"
+          },
+          "per": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RequirementRef"
               },
-              "per": {
-                "items": {
-                  "$ref": "#/$defs/ForbidRule"
-                },
-                "type": "array"
+              {
+                "$ref": "#/$defs/InvariantRef"
               },
-              "reason": {
-                "type": "string"
-              },
-              "target": {
-                "$ref": "#/$defs/ComponentRef"
+              {
+                "$ref": "#/$defs/DecisionRef"
               }
-            },
-            "required": ["target"],
-            "type": "object"
+            ],
+            "description": "Recorded entity that a prohibition follows from ([`ComponentForbid::per`],\n`ComponentRef.per` in `schema/ael/base.k`)."
+          },
+          "reason": {
+            "type": "string"
           }
-        ],
-        "description": "Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying\n`per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing\nunannotated corpora produce identical JSON representations."
+        },
+        "required": ["kind", "id"],
+        "type": "object"
       },
       "ComponentRef": {
         "additionalProperties": false,
@@ -12277,20 +12265,6 @@
         },
         "required": ["mode"],
         "type": "object"
-      },
-      "ForbidRule": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/RequirementRef"
-          },
-          {
-            "$ref": "#/$defs/InvariantRef"
-          },
-          {
-            "$ref": "#/$defs/DecisionRef"
-          }
-        ],
-        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`RequirementRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
       },
       "Gap": {
         "additionalProperties": false,

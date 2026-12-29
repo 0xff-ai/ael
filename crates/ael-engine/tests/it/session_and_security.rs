@@ -1022,7 +1022,7 @@ ael.Requirement("crate_isolation") {
 ael.Component("forbidden_crate") { title = "Fixture", statement = "Restricted internal crate." }
 ael.Component("caller_crate") {
     title = "Fixture", statement = "Caller crate.", satisfies = [ref.requirement("crate_isolation")]
-    forbids = [ael.Forbid(ref.component("forbidden_crate")) { per = [ref.requirement("crate_isolation")], reason = "Enforce strict workspace crate boundary." }]
+    forbids = [ref.component("forbidden_crate", per = ref.requirement("crate_isolation"), reason = "Enforce strict workspace crate boundary.")]
 }
 impl.Bind(ref.component("forbidden_crate")) { code = [impl.glob("crates/forbidden-crate/**")] }
 impl.Bind(ref.component("caller_crate")) { code = [impl.glob("crates/caller-crate/**")] }
@@ -1059,7 +1059,7 @@ pub fn entry() {
             .iter()
             .find(|d| d.message.contains(needle));
         let diag = diag.unwrap_or_else(|| panic!("no arch/forbidden-dep for `{needle}`"));
-        // The Forbid `per` requirement and its `reason` both explain the boundary.
+        // `per` and `reason` both explain the boundary.
         for detail in [
             "requirement.crate_isolation",
             "Enforce strict workspace crate boundary.",
@@ -1146,7 +1146,7 @@ import ael.ref
 
 ael.Component("core") {
     title = "Core", statement = "Computes values independently of the API."
-    forbids = [ael.Forbid(ref.component("api")) { reason = "The core can run without the API." }]
+    forbids = [ref.component("api", reason = "The core can run without the API.")]
     preserves = [ref.invariant("pure_core")]
 }
 ael.Component("api") {
@@ -1242,7 +1242,7 @@ ael.State(ref.component("legacy_signer"), "signing_key") {
 }
 ael.Component("gateway") {
     title = "Fixture", statement = "Payment gateway handling refunds."
-    forbids = [ael.Forbid(ref.component("legacy_signer")) { reason = "Static signing keys are being retired." }]
+    forbids = [ref.component("legacy_signer", reason = "Static signing keys are being retired.")]
 }
 ael.Operation(ref.component("gateway"), "refund") {
     title = "Fixture", statement = "Processes a refund request."
@@ -1409,7 +1409,7 @@ ael.Component("adapter") { title = "Fixture", statement = "Runtime-specific adap
 impl.Bind(ref.component("adapter")) { code = [impl.glob("src/adapter/**")] }
 ael.Component("plugins") {
     title = "Fixture", statement = "Runtime-portable plugin tree."
-    forbids = [ael.Forbid(ref.component("adapter")) { reason = "Keep plugins portable." }]
+    forbids = [ref.component("adapter", reason = "Keep plugins portable.")]
 }
 impl.Bind(ref.component("plugins")) { code = [impl.glob("src/plugins/**")] }
 ael.Component("auth_plugins") {
@@ -1810,7 +1810,7 @@ ael.Requirement("portable_core") { title = "Fixture", statement = "Every host ru
 ael.Requirement("cheap_storage") { title = "Fixture", statement = "Adapters store records cheaply." }
 ael.Component("middleware") {
     title = "Fixture", statement = "Portable middleware.", satisfies = [ref.requirement("portable_core")]
-    forbids = [ael.Forbid(ref.component("adapter")) { per = [ref.requirement("portable_core")] }]
+    forbids = [ref.component("adapter", per = ref.requirement("portable_core"))]
 }
 ael.Component("adapter") { title = "Fixture", statement = "Platform adapter." }
 ael.Decision("adapter_boundary") {

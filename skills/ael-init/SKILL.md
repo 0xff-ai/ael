@@ -37,7 +37,7 @@ In `.ael/system.k`, declare:
 - `ael.System`: what the system is, its organising idea, and what the spec intentionally leaves out or models as ownership-only.
 - `ael.Term`: any overloaded or project-specific word a newcomer would misread.
 - `ael.Component`: one per real architectural boundary—a build unit, package, or distinct runtime/trust layer with its own dependency rules—not individual files, so new files added to an existing package are owned automatically. Bind each with repo-relative `/` `impl.glob` patterns (logical parent components need no globs). Put vendored, generated, and fixture paths in `[ael] ignore` inside `.ael/kcl.mod`, not test directories—ignored paths are excluded from indexing, so tests under them cannot be bound as symbol verifiers.
-- `uses` for actual cross-component dependencies, and `forbids` only for intentional architectural boundaries backed by docs, history, or a `Decision` (`reason` or `per`). An observed absence of imports is not by itself a rule.
+- `uses` for actual cross-component dependencies, and `forbids` only for intentional architectural boundaries backed by docs, history, or a `Decision`. Say why on the reference: `per` when the boundary follows from a recorded requirement, invariant or decision, `reason` for a local explanation. An observed absence of imports is not by itself a rule.
 
 Without source files, skip globs, `ael vet`, and bindings. Otherwise run `ael vet` until every production file has an owner and every live cross-component dependency is accounted for.
 
@@ -138,7 +138,7 @@ ael.Component("api") {
 ael.Component("ledger") {
     title = "Ledger"
     statement = "Owns posting rules and the append-only entry log."
-    forbids = [ael.Forbid(ref.component("api")) {per = [ref.decision("validate_in_ledger")]}]
+    forbids = [ref.component("api", per = ref.decision("validate_in_ledger"))]
 }
 
 ael.State(ref.component("ledger"), "entry_log") {
