@@ -1,4 +1,4 @@
-#![cfg(ael_embedded_ui)]
+#![cfg(feature = "embed-ui")]
 
 #[path = "support/http.rs"]
 mod http;

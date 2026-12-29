@@ -8,7 +8,6 @@ description = "Command-line interface for AEL (Agentic Engineering Language)"
 build = "src/build.rs"
 
 [features]
-default = ["embed-ui"]
 embed-ui = ["dep:walkdir"]
 
 [build-dependencies]

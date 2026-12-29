@@ -62,6 +62,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Source builds now produce a CLI without the Workbench by default. Run
+  `mise run build` to embed the current Workbench. Release binaries still include it.
 - **Breaking:** the bindings of an entity move into the entity, as one list `binds`
   with one `Bind` per pack: `binds = [impl.Bind {code = [impl.Symbol("auth::verify")]}]`.
   Standalone `impl.Bind(ref.Component("gateway")) {...}` blocks no longer compile,
