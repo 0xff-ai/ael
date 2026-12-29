@@ -160,14 +160,16 @@ fn new_gap_and_waiver() {
     let mut repo = fixture("system.k", CORE);
     repo.commit("baseline");
     repo.spec("gap.k", &kcl(&evidence(GAP)));
-    repo.spec("changes/migrate.k", r#"import ael.change
-import ael.ref
-change.Change("migrate") {
-    title = "Migration", statement = "Move core.", base = "HEAD"
-    rationale = "In stages."
-    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("core")], reason = "Temporary dependency" }]
-}
-"#);
+    repo.write_fixture(
+        r#"
+            //- .ael/changes/migrate.k
+            change.Change("migrate") {
+                title = "Migration", statement = "Move core.", base = "HEAD"
+                rationale = "In stages."
+                waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("core")], reason = "Temporary dependency" }]
+            }
+        "#,
+    );
     let comment = comment_for(&repo);
     includes(
         &comment,

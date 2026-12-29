@@ -17,6 +17,9 @@ use ael_model::{
     Privilege, Rule, Severity, SymbolRef, VerifierAnchor, VerifierKind, WaiverRule,
 };
 use ael_testkit::TestRepo;
+use rstest::rstest;
+
+use crate::check;
 
 const PORTABLE_KCL_MOD: &str = "\
 [package]
@@ -55,272 +58,236 @@ fn slow_kcl_evaluation_returns_a_compile_timeout() {
     assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
 }
 
-enum ExpectedRejection {
-    /// Workspace loads and emits 1 Error diagnostic matching `(rule, msg_substr)`.
-    Diag(Rule, &'static str),
-    /// Workspace loads and emits `count` Error diagnostics matching `(rule, msg_substr)`.
-    DiagN(Rule, &'static str, usize),
-    /// `load_workspace` returns `Err` whose formatted error contains every listed substring.
-    Err(&'static [&'static str]),
+#[rstest]
+#[case::sibling_directory(
+    r#"
+        //- .ael/storage/wal.k
+        ael.Component("wal") {**_doc}
+
+        //- .ael/engine/core.k
+        import ael
+        import ..storage # error: spec/import-isolation
+    "#
+)]
+#[case::sibling_file(
+    r#"
+        //- .ael/subsystems/a.k
+        import ael
+        import .b # error: spec/import-isolation
+
+        //- .ael/subsystems/b.k
+        ael.Component("b") {**_doc}
+    "#
+)]
+#[case::change_by_absolute_path(
+    r#"
+        //- .ael/engine/core.k
+        import ael
+        import changes.foo # error: spec/import-isolation
+    "#
+)]
+#[case::change_by_relative_path(
+    r#"
+        //- .ael/engine/core.k
+        import ael
+        import ..changes.foo # error: spec/import-isolation
+    "#
+)]
+#[case::subsystem_from_a_change(
+    r#"
+        //- .ael/storage/wal.k
+        ael.Component("wal") {**_doc}
+
+        //- .ael/changes/foo.k
+        import ael.change
+        import ..storage # error: spec/import-isolation
+        change.Change("foo") {title = "Fixture", statement = "S.", rationale = "R."}
+    "#
+)]
+#[case::path_outside_the_workspace(
+    r#"
+        //- .ael/system.k
+        import ael
+        import ..ext # error: spec/import-isolation escapes the `.ael/` workspace
+    "#
+)]
+fn import_isolation(#[case] fixture: &str) {
+    check(fixture);
 }
 
-type FileEntry<'a> = (&'a str, &'a str);
-type RejectionRow<'a> = (&'a str, &'a [FileEntry<'a>], ExpectedRejection);
+/// AEL exposes no KCL stdlib modules.
+#[rstest]
+fn stdlib_imports_are_rejected(
+    #[values("file", "json", "yaml", "crypto", "datetime")] module: &str,
+) {
+    check(
+        &r#"
+            //- .ael/system.k
+            import ael
+            import MODULE # error: spec/import-isolation
+        "#
+        .replace("MODULE", module),
+    );
+}
 
 #[test]
-fn compiler_diagnostics_and_rejections() {
-    use ExpectedRejection::{Diag, DiagN, Err};
-    use Rule::{SpecDuplicateId, SpecImportIsolation, SpecInvalidWaiver, SpecSchema};
+fn duplicate_entity_id() {
+    check(
+        r#"
+            //- .ael/system.k
+            ael.Component("dup") {**_doc}
+            ael.Component("dup") {**_doc} # error: spec/duplicate-id duplicate entity id
+        "#,
+    );
+}
 
-    const WAL_K: &str =
-        "import ael\nael.Component(\"wal\") { title = \"Fixture\", statement = \"WAL.\" }\n";
-    const CORE_K: &str =
-        "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n";
-    const DUP_CHG: &str = "import ael.change\nchange.Change(\"dup_chg\") { title = \"Fixture\", statement = \"A\", rationale = \"B\" }\n";
+#[test]
+fn duplicate_change_id_across_files() {
+    check(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {**_doc}
 
-    let mut cases: Vec<RejectionRow<'_>> = vec![
-        (
-            "sibling_subsystem_dir_import",
-            &[
-                (".ael/storage/wal.k", WAL_K),
-                (
-                    ".ael/engine/core.k",
-                    "import ael\nimport ..storage\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
-                ),
-            ],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "sibling_subsystem_file_import",
-            &[
-                (
-                    ".ael/subsystems/a.k",
-                    "import ael\nimport .b\nael.Component(\"a\") { title = \"Fixture\", statement = \"A\" }\n",
-                ),
-                (
-                    ".ael/subsystems/b.k",
-                    "import ael\nael.Component(\"b\") { title = \"Fixture\", statement = \"B\" }\n",
-                ),
-            ],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "live_imports_changes_absolute",
-            &[(
-                ".ael/engine/core.k",
-                "import ael\nimport changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
-            )],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "live_imports_changes_relative",
-            &[(
-                ".ael/engine/core.k",
-                "import ael\nimport ..changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
-            )],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "change_file_imports_subsystem",
-            &[
-                (".ael/storage/wal.k", WAL_K),
-                (
-                    ".ael/changes/foo.k",
-                    "import ael.change\nimport ..storage\n\
-                     change.Change(\"foo\") { title = \"Fixture\", statement = \"S.\", rationale = \"R.\" }\n",
-                ),
-            ],
-            Diag(SpecImportIsolation, ""),
-        ),
-        (
-            "out_of_bounds_relative_import",
-            &[(
-                ".ael/system.k",
-                "import ael\nimport ..ext\nael.Component(\"root\") { title = \"Fixture\", statement = \"Root.\" }\n",
-            )],
-            Diag(SpecImportIsolation, "escapes the `.ael/` workspace"),
-        ),
-        (
-            "duplicate_entity_id",
-            &[(
-                ".ael/system.k",
-                "import ael\n\
-                 ael.Component(\"dup\") { title = \"Fixture\", statement = \"D1\" }\n\
-                 ael.Component(\"dup\") { title = \"Fixture\", statement = \"D2\" }\n",
-            )],
-            Diag(SpecDuplicateId, "duplicate entity id"),
-        ),
-        (
-            "invalid_waiver_rules_rejected",
-            &[
-                (".ael/system.k", CORE_K),
-                (
-                    ".ael/changes/bad_waiver.k",
-                    "import ael.change\nimport ael.ref\n\n\
-                     change.Change(\"bad_waiver\") {\n    \
-                         title = \"Fixture\", statement = \"Illegal waivers.\"\n    \
-                         rationale = \"Test non-waivable and unknown rule validation.\"\n    \
-                         waivers = [\n        \
-                             change.Waiver { rule = \"arch/deprecated-caller\", scope = [ref.Component(\"core\")], reason = \"Cannot waive deprecation\" }\n        \
-                             change.Waiver { rule = \"spec/*\", scope = [ref.Component(\"core\")], reason = \"Cannot waive model category\" }\n        \
-                             change.Waiver { rule = \"drift\", scope = [ref.Component(\"core\")], reason = \"Cannot waive bare category\" }\n        \
-                             change.Waiver { rule = \"bogus/not-a-rule\", scope = [ref.Component(\"core\")], reason = \"Unknown slug\" }\n    \
-                         ]\n\
-                     }\n",
-                ),
-            ],
-            DiagN(SpecInvalidWaiver, "", 4),
-        ),
-        (
-            "waiver_rule_ref_type_error",
-            &[
-                (".ael/system.k", CORE_K),
-                (
-                    ".ael/changes/ref_rule.k",
-                    "import ael.change\nimport ael.ref\n\n\
-                     change.Change(\"ref_rule\") {\n    \
-                         title = \"Fixture\", statement = \"Ref rule.\"\n    \
-                         rationale = \"Test Waiver.rule type safety.\"\n    \
-                         waivers = [\n        \
-                             change.Waiver { rule = ref.Component(\"core\"), scope = [ref.Component(\"core\")], reason = \"Invalid ref\" }\n    \
-                         ]\n\
-                     }\n",
-                ),
-            ],
-            Diag(SpecSchema, ""),
-        ),
-        (
-            "duplicate_change_id_across_files",
-            &[
-                (".ael/system.k", CORE_K),
-                (".ael/changes/a.k", DUP_CHG),
-                (".ael/changes/b.k", DUP_CHG),
-            ],
-            Diag(SpecDuplicateId, "duplicate active Change id"),
-        ),
-        (
-            "unknown_pack_in_manifest",
-            &[
-                (
-                    ".ael/kcl.mod",
-                    "[package]\nname = \"bad\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
-                     [dependencies]\nael = { path = \".gen/ael\" }\n\n\
-                     [ael]\npacks = [\"nonexistent\"]\n",
-                ),
-                (
-                    ".ael/system.k",
-                    "import ael\nael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
-                ),
-            ],
-            Err(&["unknown pack `nonexistent`"]),
-        ),
-        (
-            "external_path_dep_escaping_ael_dir",
-            &[
-                (
-                    "outside/kcl.mod",
-                    "[package]\nname = \"ext_dep\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n",
-                ),
-                ("outside/lib.k", "secret = \"nope\"\n"),
-                (
-                    ".ael/kcl.mod",
-                    "[package]\nname = \"escape_dep\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
-                     [dependencies]\nael = { path = \".gen/ael\" }\next_dep = { path = \"../outside\" }\n",
-                ),
-                (
-                    ".ael/system.k",
-                    "import ael\nimport ext_dep\nael.Component(\"c\") { title = \"Fixture\", statement = ext_dep.secret }\n",
-                ),
-            ],
-            Err(&["ext_dep", "outside `.ael/`"]),
-        ),
-        (
-            "external_ael_dep_escaping_ael_dir",
-            &[
-                (
-                    "outside-ael/kcl.mod",
-                    "[package]\nname = \"ael\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n",
-                ),
-                ("outside-ael/base.k", "# spoofed ontology\n"),
-                (
-                    ".ael/kcl.mod",
-                    "[package]\nname = \"escape_ael\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
-                     [dependencies]\nael = { path = \"../outside-ael\" }\n",
-                ),
-                (
-                    ".ael/system.k",
-                    "import ael\nael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
-                ),
-            ],
-            Err(&["ael", "outside `.ael/`"]),
-        ),
-    ];
+            //- .ael/changes/a.k
+            change.Change("dup") {**_doc, rationale = "R."}
 
-    // AEL exposes no KCL stdlib modules: every bare stdlib import is rejected by import isolation.
-    let stdlib: Vec<(String, String)> = ["file", "json", "yaml", "crypto", "datetime"]
-        .into_iter()
-        .map(|module| {
-            (
-                module.to_owned(),
-                format!(
-                    "import ael\nimport {module}\n\nael.Component(\"c\") {{ title = \"Fixture\", statement = \"C.\" }}\n"
-                ),
-            )
-        })
-        .collect();
-    let stdlib_files: Vec<[FileEntry<'_>; 1]> = stdlib
-        .iter()
-        .map(|(_, source)| [(".ael/system.k", source.as_str())])
-        .collect();
-    for (row, (module, _)) in stdlib_files.iter().zip(&stdlib) {
-        cases.push((module, row, Diag(SpecImportIsolation, "")));
-    }
+            //- .ael/changes/b.k
+            import ael.change # error: spec/duplicate-id duplicate active Change id
+            change.Change("dup") {title = "Fixture", statement = "S.", rationale = "R."}
+        "#,
+    );
+}
 
-    for (name, files, expected) in &cases {
-        let repo = workspace(files);
-        match *expected {
-            Diag(rule, msg_substr) | DiagN(rule, msg_substr, _) => {
-                let count = match *expected {
-                    DiagN(_, _, n) => n,
-                    _ => 1,
-                };
-                let ws = load_workspace(repo.root()).unwrap_or_else(|e| {
-                    panic!("case `{name}` expected diagnostic, got Err: {e:#}")
-                });
-                assert!(
-                    ws.graph.has_errors(),
-                    "case `{name}` expected errors, got {:?}",
-                    ws.graph.diagnostics
-                );
-                let matching: Vec<_> = ws
-                    .graph
-                    .diagnostics
-                    .iter()
-                    .filter(|d| {
-                        d.rule == rule
-                            && d.severity == Severity::Error
-                            && d.message.contains(msg_substr)
-                    })
-                    .collect();
-                assert_eq!(
-                    matching.len(),
-                    count,
-                    "case `{name}` expected {count}x `{rule}` matching `{msg_substr}`, got {:?}",
-                    ws.graph.diagnostics
-                );
+#[test]
+fn waiver_rule_is_not_a_reference() {
+    check(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {**_doc}
+
+            //- .ael/changes/ref_rule.k
+            _core = ref.Component("core")
+            change.Change("ref_rule") {
+                **_doc
+                rationale = "R."
+                waivers = [
+                    change.Waiver {rule = _core, scope = [_core], reason = "R."} # error: spec/schema
+                ]
             }
-            Err(substrings) => {
-                let err = load_workspace(repo.root())
-                    .expect_err(&format!("case `{name}` must return Err"));
-                let msg = format!("{err:#}");
-                for needle in substrings {
-                    assert!(
-                        msg.contains(needle),
-                        "case `{name}` error missing `{needle}`:\n{msg}"
-                    );
-                }
+        "#,
+    );
+}
+
+#[test]
+fn waivers_name_one_waivable_rule() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {**_doc}
+
+            //- .ael/changes/bad_waiver.k
+            _core = [ref.Component("core")]
+            change.Change("bad_waiver") {
+                **_doc
+                rationale = "R."
+                waivers = [
+                    change.Waiver {rule = "arch/deprecated-caller", scope = _core, reason = "Not waivable."}
+                    change.Waiver {rule = "spec/*", scope = _core, reason = "Model category."}
+                    change.Waiver {rule = "drift", scope = _core, reason = "Bare category."}
+                    change.Waiver {rule = "bogus/not-a-rule", scope = _core, reason = "Unknown rule."}
+                ]
             }
-        }
+        "#,
+    );
+    // All four errors point to line 1 of the file, and a line announces only one error.
+    let workspace = load_workspace(repo.root()).unwrap();
+    let errors: Vec<_> = workspace.graph.diagnostics.iter().map(|d| d.rule).collect();
+    assert_eq!(
+        errors,
+        [Rule::SpecInvalidWaiver; 4],
+        "{:#?}",
+        workspace.graph.diagnostics
+    );
+}
+
+#[rstest]
+#[case::unknown_pack(
+    r#"
+        //- .ael/kcl.mod
+        [package]
+        name = "bad"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        [dependencies]
+        ael = { path = ".gen/ael" }
+
+        [ael]
+        packs = ["nonexistent"]
+
+        //- .ael/system.k
+        ael.Component("c") {**_doc}
+    "#,
+    &["unknown pack `nonexistent`"]
+)]
+#[case::dependency_outside_the_workspace(
+    r#"
+        //- outside/kcl.mod
+        [package]
+        name = "ext_dep"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        //- outside/lib.k
+        secret = "nope"
+
+        //- .ael/kcl.mod
+        [package]
+        name = "escape_dep"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        [dependencies]
+        ael = { path = ".gen/ael" }
+        ext_dep = { path = "../outside" }
+
+        //- .ael/system.k
+        import ael
+        import ext_dep
+        ael.Component("c") {title = "Fixture", statement = ext_dep.secret}
+    "#,
+    &["ext_dep", "outside `.ael/`"]
+)]
+#[case::ael_outside_the_workspace(
+    r#"
+        //- outside-ael/kcl.mod
+        [package]
+        name = "ael"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        //- outside-ael/base.k
+        # spoofed ontology
+
+        //- .ael/kcl.mod
+        [package]
+        name = "escape_ael"
+        edition = "v0.13.3"
+        version = "0.1.0"
+
+        [dependencies]
+        ael = { path = "../outside-ael" }
+
+        //- .ael/system.k
+        ael.Component("c") {**_doc}
+    "#,
+    &["ael", "outside `.ael/`"]
+)]
+fn invalid_manifests_are_rejected(#[case] fixture: &str, #[case] expected: &[&str]) {
+    let repo = TestRepo::from_fixture(fixture);
+    let message = format!("{:#}", load_workspace(repo.root()).unwrap_err());
+    for text in expected {
+        assert!(message.contains(text), "`{text}` is missing:\n{message}");
     }
 }
 
@@ -387,10 +354,12 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
     // 1. Symlinked `.ael/.gen -> <outside_dir>` fails cleanly without writing anything outside.
     {
         let outside = TestRepo::non_git();
-        let repo = workspace(&[(
-            ".ael/system.k",
-            "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n",
-        )]);
+        let repo = TestRepo::from_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { **_doc }
+            "#,
+        );
         symlink(outside.root(), repo.path(".ael/.gen")).unwrap();
 
         let err = load_workspace(repo.root()).unwrap_err();
@@ -417,10 +386,12 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
             "evil.k",
             "import ael\nael.Component(\"evil\") { title = \"Fixture\", statement = \"Evil.\" }\n",
         );
-        let repo = workspace(&[(
-            ".ael/system.k",
-            "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n",
-        )]);
+        let repo = TestRepo::from_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { **_doc }
+            "#,
+        );
         fs::create_dir_all(repo.path(".ael/.gen")).unwrap();
         symlink(outside.root(), repo.path(".ael/.gen/ael")).unwrap();
 
@@ -445,10 +416,12 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
     {
         let outside = TestRepo::non_git();
         outside.write("sentinel.txt", "untouched");
-        let repo = workspace(&[(
-            ".ael/system.k",
-            "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n",
-        )]);
+        let repo = TestRepo::from_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { **_doc }
+            "#,
+        );
         fs::create_dir_all(repo.path(".ael/.gen/ael/impl")).unwrap();
         symlink(
             outside.path("sentinel.txt"),
@@ -469,270 +442,225 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
     }
 }
 
-#[test]
-fn ontology_kcl_checks_reject_invalid_declarations() {
-    let cases = [
-        (
-            "empty_entity_title",
-            "import ael\n\
-             ael.Component(\"core\") { title = \"\", statement = \"Core.\" }\n",
-            "title must be non-empty",
-        ),
-        (
-            "state_removed_field",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", form = \"cache\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
-            "Cannot add member 'form' to schema 'State'",
-        ),
-        (
-            "state_missing_guarantees",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", access = \"owner_only\" }\n",
-            "attribute 'guarantees' of State is required",
-        ),
-        (
-            "state_missing_isolation",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\" } }\n",
-            "State must answer `guarantees.isolation`",
-        ),
-        (
-            "state_blank_durability",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \" \", isolation = \"Whole.\" } }\n",
-            "State must answer `guarantees.durability`",
-        ),
-        (
-            "state_copy_without_freshness",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", derived_from = ref.State(\"copy\"), guarantees = { durability = \"Lost.\", isolation = \"Whole.\" } }\n",
-            "State with `derived_from` must answer `guarantees.freshness`",
-        ),
-        (
-            "state_freshness_without_source",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", freshness = \"Current.\" } }\n",
-            "`guarantees.freshness` is only for a copy",
-        ),
-        (
-            "state_unknown_guarantee",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = { durability = \"Lost.\", isolation = \"Whole.\", ordering = \"FIFO.\" } }\n",
-            "Cannot add member 'ordering' to `guarantees`",
-        ),
-        (
-            "state_guarantees_not_a_block",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = \"Lost.\" }\n",
-            "expected a `guarantees` block",
-        ),
-        (
-            "effect_spec_overlap",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.Operation(\"op1\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Op1.\", effects = { has = [\"blocking\"], forbids = [\"blocking\"] } }\n",
-            "EffectSpec cannot both declare and forbid the same effect",
-        ),
-        (
-            "tradeoff_missing_rationale",
-            "import ael\nimport ael.ref\n\
-             ael.Requirement(\"r1\") { title = \"Fixture\", statement = \"R1.\" }\n\
-             ael.Requirement(\"r2\") { title = \"Fixture\", statement = \"R2.\" }\n\
-             ael.Tradeoff(\"t1\") {\n\
-                 title = \"Fixture\", statement = \"Tension.\"\n\
-                 sides = [\n\
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"improves\", explanation = \"better\" }\n\
-                     ael.TradeoffSide { item = ref.Requirement(\"r2\"), direction = \"degrades\", explanation = \"worse\" }\n\
-                 ]\n\
-             }\n",
-            "Tradeoff rationale must be non-empty",
-        ),
-        (
-            "waiver_empty_scope",
-            "import ael.change\n\
-             change.Change(\"mig\") {\n\
-                 title = \"Fixture\", statement = \"Migrate.\"\n\
-                 rationale = \"Why.\"\n\
-                 waivers = [change.Waiver { rule = \"arch/forbidden-dep\", scope = [], reason = \"temp\" }]\n\
-             }\n",
-            "Waiver scope must be non-empty",
-        ),
-        (
-            "change_empty_slug",
-            "import ael.change\n\
-             change.Change(\"\") {\n\
-                 title = \"Fixture\", statement = \"Migrate.\"\n\
-                 rationale = \"Why.\"\n\
-             }\n",
-            "Change slug must be non-empty",
-        ),
-        (
-            "empty_entity_statement",
-            "import ael\n\
-             ael.Component(\"oops\") { title = \"Fixture\", statement = \"\" }\n",
-            "statement must be non-empty",
-        ),
-        (
-            "empty_component_scoped_slug",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.State(\"\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Empty slug\", guarantees = { durability = \"None.\", isolation = \"None.\" } }\n",
-            "Entity id must be non-empty",
-        ),
-        (
-            "tradeoff_duplicate_side_item",
-            "import ael\nimport ael.ref\n\
-             ael.Requirement(\"r1\") { title = \"Fixture\", statement = \"R1.\" }\n\
-             ael.Tradeoff(\"t_dup\") {\n\
-                 title = \"Fixture\", statement = \"Duplicate side tension.\"\n\
-                 rationale = \"Why.\"\n\
-                 sides = [\n\
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"improves\", explanation = \"better\" }\n\
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"degrades\", explanation = \"worse\" }\n\
-                 ]\n\
-             }\n",
-            "Tradeoff sides must reference distinct items",
-        ),
-        (
-            "use_blank_purpose",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"rdb\") { title = \"Fixture\", statement = \"Snapshot writer.\" }\n\
-             ael.Component(\"replication\") {\n\
-                 title = \"Fixture\", statement = \"Primary-to-replica streaming.\"\n\
-                 uses = [ref.Component(\"rdb\", purpose = \"   \")]\n\
-             }\n",
-            "`purpose` on `ref.Component(\"rdb\")` must be non-empty when set",
-        ),
-        (
-            "forbid_blank_reason",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge.\" }\n\
-             ael.Component(\"core\") {\n\
-                 title = \"Fixture\", statement = \"Core.\"\n\
-                 forbids = [ref.Component(\"edge\", reason = \"   \")]\n\
-             }\n",
-            "`reason` on `ref.Component(\"edge\")` must be non-empty when set",
-        ),
-        (
-            "step_empty_context",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge.\" }\n\
-             ael.Flow(\"bad_flow\") {\n\
-                 mode = \"pipeline\"\n\
-                 title = \"Fixture\", statement = \"Bad flow.\"\n\
-                 steps = [ael.Step(ref.Component(\"edge\")) {}]\n\
-             }\n",
-            "Step must declare at least one of action or on_error",
-        ),
-        (
-            "step_blank_action",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge.\" }\n\
-             ael.Flow(\"bad_flow\") {\n\
-                 mode = \"pipeline\"\n\
-                 title = \"Fixture\", statement = \"Bad flow.\"\n\
-                 steps = [ael.Step(ref.Component(\"edge\")) { action = \"   \" }]\n\
-             }\n",
-            "Step action must be non-empty when set",
-        ),
-    ];
-
-    for (name, kcl_src, expected_msg) in cases {
-        let repo = workspace(&[(".ael/system.k", kcl_src)]);
-        let ws = load_workspace(repo.root()).unwrap_or_else(|e| {
-            panic!("case `{name}` expected SpecSchema diagnostic, got Err: {e:#}")
-        });
-        let schema_diags: Vec<_> = ws
-            .graph
-            .diagnostics
-            .iter()
-            .filter(|d| d.rule == Rule::SpecSchema && d.severity == Severity::Error)
-            .collect();
-        assert!(
-            !schema_diags.is_empty(),
-            "case `{name}` expected SpecSchema diagnostic, got {:?}",
-            ws.graph.diagnostics
-        );
-        let matching = schema_diags
-            .iter()
-            .find(|d| d.message.contains(expected_msg))
-            .unwrap_or_else(|| {
-                panic!(
-                    "case `{name}` SpecSchema diagnostic did not contain `{expected_msg}`: {:?}",
-                    schema_diags
-                )
-            });
-        let loc = matching
-            .loc
-            .as_ref()
-            .unwrap_or_else(|| panic!("case `{name}` missing source location: {matching:?}"));
-        assert!(
-            loc.file.ends_with("system.k"),
-            "case `{name}` must locate authored system.k (not .gen/), got {}",
-            loc.file.display()
-        );
-        assert!(
-            loc.line >= 1,
-            "case `{name}` expected valid 1-based line, got {}",
-            loc.line
-        );
-        if name != "effect_spec_overlap" {
-            // Direct schema instantiations carry exact instance line spans from KCL config_meta.
-            assert!(
-                loc.line >= 2,
-                "case `{name}` expected exact instance line >= 2, got {}",
-                loc.line
-            );
+#[rstest]
+#[case::empty_entity_title(
+    r#"
+        //- .ael/system.k
+        ael.Component("core") { title = "", statement = "Core." } # error: spec/schema title must be non-empty
+    "#
+)]
+#[case::state_removed_field(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, form = "cache", guarantees = { durability = "Lost.", isolation = "Whole." } } # error: spec/schema Cannot add member 'form' to schema 'State'
+    "#
+)]
+#[case::state_missing_guarantees(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, access = "owner_only" } # error: spec/schema attribute 'guarantees' of State is required
+    "#
+)]
+#[case::state_missing_isolation(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = { durability = "Lost." } } # error: spec/schema State must answer `guarantees.isolation`
+    "#
+)]
+#[case::state_blank_durability(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = { durability = " ", isolation = "Whole." } } # error: spec/schema State must answer `guarantees.durability`
+    "#
+)]
+#[case::state_copy_without_freshness(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, derived_from = ref.State("copy"), guarantees = { durability = "Lost.", isolation = "Whole." } } # error: spec/schema State with `derived_from` must answer `guarantees.freshness`
+    "#
+)]
+#[case::state_freshness_without_source(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = { durability = "Lost.", isolation = "Whole.", freshness = "Current." } } # error: spec/schema `guarantees.freshness` is only for a copy
+    "#
+)]
+#[case::state_unknown_guarantee(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = { durability = "Lost.", isolation = "Whole.", ordering = "FIFO." } } # error: spec/schema Cannot add member 'ordering' to `guarantees`
+    "#
+)]
+#[case::state_guarantees_not_a_block(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = "Lost." } # error: spec/schema expected a `guarantees` block
+    "#
+)]
+#[case::effect_spec_overlap(
+    r#"
+        //- .ael/system.k
+        import ael # error: spec/schema EffectSpec cannot both declare and forbid the same effect
+        import ael.ref
+        ael.Component("c") { title = "Fixture", statement = "C." }
+        ael.Operation("op1") { owner = ref.Component("c"), title = "Fixture", statement = "Op1.", effects = { has = ["blocking"], forbids = ["blocking"] } }
+    "#
+)]
+#[case::tradeoff_missing_rationale(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("r1") { **_doc }
+        ael.Requirement("r2") { **_doc }
+        ael.Tradeoff("t1") { # error: spec/schema Tradeoff rationale must be non-empty
+            **_doc
+            sides = [
+                ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "better" }
+                ael.TradeoffSide { item = ref.Requirement("r2"), direction = "degrades", explanation = "worse" }
+            ]
         }
-    }
+    "#
+)]
+#[case::waiver_empty_scope(
+    r#"
+        //- .ael/changes/fixture.k
+        change.Change("mig") {
+            **_doc
+            rationale = "Why."
+            waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [], reason = "temp" }] # error: spec/schema Waiver scope must be non-empty
+        }
+    "#
+)]
+#[case::change_empty_id(
+    r#"
+        //- .ael/changes/fixture.k
+        change.Change("") { # error: spec/schema Change slug must be non-empty
+            **_doc
+            rationale = "Why."
+        }
+    "#
+)]
+#[case::empty_entity_statement(
+    r#"
+        //- .ael/system.k
+        ael.Component("oops") { title = "Fixture", statement = "" } # error: spec/schema statement must be non-empty
+    "#
+)]
+#[case::empty_entity_id(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") { **_doc }
+        ael.State("") { owner = ref.Component("c"), title = "Fixture", statement = "Empty ID.", guarantees = { durability = "None.", isolation = "None." } } # error: spec/schema Entity id must be non-empty
+    "#
+)]
+#[case::tradeoff_duplicate_side_item(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("r1") { **_doc }
+        ael.Tradeoff("t_dup") { # error: spec/schema Tradeoff sides must reference distinct items
+            title = "Fixture", statement = "Duplicate side tension."
+            rationale = "Why."
+            sides = [
+                ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "better" }
+                ael.TradeoffSide { item = ref.Requirement("r1"), direction = "degrades", explanation = "worse" }
+            ]
+        }
+    "#
+)]
+#[case::use_blank_purpose(
+    r#"
+        //- .ael/system.k
+        ael.Component("rdb") { title = "Fixture", statement = "Snapshot writer." }
+        ael.Component("replication") {
+            title = "Fixture", statement = "Primary-to-replica streaming."
+            uses = [ref.Component("rdb", purpose = "   ")] # error: spec/schema `purpose` on `ref.Component("rdb")` must be non-empty when set
+        }
+    "#
+)]
+#[case::forbid_blank_reason(
+    r#"
+        //- .ael/system.k
+        ael.Component("edge") { **_doc }
+        ael.Component("core") {
+            **_doc
+            forbids = [ref.Component("edge", reason = "   ")] # error: spec/schema `reason` on `ref.Component("edge")` must be non-empty when set
+        }
+    "#
+)]
+#[case::step_empty_context(
+    r#"
+        //- .ael/system.k
+        ael.Component("edge") { **_doc }
+        ael.Flow("bad_flow") {
+            mode = "pipeline"
+            title = "Fixture", statement = "Bad flow."
+            steps = [ael.Step(ref.Component("edge")) {}] # error: spec/schema Step must declare at least one of action or on_error
+        }
+    "#
+)]
+#[case::step_blank_action(
+    r#"
+        //- .ael/system.k
+        ael.Component("edge") { **_doc }
+        ael.Flow("bad_flow") {
+            mode = "pipeline"
+            title = "Fixture", statement = "Bad flow."
+            steps = [ael.Step(ref.Component("edge")) { action = "   " }] # error: spec/schema Step action must be non-empty when set
+        }
+    "#
+)]
+fn ontology_kcl_checks_reject_invalid_declarations(#[case] fixture: &str) {
+    check(fixture);
 }
 
 #[test]
 fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() {
-    let repo = workspace(&[
-        (
-            ".ael/system.k",
-            "import ael\nimport ael.ref\n\n\
-             ael.Component(\"root\") {\n    \
-                 title = \"Fixture\", statement = \"Root coordinator.\"\n    \
-                 uses = [\n        \
-                     ref.Component(\"healthy_sub\")\n        \
-                     ref.Component(\"broken_sub\")\n        \
-                     ref.Component(\"really_missing\")\n    \
-                 ]\n\
-             }\n",
-        ),
-        (
-            ".ael/healthy_sub/sub.k",
-            "import ael\nael.Component(\"healthy_sub\") { title = \"Fixture\", statement = \"Healthy subsystem.\" }\n",
-        ),
-        (
-            ".ael/broken_sub/sub.k",
-            "import ael\nimport ael.ref\n\n\
-             ael.Component(\"broken_sub\") { title = \"Fixture\", statement = \"Broken subsystem.\" }\n\
-             ael.Requirement(\"r1\") { title = \"Fixture\", statement = \"R1.\" }\n\
-             ael.Tradeoff(\"bad_t\") {\n    \
-                 title = \"Fixture\", statement = \"Dup.\"\n    \
-                 rationale = \"Because.\"\n    \
-                 sides = [\n        \
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"improves\", explanation = \"up\" }\n        \
-                     ael.TradeoffSide { item = ref.Requirement(\"r1\"), direction = \"degrades\", explanation = \"down\" }\n    \
-                 ]\n\
-             }\n",
-        ),
-        (
-            ".ael/syntax_err/bad.k",
-            "import ael\nael.Component(\"syntax_sub\") { title = \"Fixture\", statement = \n",
-        ),
-    ]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            import ael
+            import ael.ref
+
+            ael.Component("root") {
+                title = "Fixture", statement = "Root coordinator."
+                uses = [
+                    ref.Component("healthy_sub")
+                    ref.Component("broken_sub")
+                    ref.Component("really_missing")
+                ]
+            }
+
+            //- .ael/healthy_sub/sub.k
+            import ael
+            ael.Component("healthy_sub") { title = "Fixture", statement = "Healthy subsystem." }
+
+            //- .ael/broken_sub/sub.k
+            import ael
+            import ael.ref
+
+            ael.Component("broken_sub") { title = "Fixture", statement = "Broken subsystem." }
+            ael.Requirement("r1") { title = "Fixture", statement = "R1." }
+            ael.Tradeoff("bad_t") {
+                title = "Fixture", statement = "Dup."
+                rationale = "Because."
+                sides = [
+                    ael.TradeoffSide { item = ref.Requirement("r1"), direction = "improves", explanation = "up" }
+                    ael.TradeoffSide { item = ref.Requirement("r1"), direction = "degrades", explanation = "down" }
+                ]
+            }
+
+            //- .ael/syntax_err/bad.k
+            import ael
+            ael.Component("syntax_sub") { title = "Fixture", statement = 
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("schema and syntax errors must return diagnostics");
 
@@ -807,57 +735,69 @@ fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() 
 
 #[test]
 fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
-    let repo = workspace(&[
-        (
-            ".ael/kcl.mod",
-            "[package]\nname = \"kcl_test_fixture\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
-             [dependencies]\nael = { path = \".gen/ael\" }\n\n\
-             [ael]\nignore = [\"legacy/**\", \"generated/**\"]\n",
-        ),
-        (
-            ".ael/ext/worker.k",
-            "import ael\n\n\
-             schema WorkerOp[_id: str](ael.Operation):\n    \
-                 id = _id\n    \
-                 subtype = \"worker_op\"\n    \
-                 retries: int = 1\n",
-        ),
-        (
-            ".ael/system.k",
-            "import ael\nimport ael.ref\n\n\
-             ael.Requirement(\"fast\") {\n    title = \"Fixture\", statement = \"Fast execution.\"\n}\n\n\
-             ael.Invariant(\"safe\") {\n    title = \"Fixture\", statement = \"Never corrupts state.\"\n    scope = [ref.Component(\"worker\")]\n}\n",
-        ),
-        (
-            ".ael/worker/worker.k",
-            "import ael\nimport ael.impl\nimport ael.ref\nimport ext\n\n\
-             ael.Component(\"worker\") {\n    \
-                 title = \"Fixture\", statement = \"Background worker.\"\n    \
-                 satisfies = [ref.Requirement(\"fast\")]\n    \
-                 preserves = [ref.Invariant(\"safe\")]\n    \
-             binds = [impl.Bind {code = [impl.Glob(\"src/core/**\")]}]\n}\n\n\
-             ext.WorkerOp(\"dispatch\") {\n    \
-                 owner = ref.Component(\"worker\")\n    \
-                 title = \"Fixture\", statement = \"Dispatch queued worker task.\"\n    \
-                 retries = 3\n\
-             }\n",
-        ),
-        (
-            ".ael/changes/migrate_worker.k",
-            "import ael.change\nimport ael.ref\n\n\
-             change.Change(\"migrate_worker\") {\n    \
-                 title = \"Fixture\", statement = \"Migrate worker queue.\"\n    \
-                 rationale = \"Eliminate lock contention.\"\n    \
-                 base = \"origin/main\"\n    \
-                 motivated_by = [ref.Requirement(\"fast\")]\n    \
-                 deprecates = [ref.Component(\"worker\")]\n    \
-                 waivers = [\n        \
-                     change.Waiver { rule = \"arch/forbidden-effect\", scope = [ref.Component(\"worker\")], reason = \"Transitional blocking call\" }\n        \
-                     change.Waiver { rule = \"lint/orphan-requirement\", scope = [ref.Component(\"worker\")], reason = \"Transitional requirement staging\" }\n    \
-                 ]\n\
-             }\n",
-        ),
-    ]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/kcl.mod
+            [package]
+            name = "kcl_test_fixture"
+            edition = "v0.13.3"
+            version = "0.1.0"
+
+            [dependencies]
+            ael = { path = ".gen/ael" }
+
+            [ael]
+            ignore = ["legacy/**", "generated/**"]
+
+            //- .ael/ext/worker.k
+            schema WorkerOp[_id: str](ael.Operation):
+                id = _id
+                subtype = "worker_op"
+                retries: int = 1
+
+            //- .ael/system.k
+            ael.Requirement("fast") {
+                title = "Fixture", statement = "Fast execution."
+            }
+
+            ael.Invariant("safe") {
+                title = "Fixture", statement = "Never corrupts state."
+                scope = [ref.Component("worker")]
+            }
+
+            //- .ael/worker/worker.k
+            import ael
+            import ael.impl
+            import ael.ref
+            import ext
+
+            ael.Component("worker") {
+                title = "Fixture", statement = "Background worker."
+                satisfies = [ref.Requirement("fast")]
+                preserves = [ref.Invariant("safe")]
+                binds = [impl.Bind {code = [impl.Glob("src/core/**")]}]
+            }
+
+            ext.WorkerOp("dispatch") {
+                owner = ref.Component("worker")
+                title = "Fixture", statement = "Dispatch queued worker task."
+                retries = 3
+            }
+
+            //- .ael/changes/migrate_worker.k
+            change.Change("migrate_worker") {
+                title = "Fixture", statement = "Migrate worker queue."
+                rationale = "Eliminate lock contention."
+                base = "origin/main"
+                motivated_by = [ref.Requirement("fast")]
+                deprecates = [ref.Component("worker")]
+                waivers = [
+                    change.Waiver { rule = "arch/forbidden-effect", scope = [ref.Component("worker")], reason = "Transitional blocking call" }
+                    change.Waiver { rule = "lint/orphan-requirement", scope = [ref.Component("worker")], reason = "Transitional requirement staging" }
+                ]
+            }
+        "#,
+    );
 
     assert!(!repo.path(".ael/.gen").exists());
     let ws = load_workspace(repo.root()).expect("load workspace");
@@ -917,21 +857,21 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
 
 #[test]
 fn change_rejects_the_old_base_rev_field() {
-    let repo = workspace(&[
-        (
-            ".ael/system.k",
-            "import ael\n\nael.Component(\"svc\") {\n    title = \"Fixture\", statement = \"Service.\"\n}\n",
-        ),
-        (
-            ".ael/changes/migrate.k",
-            "import ael.change\n\n\
-             change.Change(\"migrate\") {\n    \
-                 title = \"Fixture\", statement = \"Migrate.\"\n    \
-                 rationale = \"Old spelling.\"\n    \
-                 base_rev = \"main\"\n\
-             }\n",
-        ),
-    ]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("svc") {
+                **_doc
+            }
+
+            //- .ael/changes/migrate.k
+            change.Change("migrate") {
+                **_doc
+                rationale = "Old spelling."
+                base_rev = "main"
+            }
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("load workspace");
     let schema_errors: Vec<_> = ws
@@ -950,26 +890,40 @@ fn change_rejects_the_old_base_rev_field() {
 
 #[test]
 fn ext_and_stdlib_imports_are_permitted() {
-    let repo = workspace(&[
-        (
-            ".ael/ext/components.k",
-            "import ael\n\nschema RootExt[slug: str](ael.Component):\n    id = slug\n    subtype = \"root_ext\"\n",
-        ),
-        (
-            ".ael/ext/ops.k",
-            "import ael\n\nschema OpExt[_id: str](ael.Operation):\n    id = _id\n    subtype = \"op_ext\"\n",
-        ),
-        (
-            ".ael/system.k",
-            "import ael\nimport ext\n\next.RootExt(\"svc\") {\n    title = \"Fixture\", statement = \"Root extended component.\"\n}\n",
-        ),
-        (
-            ".ael/sub/nested/core.k",
-            "import ael\nimport ael.ref\nimport math\nimport ext\n\n\
-             _unused = math.floor(1.5)\n\n\
-             ext.OpExt(\"run\") {\n    owner = ref.Component(\"svc\")\n    title = \"Fixture\", statement = \"Execute service loop.\"\n}\n",
-        ),
-    ]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/ext/components.k
+            schema RootExt[slug: str](ael.Component):
+                id = slug
+                subtype = "root_ext"
+
+            //- .ael/ext/ops.k
+            schema OpExt[_id: str](ael.Operation):
+                id = _id
+                subtype = "op_ext"
+
+            //- .ael/system.k
+            import ael
+            import ext
+
+            ext.RootExt("svc") {
+                title = "Fixture", statement = "Root extended component."
+            }
+
+            //- .ael/sub/nested/core.k
+            import ael
+            import ael.ref
+            import math
+            import ext
+
+            _unused = math.floor(1.5)
+
+            ext.OpExt("run") {
+                owner = ref.Component("svc")
+                title = "Fixture", statement = "Execute service loop."
+            }
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("ext/ directory and stdlib imports permitted");
     assert!(
@@ -1007,39 +961,42 @@ fn load_ignore_patterns_works_without_ael_dir_and_without_touching_gen() {
 fn multilevel_extension_inheritance_and_root_import_isolation() {
     // 1. Multi-level extension hierarchy (`ChildOp` -> `BaseOp` -> `ael.Operation`) in `.ael/ext/`,
     //    plus a 2-arg `State` extension subclass inheriting `id` and `component` automatically.
-    let repo = workspace(&[
-        (
-            ".ael/ext/ops.k",
-            "import ael\n\n\
-             schema BaseOp[_id: str](ael.Operation):\n    \
-                 id = _id\n    \
-                 base_tag: str = \"v1\"\n\n\
-             schema ChildOp[_id: str](BaseOp):\n    \
-                 subtype = \"child_op\"\n    \
-                 priority: int = 10\n\n\
-             schema DomainState[_id: str](ael.State):\n    \
-                 id = _id\n    \
-                 subtype = \"domain_state\"\n    \
-                 sharded: bool = True\n",
-        ),
-        (
-            ".ael/system.k",
-            "import ael\nimport ael.ref\nimport ext\n\n\
-             ael.Component(\"svc\") { title = \"Fixture\", statement = \"Core service.\" }\n\
-             ext.DomainState(\"store\") { owner = ref.Component(\"svc\"), title = \"Fixture\", statement = \"Sharded state store.\", guarantees = { durability = \"None.\", isolation = \"Readers see whole entries.\" } }\n\
-             ext.ChildOp(\"handle\") {\n    \
-                 owner = ref.Component(\"svc\")\n    \
-                 title = \"Fixture\", statement = \"Handle inbound request.\"\n    \
-                 reads = [ref.State(\"store\")]\n    \
-                 priority = 42\n\
-             }\n\
-             ael.Operation(\"caller\") {\n    \
-                 owner = ref.Component(\"svc\")\n    \
-                 title = \"Fixture\", statement = \"Call handle operation.\"\n    \
-                 calls = [ref.Operation(\"handle\")]\n\
-             }\n",
-        ),
-    ]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/ext/ops.k
+            schema BaseOp[_id: str](ael.Operation):
+                id = _id
+                base_tag: str = "v1"
+
+            schema ChildOp[_id: str](BaseOp):
+                subtype = "child_op"
+                priority: int = 10
+
+            schema DomainState[_id: str](ael.State):
+                id = _id
+                subtype = "domain_state"
+                sharded: bool = True
+
+            //- .ael/system.k
+            import ael
+            import ael.ref
+            import ext
+
+            ael.Component("svc") { title = "Fixture", statement = "Core service." }
+            ext.DomainState("store") { owner = ref.Component("svc"), title = "Fixture", statement = "Sharded state store.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
+            ext.ChildOp("handle") {
+                owner = ref.Component("svc")
+                title = "Fixture", statement = "Handle inbound request."
+                reads = [ref.State("store")]
+                priority = 42
+            }
+            ael.Operation("caller") {
+                owner = ref.Component("svc")
+                title = "Fixture", statement = "Call handle operation."
+                calls = [ref.Operation("handle")]
+            }
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("multi-level 2-arg extension compiles");
     assert!(
@@ -1065,16 +1022,17 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
     assert_eq!(store.extra.get("sharded"), Some(&serde_json::json!(true)));
 
     // 2. Root live file importing a subsystem directory directly is rejected.
-    let bad = workspace(&[
-        (
-            ".ael/engine/core.k",
-            "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n",
-        ),
-        (
-            ".ael/system.k",
-            "import ael\nimport engine\nael.Component(\"root\") { title = \"Fixture\", statement = \"Root.\" }\n",
-        ),
-    ]);
+    let bad = TestRepo::from_fixture(
+        r#"
+            //- .ael/engine/core.k
+            ael.Component("core") { **_doc }
+
+            //- .ael/system.k
+            import ael
+            import engine
+            ael.Component("root") { title = "Fixture", statement = "Root." }
+        "#,
+    );
     let ws_bad = load_workspace(bad.root()).expect("returns SpecImportIsolation diagnostic");
     assert!(
         ws_bad
@@ -1089,43 +1047,61 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
 
 #[test]
 fn ref_constructors_and_impl_bind_slots() {
-    let repo = workspace(&[(
-        ".ael/system.k",
-        "import ael\nimport ael.impl\nimport ael.ref\n\n\
-         ael.Requirement(\"req_1\") { title = \"Fixture\", statement = \"Req 1.\" }\n\
-         ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.Component(\"auth\")]\n    \
-         binds = [\n        \
-         impl.Bind {\n            \
-         verifiers = [\n                \
-         impl.Label(\"token-expiry\"),\n                \
-         impl.Label(\"jwt-alg\"),\n                \
-         impl.Symbol(\"test_issue_token\"),\n                \
-         impl.Symbol(\"test_ttl\"),\n                \
-         impl.File(\"fuzz/corpus/jwt.bin\"),\n            \
-         ]\n        \
-         }\n    \
-         ]\n}\n\
-         ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.Requirement(\"req_1\")]\n    preserves = [ref.Invariant(\"inv_1\")]\n}\n\
-         ael.Extern(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n    \
-         binds = [\n        \
-         impl.Bind {\n            \
-         code = [impl.Package(\"@tanstack/react-query\") {purpose = \"Client data cache\"}]\n        \
-         }\n    \
-         ]\n}\n\
-         ael.State(\"tokens\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Token store.\"\n    guarantees = { durability = \"None.\", isolation = \"None.\" }\n}\n\
-         ael.Operation(\"issue\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.State(\"tokens\")]\n    \
-         binds = [\n        \
-         impl.Bind {\n            \
-         code = [\n                \
-         impl.File(\"src/auth/issue.rs\"),\n                \
-         impl.File(\"src/auth/mod.rs\"),\n                \
-         impl.Symbol(\"issue_token\"),\n                \
-         impl.Symbol(\"sign_jwt\"),\n                \
-         impl.Label(\"issue-entry\"),\n            \
-         ]\n        \
-         }\n    \
-         ]\n}\n",
-    )]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Requirement("req_1") { title = "Fixture", statement = "Req 1." }
+            ael.Invariant("inv_1") {
+                title = "Fixture", statement = "Inv 1."
+                scope = [ref.Component("auth")]
+                binds = [
+                    impl.Bind {
+                        verifiers = [
+                            impl.Label("token-expiry"),
+                            impl.Label("jwt-alg"),
+                            impl.Symbol("test_issue_token"),
+                            impl.Symbol("test_ttl"),
+                            impl.File("fuzz/corpus/jwt.bin"),
+                        ]
+                    }
+                ]
+            }
+            ael.Component("auth") {
+                title = "Fixture", statement = "Auth service."
+                satisfies = [ref.Requirement("req_1")]
+                preserves = [ref.Invariant("inv_1")]
+            }
+            ael.Extern("tanstack") {
+                title = "Fixture", statement = "Client data cache."
+                binds = [
+                    impl.Bind {
+                        code = [impl.Package("@tanstack/react-query") {purpose = "Client data cache"}]
+                    }
+                ]
+            }
+            ael.State("tokens") {
+                owner = ref.Component("auth")
+                title = "Fixture", statement = "Token store."
+                guarantees = { durability = "None.", isolation = "None." }
+            }
+            ael.Operation("issue") {
+                owner = ref.Component("auth")
+                title = "Fixture", statement = "Issue token."
+                writes = [ref.State("tokens")]
+                binds = [
+                    impl.Bind {
+                        code = [
+                            impl.File("src/auth/issue.rs"),
+                            impl.File("src/auth/mod.rs"),
+                            impl.Symbol("issue_token"),
+                            impl.Symbol("sign_jwt"),
+                            impl.Label("issue-entry"),
+                        ]
+                    }
+                ]
+            }
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("load workspace with ael.ref and impl.Bind slots");
     assert!(
@@ -1291,20 +1267,61 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     assert!(init_workspace_with_ignores(repo.root(), None, &[], &[]).is_err());
 
     // 2. Two files whose entities have `impl.Bind` and `security.Bind`.
-    repo.spec(
-        "arch.k",
-        "import ael\nimport ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         ael.Invariant(\"valid_input\") {\n    category = \"security\"\n    title = \"Fixture\", statement = \"Validated before priv.\"\n    scope = [ref.Component(\"edge\"), ref.Component(\"core\")]\n    binds = [impl.Bind {verifiers = [impl.Symbol(\"test_valid\")]}]\n}\n\n\
-         ael.Component(\"edge\") {\n    title = \"Fixture\", statement = \"Edge proxy.\"\n    uses = [ref.Component(\"core\")]\n    preserves = [ref.Invariant(\"valid_input\")]\n    binds = [impl.Bind {code = [impl.Glob(\"src/edge/**\"), impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]}]\n}\n\
-         ael.Interface(\"http\") {\n    mechanism = \"api\", title = \"Fixture\", statement = \"Public HTTP API.\"\n    binds = [security.Bind {integrity = \"untrusted\", confidentiality = \"public\"}]\n}\n\
-         ael.Operation(\"ingest\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.Interface(\"http\")\n    calls = [ref.Operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
-         ael.Operation(\"sanitize\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.Operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n    binds = [security.Bind {sanitizes = [ref.Invariant(\"valid_input\")]}]\n}\n",
-    )
-    .spec(
-        "core.k",
-        "import ael\nimport ael.ref\nimport packs.security as security\n\n\
-         ael.Component(\"core\") {\n    title = \"Fixture\", statement = \"Privileged core.\"\n    preserves = [ref.Invariant(\"valid_input\")]\n    binds = [security.Bind {privilege = \"privileged\"}]\n}\n\
-         ael.Operation(\"exec\") {\n    owner = ref.Component(\"core\")\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n",
+    repo.write_fixture(
+        r#"
+            //- .ael/arch.k
+            import ael
+            import ael.impl
+            import ael.ref
+            import packs.security as security
+
+            ael.Invariant("valid_input") {
+                category = "security"
+                title = "Fixture", statement = "Validated before priv."
+                scope = [ref.Component("edge"), ref.Component("core")]
+                binds = [impl.Bind {verifiers = [impl.Symbol("test_valid")]}]
+            }
+
+            ael.Component("edge") {
+                title = "Fixture", statement = "Edge proxy."
+                uses = [ref.Component("core")]
+                preserves = [ref.Invariant("valid_input")]
+                binds = [impl.Bind {code = [impl.Glob("src/edge/**"), impl.Glob("src/http/**"), impl.Symbol("EdgeServer")]}]
+            }
+            ael.Interface("http") {
+                mechanism = "api", title = "Fixture", statement = "Public HTTP API."
+                binds = [security.Bind {integrity = "untrusted", confidentiality = "public"}]
+            }
+            ael.Operation("ingest") {
+                owner = ref.Component("edge")
+                title = "Fixture", statement = "Ingest HTTP request."
+                exposed_on = ref.Interface("http")
+                calls = [ref.Operation("sanitize")]
+                effects = ["io"]
+            }
+            ael.Operation("sanitize") {
+                owner = ref.Component("edge")
+                title = "Fixture", statement = "Validate and sanitize payload."
+                calls = [ref.Operation("exec")]
+                effects = { forbids = ["blocking"] }
+                binds = [security.Bind {sanitizes = [ref.Invariant("valid_input")]}]
+            }
+
+            //- .ael/core.k
+            import ael
+            import ael.ref
+            import packs.security as security
+
+            ael.Component("core") {
+                title = "Fixture", statement = "Privileged core."
+                preserves = [ref.Invariant("valid_input")]
+                binds = [security.Bind {privilege = "privileged"}]
+            }
+            ael.Operation("exec") {
+                owner = ref.Component("core")
+                title = "Fixture", statement = "Execute privileged operation."
+            }
+        "#,
     );
 
     let ws = load_workspace(repo.root()).expect("compile scaffolded workspace with security pack");
@@ -1357,21 +1374,34 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
 
 #[test]
 fn pack_materialization_never_writes_outside_gen_packs() {
-    let repo = workspace(&[
-        ("external_packs/kcl.mod", "# sentinel untouched\n"),
-        ("external_packs/security/keep.txt", "keep"),
-        (
-            ".ael/kcl.mod",
-            "[package]\nname = \"pack_boundary\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
-             [dependencies]\nael = { path = \".gen/ael\" }\npacks = { path = \"../external_packs\" }\n\n\
-             [ael]\npacks = [\"security\"]\n",
-        ),
-        (
-            ".ael/system.k",
-            "import ael\nimport packs.security as security\n\n\
-             ael.Component(\"api\") { title = \"Fixture\", statement = \"API.\", binds = [security.Bind {privilege = \"untrusted\"}] }\n",
-        ),
-    ]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- external_packs/kcl.mod
+            # sentinel untouched
+
+            //- external_packs/security/keep.txt
+            keep
+
+            //- .ael/kcl.mod
+            [package]
+            name = "pack_boundary"
+            edition = "v0.13.3"
+            version = "0.1.0"
+
+            [dependencies]
+            ael = { path = ".gen/ael" }
+            packs = { path = "../external_packs" }
+
+            [ael]
+            packs = ["security"]
+
+            //- .ael/system.k
+            import ael
+            import packs.security as security
+
+            ael.Component("api") { title = "Fixture", statement = "API.", binds = [security.Bind {privilege = "untrusted"}] }
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("compile workspace with built-in security pack");
     assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
@@ -1392,18 +1422,16 @@ fn pack_materialization_never_writes_outside_gen_packs() {
 
 #[test]
 fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() {
-    let repo = workspace(&[
-        (
-            ".ael/main.k",
-            "import ael\nimport ael.ref\n\n\
-             ael.Component(\"auth\") { title = \"Fixture\", statement = \"Auth.\" }\n\
-             ael.Operation(\"login\") { owner = ref.Component(slug = \"auth\"), title = \"Fixture\", statement = \"Login.\" }\n",
-        ),
-        (
-            ".ael/target/mod.k",
-            "import ael\nael.Component(\"target_mod\") { title = \"Fixture\", statement = \"Target subsystem.\" }\n",
-        ),
-    ]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/main.k
+            ael.Component("auth") { **_doc }
+            ael.Operation("login") { owner = ref.Component(slug = "auth"), **_doc }
+
+            //- .ael/target/mod.k
+            ael.Component("target_mod") { title = "Fixture", statement = "Target subsystem." }
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("compile main.k and target/mod.k");
     assert!(
@@ -1430,35 +1458,33 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
 
 #[test]
 fn component_uses_accepts_components_and_interfaces_with_an_optional_purpose() {
-    let repo = workspace(&[(
-        ".ael/system.k",
-        r#"import ael
-import ael.ref
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Interface("rdb_format") {
+                mechanism = "format"
+                title = "Fixture", statement = "Binary snapshot format."
+            }
 
-ael.Interface("rdb_format") {
-    mechanism = "format"
-    title = "Fixture", statement = "Binary snapshot format."
-}
+            ael.Component("keyspace") {
+                title = "Fixture", statement = "In-memory keyspace store."
+            }
 
-ael.Component("keyspace") {
-    title = "Fixture", statement = "In-memory keyspace store."
-}
+            ael.Component("rdb") {
+                title = "Fixture", statement = "Snapshot writer."
+                implements = [ref.Interface("rdb_format")]
+            }
 
-ael.Component("rdb") {
-    title = "Fixture", statement = "Snapshot writer."
-    implements = [ref.Interface("rdb_format")]
-}
-
-ael.Component("replication") {
-    title = "Fixture", statement = "Primary-to-replica streaming."
-    uses = [
-        ref.Component("keyspace")
-        ref.Component("rdb", purpose = "Streams full RDB snapshots on PSYNC2 fallback.")
-        ref.Interface("rdb_format", purpose = "Sends snapshots to replicas.")
-    ]
-}
-"#,
-    )]);
+            ael.Component("replication") {
+                title = "Fixture", statement = "Primary-to-replica streaming."
+                uses = [
+                    ref.Component("keyspace")
+                    ref.Component("rdb", purpose = "Streams full RDB snapshots on PSYNC2 fallback.")
+                    ref.Interface("rdb_format", purpose = "Sends snapshots to replicas.")
+                ]
+            }
+        "#,
+    );
 
     let ws = load_workspace(repo.root()).expect("compile workspace");
     assert!(!ws.graph.has_errors(), "{:#?}", ws.graph.diagnostics);
@@ -1491,44 +1517,42 @@ ael.Component("replication") {
 
 #[test]
 fn component_forbid_and_simplified_flow_steps_compile_and_enforce_checks() {
-    let repo = workspace(&[(
-        ".ael/system.k",
-        r#"import ael
-import ael.ref
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Requirement("layering") {
+                title = "Fixture", statement = "Embedders link the core without the HTTP edge."
+            }
 
-ael.Requirement("layering") {
-    title = "Fixture", statement = "Embedders link the core without the HTTP edge."
-}
+            ael.Component("edge") {
+                title = "Fixture", statement = "HTTP edge layer."
+            }
 
-ael.Component("edge") {
-    title = "Fixture", statement = "HTTP edge layer."
-}
+            ael.Component("core") {
+                title = "Fixture", statement = "Pure core domain."
+                forbids = [
+                    ref.Component("edge", per = ref.Requirement("layering"), reason = "Prevents circular layering.")
+                ]
+            }
 
-ael.Component("core") {
-    title = "Fixture", statement = "Pure core domain."
-    forbids = [
-        ref.Component("edge", per = ref.Requirement("layering"), reason = "Prevents circular layering.")
-    ]
-}
+            ael.Operation("apply") {
+                owner = ref.Component("core")
+                title = "Fixture", statement = "Apply domain command."
+            }
 
-ael.Operation("apply") {
-    owner = ref.Component("core")
-    title = "Fixture", statement = "Apply domain command."
-}
-
-ael.Flow("request_pipeline") {
-    mode = "pipeline"
-    title = "Fixture", statement = "End-to-end request flow."
-    steps = [
-        ael.Step(ref.Component("edge")) {
-            action = "Parses HTTP payload and authenticates caller."
-        }
-        ref.Operation("apply")
-        "Emits structured audit log."
-    ]
-}
-"#,
-    )]);
+            ael.Flow("request_pipeline") {
+                mode = "pipeline"
+                title = "Fixture", statement = "End-to-end request flow."
+                steps = [
+                    ael.Step(ref.Component("edge")) {
+                        action = "Parses HTTP payload and authenticates caller."
+                    }
+                    ref.Operation("apply")
+                    "Emits structured audit log."
+                ]
+            }
+        "#,
+    );
 
     let ws = load_workspace(repo.root())
         .expect("compile workspace with an explained forbid and bare Flow.steps");
@@ -1568,21 +1592,19 @@ ael.Flow("request_pipeline") {
     );
 
     // Duplicate `forbids` target emits `spec/invalid-dependency`.
-    let bad = workspace(&[(
-        ".ael/system.k",
-        r#"import ael
-import ael.ref
-
-ael.Component("edge") { title = "Fixture", statement = "Edge." }
-ael.Component("core") {
-    title = "Fixture", statement = "Core."
-    forbids = [
-        ref.Component("edge")
-        ref.Component("edge", reason = "Duplicate target.")
-    ]
-}
-"#,
-    )]);
+    let bad = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("edge") { **_doc }
+            ael.Component("core") {
+                **_doc
+                forbids = [
+                    ref.Component("edge")
+                    ref.Component("edge", reason = "Duplicate target.")
+                ]
+            }
+        "#,
+    );
     let ws_bad = load_workspace(bad.root()).expect("compile workspace with duplicate forbids");
     assert!(
         ws_bad
@@ -1675,10 +1697,12 @@ fn init_workspace_with_ignores_writes_single_ael_section_and_round_trips() {
 fn concurrent_compiles_of_same_ael_dir_do_not_collide_in_gen() {
     use std::sync::{Arc, Barrier};
 
-    let repo = workspace(&[(
-        ".ael/system.k",
-        "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n",
-    )]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { **_doc }
+        "#,
+    );
     let root = repo.root().to_path_buf();
 
     // Repeatedly wipe `.ael/.gen/` and race four concurrent compiles against the same directory
@@ -1776,52 +1800,45 @@ schema Regime(ael.Regime):
     synchronous?: ["NORMAL" | "FULL"]
 "#;
 
-#[test]
-fn removed_measure_and_bound_names_fail_at_the_authored_line() {
-    for (case, body, line, message) in [
-        (
-            "measure",
-            "ael.Measure(\"lag\") { title = \"Lag\", statement = \"Write delay.\" }\n",
-            4,
-            "attribute 'Measure' not found",
-        ),
-        (
-            "bound",
-            "limit = ael.Bound { op = \"<=\", limit = 400 }\n",
-            4,
-            "attribute 'Bound' not found",
-        ),
-        (
-            "ref_measure",
-            "target = ref.Measure(\"lag\")\n",
-            4,
-            "attribute 'Measure' not found in 'module 'ael.ref''",
-        ),
-        (
-            "bounds",
-            "ael.Requirement(\"fast\") {\n    title = \"Fast\", statement = \"Fast.\"\n    bounds = []\n}\n",
-            6,
-            "Cannot add member 'bounds' to schema 'Requirement'",
-        ),
-        (
-            "side_measures",
-            "side = ael.TradeoffSide {\n    item = ref.Requirement(\"a\"), direction = \"improves\", explanation = \"x\"\n    measures = []\n}\n",
-            6,
-            "Cannot add member 'measures' to schema 'TradeoffSide'",
-        ),
-    ] {
-        let spec = format!("import ael\nimport ael.ref\n\n{body}");
-        let repo = workspace(&[(".ael/system.k", &spec)]);
-        let ws = load_workspace(repo.root()).unwrap();
-        let found: Vec<_> = ws
-            .graph
-            .diagnostics
-            .iter()
-            .filter(|d| d.rule == Rule::SpecSchema && d.message.contains(message))
-            .filter_map(|d| d.loc.as_ref().map(|loc| loc.line))
-            .collect();
-        assert_eq!(found, [line], "{case}: {:?}", ws.graph.diagnostics);
-    }
+#[rstest]
+#[case::measure(
+    r#"
+        //- .ael/system.k
+        ael.Measure("lag") { title = "Lag", statement = "Write delay." } # error: spec/schema attribute 'Measure' not found
+    "#
+)]
+#[case::bound(
+    r#"
+        //- .ael/system.k
+        limit = ael.Bound { op = "<=", limit = 400 } # error: spec/schema attribute 'Bound' not found
+    "#
+)]
+#[case::ref_measure(
+    r#"
+        //- .ael/system.k
+        target = ref.Measure("lag") # error: spec/schema attribute 'Measure' not found in 'module 'ael.ref''
+    "#
+)]
+#[case::bounds(
+    r#"
+        //- .ael/system.k
+        ael.Requirement("fast") {
+            title = "Fast", statement = "Fast."
+            bounds = [] # error: spec/schema Cannot add member 'bounds' to schema 'Requirement'
+        }
+    "#
+)]
+#[case::side_measures(
+    r#"
+        //- .ael/system.k
+        side = ael.TradeoffSide {
+            item = ref.Requirement("a"), direction = "improves", explanation = "x"
+            measures = [] # error: spec/schema Cannot add member 'measures' to schema 'TradeoffSide'
+        }
+    "#
+)]
+fn removed_measure_and_bound_names_fail_at_the_authored_line(#[case] fixture: &str) {
+    check(fixture);
 }
 
 /// Compile one invariant whose `holds_in` is the KCL expression `holds_in`.
@@ -2061,13 +2078,21 @@ fn invalid_extern_declarations_are_reported_at_the_authored_line() {
 
 #[test]
 fn removed_component_visibility_is_reported_at_the_authored_line() {
-    let repo = workspace(&[(
-        ".ael/system.k",
-        "import ael\nimport ael.ref\n\n\
-         ael.Component(\"langs\") { title = \"Languages\", statement = \"Registers packs.\" }\n\
-         ael.Component(\"lang_go\") {\n    title = \"Go\"\n    statement = \"Extracts Go.\"\n    \
-         parent = ref.Component(\"langs\")\n    visibility = \"internal\"\n}\n",
-    )]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            import ael
+            import ael.ref
+
+            ael.Component("langs") { title = "Languages", statement = "Registers packs." }
+            ael.Component("lang_go") {
+                title = "Go"
+                statement = "Extracts Go."
+                parent = ref.Component("langs")
+                visibility = "internal"
+            }
+        "#,
+    );
     let ws = load_workspace(repo.root()).unwrap();
     let [diag] = ws.graph.diagnostics.as_slice() else {
         panic!("{:?}", ws.graph.diagnostics);
@@ -2084,14 +2109,22 @@ fn removed_component_visibility_is_reported_at_the_authored_line() {
 
 #[test]
 fn removed_operation_interface_is_reported_at_the_authored_line() {
-    let repo = workspace(&[(
-        ".ael/system.k",
-        "import ael\nimport ael.ref\n\n\
-         ael.Interface(\"cli\") { title = \"CLI\", statement = \"Runs commands.\", mechanism = \"api\" }\n\
-         ael.Component(\"app\") { title = \"App\", statement = \"Serves commands.\" }\n\
-         ael.Operation(\"run\") {\n    owner = ref.Component(\"app\")\n    title = \"Run\"\n    \
-         statement = \"Runs one command.\"\n    interface = ref.Interface(\"cli\")\n}\n",
-    )]);
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            import ael
+            import ael.ref
+
+            ael.Interface("cli") { title = "CLI", statement = "Runs commands.", mechanism = "api" }
+            ael.Component("app") { title = "App", statement = "Serves commands." }
+            ael.Operation("run") {
+                owner = ref.Component("app")
+                title = "Run"
+                statement = "Runs one command."
+                interface = ref.Interface("cli")
+            }
+        "#,
+    );
     let ws = load_workspace(repo.root()).unwrap();
     let [diag] = ws.graph.diagnostics.as_slice() else {
         panic!("{:?}", ws.graph.diagnostics);

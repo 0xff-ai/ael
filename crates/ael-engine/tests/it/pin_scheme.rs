@@ -129,12 +129,15 @@ fn member_span(
     r.write(file, &edit);
     changed(&mut e, lines);
     if extra == SPLIT {
-        r.spec("changes/handle.k",r#"import ael.change
-import ael.ref
-change.Change("handle") {
- title="Handle", statement="Migrate the method.", base="HEAD", rationale="Widen the argument."
- waivers=[change.Waiver { rule="drift/signature-changed", scope=[ref.Operation("call")], reason="Accept the wider argument." }]
-}"#);
+        r.write_fixture(
+            r#"
+                //- .ael/changes/handle.k
+                change.Change("handle") {
+                 title="Handle", statement="Migrate the method.", base="HEAD", rationale="Widen the argument."
+                 waivers=[change.Waiver { rule="drift/signature-changed", scope=[ref.Operation("call")], reason="Accept the wider argument." }]
+                }
+            "#,
+        );
         changed(&mut e, &[1]);
     }
 }
@@ -193,22 +196,28 @@ fn historical_scheme(#[case] scheme: u32, #[case] payload: &str) {
     ("src/guard.rs","// @ael-label guard\nfn guard() { changed(); }".into())],&["tests::spec::safe","proof.txt","guard"])]
 fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) {
     let (mut r, mut e) = fixture();
-    r.spec(
-        "proof.k",
-        &kcl(r#"ael.Invariant("safe") {
-    category="safety"
-    title="Safe"
-    statement="Safe."
-    scope=[ref.Component("api")]
-    binds = [
-        impl.Bind {
-            verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt"),impl.Label("guard")]
-        }
-    ]
-}"#),
+    r.write_fixture(
+        r#"
+            //- .ael/proof.k
+            ael.Invariant("safe") {
+                category="safety"
+                title="Safe"
+                statement="Safe."
+                scope=[ref.Component("api")]
+                binds = [
+                    impl.Bind {
+                        verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt"),impl.Label("guard")]
+                    }
+                ]
+            }
+
+            //- tests/spec.rs
+            #[test] fn safe() { assert!(true); }
+
+            //- proof.txt
+            proof
+        "#,
     );
-    r.write("tests/spec.rs", "#[test] fn safe() { assert!(true); }");
-    r.write("proof.txt", "proof");
     let guard = "// @ael-label guard\nfn guard() { work(); }";
     r.write("src/guard.rs", guard);
     e.pin().unwrap();

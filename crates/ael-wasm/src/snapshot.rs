@@ -650,28 +650,26 @@ mod tests {
         use ael_engine::{ContextOptions, Engine, EngineConfig};
 
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[]).spec(
-            "system.k",
-            r#"import ael
-import ael.ref
-
-core = ref.Component("core")
-ael.Component("core") { title = "Core", statement = "Reads data." }
-ael.State("index") { owner = core, title = "Index", statement = "Lookup keys.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
-ael.State("data") { owner = core, title = "Data", statement = "Records.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
-ael.Operation("lookup") {
-    owner = core
-    title = "Lookup", statement = "Find a record."
-    reads = [ref.State("index")]
-    calls = [ref.Operation("fetch")]
-}
-ael.Operation("fetch") {
-    owner = core
-    title = "Fetch", statement = "Read storage."
-    reads = [ref.State("data")]
-}
-ael.Operation("idle") { owner = core, title = "Idle", statement = "Wait." }
-"#,
+        repo.with_kcl_mod("demo", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                core = ref.Component("core")
+                ael.Component("core") { title = "Core", statement = "Reads data." }
+                ael.State("index") { owner = core, title = "Index", statement = "Lookup keys.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
+                ael.State("data") { owner = core, title = "Data", statement = "Records.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
+                ael.Operation("lookup") {
+                    owner = core
+                    title = "Lookup", statement = "Find a record."
+                    reads = [ref.State("index")]
+                    calls = [ref.Operation("fetch")]
+                }
+                ael.Operation("fetch") {
+                    owner = core
+                    title = "Fetch", statement = "Read storage."
+                    reads = [ref.State("data")]
+                }
+                ael.Operation("idle") { owner = core, title = "Idle", statement = "Wait." }
+            "#,
         );
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -695,40 +693,37 @@ ael.Operation("idle") { owner = core, title = "Idle", statement = "Wait." }
     #[test]
     fn wasm_bundle_matches_every_registered_workbench_schema() {
         let repo = TestRepo::new();
-        repo.with_kcl_mod("demo", &[]).spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        repo.with_kcl_mod("demo", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") {
+                    title = "Core"
+                    statement = "Core domain logic."
+                    forbids = [ref.Component("web")]
+                    binds = [impl.Bind {code = [impl.Glob("src/core/**"), impl.File("src/core/lib.rs")]}]
+                }
 
-ael.Component("core") {
-    title = "Core"
-    statement = "Core domain logic."
-    forbids = [ref.Component("web")]
-    binds = [impl.Bind {code = [impl.Glob("src/core/**"), impl.File("src/core/lib.rs")]}]
-}
+                ael.Component("web") {
+                    title = "Web"
+                    statement = "HTTP surface."
+                    uses = [ref.Component("core")]
+                }
 
-ael.Component("web") {
-    title = "Web"
-    statement = "HTTP surface."
-    uses = [ref.Component("core")]
-}
+                ael.Invariant("no_cycles") {
+                    title = "No cycles"
+                    category = "safety"
+                    statement = "Core never depends on Web."
+                    scope = [ref.Component("core")]
+                }
 
-ael.Invariant("no_cycles") {
-    title = "No cycles"
-    category = "safety"
-    statement = "Core never depends on Web."
-    scope = [ref.Component("core")]
-}
-
-ael.Decision("dec_split") {
-    title = "Split core and web"
-    statement = "Keep core independent of HTTP."
-    rationale = "Enables browser WASM compilation."
-    affects = [ref.Component("core")]
-    rejected_alternatives = {"monolith": "Pulls HTTP into WASM."}
-}
-"#,
+                ael.Decision("dec_split") {
+                    title = "Split core and web"
+                    statement = "Keep core independent of HTTP."
+                    rationale = "Enables browser WASM compilation."
+                    affects = [ref.Component("core")]
+                    rejected_alternatives = {"monolith": "Pulls HTTP into WASM."}
+                }
+            "#,
         );
 
         let bundle = crate::build_workbench_bundle(
@@ -778,103 +773,99 @@ ael.Decision("dec_split") {
     #[test]
     fn file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("shared", &[]).spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+        repo.with_kcl_mod("shared", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("queue") {
+                    title = "Queue"
+                    statement = "Accepts jobs."
+                    uses = [ref.Component("store")]
+                    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+                }
+                ael.Component("store") { title = "Store", statement = "Store jobs." }
+                ael.Operation("put") {
+                    owner = ref.Component("store")
+                    title = "Put", statement = "Save a job.", effects = ["io"]
+                }
+                ael.Requirement("receipt") {
+                    title = "Receipt"
+                    statement = "Every submission gets a ticket."
+                    binds = [impl.Bind {gaps = [impl.Gap { reason = "Duplicate submissions" }]}]
+                }
+                schema Regime(ael.Regime):
+                    mode?: ["stable" | "fast"]
 
-ael.Component("queue") {
-    title = "Queue"
-    statement = "Accepts jobs."
-    uses = [ref.Component("store")]
-    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
-}
-ael.Component("store") { title = "Store", statement = "Store jobs." }
-ael.Operation("put") {
-    owner = ref.Component("store")
-    title = "Put", statement = "Save a job.", effects = ["io"]
-}
-ael.Requirement("receipt") {
-    title = "Receipt"
-    statement = "Every submission gets a ticket."
-    binds = [impl.Bind {gaps = [impl.Gap { reason = "Duplicate submissions" }]}]
-}
-schema Regime(ael.Regime):
-    mode?: ["stable" | "fast"]
+                ael.Assumption("storage") {
+                    title = "Barriers", statement = "Syncs survive a power loss."
+                    if_broken = "The queue can lose confirmed jobs."
+                }
+                ael.Invariant("durable") {
+                    title = "Durable", statement = "Wait for sync."
+                    scope = [ref.Operation("enqueue")]
+                    assumes = [ref.Assumption("storage")]
+                    holds_in = [Regime {mode = ["stable"]}]
+                    binds = [
+                        impl.Bind {
+                            verifiers = [impl.File("tests/sync.rs") {purpose = "A receipt survives a restart."}]
+                        }
+                    ]
+                }
+                ael.Decision("confirm_after_sync") {
+                    title = "Confirmation order", statement = "Sync before sending the receipt."
+                    rationale = "Clients rely on the receipt after a crash."
+                    affects = [ref.Component("store")]
+                    motivated_by = [ref.Invariant("durable")]
+                }
+                ael.Decision("memory_only") {
+                    title = "Counters", statement = "Read counters from memory."
+                    rationale = "Polling must work when the disk is unavailable."
+                    affects = [ref.Operation("unrelated")]
+                }
+                ael.Operation("enqueue") {
+                    owner = ref.Component("queue")
+                    title = "Enqueue", statement = "Queue a job."
+                    preserves = [ref.Invariant("durable")]
+                    satisfies = [ref.Requirement("receipt")]
+                    effects = ["blocking"]
+                    calls = [ref.Operation("put")]
+                    binds = [
+                        impl.Bind {
+                            code = [impl.Symbol("route") {purpose = "Read the job."}, impl.Symbol("store")]
+                        }
+                    ]
+                }
+                ael.Flow("submit") {
+                    title = "Submit", statement = "Submit a job.", mode = "pipeline"
+                    steps = [ref.Operation("enqueue")]
+                    effects = { forbids = ["unsafe"] }
+                }
+                ael.Operation("unrelated") {
+                    owner = ref.Component("queue")
+                    title = "Poll", statement = "Check an in-memory counter."
+                    effects = { forbids = ["io"] }
+                    binds = [
+                        impl.Bind {
+                            code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}, impl.Label("counter")]
+                            verifiers = [impl.File("tests/poll.rs")]
+                        }
+                    ]
+                }
+                ael.Operation("inspect") {
+                    owner = ref.Component("queue")
+                    title = "Inspect"
+                    statement = "Look up a job."
+                    binds = [impl.Bind {code = [impl.Symbol("route") {purpose = "Read the ticket."}]}]
+                }
 
-ael.Assumption("storage") {
-    title = "Barriers", statement = "Syncs survive a power loss."
-    if_broken = "The queue can lose confirmed jobs."
-}
-ael.Invariant("durable") {
-    title = "Durable", statement = "Wait for sync."
-    scope = [ref.Operation("enqueue")]
-    assumes = [ref.Assumption("storage")]
-    holds_in = [Regime {mode = ["stable"]}]
-    binds = [
-        impl.Bind {
-            verifiers = [impl.File("tests/sync.rs") {purpose = "A receipt survives a restart."}]
-        }
-    ]
-}
-ael.Decision("confirm_after_sync") {
-    title = "Confirmation order", statement = "Sync before sending the receipt."
-    rationale = "Clients rely on the receipt after a crash."
-    affects = [ref.Component("store")]
-    motivated_by = [ref.Invariant("durable")]
-}
-ael.Decision("memory_only") {
-    title = "Counters", statement = "Read counters from memory."
-    rationale = "Polling must work when the disk is unavailable."
-    affects = [ref.Operation("unrelated")]
-}
-ael.Operation("enqueue") {
-    owner = ref.Component("queue")
-    title = "Enqueue", statement = "Queue a job."
-    preserves = [ref.Invariant("durable")]
-    satisfies = [ref.Requirement("receipt")]
-    effects = ["blocking"]
-    calls = [ref.Operation("put")]
-    binds = [
-        impl.Bind {
-            code = [impl.Symbol("route") {purpose = "Read the job."}, impl.Symbol("store")]
-        }
-    ]
-}
-ael.Flow("submit") {
-    title = "Submit", statement = "Submit a job.", mode = "pipeline"
-    steps = [ref.Operation("enqueue")]
-    effects = { forbids = ["unsafe"] }
-}
-ael.Operation("unrelated") {
-    owner = ref.Component("queue")
-    title = "Poll", statement = "Check an in-memory counter."
-    effects = { forbids = ["io"] }
-    binds = [
-        impl.Bind {
-            code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}, impl.Label("counter")]
-            verifiers = [impl.File("tests/poll.rs")]
-        }
-    ]
-}
-ael.Operation("inspect") {
-    owner = ref.Component("queue")
-    title = "Inspect"
-    statement = "Look up a job."
-    binds = [impl.Bind {code = [impl.Symbol("route") {purpose = "Read the ticket."}]}]
-}
-"#,
-        )
-        .write(
-            ".ael/ael.pins",
-            r#"{
-  "scheme": 2,
-  "entities": {
-    "operation.enqueue": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } },
-    "operation.inspect": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } }
-  }
-}"#,
+                //- .ael/ael.pins
+                {
+                  "scheme": 2,
+                  "entities": {
+                    "operation.enqueue": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } },
+                    "operation.inspect": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } }
+                  }
+                }
+            "#,
         );
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let poll = &bundle.files[bundle.index.files["src/poll.rs"].index].contract;
@@ -978,25 +969,22 @@ ael.Operation("inspect") {
     #[test]
     fn symbols_are_located_by_their_pins_and_left_out_without_them() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("shared", &[]).spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", binds = [impl.Bind {code = [impl.Symbol("Queue")]}] }
-ael.Operation("send") {
-    owner = ref.Component("queue")
-    title = "Send"
-    statement = "Send a job."
-    binds = [
-        impl.Bind {
-            code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
-            verifiers = [impl.Symbol("sends_once")]
-        }
-    ]
-}
-"#,
+        repo.with_kcl_mod("shared", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", binds = [impl.Bind {code = [impl.Symbol("Queue")]}] }
+                ael.Operation("send") {
+                    owner = ref.Component("queue")
+                    title = "Send"
+                    statement = "Send a job."
+                    binds = [
+                        impl.Bind {
+                            code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
+                            verifiers = [impl.Symbol("sends_once")]
+                        }
+                    ]
+                }
+            "#,
         );
         let build = || crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let spec_only = [".ael/system.k"];
@@ -1088,21 +1076,20 @@ ael.Operation("send") {
     #[test]
     fn snapshot_restricts_declared_source_paths() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[]).spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-ael.Component("core") {
-    title = "Core"
-    statement = "Core."
-    binds = [
-        impl.Bind {
-            code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
-                    impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
-        }
-    ]
-}
-"#,
+        repo.with_kcl_mod("demo", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") {
+                    title = "Core"
+                    statement = "Core."
+                    binds = [
+                        impl.Bind {
+                            code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
+                                    impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
+                        }
+                    ]
+                }
+            "#,
         );
         let ws = ael_kcl::load_workspace(repo.root()).unwrap();
         repo.write("secret", "hidden")
@@ -1128,16 +1115,15 @@ ael.Component("core") {
     #[test]
     fn rejected_globs_leave_valid_owners_visible() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[]).spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-ael.Component("core") {
-    title = "Core"
-    statement = "Core."
-    binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]}]
-}
-"#,
+        repo.with_kcl_mod("demo", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") {
+                    title = "Core"
+                    statement = "Core."
+                    binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]}]
+                }
+            "#,
         );
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let [EditContractItem::Ok { contract, .. }] = bundle.files
@@ -1161,22 +1147,21 @@ ael.Component("core") {
     #[test]
     fn wasm_bundle_includes_workspace_context_matching_map_schema() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("ctx_wasm", &[]).spec(
-            "context.k",
-            r#"import ael
+        repo.with_kcl_mod("ctx_wasm", &[]).write_fixture(
+            r#"
+                //- .ael/context.k
+                ael.System {
+                    title = "Gorilla Mux"
+                    statement = "HTTP request router and URL matcher."
+                    description = "Matches incoming requests and builds URLs in reverse."
+                }
 
-ael.System {
-    title = "Gorilla Mux"
-    statement = "HTTP request router and URL matcher."
-    description = "Matches incoming requests and builds URLs in reverse."
-}
-
-ael.Term {
-    title = "Reverse routing"
-    statement = "Building a concrete URL path from a named route."
-    avoid = ["URL formatting"]
-}
-"#,
+                ael.Term {
+                    title = "Reverse routing"
+                    statement = "Building a concrete URL path from a named route."
+                    avoid = ["URL formatting"]
+                }
+            "#,
         );
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         assert_eq!(bundle.map.system, "Gorilla Mux");
@@ -1203,41 +1188,34 @@ ael.Term {
     #[test]
     fn wasm_check_evaluates_challenged_assumptions_and_waivers_once() {
         let repo = TestRepo::non_git();
-        repo.with_kcl_mod("demo", &[])
-            .spec(
-                "system.k",
-                r#"import ael
+        repo.with_kcl_mod("demo", &[]).write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { title = "Core", statement = "Core service." }
+                ael.Assumption("addressed") {
+                    title = "Addressed", statement = "Single-node clock."
+                    if_broken = "Clock skew breaks ordering.", status = "challenged"
+                }
+                ael.Assumption("unaddressed") {
+                    title = "Unaddressed", statement = "Disk never stalls."
+                    if_broken = "Tail latency spikes.", status = "challenged"
+                }
 
-ael.Component("core") { title = "Core", statement = "Core service." }
-ael.Assumption("addressed") {
-    title = "Addressed", statement = "Single-node clock."
-    if_broken = "Clock skew breaks ordering.", status = "challenged"
-}
-ael.Assumption("unaddressed") {
-    title = "Unaddressed", statement = "Disk never stalls."
-    if_broken = "Tail latency spikes.", status = "challenged"
-}
-"#,
-            )
-            .spec(
-                "changes/migrate.k",
-                r#"import ael.change
-import ael.ref
-
-change.Change("migrate") {
-    title = "Migrate", statement = "Replace clock assumption."
-    rationale = "Adopt hybrid logical clocks."
-    motivated_by = [ref.Assumption("addressed")]
-    waivers = [
-        change.Waiver {
-            rule = "spec/*"
-            scope = [ref.Component("core")]
-            reason = "Invalid non-waivable category."
-        }
-    ]
-}
-"#,
-            );
+                //- .ael/changes/migrate.k
+                change.Change("migrate") {
+                    title = "Migrate", statement = "Replace clock assumption."
+                    rationale = "Adopt hybrid logical clocks."
+                    motivated_by = [ref.Assumption("addressed")]
+                    waivers = [
+                        change.Waiver {
+                            rule = "spec/*"
+                            scope = [ref.Component("core")]
+                            reason = "Invalid non-waivable category."
+                        }
+                    ]
+                }
+            "#,
+        );
 
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let challenged: Vec<_> = bundle

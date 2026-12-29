@@ -10,11 +10,11 @@ use http::{http_raw_request, spawn_http_server};
 #[test]
 fn serve_uses_embedded_workbench_outside_the_checkout() {
     let repo = TestRepo::new();
-    repo.with_kcl_mod("workbench", &[]).spec(
-        "system.k",
-        r#"import ael
-ael.Component("fixture") { title = "Fixture", statement = "Serve the Workbench." }
-"#,
+    repo.with_kcl_mod("workbench", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("fixture") { title = "Fixture", statement = "Serve the Workbench." }
+        "#,
     );
     assert!(!repo.root().join("ui/dist").exists());
     let (_guard, addr) = spawn_http_server(repo.root(), &[]);

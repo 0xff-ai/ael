@@ -12,6 +12,7 @@ gix.workspace = true
 tempfile.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+unindent.workspace = true
 
 [lints]
 workspace = true

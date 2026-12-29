@@ -914,32 +914,34 @@ fn relocated_pinned_symbols_retain_pin_kind_badges_in_context() {
         "[package]\nname = \"ctx_reloc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .with_kcl_mod("ctx_reloc", &[])
-    .spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("core") {
-    title = "Core", statement = "Core."
-    preserves = [ref.Invariant("safe")]
-    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
-}
-ael.Operation("run") {
-    owner = ref.Component("core")
-    title = "Run", statement = "Run.", preserves = [ref.Invariant("safe")]
-    binds = [impl.Bind {code = [impl.Symbol("run_task")]}]
-}
-ael.Invariant("safe") {
-    category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("core")]
-    binds = [impl.Bind {verifiers = [impl.Symbol("verifies_run_task")]}]
-}
-"#,
-        ),
-    )
-    .write("src/lib.rs", "pub mod a;\n")
-    .write("src/a.rs", "pub fn run_task() -> i32 { 1 }\n")
-    .write(
-        "tests/t1.rs",
-        "#[test]\nfn verifies_run_task() { assert_eq!(ctx_reloc::a::run_task(), 1); }\n",
+    .write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") {
+                title = "Core", statement = "Core."
+                preserves = [ref.Invariant("safe")]
+                binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+            }
+            ael.Operation("run") {
+                owner = ref.Component("core")
+                title = "Run", statement = "Run.", preserves = [ref.Invariant("safe")]
+                binds = [impl.Bind {code = [impl.Symbol("run_task")]}]
+            }
+            ael.Invariant("safe") {
+                category = "safety", title = "Safe", statement = "Safe.", scope = [ref.Component("core")]
+                binds = [impl.Bind {verifiers = [impl.Symbol("verifies_run_task")]}]
+            }
+
+            //- src/lib.rs
+            pub mod a;
+
+            //- src/a.rs
+            pub fn run_task() -> i32 { 1 }
+
+            //- tests/t1.rs
+            #[test]
+            fn verifies_run_task() { assert_eq!(ctx_reloc::a::run_task(), 1); }
+        "#,
     );
 
     let mut eng = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -990,32 +992,34 @@ fn symbol_focused_contract_on_test_file_scopes_verifiers_to_focus() {
         "[package]\nname = \"focus_verif\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .with_kcl_mod("focus_verif", &[])
-    .spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Invariant("inv_a") {
-    category = "safety"
-    title = "A"
-    statement = "A."
-    scope = [ref.Component("core")]
-    binds = [impl.Bind {verifiers = [impl.Symbol("test_a")]}]
-}
-ael.Invariant("inv_b") {
-    category = "safety"
-    title = "B"
-    statement = "B."
-    scope = [ref.Component("core")]
-    binds = [impl.Bind {verifiers = [impl.Symbol("test_b")]}]
-}
-"#,
-        ),
-    )
-    .write("src/lib.rs", "pub fn run() -> i32 { 1 }\n")
-    .write(
-        "tests/foo.rs",
-        "#[test]\nfn test_a() { assert_eq!(focus_verif::run(), 1); }\n#[test]\nfn test_b() { assert_eq!(focus_verif::run(), 1); }\n",
+    .write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Invariant("inv_a") {
+                category = "safety"
+                title = "A"
+                statement = "A."
+                scope = [ref.Component("core")]
+                binds = [impl.Bind {verifiers = [impl.Symbol("test_a")]}]
+            }
+            ael.Invariant("inv_b") {
+                category = "safety"
+                title = "B"
+                statement = "B."
+                scope = [ref.Component("core")]
+                binds = [impl.Bind {verifiers = [impl.Symbol("test_b")]}]
+            }
+
+            //- src/lib.rs
+            pub fn run() -> i32 { 1 }
+
+            //- tests/foo.rs
+            #[test]
+            fn test_a() { assert_eq!(focus_verif::run(), 1); }
+            #[test]
+            fn test_b() { assert_eq!(focus_verif::run(), 1); }
+        "#,
     );
     repo.commit("baseline");
 
@@ -1044,39 +1048,46 @@ fn flow_code_label_anchor_scopes_to_participating_components_in_context() {
         "[package]\nname = \"flow_lbl\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .with_kcl_mod("flow_lbl", &[])
-    .spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("cart") {
-    title = "Cart"
-    statement = "Cart."
-    binds = [impl.Bind {code = [impl.Glob("src/cart.rs"), impl.File("src/lib.rs")]}]
-}
-ael.Component("billing") { title = "Billing", statement = "Billing.", binds = [impl.Bind {code = [impl.Glob("src/billing.rs")]}] }
-ael.Component("admin") { title = "Admin", statement = "Unrelated admin.", binds = [impl.Bind {code = [impl.Glob("src/admin.rs")]}] }
-ael.Operation("start") { owner = ref.Component("cart"), title = "Start", statement = "Start." }
-ael.Operation("charge") { owner = ref.Component("billing"), title = "Charge", statement = "Charge." }
-ael.Flow("checkout") {
-    title = "Checkout", statement = "Checkout flow."
-    mode = "pipeline"
-    trigger = "User checks out."
-    steps = [
-        ref.Operation("start")
-        ref.Operation("charge")
-    ]
-    binds = [impl.Bind {code = [impl.Label("tx")]}]
-}
-"#,
-        ),
-    )
-    .write(
-        "src/lib.rs",
-        "pub mod cart;\npub mod billing;\npub mod admin;\n",
-    )
-    .write("src/cart.rs", "// @ael-label tx\npub fn start() {}\n")
-    .write("src/billing.rs", "pub fn charge() {}\n")
-    .write("src/admin.rs", "// @ael-label tx\npub fn audit() {}\n");
+    .write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("cart") {
+                title = "Cart"
+                statement = "Cart."
+                binds = [impl.Bind {code = [impl.Glob("src/cart.rs"), impl.File("src/lib.rs")]}]
+            }
+            ael.Component("billing") { title = "Billing", statement = "Billing.", binds = [impl.Bind {code = [impl.Glob("src/billing.rs")]}] }
+            ael.Component("admin") { title = "Admin", statement = "Unrelated admin.", binds = [impl.Bind {code = [impl.Glob("src/admin.rs")]}] }
+            ael.Operation("start") { owner = ref.Component("cart"), title = "Start", statement = "Start." }
+            ael.Operation("charge") { owner = ref.Component("billing"), title = "Charge", statement = "Charge." }
+            ael.Flow("checkout") {
+                title = "Checkout", statement = "Checkout flow."
+                mode = "pipeline"
+                trigger = "User checks out."
+                steps = [
+                    ref.Operation("start")
+                    ref.Operation("charge")
+                ]
+                binds = [impl.Bind {code = [impl.Label("tx")]}]
+            }
+
+            //- src/lib.rs
+            pub mod cart;
+            pub mod billing;
+            pub mod admin;
+
+            //- src/cart.rs
+            // @ael-label tx
+            pub fn start() {}
+
+            //- src/billing.rs
+            pub fn charge() {}
+
+            //- src/admin.rs
+            // @ael-label tx
+            pub fn audit() {}
+        "#,
+    );
     repo.commit("baseline");
 
     let mut eng = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1109,16 +1120,16 @@ fn incremental_check_baseline_matches_directory_file_anchor_and_classifies_compi
         "[package]\nname = \"inc_dir\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .with_kcl_mod("inc_dir", &[])
-    .spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Operation("op") { owner = ref.Component("core"), title = "Op", statement = "Op.", binds = [impl.Bind {code = [impl.File("src")]}] }
-"#,
-        ),
-    )
-    .write("src/lib.rs", "pub fn op() {}\n");
+    .write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Operation("op") { owner = ref.Component("core"), title = "Op", statement = "Op.", binds = [impl.Bind {code = [impl.File("src")]}] }
+
+            //- src/lib.rs
+            pub fn op() {}
+        "#,
+    );
     repo.commit("baseline with dir anchor");
 
     repo.write("src/lib.rs", "pub fn op() { let _ = 1; }\n");
@@ -1151,27 +1162,31 @@ ael.Operation("op") { owner = ref.Component("core"), title = "Op", statement = "
             "[package]\nname = \"inc_broken\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .with_kcl_mod("inc_broken", &[])
-        .spec("kcl.mod", "not valid toml = [\n")
-        .spec(
-            "system.k",
-            "import ael\nael.Component(\"c\") { title = \"C\", statement = \"C.\" }\n",
-        )
-        .write("src/lib.rs", "pub fn x() {}\n");
+        .write_fixture(
+            r#"
+                //- .ael/kcl.mod
+                not valid toml = [
+
+                //- .ael/system.k
+                ael.Component("c") { title = "C", statement = "C." }
+
+                //- src/lib.rs
+                pub fn x() {}
+            "#,
+        );
     broken.commit("broken baseline");
 
-    broken.with_kcl_mod("inc_broken", &[]).spec(
-        "system.k",
-        &ael_testkit::kcl(
-            r#"
-ael.Component("c") { title = "C", statement = "C.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Operation("op") {
-    owner = ref.Component("c")
-    title = "Op"
-    statement = "Op."
-    binds = [impl.Bind {code = [impl.Symbol("missing_sym")]}]
-}
-"#,
-        ),
+    broken.with_kcl_mod("inc_broken", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("c") { title = "C", statement = "C.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+            ael.Operation("op") {
+                owner = ref.Component("c")
+                title = "Op"
+                statement = "Op."
+                binds = [impl.Bind {code = [impl.Symbol("missing_sym")]}]
+            }
+        "#,
     );
     let mut eng = Engine::new(EngineConfig::new(broken.root())).unwrap();
     let err = eng

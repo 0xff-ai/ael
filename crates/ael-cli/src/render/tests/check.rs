@@ -1,19 +1,19 @@
 use crate::render;
 use ael_engine::{CheckOptions, ContextOptions, Engine, EngineConfig, ShowQuery};
-use ael_testkit::{TestRepo, kcl};
+use ael_testkit::TestRepo;
 
 #[test]
 fn partial_reports_warn_and_keep_healthy_entities() {
     let repo = TestRepo::non_git();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            "import ael\nael.Component(\"healthy\") { title = \"Fixture\", statement = \"Healthy component.\" }\n",
-        )
-        .spec(
-            "broken/bad.k",
-            "import ael\nael.Component(\"broken\") { unknown_field = true }\n",
-        );
+    repo.with_kcl_mod("repo", &[]).write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("healthy") { title = "Fixture", statement = "Healthy component." }
+
+            //- .ael/broken/bad.k
+            ael.Component("broken") { unknown_field = true }
+        "#,
+    );
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let target = "component.healthy";
     for rendered in [
@@ -33,29 +33,36 @@ fn partial_reports_warn_and_keep_healthy_entities() {
 fn check_reports_resolved_verifiers_and_actionable_guidance() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("demo", &[])
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
-ael.Invariant("safe") {
-    category = "safety"
-    title = "Fixture"
-    statement = "Safety invariant."
-    scope = [ref.Component("core")]
-    binds = [impl.Bind {verifiers = [impl.Symbol("test_present"), impl.Symbol("test_missing")]}]
-}
-ael.Operation("run") {
-    owner = ref.Component("core")
-    title = "Fixture"
-    statement = "Run work."
-    preserves = [ref.Invariant("safe")]
-    binds = [impl.Bind {code = [impl.Symbol("run_work")]}]
-}
-"#),
-        )
-        .write("src/core/mod.rs", "pub fn run_work() -> i32 { 1 }\n")
-        .write("src/lib.rs", "pub mod core;\n")
-        .write("tests/core_tests.rs", "#[test]\nfn test_present() {}\n");
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+                ael.Invariant("safe") {
+                    category = "safety"
+                    title = "Fixture"
+                    statement = "Safety invariant."
+                    scope = [ref.Component("core")]
+                    binds = [impl.Bind {verifiers = [impl.Symbol("test_present"), impl.Symbol("test_missing")]}]
+                }
+                ael.Operation("run") {
+                    owner = ref.Component("core")
+                    title = "Fixture"
+                    statement = "Run work."
+                    preserves = [ref.Invariant("safe")]
+                    binds = [impl.Bind {code = [impl.Symbol("run_work")]}]
+                }
+
+                //- src/core/mod.rs
+                pub fn run_work() -> i32 { 1 }
+
+                //- src/lib.rs
+                pub mod core;
+
+                //- tests/core_tests.rs
+                #[test]
+                fn test_present() {}
+            "#,
+        );
     repo.commit("baseline");
 
     let report = Engine::new(EngineConfig::new(repo.root()))

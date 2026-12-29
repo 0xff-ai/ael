@@ -138,7 +138,12 @@ fn config_discovery() {
     assert!(matches!(e.scan_report(&opts), Err(InvalidInput(_))));
     assert!(matches!(e.vet(&Default::default()), Err(InvalidInput(_))));
     configure(&r, "experimental=['lang:rust']");
-    r.spec("bad.k", "import ael\nael.Component(");
+    r.write_fixture(
+        r#"
+            //- .ael/bad.k
+            ael.Component(
+        "#,
+    );
     let mut features = workspace_features(r.root()).unwrap().into_iter();
     assert!(features.any(|f| f.id == "lang:rust" && f.enabled));
 }
@@ -175,7 +180,12 @@ fn config_live_cache() {
 fn config_compile_and_ignore() {
     let mut r = minimal();
     configure(&r, "experimental=['lang:unknown']");
-    r.spec("system.k", "import ael\nael.Component(");
+    r.write_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component(
+        "#,
+    );
     let bad = commit(&mut r);
     crate::write_minimal_workspace(&r);
     let mut e = open_engine(&r);

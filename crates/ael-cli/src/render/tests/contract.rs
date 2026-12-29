@@ -3,7 +3,7 @@ use crate::render;
 use ael_engine::{EditContract, EditContractItem, Engine, HistoryBatch, HistoryBatchItem};
 use ael_model::views::{FileKind, ItemError, ItemErrorCode};
 use ael_testkit::{
-    TestRepo, kcl,
+    TestRepo,
     middleware::{AUTH, HMAC, middleware_repo, scope_repo},
 };
 
@@ -75,19 +75,23 @@ fn contract_verify_section_and_also_in_scope_cover_file_component_and_unowned_sc
 fn contract_of_a_non_code_check_file_lists_its_own_check() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("other_fixture", &[])
-        .write("src/lib.rs", "pub fn serve() {}\n")
-        .write("proofs/api.tla", "---- MODULE api ----\n====\n")
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("api") { title = "Fixture", statement = "API.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Operation("serve") {
-    owner = ref.Component("api")
-    title = "Fixture"
-    statement = "Serve."
-    binds = [impl.Bind {code = [impl.Symbol("serve")], verifiers = [impl.File("proofs/api.tla")]}]
-}
-"#),
+        .write_fixture(
+            r#"
+                //- src/lib.rs
+                pub fn serve() {}
+
+                //- proofs/api.tla
+                ---- MODULE api ----
+                ====
+
+                //- .ael/system.k
+                ael.Component("api") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Operation("serve") {
+                    owner = ref.Component("api")
+                    **_doc
+                    binds = [impl.Bind {code = [impl.Symbol("serve")], verifiers = [impl.File("proofs/api.tla")]}]
+                }
+            "#,
         );
     let (proof, md) = scope_contract(&mut engine(&repo), "proofs/api.tla");
     assert_eq!(proof.kind, FileKind::Other);
@@ -164,9 +168,11 @@ fn middleware_contract_batches_history_prospective_files_and_partial_warnings() 
             .contains("(does not exist yet)")
     );
 
-    repo.spec(
-        "broken/bad.k",
-        "import ael\nael.Component(\"broken\") { unknown_field = true }\n",
+    repo.write_fixture(
+        r#"
+            //- .ael/broken/bad.k
+            ael.Component("broken") { unknown_field = true }
+        "#,
     );
     let (_, partial) = scope_contract(&mut engine(&repo), AUTH);
     assert!(

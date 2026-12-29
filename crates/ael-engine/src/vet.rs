@@ -1029,7 +1029,7 @@ impl VetReport {
 
 #[cfg(test)]
 mod tests {
-    use ael_testkit::{TestRepo, kcl, kcl_change};
+    use ael_testkit::TestRepo;
 
     use crate::{Engine, EngineConfig, VetOptions, init_workspace_with_auto_ignores};
 
@@ -1042,28 +1042,28 @@ mod tests {
             .write("src/umbrella/server.h", "#include \"../base/ae.h\"\n")
             .write("src/app/main.c", "#include \"../umbrella/server.h\"\n");
         init_workspace_with_auto_ignores(repo.root(), Some("c_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App"
-    statement = "Application entrypoint."
-    uses = [ref.Component("umbrella")]
-    forbids = [ref.Component("base")]
-    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
-}
-ael.Component("umbrella") {
-    title = "Umbrella"
-    statement = "Shared umbrella header."
-    uses = [ref.Component("base")]
-    binds = [impl.Bind {code = [impl.Glob("src/umbrella/**")]}]
-}
-ael.Component("base") {
-    title = "Base"
-    statement = "Low-level base."
-    binds = [impl.Bind {code = [impl.Glob("src/base/**")]}]
-}
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("app") {
+                    title = "App"
+                    statement = "Application entrypoint."
+                    uses = [ref.Component("umbrella")]
+                    forbids = [ref.Component("base")]
+                    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
+                }
+                ael.Component("umbrella") {
+                    title = "Umbrella"
+                    statement = "Shared umbrella header."
+                    uses = [ref.Component("base")]
+                    binds = [impl.Bind {code = [impl.Glob("src/umbrella/**")]}]
+                }
+                ael.Component("base") {
+                    title = "Base"
+                    statement = "Low-level base."
+                    binds = [impl.Bind {code = [impl.Glob("src/base/**")]}]
+                }
+            "#,
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1089,28 +1089,28 @@ ael.Component("base") {
         assert_eq!(report.failing_forbids.items[0].to, "base");
 
         // Iterative re-vet after a `.ael/` edit keeps SymbolIndex warm.
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App"
-    statement = "Updated statement."
-    uses = [ref.Component("umbrella")]
-    forbids = [ref.Component("base")]
-    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
-}
-ael.Component("umbrella") {
-    title = "Umbrella"
-    statement = "Shared umbrella header."
-    uses = [ref.Component("base")]
-    binds = [impl.Bind {code = [impl.Glob("src/umbrella/**")]}]
-}
-ael.Component("base") {
-    title = "Base"
-    statement = "Low-level base."
-    binds = [impl.Bind {code = [impl.Glob("src/base/**")]}]
-}
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("app") {
+                    title = "App"
+                    statement = "Updated statement."
+                    uses = [ref.Component("umbrella")]
+                    forbids = [ref.Component("base")]
+                    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
+                }
+                ael.Component("umbrella") {
+                    title = "Umbrella"
+                    statement = "Shared umbrella header."
+                    uses = [ref.Component("base")]
+                    binds = [impl.Bind {code = [impl.Glob("src/umbrella/**")]}]
+                }
+                ael.Component("base") {
+                    title = "Base"
+                    statement = "Low-level base."
+                    binds = [impl.Bind {code = [impl.Glob("src/base/**")]}]
+                }
+            "#,
         );
         let second = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(second.agreements.items.len(), 2);
@@ -1126,18 +1126,18 @@ ael.Component("base") {
         .write("src/b/b.ts", "export const b = 1;\n")
         .write("src/c/c.ts", "export const c = 2;\n");
         init_workspace_with_auto_ignores(repo.root(), Some("oneway_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("a") {
-    title = "A"
-    statement = "Declares use of B only."
-    uses = [ref.Component("b")]
-    binds = [impl.Bind {code = [impl.Glob("src/a/**")]}]
-}
-ael.Component("b") { title = "B", statement = "B module.", binds = [impl.Bind {code = [impl.Glob("src/b/**")]}] }
-ael.Component("c") { title = "C", statement = "C module.", binds = [impl.Bind {code = [impl.Glob("src/c/**")]}] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("a") {
+                    title = "A"
+                    statement = "Declares use of B only."
+                    uses = [ref.Component("b")]
+                    binds = [impl.Bind {code = [impl.Glob("src/a/**")]}]
+                }
+                ael.Component("b") { title = "B", statement = "B module.", binds = [impl.Bind {code = [impl.Glob("src/b/**")]}] }
+                ael.Component("c") { title = "C", statement = "C module.", binds = [impl.Bind {code = [impl.Glob("src/c/**")]}] }
+            "#,
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1190,13 +1190,13 @@ ael.Component("c") { title = "C", statement = "C module.", binds = [impl.Bind {c
         .write("src/util/c.ts", "export const c = 2;\n")
         .write("src/extra/d.ts", "export const d = 3;\n");
         init_workspace_with_auto_ignores(repo.root(), Some("partial_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("api") { title = "API", statement = "HTTP layer.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
-ael.Component("core") { title = "Core", statement = "Core domain.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
-ael.Component("util") { title = "Util", statement = "Helpers.", binds = [impl.Bind {code = [impl.Glob("src/util/**")]}] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("api") { title = "API", statement = "HTTP layer.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
+                ael.Component("core") { title = "Core", statement = "Core domain.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+                ael.Component("util") { title = "Util", statement = "Helpers.", binds = [impl.Bind {code = [impl.Glob("src/util/**")]}] }
+            "#,
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1239,21 +1239,21 @@ ael.Component("util") { title = "Util", statement = "Helpers.", binds = [impl.Bi
         )
         .write("src/db/secret.ts", "export const secret = 1;\n");
         init_workspace_with_auto_ignores(repo.root(), Some("waiver_demo"), &[], &[]).unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("app") {
-    title = "App"
-    statement = "Application layer."
-    forbids = [ref.Component("db")]
-    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
-}
-ael.Component("db") {
-    title = "DB"
-    statement = "Database layer."
-    binds = [impl.Bind {code = [impl.Glob("src/db/**")]}]
-}
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("app") {
+                    title = "App"
+                    statement = "Application layer."
+                    forbids = [ref.Component("db")]
+                    binds = [impl.Bind {code = [impl.Glob("src/app/**")]}]
+                }
+                ael.Component("db") {
+                    title = "DB"
+                    statement = "Database layer."
+                    binds = [impl.Bind {code = [impl.Glob("src/db/**")]}]
+                }
+            "#,
         );
         repo.commit("initial");
 
@@ -1263,25 +1263,23 @@ ael.Component("db") {
         assert_eq!(before.failing_forbids.total, 1);
 
         // With active Change waiver: Failing forbids is empty (matching `ael check`).
-        repo.spec(
-            "changes/migrate_db.k",
-            &kcl_change(
-                r#"
-change.Change("migrate_db") {
-    title = "Migrate DB boundary"
-    statement = "Temporarily waive legacy app -> db import while migrating."
-    rationale = "Tracked DB boundary migration."
-    base = "HEAD"
-    waivers = [
-        change.Waiver {
-            rule = "arch/forbidden-dep"
-            scope = [ref.Component("app")]
-            reason = "Tracked migration"
-        }
-    ]
-}
-"#,
-            ),
+        repo.write_fixture(
+            r#"
+                //- .ael/changes/migrate_db.k
+                change.Change("migrate_db") {
+                    title = "Migrate DB boundary"
+                    statement = "Temporarily waive legacy app -> db import while migrating."
+                    rationale = "Tracked DB boundary migration."
+                    base = "HEAD"
+                    waivers = [
+                        change.Waiver {
+                            rule = "arch/forbidden-dep"
+                            scope = [ref.Component("app")]
+                            reason = "Tracked migration"
+                        }
+                    ]
+                }
+            "#,
         );
         let after = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(
@@ -1295,25 +1293,29 @@ change.Change("migrate_db") {
     fn vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision() {
         let repo = TestRepo::new();
         repo.with_kcl_mod("mixed_repo", &[]);
-        repo.write("src/core/a.ts", "export const a = 1;\n");
-        repo.write(
-            "src/api/index.ts",
-            "import { a } from '../core/a';\nexport const v = a;\n",
-        );
-        repo.write("native/b.h", "int b(void);\n");
-        repo.write(
-            "native/a.c",
-            "#include \"b.h\"\nint a(void) { return b(); }\n",
-        );
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Core TS.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
-ael.Component("api") { title = "API", statement = "API TS.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
-ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Component("native_a") { title = "Native A", statement = "C caller.", binds = [impl.Bind {code = [impl.Glob("native/a.c")]}] }
-ael.Component("native_b") { title = "Native B", statement = "C callee.", binds = [impl.Bind {code = [impl.Glob("native/b.h")]}] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- src/core/a.ts
+                export const a = 1;
+
+                //- src/api/index.ts
+                import { a } from '../core/a';
+                export const v = a;
+
+                //- native/b.h
+                int b(void);
+
+                //- native/a.c
+                #include "b.h"
+                int a(void) { return b(); }
+
+                //- .ael/system.k
+                ael.Component("core") { title = "Core", statement = "Core TS.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+                ael.Component("api") { title = "API", statement = "API TS.", binds = [impl.Bind {code = [impl.Glob("src/api/**")]}] }
+                ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Component("native_a") { title = "Native A", statement = "C caller.", binds = [impl.Bind {code = [impl.Glob("native/a.c")]}] }
+                ael.Component("native_b") { title = "Native B", statement = "C callee.", binds = [impl.Bind {code = [impl.Glob("native/b.h")]}] }
+            "#,
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1371,11 +1373,11 @@ ael.Component("native_b") { title = "Native B", statement = "C callee.", binds =
             format!("{kcl_mod}\n[ael]\nignore = [\"src/other.c\"]\n"),
         )
         .unwrap();
-        repo.spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("comp_a") { title = "A", statement = "A component.", binds = [impl.Bind {code = [impl.Glob("src/a.c")]}] }
-"#),
+        repo.write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("comp_a") { title = "A", statement = "A component.", binds = [impl.Bind {code = [impl.Glob("src/a.c")]}] }
+            "#,
         );
         for i in 0..6 {
             repo.write("src/a.c", &format!("int a(void) {{ return {i}; }}\n"));

@@ -9,20 +9,17 @@ const SECRET: &str = "let body_marker = 41;";
 fn fixture() -> TestRepo {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("fixture", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("fixture") { title = "Fixture", statement = "Fixture.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
-ael.Operation("tick") {
-    owner = ref.Component("fixture")
-    title = "Tick"
-    statement = "Tick."
-    binds = [impl.Bind {code = [impl.Symbol("tick")]}]
-}
-"#,
+        .write_fixture(
+            r#"
+                //- .ael/system.k
+                ael.Component("fixture") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                ael.Operation("tick") {
+                    owner = ref.Component("fixture")
+                    title = "Tick"
+                    statement = "Tick."
+                    binds = [impl.Bind {code = [impl.Symbol("tick")]}]
+                }
+            "#,
         )
         .write(
             "src/lib.rs",

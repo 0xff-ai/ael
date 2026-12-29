@@ -1165,11 +1165,20 @@ mod tests {
     fn fixture_repo() -> TestRepo {
         let mut repo = TestRepo::new();
         repo.with_kcl_mod("fixture", &[])
-            .spec(
-                "system.k",
-                "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"fixture\") { title = \"Fixture\", statement = \"Fixture.\", binds = [impl.Bind {code = [impl.Glob(\"src/**\")]}] }\nael.Operation(\"tick\") {\n    owner = ref.Component(\"fixture\")\n    title = \"Fixture\"\n    statement = \"Tick.\"\n    binds = [impl.Bind {code = [impl.Symbol(\"tick\")]}]\n}\n",
-            )
-            .write("src/lib.rs", "pub fn tick() {}\n");
+            .write_fixture(
+                r#"
+                    //- .ael/system.k
+                    ael.Component("fixture") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+                    ael.Operation("tick") {
+                        owner = ref.Component("fixture")
+                        **_doc
+                        binds = [impl.Bind {code = [impl.Symbol("tick")]}]
+                    }
+
+                    //- src/lib.rs
+                    pub fn tick() {}
+                "#,
+            );
         repo.commit("init");
         repo
     }
