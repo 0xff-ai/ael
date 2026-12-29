@@ -73,7 +73,7 @@ fn parse_input(grammar: &tree_sitter::Language, source: &str) -> Option<Tree> {
     loop {
         let tree = parse_tree(grammar, &text)?;
         let mut changed = false;
-        if text.contains("\\\"\"\"") {
+        if text.contains("\\\"\"\"") || text.contains("b\"") || text.contains("c\"") {
             tree.root_node().walk_preorder(|node| {
                 // Past a premature closer the tree can mistake a raw string for another block.
                 if changed {
@@ -82,6 +82,18 @@ fn parse_input(grammar: &tree_sitter::Language, source: &str) -> Option<Tree> {
                 if node.kind() == "block_string" && node.text(&text).ends_with("\\\"\"\"") {
                     let end = node.end_byte();
                     text.to_mut().replace_range(end - 2..end, "  ");
+                    changed = true;
+                } else if node.kind() == "identifier"
+                    && matches!(node.text(&text), "b" | "c")
+                    && text[node.end_byte()..].starts_with('"')
+                    && let Some(len) = framed_len(&text[node.start_byte()..])
+                {
+                    // Grammar 0.1 splits multiline byte and C literals into a tag and
+                    // an interpolated string. A raw token keeps the original byte range.
+                    let start = node.start_byte();
+                    let inner = text[start + 2..start + len - 1].replace('"', " ");
+                    text.to_mut()
+                        .replace_range(start..start + len, &format!("r\"{inner}\""));
                     changed = true;
                 }
                 true
@@ -780,34 +792,98 @@ fn raw_string_len(text: &str) -> Option<usize> {
     Some(3 + 2 * hashes.len() + inner.find(&format!("\"{hashes}"))?)
 }
 
-// Grammar 0.1 requires an ordinary string. Mask delimiters, not newlines or source positions.
-fn padded_title(text: &str) -> Option<String> {
-    if let Some(len) = raw_string_len(text) {
-        let inner = text[1..len - 1].replace(['"', '\\', '$'], " ");
-        return Some(format!("\"{inner}\""));
+// The text following '$' is either another dollar, a balanced hole, or ordinary text.
+// Titles keep the whole hole verbatim; block strings expose it to the parser.
+fn interpolation_len(tail: &str) -> Option<usize> {
+    if tail.starts_with('{') {
+        framed_len(tail)
+    } else {
+        Some(usize::from(tail.starts_with('$')))
     }
-    let (rest, block) = match text.strip_prefix("\"\"\"") {
-        Some(rest) => (rest, true),
-        None => (text.strip_prefix('"')?, false),
+}
+
+fn framed_len(tail: &str) -> Option<usize> {
+    enum Frame {
+        Hole,
+        Text,
+        Block,
+        Bytes,
+        Char,
+    }
+    use Frame::*;
+
+    let bytes = tail.as_bytes();
+    let (frame, mut i) = match bytes {
+        [b'{', ..] => (Hole, 1),
+        [b'b' | b'c', b'"', ..] => (Bytes, 2),
+        [b'"', b'"', b'"', ..] => (Block, 3),
+        [b'"', ..] => (Text, 1),
+        _ => return None,
     };
-    let mut chars = rest.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
+    let mut closing = vec![frame];
+    while let Some(frame) = closing.last() {
+        let byte = *bytes.get(i)?;
+        match (frame, byte) {
+            (_, b'\\') => i += 1,
+            (Text | Block, b'$') => match bytes.get(i + 1) {
+                Some(b'$') => i += 1,
+                Some(b'{') => {
+                    closing.push(Hole);
+                    i += 1;
+                }
+                _ => {}
+            },
+            (Hole, b'{') => closing.push(Hole),
+            (Hole, b'r' | b'b' | b'c') => {
+                // A trailing letter in a tag, including r#r, is not a literal prefix.
+                let prev = bytes[i - 1];
+                if prev.is_ascii()
+                    && !prev.is_ascii_alphanumeric()
+                    && prev != b'_'
+                    && !tail[..i].ends_with("r#")
+                {
+                    if byte == b'r' {
+                        if let Some(len) = raw_string_len(&tail[i..]) {
+                            i += len - 1;
+                        }
+                    } else if bytes.get(i + 1) == Some(&b'"') {
+                        closing.push(Bytes);
+                        i += 1;
+                    }
+                }
             }
-            '"' if block && rest[i..].starts_with("\"\"\"") => {
-                let inner = rest[..i].replace(['"', '\\', '$'], " ");
-                return Some(format!("\"  {inner}  \""));
+            (Hole | Block, b'"') if tail[i..].starts_with("\"\"\"") => {
+                if matches!(frame, Block) {
+                    closing.pop();
+                } else {
+                    closing.push(Block);
+                }
+                i += 2;
             }
-            '"' if !block => {
-                let title = &text[..i + 2];
-                return title.contains('$').then(|| title.replace('$', " "));
+            (Hole, b'"') => closing.push(Text),
+            (Hole, b'\'') => closing.push(Char),
+            (Hole, b'}') | (Text | Bytes, b'"') | (Char, b'\'') => {
+                closing.pop();
             }
             _ => {}
         }
+        i += 1;
     }
-    None
+    Some(i)
+}
+
+// Grammar 0.1 requires an ordinary string. Mask delimiters, not newlines or source positions.
+fn padded_title(text: &str) -> Option<String> {
+    let mask = |len| {
+        let inner = text[1..len - 1].replace(['"', '\\', '$'], " ");
+        format!("\"{inner}\"")
+    };
+    if let Some(len) = raw_string_len(text) {
+        return Some(mask(len));
+    }
+    text.strip_prefix('"')?;
+    let len = framed_len(text)?;
+    (text.starts_with("\"\"\"") || text[..len].contains('$')).then(|| mask(len))
 }
 
 // Manifests and test titles are data. Decode escapes, but never evaluate interpolation.
@@ -819,30 +895,42 @@ fn literal(node: Node<'_>, src: &str) -> Option<String> {
     if let Some(raw) = text.strip_prefix('r') {
         return Some(strip_quotes(raw.trim_matches('#')).to_owned());
     }
-    let content = if let Some(block) = text.strip_prefix("\"\"\"") {
+    let normalized;
+    let (content, margin) = if let Some(block) = text.strip_prefix("\"\"\"") {
         // The closing line defines the margin, not the least-indented content line.
-        let block = block
+        normalized = block
             .strip_suffix("\"\"\"")?
             .replace("\r\n", "\n")
             .replace('\r', "\n");
-        let mut lines = block.split('\n');
-        lines.next()?;
-        let margin = lines.next_back()?;
-        let lines = lines
-            .map(|line| {
-                line.strip_prefix(margin)
-                    .or_else(|| margin.starts_with(line).then_some(""))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Cow::Owned(lines.join("\n"))
+        let (body, margin) = normalized.rsplit_once('\n')?;
+        (body.split_once('\n').map_or("", |(_, text)| text), margin)
     } else {
-        Cow::Borrowed(strip_quotes(text))
+        (strip_quotes(text), "")
     };
     let mut value = String::new();
-    let mut chars = content.chars().peekable();
+    let mut chars = content.chars();
+    let mut indent = margin.chars();
     while let Some(ch) = chars.next() {
+        // Only outer line breaks restart indentation, not newlines inside a hole.
+        if ch == '\n' {
+            indent = margin.chars();
+        } else if let Some(expected) = indent.next() {
+            if ch != expected {
+                return None;
+            }
+            continue;
+        }
+        if ch == '$' {
+            value.push('$');
+            let rest = chars.as_str();
+            let len = interpolation_len(rest)?;
+            if rest.starts_with('{') {
+                value.push_str(&rest[..len]);
+            }
+            chars = rest[len..].chars();
+            continue;
+        }
         value.push(match ch {
-            '$' if chars.next_if_eq(&'$').is_some() => '$',
             '\\' => match chars.next()? {
                 'n' => '\n',
                 't' => '\t',
@@ -851,7 +939,8 @@ fn literal(node: Node<'_>, src: &str) -> Option<String> {
                 'x' => char::from(
                     (chars.next()?.to_digit(16)? * 16 + chars.next()?.to_digit(16)?) as u8,
                 ),
-                'u' if chars.next_if_eq(&'{').is_some() => {
+                'u' if chars.as_str().starts_with('{') => {
+                    chars.next();
                     let digits: String = chars.by_ref().take_while(|&c| c != '}').collect();
                     char::from_u32(u32::from_str_radix(&digits, 16).ok()?)?
                 }

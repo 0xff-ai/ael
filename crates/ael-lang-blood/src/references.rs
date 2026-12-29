@@ -155,36 +155,31 @@ pub(super) fn expose_interpolations(tree: &Tree, src: &str) -> Option<String> {
         return None;
     }
     let mut rewritten = None;
+    let mut end = 0;
     tree.root_node().walk_preorder(|node| {
+        if node.start_byte() < end {
+            return false;
+        }
         if node.kind() != "block_string" || !node.text(src).contains('$') {
             return true;
         }
+        // The grammar can close the outer token at a nested block's opening quotes.
+        let Some(len) = super::framed_len(&src[node.start_byte()..]) else {
+            return false;
+        };
+        end = node.start_byte() + len;
         let bytes = rewritten.get_or_insert_with(|| src.as_bytes().to_vec());
         let mut i = node.start_byte() + 1;
-        let mut closing = Vec::new();
-        while i + 1 < node.end_byte() {
-            match (closing.last().copied(), bytes[i]) {
-                (_, b'\\') => i += 1,
-                (None | Some(b'"'), b'$') => match bytes[i + 1] {
-                    b'$' => i += 1,
-                    b'{' => {
-                        closing.push(b'}');
-                        i += 1;
-                    }
-                    _ => {}
-                },
-                (None, b'"') => bytes[i] = b' ',
-                (Some(b'}'), b'{') => closing.push(b'}'),
-                (Some(b'}'), b'r') => {
-                    // Raw strings have matching hash counts and no escapes or interpolation.
-                    if let Some(len) = super::raw_string_len(&src[i..node.end_byte()]) {
-                        i += len - 1;
-                    }
+        while i + 1 < end {
+            match bytes[i] {
+                b'\\' => i += 1,
+                b'$' => {
+                    let Some(len) = super::interpolation_len(&src[i + 1..end]) else {
+                        break;
+                    };
+                    i += len;
                 }
-                (Some(b'}'), quote @ (b'"' | b'\'')) => closing.push(quote),
-                (Some(end), byte) if end == byte => {
-                    closing.pop();
-                }
+                b'"' => bytes[i] = b' ',
                 _ => {}
             }
             i += 1;

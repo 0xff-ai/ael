@@ -816,12 +816,21 @@ fn literal_titles_and_colliding_slugs_produce_independent_verifiers() {
                 and ${USER}
                 """ { assert true }
             test "keeps ${} and $if" { assert true }
+            test "keeps ${r"\xZZ"}" { assert true }
+            test "keeps ${r#r"a\"b"}" { assert true }
+            test """
+                ${{ "}\x62" }}\x41
+                """ { assert true }
+            test """
+                reads ${
+42}
+                """ { assert true }
         "##,
         ),
     ]);
     let file = "checks.blood";
     assert!(i.parse_recovery_summaries().next().is_none());
-    assert_eq!(i.file_test_entries(file).len(), 7);
+    assert_eq!(i.file_test_entries(file).len(), 11);
     for name in [
         "app.test.parse_args",
         "app.test.parse_args_2",
@@ -830,12 +839,37 @@ fn literal_titles_and_colliding_slugs_produce_independent_verifiers() {
         "app.name_quoted_home_escapes",
         "app.handles_home_and_user",
         "app.keeps_and_if",
+        "app.keeps_r_xzz",
+        "app.keeps_r_r_a_b",
+        "app.x62_a",
+        "app.reads_42",
     ] {
         let hits = i.resolve_verification_target_in(Some(file), name);
         assert_eq!(hits.len(), 1, "{name}");
         assert!(hits[0].is_test_entry());
     }
     assert_eq!(i.file_inline_test_imports(file).count(), 1);
+}
+
+#[test]
+fn test_titles_keep_nested_byte_and_block_literals_verbatim() {
+    let file = "titles.blood";
+    let i = REGISTRY.test_index(&[(
+        file,
+        r#"
+        test "keeps ${b"${"}" { assert true }
+        test "block ${"""
+            " quoted \x41
+            """} kept" { assert true }
+    "#,
+    )]);
+    for name in ["keeps_b", "block_quoted_x41_kept"] {
+        assert_eq!(
+            i.resolve_verification_target_in(Some(file), name).len(),
+            1,
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -1796,6 +1830,50 @@ fn pattern_heads_and_interpolated_constants_are_uses_but_binders_are_not() {
         i.imports("assert.blood"),
         [vec!["model.blood"], vec!["model.blood"]]
     );
+}
+
+#[test]
+fn multiline_byte_and_c_strings_are_opaque_and_keep_their_bytes() {
+    let file = "check.blood";
+    let code = r#"test "payload" {
+        assert b"x
+${PORT + 2}".len() == 13u64
+        let _ = c"start
+  \"quoted\""
+        done()
+    }"#;
+    let mut i = REGISTRY.test_index(&[(file, code)]);
+    let before = i.file_test_entries(file)[0].body_hash().unwrap().to_owned();
+    i.replace_file(file, &code.replace("PORT + 2", "PORT+2"));
+    assert_ne!(i.file_test_entries(file)[0].body_hash().unwrap(), before);
+    let uses: Vec<_> = i
+        .file_inline_test_imports(file)
+        .map(|s| (s.qualified.as_str(), s.start_line()))
+        .collect();
+    assert_eq!(uses, [("done", 6)]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+}
+
+#[test]
+fn nested_block_strings_preserve_literal_comments_and_outer_references() {
+    let file = "nested.blood";
+    let code = r#"test "nested" {
+        let s = """
+        ${"""
+            // red
+            """}
+        $END
+        """
+        assert s == "// red\nend"
+    }"#;
+    let mut i = REGISTRY.test_index(&[(file, code), ("value.blood", r#"const END: str = "end""#)]);
+    let before = i.file_test_entries(file)[0].body_hash().unwrap().to_owned();
+    i.replace_file(file, &code.replacen("red", "blue", 1));
+    assert_ne!(i.file_test_entries(file)[0].body_hash().unwrap(), before);
+    let site = i.file_inline_test_imports(file).next().unwrap();
+    assert_eq!(site.start_line(), 6);
+    assert_eq!(i.resolve_import_targets(site), ["value.blood"]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
 }
 
 #[test]
