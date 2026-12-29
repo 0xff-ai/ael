@@ -934,17 +934,11 @@ export type FlowMode = z.infer<typeof FlowMode>;
 export const FlowRef = z.strictObject({ id: EntityId, kind: z.literal('flow') });
 export type FlowRef = z.infer<typeof FlowRef>;
 
-export const StepTarget = z.union([OperationRef, FlowRef, ComponentRef, z.string()]);
-export type StepTarget = z.infer<typeof StepTarget>;
-
-export const Step = z.union([
-  StepTarget,
-  z.strictObject({
-    action: z.string().optional(),
-    on_error: z.union([OperationRef, FlowRef]).optional(),
-    target: StepTarget,
-  }),
-]);
+export const Step = z.strictObject({
+  action: z.string().optional(),
+  on_error: z.union([OperationRef, FlowRef]).optional(),
+  run: z.union([OperationRef, FlowRef, ComponentRef]).optional(),
+});
 export type Step = z.infer<typeof Step>;
 
 export const FlowSpec = z.strictObject({

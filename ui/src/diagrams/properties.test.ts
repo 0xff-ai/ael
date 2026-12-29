@@ -160,32 +160,28 @@ describe('Hegel properties: diagram layouts', () => {
       const stepCount = tc.draw(gs.integers({ minValue: 0, maxValue: 6 }));
       const steps: FlowStep[] = [];
       for (let i = 0; i < stepCount; i++) {
-        const targetKind = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
-        const target =
-          targetKind === 0
-            ? tc.draw(shortTextGen)
-            : targetKind === 1
+        const runKind = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
+        const run =
+          runKind === 0
+            ? undefined
+            : runKind === 1
               ? tc.draw(opRefGen)
-              : targetKind === 2
+              : runKind === 2
                 ? tc.draw(flowRefGen)
                 : tc.draw(compRefGen);
-        if (tc.draw(gs.booleans())) {
-          steps.push(target);
-        } else {
-          const hasAction = tc.draw(gs.booleans());
-          const hasOnError = tc.draw(gs.booleans());
-          steps.push({
-            target,
-            ...(hasAction ? { action: tc.draw(shortTextGen) } : {}),
-            ...(hasOnError
-              ? {
-                  on_error: tc.draw(
-                    gs.oneOf<{ kind: 'operation' | 'flow'; id: string }>(opRefGen, flowRefGen),
-                  ),
-                }
-              : {}),
-          });
-        }
+        const hasAction = run === undefined || tc.draw(gs.booleans());
+        const hasOnError = tc.draw(gs.booleans());
+        steps.push({
+          ...(run === undefined ? {} : { run }),
+          ...(hasAction ? { action: tc.draw(shortTextGen) } : {}),
+          ...(hasOnError
+            ? {
+                on_error: tc.draw(
+                  gs.oneOf<{ kind: 'operation' | 'flow'; id: string }>(opRefGen, flowRefGen),
+                ),
+              }
+            : {}),
+        });
       }
       const hasTrigger = tc.draw(gs.booleans());
       const hasWatches = tc.draw(gs.booleans());

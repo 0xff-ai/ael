@@ -112,12 +112,12 @@ ael.Flow("command_lifecycle") {
     trigger = ref.Operation("key_write_cmd")
     effects = { forbids = ["blocking"] }
     steps = [
-        "1. networking reads socket & parses RESP frame (main thread or I/O thread)"
-        "2. command_table validates ACL, arity, and maxmemory eviction policy"
-        ref.Operation("key_write_cmd")
-        "4. keyspace marks dirty & notifies WATCHing clients"
-        "5. command_table appends deterministic commands to state.aof_buf & state.repl_backlog"
-        "6. beforeSleep flushes state.aof_buf and client reply buffers"
+        ael.Step {action = "1. networking reads socket & parses RESP frame (main thread or I/O thread)"}
+        ael.Step {action = "2. command_table validates ACL, arity, and maxmemory eviction policy"}
+        ael.Step {run = ref.Operation("key_write_cmd")}
+        ael.Step {action = "4. keyspace marks dirty & notifies WATCHing clients"}
+        ael.Step {action = "5. command_table appends deterministic commands to state.aof_buf & state.repl_backlog"}
+        ael.Step {action = "6. beforeSleep flushes state.aof_buf and client reply buffers"}
     ]
     preserves = [ref.Invariant("no_expired_key_visible"), ref.Invariant("deterministic_propagation"), ref.Invariant("io_threads_no_keyspace_access")]
 }
@@ -128,10 +128,10 @@ ael.Flow("before_sleep") {
     statement = "Event-loop pre-poll hook flushing AOF buffers, unblocking clients, and fanning out I/O replies."
     trigger = "hook: aeMain beforeSleep (every event-loop iteration)"
     steps = [
-        "1. unblock clients ready from blocking operations"
-        "2. flush state.aof_buf to disk (and fsync if appendfsync == always)"
-        "3. fan out pending reads/writes to I/O threads if io_threads > 1"
-        "4. flush pending reply buffers to client sockets"
+        ael.Step {action = "1. unblock clients ready from blocking operations"}
+        ael.Step {action = "2. flush state.aof_buf to disk (and fsync if appendfsync == always)"}
+        ael.Step {action = "3. fan out pending reads/writes to I/O threads if io_threads > 1"}
+        ael.Step {action = "4. flush pending reply buffers to client sockets"}
     ]
     preserves = [ref.Invariant("aof_always_durable"), ref.Invariant("io_threads_no_keyspace_access")]
 }
@@ -142,9 +142,9 @@ ael.Flow("server_cron") {
     statement = "Periodic 10Hz background maintenance loop for active key expiry, child reaping, and replication heartbeats."
     trigger = "timer: serverCron (10Hz default)"
     steps = [
-        "1. sample and delete expired keys in state.keyspace (active expiry)"
-        "2. reap finished RDB/AOF child processes (waitpid) and update state.rdb_child"
-        "3. send replication heartbeats and prune timed-out replicas"
+        ael.Step {action = "1. sample and delete expired keys in state.keyspace (active expiry)"}
+        ael.Step {action = "2. reap finished RDB/AOF child processes (waitpid) and update state.rdb_child"}
+        ael.Step {action = "3. send replication heartbeats and prune timed-out replicas"}
     ]
     preserves = [ref.Invariant("no_expired_key_visible")]
 }

@@ -12,7 +12,6 @@ import {
   type OperationFootprint,
   type ParsedTradeoff,
   type StateSpec,
-  stepMeta,
   useTarget,
 } from '../ael/schema';
 import { fixture, fixtureGraph, WORKSPACES } from '../testing/live';
@@ -58,9 +57,7 @@ it('draws the fixtures’ hard instances, under every measurer', () => {
   expect(new Set(flowCases.map((c) => c.spec.mode))).toEqual(
     new Set(['pipeline', 'loop', 'reconcile', 'recovery']),
   );
-  expect(
-    flowCases.some((c) => stepsOf(c.spec).some((s) => stepMeta(s).on_error !== undefined)),
-  ).toBe(true);
+  expect(flowCases.some((c) => stepsOf(c.spec).some((s) => s.on_error !== undefined))).toBe(true);
   expect(beamCases.length).toBeGreaterThan(0);
   expect(blastCases.filter((c) => c.footprint !== undefined).length).toBeGreaterThan(1);
   expect(GRAPH_WORKSPACES).toEqual(
@@ -146,21 +143,17 @@ describe('layoutFlowLine', () => {
       const steps = stepsOf(c.spec);
       expect(g.rows.map((r) => r.step)).toEqual(steps.map((_, i) => i));
       for (const row of g.rows) {
-        const raw = steps[row.step];
-        const run = raw === undefined ? undefined : stepMeta(raw).target;
+        const step = steps[row.step];
         const shown = row.content.content;
-        if (typeof run === 'string') {
-          expect(shown.kind === 'text' && shown.lines.join(' ')).toBe(stepText(run));
+        if (step?.run === undefined) {
+          expect(shown.kind === 'text' && shown.lines.join(' ')).toBe(stepText(step?.action ?? ''));
         } else {
-          expect(shown.kind === 'ref' && keyOf(shown.key)).toBe(run && keyOf(run));
+          expect(shown.kind === 'ref' && keyOf(shown.key)).toBe(keyOf(step.run));
         }
         expect(g.labels).toContain(row.content);
       }
       // Each on_error branch once, naming its handler; the declared and forbidden effects once.
-      const handlers = steps.flatMap((s) => {
-        const onError = stepMeta(s).on_error;
-        return onError === undefined ? [] : [onError];
-      });
+      const handlers = steps.flatMap((s) => (s.on_error === undefined ? [] : [s.on_error]));
       const branches = g.labels.filter(
         (l) => l.content.kind === 'text' && l.content.lines.join(' ') === 'On error',
       );

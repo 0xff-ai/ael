@@ -475,9 +475,9 @@ ael.Flow("bgsave_snapshot") {
     statement = "Background RDB snapshot: fork a child, serialize the keyspace, swap the file in."
     trigger = ref.Operation("bgsave_cmd")
     steps = [
-        ael.Step(ref.Operation("bgsave_cmd")) { on_error = ref.Flow("server_cron") }
-        "child serializes the keyspace to a temporary RDB file"
-        "atomic rename of the temporary RDB over the previous snapshot"
+        ael.Step { run = ref.Operation("bgsave_cmd"), on_error = ref.Flow("server_cron") }
+        ael.Step {action = "child serializes the keyspace to a temporary RDB file"}
+        ael.Step {action = "atomic rename of the temporary RDB over the previous snapshot"}
     ]
 }
 `,

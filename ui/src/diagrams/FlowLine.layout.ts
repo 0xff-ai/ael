@@ -1,7 +1,7 @@
 // Flow line: a flow's steps as rows on one vertical line, in declared order.
 import type { Graph } from '../ael/graph';
 import { type EntityKey, layerOf } from '../ael/keys';
-import { type FlowSpec, stepMeta } from '../ael/schema';
+import type { FlowSpec } from '../ael/schema';
 import type { StampTone } from '../atoms';
 import {
   chevron,
@@ -69,7 +69,7 @@ interface FlowLineInput {
 }
 
 /** Step prose without the ordinal authors often type ("1. parse" -> "parse"): rows are numbered. */
-export const stepText = (run: string): string => run.replace(/^\s*\d+[.)]\s+/, '');
+export const stepText = (action: string): string => action.replace(/^\s*\d+[.)]\s+/, '');
 
 const number = (i: number) => String(i + 1).padStart(2, '0');
 
@@ -125,28 +125,27 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
 
   const out: FlowRow[] = [];
   const markerYs: number[] = [];
-  steps.forEach((rawStep, step) => {
-    const s = stepMeta(rawStep);
+  steps.forEach((s, step) => {
     labels.push(textLabel(number(step), 'mono-s', NUMBER_X, y, measure, { h: ROW_H }));
     const content: Label =
-      typeof s.target === 'string'
-        ? paragraph(stepText(s.target), 'body', column, y, width - column, measure)
+      s.run === undefined
+        ? paragraph(stepText(s.action ?? ''), 'body', column, y, width - column, measure)
         : {
-            box: { x: column, y, w: refWidth(s.target, graph, measure), h: REF_H },
-            content: { kind: 'ref', key: s.target },
+            box: { x: column, y, w: refWidth(s.run, graph, measure), h: REF_H },
+            content: { kind: 'ref', key: s.run },
           };
     labels.push(content);
     const cy = y + ROW_H / 2;
     markerYs.push(cy);
     rects.push(
-      typeof s.target === 'string'
+      s.run === undefined
         ? { box: square({ x: LINE_X, y: cy }, MARKER), fill: 'ground', outline: 'rail' }
-        : { box: square({ x: LINE_X, y: cy }, MARKER), fill: layerOf(s.target.kind) },
+        : { box: square({ x: LINE_X, y: cy }, MARKER), fill: layerOf(s.run.kind) },
     );
     out.push({ step, y, content });
     y += Math.max(ROW_H, content.box.h);
 
-    if (s.action !== undefined) {
+    if (s.run !== undefined && s.action !== undefined) {
       y += ERROR_GAP;
       const actionLabel = paragraph(s.action, 'note', column, y, width - column, measure);
       labels.push(actionLabel);

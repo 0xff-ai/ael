@@ -161,8 +161,8 @@ fn context_scopes_uses_forbids_and_flow_steps_to_the_first_hop() {
                 mode = "pipeline"
                 title = "Fixture", statement = "Authorize payment."
                 steps = [
-                    ael.Step(ref.Component("card_vault")) { action = "Detokenizes PAN inside PCI enclave." },
-                    "Persists audit record."
+                    ael.Step { run = ref.Component("card_vault"), action = "Detokenizes PAN inside PCI enclave." },
+                    ael.Step {action = "Persists audit record."}
                 ]
             }
         "#),
@@ -453,7 +453,7 @@ fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
             ael.Flow("hot_loop") {
                 mode = "loop"
                 title = "Fixture", statement = "Latency-critical loop."
-                steps = [ref.Operation("hot_path")]
+                steps = [ael.Step {run = ref.Operation("hot_path")}]
                 effects = ael.EffectSpec { forbids = ["io"] }
             }
         "#),
@@ -1146,8 +1146,8 @@ fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs()
                 mode = "pipeline"
                 trigger = "Client connects."
                 steps = [
-                    "Decode request frame."
-                    ael.Step(ref.Operation("fetch")) { action = "Resolve record." }
+                    ael.Step {action = "Decode request frame."}
+                    ael.Step { run = ref.Operation("fetch"), action = "Resolve record." }
                 ]
             }
             ael.Requirement("fast_reads") {

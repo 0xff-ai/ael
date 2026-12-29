@@ -425,7 +425,7 @@ fn extract_ref_entity_key(
     }
 }
 
-fn find_config_value<'a>(expr: &'a Expr, key_name: &str) -> Option<&'a Expr> {
+pub(crate) fn find_config_value<'a>(expr: &'a Expr, key_name: &str) -> Option<&'a Expr> {
     let Expr::Config(ConfigExpr { items }) = expr else {
         return None;
     };

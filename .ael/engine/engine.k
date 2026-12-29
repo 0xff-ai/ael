@@ -148,10 +148,10 @@ ael.Flow("check_pipeline") {
     trigger = "A developer, hook or CI job requests verification."
     description = "These are logical stages. The engine resolves protection first and may reuse cached stages or read source concurrently."
     steps = [
-        ref.Operation("load_workspace")
-        ref.Operation("build_and_check_graph")
-        ref.Operation("extract_and_index")
-        ref.Operation("run_check")
+        ael.Step {run = ref.Operation("load_workspace")}
+        ael.Step {run = ref.Operation("build_and_check_graph")}
+        ael.Step {run = ref.Operation("extract_and_index")}
+        ael.Step {run = ref.Operation("run_check")}
     ]
     satisfies = [ref.Requirement("deterministic_verification")]
 }

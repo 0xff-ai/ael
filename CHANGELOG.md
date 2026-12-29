@@ -70,6 +70,14 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cannot have, such as `gaps` on a component, is now `spec/invalid-bind` instead of
   `spec/schema`. `ael diff` cannot compare against a revision that still uses the
   old blocks.
+- **Breaking:** every entry of `Flow.steps` is an `ael.Step`. It has `run`, the operation,
+  flow, component or extern that the step runs, `action`, a description, or both:
+  `ael.Step {run = ref.Operation("append"), action = "Adds the entry."}` replaces
+  `ael.Step(ref.Operation("append")) {action = "Adds the entry."}`,
+  `ael.Step {run = ref.Operation("append")}` replaces a bare reference, and
+  `ael.Step {action = "Adds the entry."}` replaces a text. A step that only has an
+  `action` can now have `on_error`. `ael check` rejects each old step at its line and
+  shows the new form. JSON reports write every step as an object with these fields.
 - **Breaking:** AEL uses one word, ID, for what identifies an entity or a rule. The argument
   of a declaration is called `_id`, and that of a `ref` function `id` (`_name` and `name`
   for a phase). Positional arguments such as `ref.Component("wal")` work as before, and
