@@ -34,19 +34,20 @@ ael.Operation("dispatch_cli") {
     effects = ["io"]
     errors = {partial_batch = "Mixed successes and failures in a batch return exit four. Inspect each item before retrying."}
     satisfies = [ref.Requirement("deterministic_verification"), ref.Requirement("edit_guidance")]
-}
-
-impl.Bind(ref.Operation("dispatch_cli")) {
-    code = [
-        impl.Symbol("main::main")
-        impl.Symbol("dispatch")
-        impl.Symbol("configure_rayon")
+    binds = [
+        impl.Bind {
+            code = [
+                impl.Symbol("main::main")
+                impl.Symbol("dispatch")
+                impl.Symbol("configure_rayon")
+            ]
+            verifiers = [
+                impl.Symbol("cli_and_daemon_verdict_parity_with_and_without_acceptance")
+                impl.Symbol("default_rayon_threads_caps_cli_and_daemon_parallelism")
+            ]
+            gaps = [impl.Gap {reason = "Equal verdicts and counts could mask different diagnostics or an incorrect partial batch status."}]
+        }
     ]
-    verifiers = [
-        impl.Symbol("cli_and_daemon_verdict_parity_with_and_without_acceptance")
-        impl.Symbol("default_rayon_threads_caps_cli_and_daemon_parallelism")
-    ]
-    gaps = [impl.Gap {reason = "Equal verdicts and counts could mask different diagnostics or an incorrect partial batch status."}]
 }
 
 ael.Operation("setup_workspace") {
@@ -58,16 +59,17 @@ ael.Operation("setup_workspace") {
     description = "Setup writes no declarations or pins: the coding agent authors the first specification. Repositories that only want the skills use the skill installer instead."
     errors = {initialization = "Roll back files created by the failed initialization. Resolve the cause and retry. Previously existing files must survive."}
     satisfies = [ref.Requirement("author_workspace")]
-}
-
-impl.Bind(ref.Operation("setup_workspace")) {
-    code = [impl.Symbol("with_setup_workspace"), impl.Symbol("initialize_setup")]
-    verifiers = [
-        impl.Symbol("setup_non_interactive_defaults_to_authoring_with_an_agent")
-        impl.Symbol("setup_rolls_back_init_writes_in_a_preexisting_directory")
-        impl.Symbol("setup_removes_a_workspace_it_created_when_initialization_fails")
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("with_setup_workspace"), impl.Symbol("initialize_setup")]
+            verifiers = [
+                impl.Symbol("setup_non_interactive_defaults_to_authoring_with_an_agent")
+                impl.Symbol("setup_rolls_back_init_writes_in_a_preexisting_directory")
+                impl.Symbol("setup_removes_a_workspace_it_created_when_initialization_fails")
+            ]
+            gaps = [impl.Gap {reason = "Initialization rollback does not establish atomicity for later skill and hook installation."}]
+        }
     ]
-    gaps = [impl.Gap {reason = "Initialization rollback does not establish atomicity for later skill and hook installation."}]
 }
 
 ael.Invariant("local_hooks") {
@@ -76,11 +78,12 @@ ael.Invariant("local_hooks") {
     statement = "Agent hooks run without starting a background daemon."
     holds_in = [ext.Regime {daemon = ["disabled"]}]
     scope = [ref.Component("ael_cli")]
-}
-
-impl.Bind(ref.Invariant("local_hooks")) {
-    verifiers = [impl.Symbol("claude_hook_no_daemon_and_missing_spec_never_spawn_daemon")]
-    gaps = [impl.Gap {reason = "Claude session, edit and stop events do not prove that the other agent adapters honor the same override."}]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.Symbol("claude_hook_no_daemon_and_missing_spec_never_spawn_daemon")]
+            gaps = [impl.Gap {reason = "Claude session, edit and stop events do not prove that the other agent adapters honor the same override."}]
+        }
+    ]
 }
 
 ael.Operation("enforce_agent_and_git_hooks") {
@@ -93,15 +96,16 @@ ael.Operation("enforce_agent_and_git_hooks") {
     errors = {staged_violation = "Reject the commit while preserving staged and unstaged work. Correct the staged content before retrying."}
     preserves = [ref.Invariant("local_hooks")]
     satisfies = [ref.Requirement("agent_feedback")]
-}
-
-impl.Bind(ref.Operation("enforce_agent_and_git_hooks")) {
-    code = [impl.Symbol("run_agent_hook"), impl.Symbol("GIT_SCRIPT")]
-    verifiers = [
-        impl.Symbol("installed_claude_hook_commands_deliver_map_and_block_forbidden_import")
-        impl.Symbol("commit_rejects_staged_violation_with_clean_worktree")
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("run_agent_hook"), impl.Symbol("GIT_SCRIPT")]
+            verifiers = [
+                impl.Symbol("installed_claude_hook_commands_deliver_map_and_block_forbidden_import")
+                impl.Symbol("commit_rejects_staged_violation_with_clean_worktree")
+            ]
+            gaps = [impl.Gap {reason = "A Claude invocation and a rejected commit do not establish repeated stop behavior or Pi feedback delivery."}]
+        }
     ]
-    gaps = [impl.Gap {reason = "A Claude invocation and a rejected commit do not establish repeated stop behavior or Pi feedback delivery."}]
 }
 
 ael.Operation("serve_uds_daemon") {
@@ -120,12 +124,13 @@ ael.Operation("serve_uds_daemon") {
     ]
     effects = ["io"]
     satisfies = [ref.Requirement("interactive_queries")]
-}
-
-impl.Bind(ref.Operation("serve_uds_daemon")) {
-    code = [impl.Symbol("acquire_daemon"), impl.Symbol("run_daemon"), impl.Symbol("build_uds_router")]
-    verifiers = [impl.Symbol("per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly")]
-    gaps = [impl.Gap {reason = "One worktree cannot expose accidental sharing between two linked worktrees."}]
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("acquire_daemon"), impl.Symbol("run_daemon"), impl.Symbol("build_uds_router")]
+            verifiers = [impl.Symbol("per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly")]
+            gaps = [impl.Gap {reason = "One worktree cannot expose accidental sharing between two linked worktrees."}]
+        }
+    ]
 }
 
 ael.Invariant("read_only_http") {
@@ -133,11 +138,12 @@ ael.Invariant("read_only_http") {
     category = "security"
     statement = "Workbench HTTP requests cannot invoke local control operations or read source outside the selected workspace."
     scope = [ref.Component("ael_cli")]
-}
-
-impl.Bind(ref.Invariant("read_only_http")) {
-    verifiers = [impl.Symbol("ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries")]
-    gaps = [impl.Gap {reason = "Self-workspace requests leave cross-workspace isolation and accidental exposure of new control routes incompletely checked."}]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.Symbol("ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries")]
+            gaps = [impl.Gap {reason = "Self-workspace requests leave cross-workspace isolation and accidental exposure of new control routes incompletely checked."}]
+        }
+    ]
 }
 
 ael.Operation("serve_workbench_http") {
@@ -157,10 +163,11 @@ ael.Operation("serve_workbench_http") {
     errors = {untrusted_host = "Reject an untrusted Host with HTTP 403 before serving reports."}
     preserves = [ref.Invariant("read_only_http")]
     satisfies = [ref.Requirement("explore_workspace")]
-}
-
-impl.Bind(ref.Operation("serve_workbench_http")) {
-    code = [impl.Symbol("build_http_router"), impl.Symbol("api_router")]
-    verifiers = [impl.Symbol("http_serve_rejects_untrusted_hosts")]
-    gaps = [impl.Gap {reason = "Host validation alone cannot detect incompatible report schemas or broken static asset delivery."}]
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("build_http_router"), impl.Symbol("api_router")]
+            verifiers = [impl.Symbol("http_serve_rejects_untrusted_hosts")]
+            gaps = [impl.Gap {reason = "Host validation alone cannot detect incompatible report schemas or broken static asset delivery."}]
+        }
+    ]
 }

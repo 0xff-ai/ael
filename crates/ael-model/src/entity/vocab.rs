@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_with::{DefaultOnNull, serde_as};
 use strum::{AsRefStr, Display, EnumString, IntoStaticStr, VariantArray};
 
-/// Component execution privilege level matching `schema/packs/security/label.k`.
+/// Component execution privilege level matching `schema/packs/security/bind.k`.
 #[derive(
     Debug,
     Clone,
@@ -35,7 +35,7 @@ pub enum Privilege {
     Untrusted,
 }
 
-/// Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.
+/// Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.
 #[derive(
     Debug,
     Clone,
@@ -64,7 +64,7 @@ pub enum DataIntegrity {
     Untrusted,
 }
 
-/// Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.
+/// Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.
 #[derive(
     Debug,
     Clone,

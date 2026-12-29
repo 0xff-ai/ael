@@ -14,8 +14,7 @@ const LIB: &str = "crates/secret/src/lib.rs";
 const MANIFEST: &str = "crates/secret/Cargo.toml";
 const CARGO: &str = "crates/caller/Cargo.toml";
 const API: &str = "export const run = 1;";
-const ALLOWED: &str = r#"ael.Component("allowed") {title="Allowed",statement="Public API."}
-impl.Bind(ref.Component("allowed")) {code = [impl.Glob("**/allowed/**")]}"#;
+const ALLOWED: &str = r#"ael.Component("allowed") {title="Allowed",statement="Public API.", binds = [impl.Bind {code = [impl.Glob("**/allowed/**")]}]}"#;
 type Files<'a> = &'a [(&'a str, &'a str)];
 type Routes<'a> = &'a [(usize, &'a str)];
 type Edges = Vec<(String, usize, EntityKey)>;
@@ -335,8 +334,7 @@ fn owned_barrel_edit_reroutes_gateway_and_ignore_excludes_sources_and_manifests(
     r.spec(
         "barrel.k",
         &kcl(
-            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel." }
-impl.Bind(ref.Component("gateway")) { code = [impl.Glob("gateway.ts")] }"#,
+            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel.", binds = [impl.Bind {code = [impl.Glob("gateway.ts")]}] }"#,
         ),
     );
     configure(&r, "ignore=['fixtures/**']");
@@ -442,8 +440,7 @@ fn ignore_round_trip() {
     r.spec(
         "barrel.k",
         &kcl(
-            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel." }
-impl.Bind(ref.Component("gateway")) { code = [impl.Glob("gateway.ts")] }"#,
+            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel.", binds = [impl.Bind {code = [impl.Glob("gateway.ts")]}] }"#,
         ),
     );
     let mut b = commit(&mut r);
@@ -478,10 +475,13 @@ impl.Bind(ref.Component("gateway")) { code = [impl.Glob("gateway.ts")] }"#,
 fn contract_signatures(#[case] changes: Files) {
     let mut r = TestRepo::new();
     let spec = kcl(
-        r#"ael.Component("caller") { title="Caller",statement="Task contracts." }
-ael.Operation("contracts") { owner = ref.Component("caller"), title="Contracts", statement="Type contracts." }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("caller/**")] }
-impl.Bind(ref.Operation("contracts")) { code = [impl.Symbol("Task"), impl.Symbol("Job"), impl.Symbol("Code")] }"#,
+        r#"ael.Component("caller") { title="Caller",statement="Task contracts.", binds = [impl.Bind {code = [impl.Glob("caller/**")]}] }
+ael.Operation("contracts") {
+    owner = ref.Component("caller")
+    title="Contracts"
+    statement="Type contracts."
+    binds = [impl.Bind {code = [impl.Symbol("Task"), impl.Symbol("Job"), impl.Symbol("Code")]}]
+}"#,
     );
     r.with_kcl_mod("corpus", &[]).spec("system.k", &spec);
     r.write("caller/api.rs", "pub trait Task { fn id(&self) -> u32; }");

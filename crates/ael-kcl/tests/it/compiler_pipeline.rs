@@ -334,8 +334,7 @@ fn planted_files_in_gen_dir_are_pruned_and_never_compiled() {
         (
             ".ael/.gen/ael/impl/evil.k",
             "import ael\nimport ael.ref\n\n\
-             ael.Component(\"planted_evil\") { title = \"Fixture\", statement = \"Planted component.\" }\n\
-             Bind(ref.Component(\"core\")) { code = [glob(\"src/evil/**\")] }\n",
+             ael.Component(\"planted_evil\") { title = \"Fixture\", statement = \"Planted component.\", binds = [Bind {code = [glob(\"src/evil/**\")]}] }\n",
         ),
         (
             ".ael/.gen/ael/rogue_sub/extra.k",
@@ -343,7 +342,7 @@ fn planted_files_in_gen_dir_are_pruned_and_never_compiled() {
         ),
         (".ael/.gen/extra_dir/junk.k", "# rogue file\n"),
         (
-            ".ael/.gen/packs/security/label.k",
+            ".ael/.gen/packs/security/bind.k",
             "# stale disabled pack file\n",
         ),
     ]);
@@ -534,14 +533,6 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
              ael.State(\"copy\") { owner = ref.Component(\"c\"), title = \"Fixture\", statement = \"Copy.\", guarantees = \"Lost.\" }\n",
             "expected a `guarantees` block",
-        ),
-        (
-            "impl_bind_code_on_unanchorable_target",
-            "import ael\nimport ael.impl\nimport ael.ref\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.Requirement(\"req\") { title = \"Fixture\", statement = \"Req.\" }\n\
-             impl.Bind(ref.Requirement(\"req\")) { code = [impl.Symbol(\"x\")] }\n",
-            "impl.Bind.code is only valid on architecture or behavior targets",
         ),
         (
             "effect_spec_overlap",
@@ -843,15 +834,12 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
              ael.Component(\"worker\") {\n    \
                  title = \"Fixture\", statement = \"Background worker.\"\n    \
                  satisfies = [ref.Requirement(\"fast\")]\n    \
-                 preserves = [ref.Invariant(\"safe\")]\n\
-             }\n\n\
+                 preserves = [ref.Invariant(\"safe\")]\n    \
+             binds = [impl.Bind {code = [impl.Glob(\"src/core/**\")]}]\n}\n\n\
              ext.WorkerOp(\"dispatch\") {\n    \
                  owner = ref.Component(\"worker\")\n    \
                  title = \"Fixture\", statement = \"Dispatch queued worker task.\"\n    \
                  retries = 3\n\
-             }\n\n\
-             impl.Bind(ref.Component(\"worker\")) {\n    \
-                 code = [impl.Glob(\"src/core/**\")]\n\
              }\n",
         ),
         (
@@ -1105,32 +1093,38 @@ fn ref_constructors_and_impl_bind_slots() {
         ".ael/system.k",
         "import ael\nimport ael.impl\nimport ael.ref\n\n\
          ael.Requirement(\"req_1\") { title = \"Fixture\", statement = \"Req 1.\" }\n\
-         ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.Component(\"auth\")]\n}\n\
+         ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.Component(\"auth\")]\n    \
+         binds = [\n        \
+         impl.Bind {\n            \
+         verifiers = [\n                \
+         impl.Label(\"token-expiry\"),\n                \
+         impl.Label(\"jwt-alg\"),\n                \
+         impl.Symbol(\"test_issue_token\"),\n                \
+         impl.Symbol(\"test_ttl\"),\n                \
+         impl.File(\"fuzz/corpus/jwt.bin\"),\n            \
+         ]\n        \
+         }\n    \
+         ]\n}\n\
          ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.Requirement(\"req_1\")]\n    preserves = [ref.Invariant(\"inv_1\")]\n}\n\
-         ael.Extern(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n}\n\
+         ael.Extern(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n    \
+         binds = [\n        \
+         impl.Bind {\n            \
+         code = [impl.Package(\"@tanstack/react-query\") {purpose = \"Client data cache\"}]\n        \
+         }\n    \
+         ]\n}\n\
          ael.State(\"tokens\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Token store.\"\n    guarantees = { durability = \"None.\", isolation = \"None.\" }\n}\n\
-         ael.Operation(\"issue\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.State(\"tokens\")]\n}\n\n\
-         impl.Bind(ref.Operation(\"issue\")) {\n    \
-             code = [\n        \
-                 impl.File(\"src/auth/issue.rs\"),\n        \
-                 impl.File(\"src/auth/mod.rs\"),\n        \
-                 impl.Symbol(\"issue_token\"),\n        \
-                 impl.Symbol(\"sign_jwt\"),\n        \
-                 impl.Label(\"issue-entry\"),\n    \
-             ]\n\
-         }\n\n\
-         impl.Bind(ref.Extern(\"tanstack\")) {\n    \
-             code = [impl.Package(\"@tanstack/react-query\") {purpose = \"Client data cache\"}]\n\
-         }\n\n\
-         impl.Bind(ref.Invariant(\"inv_1\")) {\n    \
-             verifiers = [\n        \
-                 impl.Label(\"token-expiry\"),\n        \
-                 impl.Label(\"jwt-alg\"),\n        \
-                 impl.Symbol(\"test_issue_token\"),\n        \
-                 impl.Symbol(\"test_ttl\"),\n        \
-                 impl.File(\"fuzz/corpus/jwt.bin\"),\n    \
-             ]\n\
-         }\n",
+         ael.Operation(\"issue\") {\n    owner = ref.Component(\"auth\")\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.State(\"tokens\")]\n    \
+         binds = [\n        \
+         impl.Bind {\n            \
+         code = [\n                \
+         impl.File(\"src/auth/issue.rs\"),\n                \
+         impl.File(\"src/auth/mod.rs\"),\n                \
+         impl.Symbol(\"issue_token\"),\n                \
+         impl.Symbol(\"sign_jwt\"),\n                \
+         impl.Label(\"issue-entry\"),\n            \
+         ]\n        \
+         }\n    \
+         ]\n}\n",
     )]);
 
     let ws = load_workspace(repo.root()).expect("load workspace with ael.ref and impl.Bind slots");
@@ -1185,9 +1179,9 @@ fn anchor_errors(anchor: &str) -> Vec<(u64, String)> {
     let repo = workspace(&[(
         ".ael/system.k",
         &format!(
-            "import ael\nimport ael.impl\nimport ael.ref\n\n\
-             ael.Component(\"core\") {{ title = \"Core\", statement = \"Core.\" }}\n\
-             impl.Bind(ref.Component(\"core\")) {{ code = [\n{anchor}\n] }}\n"
+            "import ael\nimport ael.impl\n\n\
+             ael.Component(\"core\") {{\n    title = \"Core\", statement = \"Core.\"\n    \
+             binds = [impl.Bind {{ code = [\n{anchor}\n] }}]\n}}\n"
         ),
     )]);
     let ws = load_workspace(repo.root()).expect("load workspace");
@@ -1296,27 +1290,21 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     // Refuses overwrite cleanly.
     assert!(init_workspace_with_ignores(repo.root(), None, &[], &[]).is_err());
 
-    // 2. Two files attaching `impl.Bind` and `security.Label` to the same entities.
+    // 2. Two files whose entities have `impl.Bind` and `security.Bind`.
     repo.spec(
         "arch.k",
         "import ael\nimport ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         ael.Invariant(\"valid_input\") {\n    category = \"security\"\n    title = \"Fixture\", statement = \"Validated before priv.\"\n    scope = [ref.Component(\"edge\"), ref.Component(\"core\")]\n}\n\n\
-         ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge proxy.\", uses = [ref.Component(\"core\")], preserves = [ref.Invariant(\"valid_input\")] }\n\
-         ael.Component(\"core\") { title = \"Fixture\", statement = \"Privileged core.\", preserves = [ref.Invariant(\"valid_input\")] }\n\
-         ael.Interface(\"http\") { mechanism = \"api\", title = \"Fixture\", statement = \"Public HTTP API.\" }\n\
+         ael.Invariant(\"valid_input\") {\n    category = \"security\"\n    title = \"Fixture\", statement = \"Validated before priv.\"\n    scope = [ref.Component(\"edge\"), ref.Component(\"core\")]\n    binds = [impl.Bind {verifiers = [impl.Symbol(\"test_valid\")]}]\n}\n\n\
+         ael.Component(\"edge\") {\n    title = \"Fixture\", statement = \"Edge proxy.\"\n    uses = [ref.Component(\"core\")]\n    preserves = [ref.Invariant(\"valid_input\")]\n    binds = [impl.Bind {code = [impl.Glob(\"src/edge/**\"), impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]}]\n}\n\
+         ael.Interface(\"http\") {\n    mechanism = \"api\", title = \"Fixture\", statement = \"Public HTTP API.\"\n    binds = [security.Bind {integrity = \"untrusted\", confidentiality = \"public\"}]\n}\n\
          ael.Operation(\"ingest\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.Interface(\"http\")\n    calls = [ref.Operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
-         ael.Operation(\"sanitize\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.Operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
-         ael.Operation(\"exec\") {\n    owner = ref.Component(\"core\")\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
-         impl.Bind(ref.Component(\"edge\")) { code = [impl.Glob(\"src/edge/**\")] }\n\
-         security.Label(ref.Interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
+         ael.Operation(\"sanitize\") {\n    owner = ref.Component(\"edge\")\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.Operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n    binds = [security.Bind {sanitizes = [ref.Invariant(\"valid_input\")]}]\n}\n",
     )
     .spec(
-        "bindings.k",
-        "import ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         impl.Bind(ref.Component(\"edge\")) {\n    code = [impl.Glob(\"src/http/**\"), impl.Symbol(\"EdgeServer\")]\n}\n\
-         impl.Bind(ref.Invariant(\"valid_input\")) {\n    verifiers = [impl.Symbol(\"test_valid\")]\n}\n\
-         security.Label(ref.Component(\"core\")) { privilege = \"privileged\" }\n\
-         security.Label(ref.Operation(\"sanitize\")) { sanitizes = [ref.Invariant(\"valid_input\")] }\n",
+        "core.k",
+        "import ael\nimport ael.ref\nimport packs.security as security\n\n\
+         ael.Component(\"core\") {\n    title = \"Fixture\", statement = \"Privileged core.\"\n    preserves = [ref.Invariant(\"valid_input\")]\n    binds = [security.Bind {privilege = \"privileged\"}]\n}\n\
+         ael.Operation(\"exec\") {\n    owner = ref.Component(\"core\")\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n",
     );
 
     let ws = load_workspace(repo.root()).expect("compile scaffolded workspace with security pack");
@@ -1380,9 +1368,8 @@ fn pack_materialization_never_writes_outside_gen_packs() {
         ),
         (
             ".ael/system.k",
-            "import ael\nimport ael.ref\nimport packs.security as security\n\n\
-             ael.Component(\"api\") { title = \"Fixture\", statement = \"API.\" }\n\
-             security.Label(ref.Component(\"api\")) { privilege = \"untrusted\" }\n",
+            "import ael\nimport packs.security as security\n\n\
+             ael.Component(\"api\") { title = \"Fixture\", statement = \"API.\", binds = [security.Bind {privilege = \"untrusted\"}] }\n",
         ),
     ]);
 
@@ -1398,7 +1385,7 @@ fn pack_materialization_never_writes_outside_gen_packs() {
         "external packs directory contents must remain untouched"
     );
     assert!(
-        repo.path(".ael/.gen/packs/security/label.k").is_file(),
+        repo.path(".ael/.gen/packs/security/bind.k").is_file(),
         "built-in pack must materialize inside compiler-owned `.ael/.gen/packs`"
     );
 }
@@ -1718,22 +1705,24 @@ fn concurrent_compiles_of_same_ael_dir_do_not_collide_in_gen() {
 
 #[test]
 fn gap_rejects_blank_reasons_and_non_obligation_targets() {
-    for (target, reason) in [("Requirement", "   "), ("Component", "Untested")] {
+    for (kind, reason, rule) in [
+        ("Requirement", "   ", Rule::SpecSchema),
+        ("Component", "Untested", Rule::SpecInvalidBind),
+    ] {
         let spec = format!(
             r#"import ael
 import ael.impl
-import ael.ref
-impl.Bind(ref.{target}("example")) {{ gaps = [impl.Gap {{ reason = "{reason}" }}] }}
+ael.{kind}("example") {{
+    title = "Example", statement = "Holds an example."
+    binds = [impl.Bind {{gaps = [impl.Gap {{ reason = "{reason}" }}]}}]
+}}
 "#
         );
         let repo = workspace(&[(".ael/system.k", &spec)]);
         let ws = load_workspace(repo.root()).unwrap();
         assert!(
-            ws.graph
-                .diagnostics
-                .iter()
-                .any(|d| d.rule == Rule::SpecSchema),
-            "{target}: {:?}",
+            ws.graph.diagnostics.iter().any(|d| d.rule == rule),
+            "{kind}: {:?}",
             ws.graph.diagnostics
         );
     }

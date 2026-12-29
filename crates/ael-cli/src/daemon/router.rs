@@ -1167,7 +1167,7 @@ mod tests {
         repo.with_kcl_mod("fixture", &[])
             .spec(
                 "system.k",
-                "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"fixture\") { title = \"Fixture\", statement = \"Fixture.\" }\nael.Operation(\"tick\") { owner = ref.Component(\"fixture\"), title = \"Fixture\", statement = \"Tick.\" }\nimpl.Bind(ref.Component(\"fixture\")) { code = [impl.Glob(\"src/**\")] }\nimpl.Bind(ref.Operation(\"tick\")) { code = [impl.Symbol(\"tick\")] }\n",
+                "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"fixture\") { title = \"Fixture\", statement = \"Fixture.\", binds = [impl.Bind {code = [impl.Glob(\"src/**\")]}] }\nael.Operation(\"tick\") {\n    owner = ref.Component(\"fixture\")\n    title = \"Fixture\"\n    statement = \"Tick.\"\n    binds = [impl.Bind {code = [impl.Symbol(\"tick\")]}]\n}\n",
             )
             .write("src/lib.rs", "pub fn tick() {}\n");
         repo.commit("init");

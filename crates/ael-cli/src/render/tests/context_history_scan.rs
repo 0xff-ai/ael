@@ -250,11 +250,13 @@ fn context_renders_security_bindings_and_state_phases() {
 ael.Component("vault") {
     title = "Fixture", statement = "Secret storage boundary."
     implements = [ref.Interface("vault_api")]
+    binds = [security.Bind {privilege = "privileged"}]
 }
 
 ael.Interface("vault_api") {
     mechanism = "wire"
     title = "Fixture", statement = "Authenticated RPC endpoint."
+    binds = [security.Bind {integrity = "untrusted", confidentiality = "internal"}]
 }
 
 ael.State("keys") {
@@ -265,6 +267,7 @@ ael.State("keys") {
         isolation = "Readers see complete keys."
     }
     title = "Fixture", statement = "Keyring records."
+    binds = [security.Bind {integrity = "trusted", confidentiality = "secret"}]
 }
 
 ael.Invariant("no_raw_key_leak") {
@@ -276,12 +279,8 @@ ael.Invariant("no_raw_key_leak") {
 ael.Operation("unseal") {
     owner = ref.Component("vault")
     title = "Fixture", statement = "Validate caller token and unseal key."
+    binds = [security.Bind {sanitizes = [ref.Invariant("no_raw_key_leak")]}]
 }
-
-security.Label(ref.Component("vault")) { privilege = "privileged" }
-security.Label(ref.Interface("vault_api")) { integrity = "untrusted", confidentiality = "internal" }
-security.Label(ref.State("keys")) { integrity = "trusted", confidentiality = "secret" }
-security.Label(ref.Operation("unseal")) { sanitizes = [ref.Invariant("no_raw_key_leak")] }
 "#),
         &[],
         &["security"],
@@ -346,24 +345,22 @@ ael.Invariant("wal_before_balance") {
     category  = "safety"
     title = "Fixture", statement = "WAL record must flush before balance update."
     scope     = [ref.Component("ledger")]
+    binds = [
+        impl.Bind {
+            verifiers = [
+                impl.Symbol("test_wal_before_balance"),
+                impl.Label("wal_barrier"),
+                impl.File("proofs/wal.tla"),
+            ]
+        }
+    ]
 }
 
 ael.Operation("transfer") {
     owner = ref.Component("ledger")
     title = "Fixture", statement = "Transfer funds between accounts."
     preserves = [ref.Invariant("wal_before_balance")]
-}
-
-impl.Bind(ref.Operation("transfer")) {
-    code = [impl.Symbol("Ledger::transfer")]
-}
-
-impl.Bind(ref.Invariant("wal_before_balance")) {
-    verifiers = [
-        impl.Symbol("test_wal_before_balance"),
-        impl.Label("wal_barrier"),
-        impl.File("proofs/wal.tla"),
-    ]
+    binds = [impl.Bind {code = [impl.Symbol("Ledger::transfer")]}]
 }
 "#),
         &[
@@ -435,26 +432,20 @@ fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
 ael.Component("core") {
     title = "Fixture", statement = "Core engine."
     preserves = [ref.Invariant("no_blocking")]
+    binds = [impl.Bind {code = [impl.Glob("src/**")] + [impl.Symbol("h${i}") for i in range(1, 8)]}]
 }
 ops.GuardedOp("hot_path") {
     owner = ref.Component("core")
     title = "Fixture", statement = "Hot request path."
     sla_tier = "tier0"
     effects = { forbids = ["blocking"] }
+    binds = [impl.Bind {code = [impl.Symbol("hot_fn")]}]
 }
 ael.Invariant("no_blocking") {
     category = "safety"
     title = "Fixture", statement = "Hot path must never block."
     scope = [ref.Component("core")]
-}
-impl.Bind(ref.Component("core")) {
-    code = [impl.Glob("src/**")] + [impl.Symbol("h${i}") for i in range(1, 8)]
-}
-impl.Bind(ref.Operation("hot_path")) {
-    code = [impl.Symbol("hot_fn")]
-}
-impl.Bind(ref.Invariant("no_blocking")) {
-    verifiers = [impl.Symbol("test_no_blocking")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("test_no_blocking")]}]
 }
 
 ael.Flow("hot_loop") {
@@ -527,8 +518,7 @@ fn inspect_renders_inherited_forbids_and_ranks_root_checks_first() {
         &format!(
             r#"{KCL_IMPORTS}
 
-ael.Component("net") {{ title = "Fixture", statement = "Network transport." }}
-impl.Bind(ref.Component("net")) {{ code = [impl.Glob("src/net/**")] }}
+ael.Component("net") {{ title = "Fixture", statement = "Network transport.", binds = [impl.Bind {{code = [impl.Glob("src/net/**")]}}] }}
 
 ael.Component("storage") {{
     title = "Fixture", statement = "Durable storage parent."
@@ -544,19 +534,19 @@ ael.Operation("append") {{
     owner = ref.Component("writer")
     title = "Fixture", statement = "Appends WAL entries."
     preserves = [ref.Invariant("wal_order")]
-}}
-impl.Bind(ref.Operation("append")) {{
-    code = [impl.Symbol("writer::append")]
-    verifiers = [impl.Symbol("tests::writer_tests::zzz_writer_append_durable")]
+    binds = [
+        impl.Bind {{
+            code = [impl.Symbol("writer::append")]
+            verifiers = [impl.Symbol("tests::writer_tests::zzz_writer_append_durable")]
+        }}
+    ]
 }}
 
 ael.Invariant("wal_order") {{
     category = "safety"
     title = "Fixture", statement = "WAL appends precede visibility."
     scope = [ref.Component("writer"), ref.Component("net")]
-}}
-impl.Bind(ref.Invariant("wal_order")) {{
-    verifiers = [{extra_verifiers}]
+    binds = [impl.Bind {{verifiers = [{extra_verifiers}]}}]
 }}
 "#
         ),
@@ -704,24 +694,34 @@ ael.Decision("use_wal") {
 #[test]
 fn history_follows_verifier_bindings_through_multiple_renames() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]);
+    // The oldest revision still binds the component in a block of its own.
+    repo.with_kcl_mod("repo", &[])
+        .spec("system.k", &component_spec("first", "Initial store."))
+        .spec(
+            "bindings.k",
+            r#"import ael.impl
+import ael.ref
+
+impl.Bind(ref.Component("first")) {
+    verifiers = [impl.File("tests/store.rs")]
+}
+"#,
+        );
+    repo.commit("first");
+    repo.remove(".ael/bindings.k");
     for (name, statement) in [
-        ("first", "Initial store."),
         ("middle", "Persist records."),
         ("last", "Keep data on disk."),
     ] {
-        repo.spec("system.k", &component_spec(name, statement));
         repo.spec(
-            "bindings.k",
-            &format!(
-                r#"import ael.impl
-import ael.ref
-
-impl.Bind(ref.Component("{name}")) {{
-    verifiers = [impl.File("tests/store.rs")]
+            "system.k",
+            &kcl(&format!(
+                r#"ael.Component("{name}") {{
+    title = "Fixture", statement = "{statement}"
+    binds = [impl.Bind {{verifiers = [impl.File("tests/store.rs")]}}]
 }}
 "#
-            ),
+            )),
         );
         repo.commit(name);
     }

@@ -82,7 +82,7 @@ pub(crate) struct EdgeArgumentIndex {
 
 /// Evaluated declaration that holds references.
 pub(crate) struct Declaration<'a> {
-    /// Name shown in diagnostics, such as `component.core` or `impl.Bind`.
+    /// Name shown in diagnostics, such as `component.core` or `change.Change`.
     pub(crate) label: String,
     /// Set for entities, whose fields can accept edge arguments.
     pub(crate) entity: Option<&'a EntityKey>,

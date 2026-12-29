@@ -103,24 +103,44 @@ fn requirement(text: &str) -> String {
 
 fn ledger_spec() -> String {
     kcl(
-        r#"ael.Component("ledger") { title = "Fixture", statement = "Ledger component." }
-ael.Invariant("wal_before_balance") { category = "safety", title = "Fixture", statement = "WAL must flush before balance update.", scope = [ref.Component("ledger")] }
-ael.Operation("transfer") { owner = ref.Component("ledger"), title = "Fixture", statement = "Transfer funds.", preserves = [ref.Invariant("wal_before_balance")] }
-impl.Bind(ref.Component("ledger")) { code = [impl.Glob("src/ledger/**")] }
-impl.Bind(ref.Operation("transfer")) { code = [impl.Symbol("Ledger::transfer_count")] }
-impl.Bind(ref.Invariant("wal_before_balance")) { verifiers = [impl.Symbol("test_wal_before_balance"), impl.Label("wal_barrier")] }"#,
+        r#"ael.Component("ledger") { title = "Fixture", statement = "Ledger component.", binds = [impl.Bind {code = [impl.Glob("src/ledger/**")]}] }
+ael.Invariant("wal_before_balance") {
+    category = "safety"
+    title = "Fixture"
+    statement = "WAL must flush before balance update."
+    scope = [ref.Component("ledger")]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.Symbol("test_wal_before_balance"), impl.Label("wal_barrier")]
+        }
+    ]
+}
+ael.Operation("transfer") {
+    owner = ref.Component("ledger")
+    title = "Fixture"
+    statement = "Transfer funds."
+    preserves = [ref.Invariant("wal_before_balance")]
+    binds = [impl.Bind {code = [impl.Symbol("Ledger::transfer_count")]}]
+}"#,
     )
 }
 
 fn waiver_fixture_spec() -> String {
-    kcl(
-        r#"ael.Component("a") { title = "Fixture", statement = "Component A.", forbids = [ref.Component("b")], preserves = [ref.Invariant("checked")] }
-ael.Component("b") { title = "Fixture", statement = "Component B." }
-ael.Invariant("checked") { category = "safety", title = "Fixture", statement = "Checked invariant.", scope = [ref.Component("a")] }
-impl.Bind(ref.Component("a")) { code = [impl.Glob("src/a.rs")] }
-impl.Bind(ref.Component("b")) { code = [impl.Glob("src/b.rs")] }
-impl.Bind(ref.Invariant("checked")) { verifiers = [impl.Symbol("test_checked")] }"#,
-    )
+    kcl(r#"ael.Component("a") {
+    title = "Fixture"
+    statement = "Component A."
+    forbids = [ref.Component("b")]
+    preserves = [ref.Invariant("checked")]
+    binds = [impl.Bind {code = [impl.Glob("src/a.rs")]}]
+}
+ael.Component("b") { title = "Fixture", statement = "Component B.", binds = [impl.Bind {code = [impl.Glob("src/b.rs")]}] }
+ael.Invariant("checked") {
+    category = "safety"
+    title = "Fixture"
+    statement = "Checked invariant."
+    scope = [ref.Component("a")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("test_checked")]}]
+}"#)
 }
 
 #[test]
@@ -280,8 +300,7 @@ fn diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breakin
         .spec(
             "system.k",
             &kcl(
-                r#"ael.Component("engine") { title = "Engine", statement = "Engine." }
-impl.Bind(ref.Component("engine")) { code = [impl.Glob("packages/engine/src/**")] }"#,
+                r#"ael.Component("engine") { title = "Engine", statement = "Engine.", binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}] }"#,
             ),
         )
         .write("packages/engine/src/index.ts", "export const x = 1;\n");

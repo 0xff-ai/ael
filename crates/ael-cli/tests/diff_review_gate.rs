@@ -9,8 +9,12 @@ import ael.impl
 import ael.ref
 
 ael.Component("ledger") { title = "Ledger", statement = "Keeps balances." }
-ael.Invariant("safe") { title = "Safe", statement = "Stays positive.", scope = [ref.Component("ledger")] }
-impl.Bind(ref.Invariant("safe")) { verifiers = [impl.File("proof.txt")] }
+ael.Invariant("safe") {
+    title = "Safe"
+    statement = "Stays positive."
+    scope = [ref.Component("ledger")]
+    binds = [impl.Bind {verifiers = [impl.File("proof.txt")]}]
+}
 "#;
 
 fn exit_code(root: &Path, args: &[&str]) -> i32 {
@@ -52,9 +56,12 @@ fn each_level_fails_its_own_changes() {
 #[test]
 fn review_required_lists_an_added_gap() {
     let repo = pinned_repo();
-    let gap =
-        r#"impl.Bind(ref.Invariant("safe")) { gaps = [impl.Gap { reason = "Crash recovery" }] }"#;
-    repo.spec("system.k", &format!("{SYSTEM_K}{gap}\n"));
+    let verifiers = r#"verifiers = [impl.File("proof.txt")]"#;
+    let gaps = r#"gaps = [impl.Gap { reason = "Crash recovery" }]"#;
+    repo.spec(
+        "system.k",
+        &SYSTEM_K.replace(verifiers, &format!("{verifiers}, {gaps}")),
+    );
 
     let output = ael!(&repo, "diff", "--fail-on=review-required").exits(1);
 

@@ -3,6 +3,7 @@
 //! Grouping all integration test modules into one binary avoids linking KCL four separate times
 //! while preserving the module-qualified test symbol names anchored in `.ael/system.k`.
 
+mod binds;
 mod compile_cache;
 mod compiler_pipeline;
 mod context;

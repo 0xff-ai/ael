@@ -155,19 +155,13 @@ import ael.ref
 
 ael.Component("core") {
     title = "Fixture", statement = "Core service."
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
 
 ael.Operation("run") {
     owner = ref.Component("core")
     title = "Fixture", statement = "Run primary logic."
-}
-
-impl.Bind(ref.Component("core")) {
-    code = [impl.Glob("src/**")]
-}
-
-impl.Bind(ref.Operation("run")) {
-    code = [impl.Symbol("alpha")]
+    binds = [impl.Bind {code = [impl.Symbol("alpha")]}]
 }
 "#,
         )

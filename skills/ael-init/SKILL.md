@@ -84,6 +84,8 @@ Follow five rules while reading the code:
 
 ## 4. Bind public contracts and verify test claims
 
+Write the bindings of an entity in the entity itself, as its last field: `binds = [impl.Bind {code = [...], verifiers = [...], gaps = [...]}]`. An entity has at most one `impl.Bind`, so add new anchors to the one it has.
+
 Find exact anchor names with `ael scan --path <file> --anchors`. Write the short name (`impl.Symbol("append")`, or `Type::method` for a method), and add qualifiers (`impl.Symbol("wal::append")`) only when `ael check` reports an ambiguity.
 
 - **Code anchors:** Bind public entry points and types (or cross-module entry points where nothing is exported publicly). Leave private helpers unbound and describe their role in prose—`ael pin` hashes bound signatures, so binding private helpers turns harmless internal refactors into spurious check failures.
@@ -146,18 +148,25 @@ ael.Invariant("log_is_balanced") {
     description = "Exception: historical postings loaded by the migration importer are trusted and not rechecked."
     scope = [ref.Component("ledger")]
     assumes = [ref.Assumption("durable_fsync")]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap {reason = "The migration importer exception is untested."}]
+        }
+    ]
 }
 
 ael.Component("api") {
     title = "API"
     statement = "Translates external requests into ledger operations."
     uses = [ref.Component("ledger", purpose = "Submits postings.")]
+    binds = [impl.Bind {code = [impl.Glob("src/api/**")]}]
 }
 
 ael.Component("ledger") {
     title = "Ledger"
     statement = "Owns posting rules and the append-only entry log."
     forbids = [ref.Component("api", per = ref.Decision("validate_in_ledger"))]
+    binds = [impl.Bind {code = [impl.Glob("src/ledger/**")]}]
 }
 
 ael.State("entry_log") {
@@ -175,6 +184,7 @@ ael.State("entry_log") {
     ]
     transitions = [ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Operation("seal_log")]}]
     preserves = [ref.Invariant("log_is_balanced")]
+    binds = [impl.Bind {code = [impl.Symbol("EntryLog")]}]
 }
 
 ael.Operation("post_entry") {
@@ -190,6 +200,13 @@ ael.Operation("post_entry") {
     }
     satisfies = [ref.Requirement("offline_import")]
     preserves = [ref.Invariant("log_is_balanced")]
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("post_entry")]
+            verifiers = [impl.Symbol("rejects_unbalanced_entry") {purpose = "Returns unbalanced error when debits differ from credits."}]
+            gaps = [impl.Gap {reason = "No test reads the log after rejection, so a partial write would still pass."}]
+        }
+    ]
 }
 
 ael.Operation("seal_log") {
@@ -197,22 +214,12 @@ ael.Operation("seal_log") {
     title = "Seal log"
     statement = "Closes the active log epoch so later postings are rejected."
     writes = [ref.State("entry_log")]
-}
-
-impl.Bind(ref.Component("api")) {code = [impl.Glob("src/api/**")]}
-impl.Bind(ref.Component("ledger")) {code = [impl.Glob("src/ledger/**")]}
-impl.Bind(ref.State("entry_log")) {code = [impl.Symbol("EntryLog")]}
-impl.Bind(ref.Operation("post_entry")) {
-    code = [impl.Symbol("post_entry")]
-    verifiers = [impl.Symbol("rejects_unbalanced_entry") {purpose = "Returns unbalanced error when debits differ from credits."}]
-    gaps = [impl.Gap {reason = "No test reads the log after rejection, so a partial write would still pass."}]
-}
-impl.Bind(ref.Operation("seal_log")) {
-    code = [impl.Symbol("seal_log")]
-    gaps = [impl.Gap {reason = "No test verifies postings fail after sealing."}]
-}
-impl.Bind(ref.Invariant("log_is_balanced")) {
-    gaps = [impl.Gap {reason = "The migration importer exception is untested."}]
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("seal_log")]
+            gaps = [impl.Gap {reason = "No test verifies postings fail after sealing."}]
+        }
+    ]
 }
 ```
 

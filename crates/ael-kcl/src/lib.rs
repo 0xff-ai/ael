@@ -1,6 +1,7 @@
 //! Structured 3-pass KCL frontend compiling `.ael/` workspaces into typed [`ael_model`] values.
 
 mod anchors;
+mod binds;
 mod cache;
 mod codegen;
 mod compiler;

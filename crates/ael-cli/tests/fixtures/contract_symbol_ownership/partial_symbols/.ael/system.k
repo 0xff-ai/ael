@@ -5,13 +5,18 @@ import ael.ref
 ael.Component("auth") {
     title = "Auth", statement = "Authentication.",
     forbids = [ref.Component("secret")]
-}
-ael.Component("secret") { title = "Secret", statement = "Private data." }
-impl.Bind(ref.Component("auth")) {
-    code = [
-        impl.File("src/exact.rs") {purpose = "Owned by exact file claim."},
-        impl.Symbol("claimed") {purpose = "Claims one symbol."},
-        impl.Symbol("only") {purpose = "Claims the whole file."},
+    binds = [
+        impl.Bind {
+            code = [
+                impl.File("src/exact.rs") {purpose = "Owned by exact file claim."},
+                impl.Symbol("claimed") {purpose = "Claims one symbol."},
+                impl.Symbol("only") {purpose = "Claims the whole file."},
+            ]
+        }
     ]
 }
-impl.Bind(ref.Component("secret")) { code = [impl.Glob("src/secret/**")] }
+ael.Component("secret") {
+    title = "Secret"
+    statement = "Private data."
+    binds = [impl.Bind {code = [impl.Glob("src/secret/**")]}]
+}

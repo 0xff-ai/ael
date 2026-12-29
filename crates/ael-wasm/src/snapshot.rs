@@ -705,6 +705,7 @@ ael.Component("core") {
     title = "Core"
     statement = "Core domain logic."
     forbids = [ref.Component("web")]
+    binds = [impl.Bind {code = [impl.Glob("src/core/**"), impl.File("src/core/lib.rs")]}]
 }
 
 ael.Component("web") {
@@ -726,10 +727,6 @@ ael.Decision("dec_split") {
     rationale = "Enables browser WASM compilation."
     affects = [ref.Component("core")]
     rejected_alternatives = {"monolith": "Pulls HTTP into WASM."}
-}
-
-impl.Bind(ref.Component("core")) {
-    code = [impl.Glob("src/core/**"), impl.File("src/core/lib.rs")]
 }
 "#,
         );
@@ -787,15 +784,22 @@ impl.Bind(ref.Component("core")) {
 import ael.impl
 import ael.ref
 
-ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", uses = [ref.Component("store")] }
+ael.Component("queue") {
+    title = "Queue"
+    statement = "Accepts jobs."
+    uses = [ref.Component("store")]
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
+}
 ael.Component("store") { title = "Store", statement = "Store jobs." }
 ael.Operation("put") {
     owner = ref.Component("store")
     title = "Put", statement = "Save a job.", effects = ["io"]
 }
-ael.Requirement("receipt") { title = "Receipt", statement = "Every submission gets a ticket." }
-impl.Bind(ref.Requirement("receipt")) { gaps = [impl.Gap { reason = "Duplicate submissions" }] }
-impl.Bind(ref.Component("queue")) { code = [impl.Glob("src/**")] }
+ael.Requirement("receipt") {
+    title = "Receipt"
+    statement = "Every submission gets a ticket."
+    binds = [impl.Bind {gaps = [impl.Gap { reason = "Duplicate submissions" }]}]
+}
 schema Regime(ael.Regime):
     mode?: ["stable" | "fast"]
 
@@ -808,9 +812,11 @@ ael.Invariant("durable") {
     scope = [ref.Operation("enqueue")]
     assumes = [ref.Assumption("storage")]
     holds_in = [Regime {mode = ["stable"]}]
-}
-impl.Bind(ref.Invariant("durable")) {
-    verifiers = [impl.File("tests/sync.rs") {purpose = "A receipt survives a restart."}]
+    binds = [
+        impl.Bind {
+            verifiers = [impl.File("tests/sync.rs") {purpose = "A receipt survives a restart."}]
+        }
+    ]
 }
 ael.Decision("confirm_after_sync") {
     title = "Confirmation order", statement = "Sync before sending the receipt."
@@ -830,6 +836,11 @@ ael.Operation("enqueue") {
     satisfies = [ref.Requirement("receipt")]
     effects = ["blocking"]
     calls = [ref.Operation("put")]
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("route") {purpose = "Read the job."}, impl.Symbol("store")]
+        }
+    ]
 }
 ael.Flow("submit") {
     title = "Submit", statement = "Submit a job.", mode = "pipeline"
@@ -840,17 +851,18 @@ ael.Operation("unrelated") {
     owner = ref.Component("queue")
     title = "Poll", statement = "Check an in-memory counter."
     effects = { forbids = ["io"] }
+    binds = [
+        impl.Bind {
+            code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}, impl.Label("counter")]
+            verifiers = [impl.File("tests/poll.rs")]
+        }
+    ]
 }
-impl.Bind(ref.Operation("unrelated")) {
-    code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}, impl.Label("counter")]
-    verifiers = [impl.File("tests/poll.rs")]
-}
-ael.Operation("inspect") { owner = ref.Component("queue"), title = "Inspect", statement = "Look up a job." }
-impl.Bind(ref.Operation("enqueue")) {
-    code = [impl.Symbol("route") {purpose = "Read the job."}, impl.Symbol("store")]
-}
-impl.Bind(ref.Operation("inspect")) {
-    code = [impl.Symbol("route") {purpose = "Read the ticket."}]
+ael.Operation("inspect") {
+    owner = ref.Component("queue")
+    title = "Inspect"
+    statement = "Look up a job."
+    binds = [impl.Bind {code = [impl.Symbol("route") {purpose = "Read the ticket."}]}]
 }
 "#,
         )
@@ -972,12 +984,17 @@ impl.Bind(ref.Operation("inspect")) {
 import ael.impl
 import ael.ref
 
-ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
-ael.Operation("send") { owner = ref.Component("queue"), title = "Send", statement = "Send a job." }
-impl.Bind(ref.Component("queue")) { code = [impl.Symbol("Queue")] }
-impl.Bind(ref.Operation("send")) {
-    code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
-    verifiers = [impl.Symbol("sends_once")]
+ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", binds = [impl.Bind {code = [impl.Symbol("Queue")]}] }
+ael.Operation("send") {
+    owner = ref.Component("queue")
+    title = "Send"
+    statement = "Send a job."
+    binds = [
+        impl.Bind {
+            code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
+            verifiers = [impl.Symbol("sends_once")]
+        }
+    ]
 }
 "#,
         );
@@ -1075,11 +1092,15 @@ impl.Bind(ref.Operation("send")) {
             "system.k",
             r#"import ael
 import ael.impl
-import ael.ref
-ael.Component("core") { title = "Core", statement = "Core." }
-impl.Bind(ref.Component("core")) {
-    code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
-            impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
+ael.Component("core") {
+    title = "Core"
+    statement = "Core."
+    binds = [
+        impl.Bind {
+            code = [impl.File(".ael/sub/../../secret"), impl.File(".ael/.gen/secret"),
+                    impl.File(".ael//system.k"), impl.File(".ael/link"), impl.File(".ael/dir/secret")]
+        }
+    ]
 }
 "#,
         );
@@ -1111,10 +1132,10 @@ impl.Bind(ref.Component("core")) {
             "system.k",
             r#"import ael
 import ael.impl
-import ael.ref
-ael.Component("core") { title = "Core", statement = "Core." }
-impl.Bind(ref.Component("core")) {
-    code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]
+ael.Component("core") {
+    title = "Core"
+    statement = "Core."
+    binds = [impl.Bind {code = [impl.Glob("src/**"), impl.Glob("src/["), impl.File("src/a.rs")]}]
 }
 "#,
         );

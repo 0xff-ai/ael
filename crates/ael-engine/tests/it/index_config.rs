@@ -40,10 +40,13 @@ fn minimal() -> TestRepo {
 pub(super) fn boundary(caller: &str, binding: &str, extra: &str) -> TestRepo {
     let r = TestRepo::new();
     let spec = format!(
-        r#"ael.Component("caller") {{ title="Caller", statement="Use public APIs.", forbids=[ref.Component("secret")] }}
-ael.Component("secret") {{ title="Secret", statement="Private API." }}
-impl.Bind(ref.Component("caller")) {{ code = [impl.Glob("{caller}")] }}
-impl.Bind(ref.Component("secret")) {{ {binding} }}
+        r#"ael.Component("caller") {{
+    title="Caller"
+    statement="Use public APIs."
+    forbids=[ref.Component("secret")]
+    binds = [impl.Bind {{code = [impl.Glob("{caller}")]}}]
+}}
+ael.Component("secret") {{ title="Secret", statement="Private API.", binds = [impl.Bind {{{binding}}}] }}
 {extra}"#
     );
     r.with_kcl_mod("repo", &[]).spec("system.k", &kcl(&spec));
@@ -237,7 +240,7 @@ fn asset_scope() {
 }
 pub(super) fn operation(r: &TestRepo, owner: &str, code: &str) {
     let spec = format!(
-        "ael.Operation('run') {{owner = ref.Component('{owner}'), title='Run',statement='Run task.'}}\nimpl.Bind(ref.Operation('run')) {{code=[{code}]}}"
+        "ael.Operation('run') {{owner = ref.Component('{owner}'), title='Run',statement='Run task.', binds = [impl.Bind {{code=[{code}]}}]}}"
     );
     r.spec("op.k", &kcl(&spec));
 }
@@ -245,8 +248,7 @@ pub(super) fn operation(r: &TestRepo, owner: &str, code: &str) {
 #[case::python("python", "app/main.py", "import shared", "shared.py")]
 #[case::c("c", "app/main.c", "#include <shared.h>", "shared.h")]
 fn root_edits(#[case] lang: &str, #[case] caller: &str, #[case] import: &str, #[case] file: &str) {
-    let safe = r#"ael.Component("safe") {title="Safe", statement="Public API."}
-impl.Bind(ref.Component("safe")) {code = [impl.Glob("a/**")]}"#;
+    let safe = r#"ael.Component("safe") {title="Safe", statement="Public API.", binds = [impl.Bind {code = [impl.Glob("a/**")]}]}"#;
     let mut r = boundary("app/**", "code = [impl.Glob('b/**')]", safe);
     r.write(caller, import)
         .write(&format!("a/{file}"), "")
@@ -360,8 +362,7 @@ fn root_shadow() {
     let r = boundary(
         "app/**",
         "code = [impl.Glob('local/**')]",
-        r#"ael.Extern("outside") {title="Outside",statement="External package."}
-impl.Bind(ref.Extern("outside")) {code = [impl.Package("pkg")]}
+        r#"ael.Extern("outside") {title="Outside",statement="External package.", binds = [impl.Bind {code = [impl.Package("pkg")]}]}
 ael.Extern("vendor.h") {title="Header",statement="External header."}"#,
     );
     fixture!(r,

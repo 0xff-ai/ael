@@ -34,15 +34,13 @@ fn vet_uses_primary_owners_for_nested_globs_cohesion_none_and_excludes_externals
     repo.spec(
         "system.k",
         &kcl(r#"
-ael.Component("core") { title = "Core", statement = "Core parent." }
+ael.Component("core") { title = "Core", statement = "Core parent.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
 ael.Component("core_sub") {
     title = "Core Sub", statement = "Nested child subsystem."
     parent = ref.Component("core"), uses = [ref.Extern("axios")]
+    binds = [impl.Bind {code = [impl.Glob("src/core/sub/**")]}]
 }
-ael.Extern("axios") { title = "Axios", statement = "External HTTP client." }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
-impl.Bind(ref.Component("core_sub")) { code = [impl.Glob("src/core/sub/**")] }
-impl.Bind(ref.Extern("axios")) { code = [impl.Package("axios")] }
+ael.Extern("axios") { title = "Axios", statement = "External HTTP client.", binds = [impl.Bind {code = [impl.Package("axios")]}] }
 "#),
     );
 
@@ -80,12 +78,10 @@ fn erased_imports_confirm_declared_uses_without_adding_divergences() {
 ael.Component("app") {
     title = "App", statement = "Caller."
     uses = [ref.Component("types")], forbids = [ref.Component("private")]
+    binds = [impl.Bind {code = [impl.Glob("app/**")]}]
 }
-ael.Component("types") { title = "Types", statement = "Shared types." }
-ael.Component("private") { title = "Private", statement = "Implementation." }
-impl.Bind(ref.Component("app")) { code = [impl.Glob("app/**")] }
-impl.Bind(ref.Component("types")) { code = [impl.Glob("types/**")] }
-impl.Bind(ref.Component("private")) { code = [impl.Glob("private/**")] }
+ael.Component("types") { title = "Types", statement = "Shared types.", binds = [impl.Bind {code = [impl.Glob("types/**")]}] }
+ael.Component("private") { title = "Private", statement = "Implementation.", binds = [impl.Bind {code = [impl.Glob("private/**")]}] }
 "#),
         )
         .write("types/api.ts", "export type Id = string;\n")
@@ -141,12 +137,10 @@ fn vet_notes_umbrella_header_mediated_c_absences() {
 ael.Component("comp_a") {
     title = "A", statement = "Calls B through umbrella header."
     uses = [ref.Component("comp_b", purpose = "Runtime call via server.h.")]
+    binds = [impl.Bind {code = [impl.Glob("src/a.c")]}]
 }
-ael.Component("comp_b") { title = "B", statement = "B header." }
-ael.Component("umbrella") { title = "Umbrella", statement = "Shared header." }
-impl.Bind(ref.Component("comp_a")) { code = [impl.Glob("src/a.c")] }
-impl.Bind(ref.Component("comp_b")) { code = [impl.Glob("src/b.h")] }
-impl.Bind(ref.Component("umbrella")) { code = [impl.Glob("src/server.h")] }
+ael.Component("comp_b") { title = "B", statement = "B header.", binds = [impl.Bind {code = [impl.Glob("src/b.h")]}] }
+ael.Component("umbrella") { title = "Umbrella", statement = "Shared header.", binds = [impl.Bind {code = [impl.Glob("src/server.h")]}] }
 "#),
         );
 
@@ -173,10 +167,18 @@ fn vet_ignores_an_interface_in_uses_that_shares_its_id_with_a_component() {
             "system.k",
             &kcl(r#"
 ael.Interface("store") { title = "Store", statement = "Accepts jobs.", mechanism = "api" }
-ael.Component("store") { title = "Store", statement = "Stores jobs.", implements = [ref.Interface("store")] }
-ael.Component("api") { title = "API", statement = "Submits jobs.", uses = [ref.Interface("store")] }
-impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api.ts")] }
-impl.Bind(ref.Component("store")) { code = [impl.Glob("src/store.ts")] }
+ael.Component("store") {
+    title = "Store"
+    statement = "Stores jobs."
+    implements = [ref.Interface("store")]
+    binds = [impl.Bind {code = [impl.Glob("src/store.ts")]}]
+}
+ael.Component("api") {
+    title = "API"
+    statement = "Submits jobs."
+    uses = [ref.Interface("store")]
+    binds = [impl.Bind {code = [impl.Glob("src/api.ts")]}]
+}
 "#),
         );
     let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();

@@ -68,12 +68,17 @@ Put the two existing owners in `.ael/system.k`.
 ```kcl
 import ael
 import ael.impl
-import ael.ref
 
-ael.Component("accounts") { title = "Accounts", statement = "The accounts component maintains balances for every committed ledger entry." }
-ael.Component("api") { title = "HTTP server", statement = "The HTTP server accepts posting requests from external ledger clients." }
-impl.Bind(ref.Component("accounts")) { code = [impl.Glob("src/accounts/**")] }
-impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api/**")] }
+ael.Component("accounts") {
+    title = "Accounts"
+    statement = "The accounts component maintains balances for every committed ledger entry."
+    binds = [impl.Bind {code = [impl.Glob("src/accounts/**")]}]
+}
+ael.Component("api") {
+    title = "HTTP server"
+    statement = "The HTTP server accepts posting requests from external ledger clients."
+    binds = [impl.Bind {code = [impl.Glob("src/api/**")]}]
+}
 ```
 
 Add the three files from `ael doc authoring`. Trace the write through the ledger and compare its declared call with the imports the index found.

@@ -2,11 +2,14 @@ import ael
 import ael.impl
 import ael.ref
 
-ael.Component("a") { title = "A", statement = "Core component." }
-ael.Operation("check") { owner = ref.Component("a"), title = "Check", statement = "Check a value." }
-impl.Bind(ref.Component("a")) {
-    code = [impl.Glob("src/**")]
+ael.Component("a") {
+    title = "A"
+    statement = "Core component."
+    binds = [impl.Bind {code = [impl.Glob("src/**")]}]
 }
-impl.Bind(ref.Operation("check")) {
-    code = [impl.Label("guard")]
+ael.Operation("check") {
+    owner = ref.Component("a")
+    title = "Check"
+    statement = "Check a value."
+    binds = [impl.Bind {code = [impl.Label("guard")]}]
 }

@@ -25,6 +25,7 @@ ael.Requirement("pci_isolation") {
 ael.Requirement("bounded_confirm_latency") {
     title = "Bounded confirm latency"
     statement = "Payment confirmation completes within 400 ms at p99 under peak load."
+    binds = [impl.Bind {verifiers = [impl.Symbol("latency_benches::bench_confirm_p99_peak")]}]
 }
 
 ael.Invariant("no_raw_pan_outside_vault") {
@@ -32,6 +33,11 @@ ael.Invariant("no_raw_pan_outside_vault") {
     title = "No raw PAN outside vault"
     statement = "No log, database table, or service outside card_vault may store or inspect raw card numbers."
     scope = [ref.Component("card_vault"), ref.Component("api_gateway"), ref.Component("payment_intents"), ref.Component("ledger")]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap { reason = "No test is bound to this claim. A handler outside card_vault that logs a raw card number would escape." }]
+        }
+    ]
 }
 
 ael.Invariant("zero_sum_double_entry") {
@@ -39,6 +45,7 @@ ael.Invariant("zero_sum_double_entry") {
     title = "Zero sum double entry"
     statement = "For every committed ledger journal entry, the sum of debits equals the sum of credits per currency; entries are append-only."
     scope = [ref.Component("ledger"), ref.State("ledger_entries")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("ledger_tests::double_entry_conservation")]}]
 }
 
 ael.Invariant("idempotent_retry_safety") {
@@ -46,6 +53,7 @@ ael.Invariant("idempotent_retry_safety") {
     title = "Idempotent retry safety"
     statement = "Replaying a request with the same (merchant, Idempotency-Key) within TTL returns the exact prior outcome without re-executing side effects."
     scope = [ref.Component("api_gateway"), ref.State("idempotency_store"), ref.Operation("confirm_payment_intent"), ref.Operation("refund_payment")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("idempotency_tests::idempotency_race")]}]
 }
 
 ael.Invariant("pan_never_leaves_pci_zone") {
@@ -53,6 +61,7 @@ ael.Invariant("pan_never_leaves_pci_zone") {
     title = "PAN never leaves PCI zone"
     statement = "Only components with privilege == privileged inside card_vault decrypt PANs; all other components exchange pm_* tokens."
     scope = [ref.Component("card_vault"), ref.State("tokenized_cards")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("pci_audit_tests::pci_boundary_audit")]}]
 }
 
 ael.Invariant("authenticated_payment_request") {
@@ -64,6 +73,7 @@ ael.Invariant("authenticated_payment_request") {
         ref.Operation("confirm_payment_intent")
         ref.Operation("refund_payment")
     ]
+    binds = [impl.Bind {verifiers = [impl.Symbol("auth_tests::rejects_unauthenticated_payment")]}]
 }
 
 # --- Components, Interfaces & State ---
@@ -73,6 +83,7 @@ ael.Extern("card_network") {
     title = "Card network"
     statement = "External Visa, Mastercard and acquirer networks execute card authorizations that no local two-phase commit can roll back, and deliver T+1 clearing files."
     implements = [ref.Interface("iso8583_acquirer")]
+    binds = [security.Bind {privilege = "untrusted"}]
 }
 
 ael.Component("api_gateway") {
@@ -93,6 +104,7 @@ ael.Component("card_vault") {
     forbids = [ref.Component("api_gateway"), ref.Component("ledger")]
     satisfies = [ref.Requirement("pci_isolation")]
     preserves = [ref.Invariant("no_raw_pan_outside_vault"), ref.Invariant("pan_never_leaves_pci_zone")]
+    binds = [security.Bind {privilege = "privileged"}]
 }
 
 ael.Component("payment_intents") {
@@ -129,6 +141,7 @@ ael.Interface("public_payments_api") {
     statement = "Version-pinned public HTTPS REST API requiring Idempotency-Key on mutating payment operations."
     compatibility = "Backward-compatible via per-account API version transforms."
     preserves = [ref.Invariant("idempotent_retry_safety")]
+    binds = [security.Bind {integrity = "untrusted", confidentiality = "public"}]
 }
 
 ael.Interface("iso8583_acquirer") {
@@ -189,6 +202,7 @@ ael.State("ledger_entries") {
         isolation = "A reader sees all postings of a journal or none of them."
     }
     preserves = [ref.Invariant("zero_sum_double_entry")]
+    binds = [security.Bind {integrity = "validated"}]
 }
 
 ael.State("tokenized_cards") {
@@ -201,6 +215,7 @@ ael.State("tokenized_cards") {
         isolation = "A reader finds a complete encrypted record for a token, or no record."
     }
     preserves = [ref.Invariant("pan_never_leaves_pci_zone")]
+    binds = [security.Bind {confidentiality = "secret"}]
 }
 
 # --- Operations, Flows & Active Reasoning ---
@@ -224,6 +239,10 @@ ext.PaymentEndpoint("confirm_payment_intent") {
     }
     satisfies = [ref.Requirement("exactly_once_charge"), ref.Requirement("balanced_ledger"), ref.Requirement("bounded_confirm_latency")]
     preserves = [ref.Invariant("idempotent_retry_safety"), ref.Invariant("zero_sum_double_entry"), ref.Invariant("pan_never_leaves_pci_zone")]
+    binds = [
+        impl.Bind {code = [impl.Symbol("payment_intents::confirm")]}
+        security.Bind {sanitizes = [ref.Invariant("authenticated_payment_request")]}
+    ]
 }
 
 ext.PaymentEndpoint("refund_payment") {
@@ -243,6 +262,10 @@ ext.PaymentEndpoint("refund_payment") {
     }
     satisfies = [ref.Requirement("balanced_ledger")]
     preserves = [ref.Invariant("idempotent_retry_safety"), ref.Invariant("zero_sum_double_entry")]
+    binds = [
+        impl.Bind {code = [impl.Symbol("payment_intents::refund")]}
+        security.Bind {sanitizes = [ref.Invariant("authenticated_payment_request")]}
+    ]
 }
 
 ael.Operation("post_ledger_journal") {
@@ -257,6 +280,7 @@ ael.Operation("post_ledger_journal") {
         DuplicatePosting = "return existing journal idempotently"
     }
     preserves = [ref.Invariant("zero_sum_double_entry")]
+    binds = [impl.Bind {code = [impl.Symbol("ledger::post_journal")]}]
 }
 
 ael.Flow("charge_with_recovery_points") {
@@ -348,69 +372,4 @@ ael.Assumption("merchants_handle_unordered_webhooks") {
 
 # --- Implementation Bindings ---
 
-impl.Bind(ref.Invariant("zero_sum_double_entry")) {
-    verifiers = [impl.Symbol("ledger_tests::double_entry_conservation")]
-}
-
-impl.Bind(ref.Invariant("idempotent_retry_safety")) {
-    verifiers = [impl.Symbol("idempotency_tests::idempotency_race")]
-}
-
-impl.Bind(ref.Invariant("no_raw_pan_outside_vault")) {
-    gaps = [impl.Gap { reason = "No test is bound to this claim. A handler outside card_vault that logs a raw card number would escape." }]
-}
-
-impl.Bind(ref.Invariant("pan_never_leaves_pci_zone")) {
-    verifiers = [impl.Symbol("pci_audit_tests::pci_boundary_audit")]
-}
-
-impl.Bind(ref.Invariant("authenticated_payment_request")) {
-    verifiers = [impl.Symbol("auth_tests::rejects_unauthenticated_payment")]
-}
-
-impl.Bind(ref.Requirement("bounded_confirm_latency")) {
-    verifiers = [impl.Symbol("latency_benches::bench_confirm_p99_peak")]
-}
-
-impl.Bind(ref.Operation("confirm_payment_intent")) {
-    code = [impl.Symbol("payment_intents::confirm")]
-}
-
-impl.Bind(ref.Operation("refund_payment")) {
-    code = [impl.Symbol("payment_intents::refund")]
-}
-
-impl.Bind(ref.Operation("post_ledger_journal")) {
-    code = [impl.Symbol("ledger::post_journal")]
-}
-
 # --- Security Pack Bindings ---
-
-security.Label(ref.Interface("public_payments_api")) {
-    integrity = "untrusted"
-    confidentiality = "public"
-}
-
-security.Label(ref.Extern("card_network")) {
-    privilege = "untrusted"
-}
-
-security.Label(ref.Component("card_vault")) {
-    privilege = "privileged"
-}
-
-security.Label(ref.State("tokenized_cards")) {
-    confidentiality = "secret"
-}
-
-security.Label(ref.State("ledger_entries")) {
-    integrity = "validated"
-}
-
-security.Label(ref.Operation("confirm_payment_intent")) {
-    sanitizes = [ref.Invariant("authenticated_payment_request")]
-}
-
-security.Label(ref.Operation("refund_payment")) {
-    sanitizes = [ref.Invariant("authenticated_payment_request")]
-}

@@ -53,7 +53,7 @@ export type AelLink = { kind: 'entity'; key: string } | { kind: 'file'; path: st
 
 /** Per-line structural hints for Level 1 AEL typesetting (100% verbatim source). */
 export interface AelLineMeta {
-  /** Top-level `ael.*(`, `ext.*(`, or `impl.Bind(` declaration (gets a subtle chapter hairline). */
+  /** Top-level `ael.*(` or `ext.*(` declaration (gets a subtle chapter hairline). */
   blockStart: boolean;
   /** Line opens `forbids =` or names a target in its list (gets a 2 px coral left gutter bar). */
   forbid: boolean;
@@ -61,7 +61,7 @@ export interface AelLineMeta {
   links: ReadonlyMap<number, AelLink>;
 }
 
-const TOP_DECL = /^(?:ael|ext)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)|^impl\.Bind\(/;
+const TOP_DECL = /^(?:ael|ext)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)/;
 const FORBIDS_FIELD = /^\s*forbids\s*\+?=/;
 // `ref.Component("x", reason = "…")` keeps its link: only `)` or the comma before an argument ends an id.
 const REF = /\bref\.([A-Z][A-Za-z]*)\("([^"]+)"(?=\)|\s*,)/g;
@@ -310,6 +310,17 @@ function tokenizeCodeSlice(
         push('.', baseOffset + i + ns.length, C.tertiary);
         push(name, baseOffset + i + ns.length + 1, C.binding, name === 'Bind' ? BOLD : undefined);
         i += implMatch[0].length;
+        continue;
+      }
+
+      // `security.Bind`, the binding of an optional pack
+      const packBind = /^([a-z_]+)(\.)(Bind)\b/.exec(rest);
+      if (packBind !== null) {
+        const pack = packBind[1] as string;
+        push(pack, baseOffset + i, C.binding);
+        push('.', baseOffset + i + pack.length, C.tertiary);
+        push('Bind', baseOffset + i + pack.length + 1, C.binding, BOLD);
+        i += packBind[0].length;
         continue;
       }
 

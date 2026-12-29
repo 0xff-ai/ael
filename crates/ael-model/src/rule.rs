@@ -162,7 +162,7 @@ define_rules! {
     SpecUnresolvedRef => {
         slug: "spec/unresolved-ref",
         category: Spec,
-        statement: "Fires when a reference names an entity that does not exist: an entity field, the target of an `impl.Bind` or `security.Label`, a `sanitizes` entry, or a `Change`'s `motivated_by`, `deprecates` or waiver `scope`.",
+        statement: "Fires when a reference names an entity that does not exist: an entity field, a `sanitizes` entry, or a `Change`'s `motivated_by`, `deprecates` or waiver `scope`.",
         fix: "Fix the misspelled or missing entity reference so every target resolves to an existing entity.",
         escalate: "Escalate if an entity was intentionally removed and downstream specs need redesign.",
     },
@@ -176,8 +176,8 @@ define_rules! {
     SpecInvalidBind => {
         slug: "spec/invalid-bind",
         category: Spec,
-        statement: "Fires when a binding does not fit its target: `code` entries incompatible with the target schema, `sanitizes` on an invariant that is not `security` or `safety`, or two `security.Label`s giving one entity different `privilege`, `integrity` or `confidentiality`.",
-        fix: "Use `impl.Glob`/`impl.File`/`impl.Symbol` in `impl.Bind.code` for a `Component`, `impl.Package` for an `Extern`, and `impl.Symbol`/`impl.File`/`impl.Label` for behavior targets. Use `sanitizes` with security or safety invariants and resolve conflicting scalar security bindings.",
+        statement: "Fires when an entry of `binds` does not fit its entity: a field that this kind of entity cannot have, such as `gaps` on a component or `privilege` on an operation, a `code` entry of the wrong type for the entity, `sanitizes` on an invariant that is not `security` or `safety`, or two entries of one pack.",
+        fix: "Delete a field that this kind of entity cannot have, or move it to the entity it belongs to. Use `impl.Glob`/`impl.File`/`impl.Symbol` in `impl.Bind.code` for a `Component`, `impl.Package` for an `Extern`, and `impl.Symbol`/`impl.File`/`impl.Label` for behavior targets. Use `sanitizes` with security or safety invariants, and join several `impl.Bind` or `security.Bind` of one entity into one.",
         escalate: "Escalate if the choice between `Component` and `Extern`, the invariant category, or security privilege/classification needs a design decision.",
     },
     SpecInvalidWaiver => {
@@ -233,8 +233,8 @@ define_rules! {
         slug: "security/taint",
         category: Security,
         statement: "Fires when `[ael] packs` enables `security` and untrusted input reaches a privileged operation or is written to `validated` or `trusted` state, or an untrusted component reaches `secret` state or interfaces, without passing an operation that `sanitizes` an in-scope `security` or `safety` invariant.",
-        fix: "Insert or route through a sanitizer operation declaring `security.Label(ref.Operation(\"<id>\")) { sanitizes = [ref.Invariant(\"<id>\")] }` on an in-scope `security` or `safety` invariant before privileged execution or trusted state writes, and keep secrets out of untrusted components.",
-        escalate: "Ask for a security review if `security.Label` privilege, integrity, confidentiality, or sanitizer assignments are wrong.",
+        fix: "Insert or route through a sanitizer operation whose `binds` has `security.Bind {sanitizes = [ref.Invariant(\"<id>\")]}` with an in-scope `security` or `safety` invariant before privileged execution or trusted state writes, and keep secrets out of untrusted components.",
+        escalate: "Ask for a security review if `security.Bind` privilege, integrity, confidentiality, or sanitizer assignments are wrong.",
     },
     ArchForbiddenEffect => {
         slug: "arch/forbidden-effect",
@@ -261,14 +261,14 @@ define_rules! {
         slug: "bind/unbound-file",
         category: Bind,
         statement: "Fires when a source file that `[ael] ignore` does not exclude has no bound declaration and matches no component's `impl.Bind.code` glob or file, or when every production declaration in it is unclaimed.",
-        fix: "Bind the file or its declarations to the appropriate component via `impl.Bind.code`.",
+        fix: "Bind the file or its declarations in the `ael.Component` that owns them: `binds = [impl.Bind {code = [impl.Glob(\"<dir>/**\")]}]`.",
         escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the component’s `impl.Bind.code` globs or file bindings, a new component, or an ignore pattern for generated files.",
     },
     BindUnboundSymbol => {
         slug: "bind/unbound-symbol",
         category: Bind,
         statement: "Fires for a production declaration in a file that already has a bound declaration when no component's `impl.Bind.code` glob, file, or symbol claim owns it.",
-        fix: "Claim the declaration by binding its symbol, file, or directory to the appropriate component via `impl.Bind.code`.",
+        fix: "Bind the symbol, its file, or its directory in the `ael.Component` that owns it: `binds = [impl.Bind {code = [impl.Symbol(\"<name>\")]}]`.",
         escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the owning component’s `impl.Bind.code` symbol, file, or glob bindings.",
     },
     BindBrokenAnchor => {
@@ -337,8 +337,8 @@ define_rules! {
     LintUnverifiedInvariant => {
         slug: "lint/unverified-invariant",
         category: Lint,
-        statement: "Fires when a `safety` or `security` invariant has neither `verifiers` nor `gaps` in any `impl.Bind`.",
-        fix: "Attach at least one verifier via `impl.Bind(ref.Invariant(\"<id>\")) { verifiers = [impl.Symbol(\"...\")] }` (or `impl.Label`/`impl.File`) to the safety/security `Invariant`, or document the missing coverage with `gaps = [impl.Gap { reason = \"...\" }]`.",
+        statement: "Fires when a `safety` or `security` invariant has neither `verifiers` nor `gaps` in an `impl.Bind`.",
+        fix: "Attach at least one verifier in the safety/security `Invariant` with `binds = [impl.Bind {verifiers = [impl.Symbol(\"...\")]}]` (or `impl.Label`/`impl.File`), or document the missing coverage with `gaps = [impl.Gap {reason = \"...\"}]`.",
         escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
     },
     LintChallengedAssumption => {

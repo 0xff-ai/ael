@@ -73,9 +73,6 @@ fn code_file(s: &str) -> CodeRef {
 fn verifier_sym(s: &str) -> VerifierRef {
     VerifierRef::Symbol(SymbolRef::new(s))
 }
-fn verifier_lbl(s: &str) -> VerifierRef {
-    VerifierRef::Label(LabelRef::new(s))
-}
 
 fn code_glob(s: &str) -> CodeRef {
     CodeRef::Glob(GlobRef::new(s))
@@ -1597,70 +1594,65 @@ fn code_variants_are_validated_per_target_kind() {
 }
 
 #[test]
-fn multi_bind_merge_and_scalar_conflict_detection() {
-    let g_ok = Scn::new()
+fn a_second_bind_of_one_pack_is_reported_and_ignored() {
+    let at = |line| {
+        Some(SourceLoc {
+            file: "system.k".into(),
+            line,
+        })
+    };
+    let storage = key(K::Component, "storage");
+    let bind = |globs: &[&str], line| ImplBinding {
+        loc: at(line),
+        ..ibind(K::Component, "storage", globs, vec![], vec![])
+    };
+    let label = |privilege, line| SecurityBinding {
+        loc: at(line),
+        ..sbind(K::Component, "storage", Some(privilege), None, None, &[])
+    };
+
+    // One of each pack is fine.
+    let base = Scn::new()
         .sec_packs()
         .cmp("storage")
-        .impl_bind(ibind(
-            K::Component,
-            "storage",
-            &["src/storage/**"],
-            vec![code_sym("StorageEngine")],
-            vec![verifier_sym("t1")],
-        ))
-        .impl_bind(ibind(
-            K::Component,
-            "storage",
-            &["src/storage/**", "src/wal/**"],
-            vec![code_sym("Wal")],
-            vec![verifier_lbl("g1")],
-        ))
-        .priv_of("storage", Priv::Privileged)
-        .priv_of("storage", Priv::Privileged)
-        .build();
-    assert!(!g_ok.has_errors(), "got {:?}", g_ok.diagnostics);
-    let storage = key(K::Component, "storage");
-    assert_eq!(
-        g_ok.owned_globs(&storage),
-        vec!["src/storage/**", "src/wal/**"]
-    );
-    assert_eq!(
-        g_ok.symbol_refs(&storage),
-        vec![&SymbolRef::new("StorageEngine"), &SymbolRef::new("Wal")]
-    );
-    assert_eq!(g_ok.verifiers_for(&storage).len(), 2);
-    assert_eq!(g_ok.component_privilege(&storage), Priv::Privileged);
+        .impl_bind(bind(&["src/storage/**"], 4))
+        .sec_bind(label(Priv::Privileged, 5));
+    let g = base.clone().build();
+    assert!(!g.has_errors(), "got {:?}", g.diagnostics);
 
-    for (name, scn, want, needles) in [
-        (
-            "conflicting_privilege",
-            Scn::new()
-                .sec_packs()
-                .cmp("storage")
-                .priv_of("storage", Priv::Privileged)
-                .priv_of("storage", Priv::Untrusted),
-            &["component.storage"][..],
-            &["conflicting `security.Label.privilege`"][..],
-        ),
-        (
-            "conflicting_integrity_and_confidentiality",
-            Scn::new()
-                .sec_packs()
-                .cmp("vault")
-                .state("s", "vault")
-                .data_sec(K::State, "s", Int::Untrusted, Conf::Public)
-                .data_sec(K::State, "s", Int::Validated, Conf::Secret),
-            &["state.s", "state.s"],
-            &[
-                "conflicting `security.Label.integrity`",
-                "conflicting `security.Label.confidentiality`",
-            ],
-        ),
+    // An equal value or an empty first one does not excuse the second.
+    for (first, second) in [
+        (&["src/storage/**"][..], &["src/wal/**"][..]),
+        (&["src/storage/**"][..], &["src/storage/**"][..]),
+        (&[][..], &["src/wal/**"][..]),
     ] {
-        let g = scn.build();
-        assert_eq!(g.entities_with(Rule::SpecInvalidBind), want, "{name}");
-        assert_msgs_contain(&g.msgs_with(Rule::SpecInvalidBind), needles, name);
+        let g = Scn::new()
+            .sec_packs()
+            .cmp("storage")
+            .impl_bind(bind(first, 4))
+            .impl_bind(bind(second, 6))
+            .build();
+        let [error] = g.diagnostics.as_slice() else {
+            panic!("{first:?}, {second:?}: {:?}", g.diagnostics);
+        };
+        assert_eq!(error.rule, Rule::SpecInvalidBind);
+        assert_eq!(error.severity, Severity::Error);
+        assert_eq!(
+            error.message,
+            "component.storage has more than one `impl.Bind`. Write one, with every entry in it."
+        );
+        assert_eq!(error.entity.as_ref(), Some(&storage));
+        assert_eq!(error.loc, at(6));
+        assert_eq!(g.owned_globs(&storage), first);
     }
+
+    let g = base.sec_bind(label(Priv::Untrusted, 7)).build();
+    assert_msgs_contain(
+        &g.msgs_with(Rule::SpecInvalidBind),
+        &["component.storage has more than one `security.Bind`"],
+        "security",
+    );
+    assert_eq!(g.component_privilege(&storage), Priv::Privileged);
 }
 
 #[test]
@@ -1751,7 +1743,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     assert_eq!(g.data_confidentiality(&iface_k), Conf::Public);
     assert_eq!(g.component_privilege(&iface_k), Priv::Internal);
 
-    // An unresolved `security.Label.sanitizes` reports `spec/unresolved-ref` and mutates nothing.
+    // An unresolved `sanitizes` in `security.Bind` reports `spec/unresolved-ref` and mutates nothing.
     let g_unres = Scn::new()
         .sec_packs()
         .cmp("auth")
@@ -1858,7 +1850,7 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
     assert_eq!(dep_diags.len(), 1);
     assert_eq!(dep_diags[0].rule, Rule::ArchDeprecatedCaller);
 
-    // Security axes, State.phases removal, and M7 default security.Label normalization.
+    // Security axes, State.phases removal, and M7 default `security.Bind` normalization.
     let sec_base = Scn::new()
         .sec_packs()
         .cmp("svc")

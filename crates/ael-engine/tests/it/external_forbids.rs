@@ -43,22 +43,16 @@ fn forbidden_repo(ignore: Option<&str>, caller: &[&str], targets: &[(&str, Bindi
         .collect::<Vec<_>>()
         .join(", ");
     let mut body = format!(
-        r#"ael.Component("caller") {{ title="Caller", statement="Caller.", forbids=[{forbids}] }}
-impl.Bind(ref.Component("caller")) {{ code = [impl.Glob(g) for g in {caller:?}] }}
+        r#"ael.Component("caller") {{ title="Caller", statement="Caller.", forbids=[{forbids}], binds = [impl.Bind {{code = [impl.Glob(g) for g in {caller:?}]}}] }}
 "#
     );
     for &(id, ref binding) in targets {
         let schema = schema(binding);
-        writeln!(
-            body,
-            r#"ael.{schema}("{id}") {{ title="Fixture", statement="Dependency." }}"#
-        )
-        .unwrap();
-        let value = match binding {
-            Local(glob) => format!("code = [impl.Glob({glob:?})]"),
-            External([]) => continue,
+        let binds = match binding {
+            Local(glob) => format!("impl.Bind {{code = [impl.Glob({glob:?})]}}"),
+            External([]) => String::new(),
             External(names) => format!(
-                "code = [{}]",
+                "impl.Bind {{code = [{}]}}",
                 names
                     .iter()
                     .map(|name| format!("impl.Package({name:?})"))
@@ -66,7 +60,11 @@ impl.Bind(ref.Component("caller")) {{ code = [impl.Glob(g) for g in {caller:?}] 
                     .join(", ")
             ),
         };
-        writeln!(body, "impl.Bind(ref.{schema}({id:?})) {{ {value} }}").unwrap();
+        writeln!(
+            body,
+            r#"ael.{schema}("{id}") {{ title="Fixture", statement="Dependency.", binds=[{binds}] }}"#
+        )
+        .unwrap();
     }
     repo.spec("system.k", &kcl(&body));
     repo
@@ -314,8 +312,7 @@ fn barrel_repo(barrel: &str, caller: &[&str], targets: &[(&str, Binding)]) -> Te
     repo.spec(
         "barrel.k",
         &kcl(&format!(
-            r#"ael.Component("barrel") {{ title="Barrel", statement="Owned re-export barrel." }}
-impl.Bind(ref.Component("barrel")) {{ code = [impl.Glob({barrel:?})] }}"#
+            r#"ael.Component("barrel") {{ title="Barrel", statement="Owned re-export barrel.", binds = [impl.Bind {{code = [impl.Glob({barrel:?})]}}] }}"#
         )),
     );
     repo
@@ -425,8 +422,7 @@ fn python_forbids_match_from_import_submodules() {
     repo.spec(
         "urllib.k",
         &kcl(
-            r#"ael.Component("local_urllib") { title="Override", statement="Local urllib package." }
-impl.Bind(ref.Component("local_urllib")) { code = [impl.Glob("urllib/**")] }"#,
+            r#"ael.Component("local_urllib") { title="Override", statement="Local urllib package.", binds = [impl.Bind {code = [impl.Glob("urllib/**")]}] }"#,
         ),
     );
     fixture!(repo,
@@ -502,14 +498,15 @@ const GO_MAIN_MODULE: &str = "module example.com/new\n";
 fn go_replacement_repo(forbidden: &str) -> TestRepo {
     let repo = TestRepo::new();
     let body = format!(
-        r#"ael.Component("caller") {{ title="Fixture", statement="Caller.", forbids=[ref.Component("{forbidden}"),ref.Extern("external")] }}
-ael.Component("secret") {{ title="Fixture", statement="Secret." }}
-ael.Component("provider") {{ title="Fixture", statement="Provider." }}
-ael.Extern("external") {{ title="Fixture", statement="Remote dependency." }}
-impl.Bind(ref.Extern("external")) {{ code = [impl.Package("example.com/new")] }}
-impl.Bind(ref.Component("caller")) {{ code = [impl.Glob("cmd/**")] }}
-impl.Bind(ref.Component("secret")) {{ code = [impl.Glob("private/**")] }}
-impl.Bind(ref.Component("provider")) {{ code = [impl.Glob("deps/provider/**")] }}"#
+        r#"ael.Component("caller") {{
+    title="Fixture"
+    statement="Caller."
+    forbids=[ref.Component("{forbidden}"),ref.Extern("external")]
+    binds = [impl.Bind {{code = [impl.Glob("cmd/**")]}}]
+}}
+ael.Component("secret") {{ title="Fixture", statement="Secret.", binds = [impl.Bind {{code = [impl.Glob("private/**")]}}] }}
+ael.Component("provider") {{ title="Fixture", statement="Provider.", binds = [impl.Bind {{code = [impl.Glob("deps/provider/**")]}}] }}
+ael.Extern("external") {{ title="Fixture", statement="Remote dependency.", binds = [impl.Bind {{code = [impl.Package("example.com/new")]}}] }}"#
     );
     spec(&repo, &body);
     fixture!(repo,
@@ -647,12 +644,14 @@ fn python_forbidden_dep_message_names_the_dotted_module_path() {
     let repo = TestRepo::new();
     spec(
         &repo,
-        r#"ael.Component("root") { title="Root", statement="Package entry point." }
-ael.Component("web") { title="Web", statement="Target." }
-ael.Component("cli") { title="Cli", statement="Caller.", forbids=[ref.Component("web"), ref.Component("root")] }
-impl.Bind(ref.Component("root")) { code = [impl.Glob("app/__init__.py")] }
-impl.Bind(ref.Component("web")) { code = [impl.Glob("app/web/**")] }
-impl.Bind(ref.Component("cli")) { code = [impl.Glob("app/cli/**")] }"#,
+        r#"ael.Component("root") { title="Root", statement="Package entry point.", binds = [impl.Bind {code = [impl.Glob("app/__init__.py")]}] }
+ael.Component("web") { title="Web", statement="Target.", binds = [impl.Bind {code = [impl.Glob("app/web/**")]}] }
+ael.Component("cli") {
+    title="Cli"
+    statement="Caller."
+    forbids=[ref.Component("web"), ref.Component("root")]
+    binds = [impl.Bind {code = [impl.Glob("app/cli/**")]}]
+}"#,
     );
     fixture!(repo,
         "pyproject.toml" => "[project]\nname = \"app\"\n",
@@ -701,10 +700,13 @@ fn python_literal_runtime_imports_are_forbidden_like_static_ones() {
     let repo = TestRepo::new();
     spec(
         &repo,
-        r#"ael.Component("plugins") { title="Plugins", statement="Target." }
-ael.Component("core") { title="Core", statement="Caller.", forbids=[ref.Component("plugins")] }
-impl.Bind(ref.Component("plugins")) { code = [impl.Glob("app/plugins/**")] }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("app/core/**")] }"#,
+        r#"ael.Component("plugins") { title="Plugins", statement="Target.", binds = [impl.Bind {code = [impl.Glob("app/plugins/**")]}] }
+ael.Component("core") {
+    title="Core"
+    statement="Caller."
+    forbids=[ref.Component("plugins")]
+    binds = [impl.Bind {code = [impl.Glob("app/core/**")]}]
+}"#,
     );
     fixture!(repo,
         "pyproject.toml" => "[project]\nname = \"app\"\n",
@@ -724,12 +726,14 @@ impl.Bind(ref.Component("core")) { code = [impl.Glob("app/core/**")] }"#,
 
 fn tools_repo() -> TestRepo {
     let repo = repo_ignoring("ignored/**");
-    repo.spec("system.k", &kcl(r#"ael.Component("caller") { title="Fixture", statement="Caller.", forbids=[ref.Extern("external")] }
-ael.Component("tools") { title="Fixture", statement="Tools." }
-ael.Extern("external") { title="Fixture", statement="External dependency." }
-impl.Bind(ref.Extern("external")) { code = [impl.Package("subprocess")] }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("app/**")] }
-impl.Bind(ref.Component("tools")) { code = [impl.Glob("tools/**")] }"#));
+    repo.spec("system.k", &kcl(r#"ael.Component("caller") {
+    title="Fixture"
+    statement="Caller."
+    forbids=[ref.Extern("external")]
+    binds = [impl.Bind {code = [impl.Glob("app/**")]}]
+}
+ael.Component("tools") { title="Fixture", statement="Tools.", binds = [impl.Bind {code = [impl.Glob("tools/**")]}] }
+ael.Extern("external") { title="Fixture", statement="External dependency.", binds = [impl.Bind {code = [impl.Package("subprocess")]}] }"#));
     fixture!(repo,
         "tools/__init__.py" => "",
         "tools/cli.py" => "import subprocess\ndef run(): pass\n",
@@ -883,10 +887,17 @@ fn pnpm_workspace_package_import_triggers_forbidden_dep_and_not_external() {
     let repo = TestRepo::non_git();
     spec(
         &repo,
-        r#"ael.Component("engine") { title="Engine", statement="Simulation engine." }
-ael.Component("client") { title="Client", statement="Game client.", forbids=[ref.Component("engine")] }
-impl.Bind(ref.Component("engine")) { code = [impl.Glob("packages/engine/src/**")] }
-impl.Bind(ref.Component("client")) { code = [impl.Glob("apps/game/src/**")] }"#,
+        r#"ael.Component("engine") {
+    title="Engine"
+    statement="Simulation engine."
+    binds = [impl.Bind {code = [impl.Glob("packages/engine/src/**")]}]
+}
+ael.Component("client") {
+    title="Client"
+    statement="Game client."
+    forbids=[ref.Component("engine")]
+    binds = [impl.Bind {code = [impl.Glob("apps/game/src/**")]}]
+}"#,
     );
     fixture!(repo,
         "pnpm-workspace.yaml" => "packages:\n  - 'packages/*'\n  - 'apps/*'\n  - 'models/*'\n",
@@ -931,14 +942,15 @@ fn cargo_registry_packages_take_precedence_over_siblings() {
     let repo = TestRepo::new();
     spec(
         &repo,
-        r#"ael.Component("app") { title="App", statement="Caller.", forbids=[ref.Component("sibling"),ref.Extern("http"),ref.Extern("serialization")] }
-ael.Component("sibling") { title="Sibling", statement="Local client." }
-ael.Extern("http") { title="HTTP", statement="Remote client." }
-ael.Extern("serialization") { title="Serialization", statement="Encoding." }
-impl.Bind(ref.Component("app")) { code = [impl.Glob("crates/app/**")] }
-impl.Bind(ref.Component("sibling")) { code = [impl.Glob("crates/http_util/**")] }
-impl.Bind(ref.Extern("http")) { code = [impl.Package("http_util")] }
-impl.Bind(ref.Extern("serialization")) { code = [impl.Package("serde")] }"#,
+        r#"ael.Component("app") {
+    title="App"
+    statement="Caller."
+    forbids=[ref.Component("sibling"),ref.Extern("http"),ref.Extern("serialization")]
+    binds = [impl.Bind {code = [impl.Glob("crates/app/**")]}]
+}
+ael.Component("sibling") { title="Sibling", statement="Local client.", binds = [impl.Bind {code = [impl.Glob("crates/http_util/**")]}] }
+ael.Extern("http") { title="HTTP", statement="Remote client.", binds = [impl.Bind {code = [impl.Package("http_util")]}] }
+ael.Extern("serialization") { title="Serialization", statement="Encoding.", binds = [impl.Bind {code = [impl.Package("serde")]}] }"#,
     );
     fixture!(repo,
         "Cargo.toml" => "[workspace.dependencies]\nhttp_util = '1.0'",
@@ -1003,14 +1015,15 @@ fn forwarded_type_export_cannot_hide_a_runtime_request() {
 fn workspace_forbids_follow_conditional_exports_and_mixed_cycles() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[]);
-    repo.spec("system.k", &kcl(r#"ael.Component("caller") { title="Fixture", statement="Caller.", forbids=[ref.Component("runtime"),ref.Component("types")] }
-ael.Component("gateway") { title="Fixture", statement="Gateway." }
-ael.Component("runtime") { title="Fixture", statement="Runtime." }
-ael.Component("types") { title="Fixture", statement="Types." }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("app/**")] }
-impl.Bind(ref.Component("gateway")) { code = [impl.Glob("gateway/**")] }
-impl.Bind(ref.Component("runtime")) { code = [impl.Glob("packages/pkg/runtime.ts")] }
-impl.Bind(ref.Component("types")) { code = [impl.Glob("packages/pkg/types.d.ts")] }"#));
+    repo.spec("system.k", &kcl(r#"ael.Component("caller") {
+    title="Fixture"
+    statement="Caller."
+    forbids=[ref.Component("runtime"),ref.Component("types")]
+    binds = [impl.Bind {code = [impl.Glob("app/**")]}]
+}
+ael.Component("gateway") { title="Fixture", statement="Gateway.", binds = [impl.Bind {code = [impl.Glob("gateway/**")]}] }
+ael.Component("runtime") { title="Fixture", statement="Runtime.", binds = [impl.Bind {code = [impl.Glob("packages/pkg/runtime.ts")]}] }
+ael.Component("types") { title="Fixture", statement="Types.", binds = [impl.Bind {code = [impl.Glob("packages/pkg/types.d.ts")]}] }"#));
     fixture!(repo,
         "package.json" => r#"{"workspaces":["packages/*"]}"#,
         "packages/pkg/package.json" => r#"{"name":"pkg","exports":{".":{"types":"./types.d.ts","default":"./runtime.ts"}}}"#,
@@ -1043,12 +1056,19 @@ fn nested_primary_owner_imports_are_not_parent_forbidden_deps() {
     let repo = TestRepo::new();
     spec(
         &repo,
-        r#"ael.Component("modules") { title="Modules", statement="Optional features.", forbids=[ref.Component("vault"),ref.Extern("external")] }
-ael.Component("vault") { title="Vault", statement="Holds the credential.", parent=ref.Component("modules") }
-ael.Extern("external") { title="External", statement="External dependency." }
-impl.Bind(ref.Extern("external")) { code = [impl.Package("node:fs")] }
-impl.Bind(ref.Component("modules")) { code = [impl.Glob("src/modules/**")] }
-impl.Bind(ref.Component("vault")) { code = [impl.Glob("src/modules/vault/**")] }"#,
+        r#"ael.Component("modules") {
+    title="Modules"
+    statement="Optional features."
+    forbids=[ref.Component("vault"),ref.Extern("external")]
+    binds = [impl.Bind {code = [impl.Glob("src/modules/**")]}]
+}
+ael.Component("vault") {
+    title="Vault"
+    statement="Holds the credential."
+    parent=ref.Component("modules")
+    binds = [impl.Bind {code = [impl.Glob("src/modules/vault/**")]}]
+}
+ael.Extern("external") { title="External", statement="External dependency.", binds = [impl.Bind {code = [impl.Package("node:fs")]}] }"#,
     );
     fixture!(repo,
         "src/modules/vault/config.ts" => "export const key = \"k\";\n",
@@ -1080,14 +1100,16 @@ fn explicit_type_only_star_exports_and_mixed_barrel_chains_preserve_value_checks
 ael.Component("caller") {
     title = "Caller", statement = "Caller."
     forbids = [ref.Component("private", reason = "Rank")]
+    binds = [impl.Bind {code = [impl.Glob("app/**")]}]
 }
-ael.Component("strict") {title = "Strict", statement = "Strict.", forbids = [ref.Component("private")]}
-ael.Component("private") {title = "Private", statement = "Private."}
-ael.Component("allowed") {title = "Allowed", statement = "Allowed."}
-impl.Bind(ref.Component("caller")) {code = [impl.Glob("app/**")]}
-impl.Bind(ref.Component("strict")) {code = [impl.Glob("strict/**")]}
-impl.Bind(ref.Component("private")) {code = [impl.Glob("private/**")]}
-impl.Bind(ref.Component("allowed")) {code = [impl.Glob("allowed/**")]}
+ael.Component("strict") {
+    title = "Strict"
+    statement = "Strict."
+    forbids = [ref.Component("private")]
+    binds = [impl.Bind {code = [impl.Glob("strict/**")]}]
+}
+ael.Component("private") {title = "Private", statement = "Private.", binds = [impl.Bind {code = [impl.Glob("private/**")]}]}
+ael.Component("allowed") {title = "Allowed", statement = "Allowed.", binds = [impl.Bind {code = [impl.Glob("allowed/**")]}]}
 "#)).write("private/api.ts", "export type Secret = string; export const value = 1;")
     .write("allowed/api.ts", "export const safe = 1;")
     .write("app/mixed.ts", "export type * from '../private/api';\nexport {safe} from '../allowed/api';")

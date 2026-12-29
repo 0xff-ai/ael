@@ -139,37 +139,37 @@ impl SpecState {
     statement = "Handles public requests."
     {forbids}
     {uses_ghost}
+    binds = [impl.Bind {{code = [impl.Glob("crates/api/**")]}}]
 }}
 ael.Component("public") {{
     title = "Public"
     statement = "Shared formatting utilities."
+    binds = [impl.Bind {{code = [impl.Glob("{public_glob}")]}}]
 }}
 ael.Component("secret") {{
     title = "Secret"
     statement = "Restricted internal helpers."
+    binds = [impl.Bind {{code = [impl.Glob("crates/secret/**")]}}]
 }}
 ael.Operation("handle") {{
     owner = ref.Component("api")
     title = "Handle"
     statement = "Handles a single request."
     preserves = [ref.Invariant("guard")]
+    binds = [impl.Bind {{code = [impl.Symbol("handle")]}}]
 }}
 ael.Invariant("guard") {{
     category = "safety"
     title = "Guard"
     statement = "Requests must pass guard check."
     scope = [ref.Component("api")]
-}}
-impl.Bind(ref.Component("api")) {{ code = [impl.Glob("crates/api/**")] }}
-impl.Bind(ref.Component("public")) {{ code = [impl.Glob("{public_glob}")] }}
-impl.Bind(ref.Component("secret")) {{ code = [impl.Glob("crates/secret/**")] }}
-impl.Bind(ref.Operation("handle")) {{
-    code = [impl.Symbol("handle")]
-}}
-impl.Bind(ref.Invariant("guard")) {{
-    verifiers = [
-        impl.Label("guard_gate")
-        impl.Symbol("verifies_guard")
+    binds = [
+        impl.Bind {{
+            verifiers = [
+                impl.Label("guard_gate")
+                impl.Symbol("verifies_guard")
+            ]
+        }}
     ]
 }}"#
         ))

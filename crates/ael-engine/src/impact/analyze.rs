@@ -1435,12 +1435,19 @@ mod tests {
             "system.k",
             &ael_testkit::kcl(
                 r#"
-ael.Component("core") { title = "Core", statement = "Core." }
-ael.Operation("alpha") { owner = ref.Component("core"), title = "Alpha", statement = "Alpha." }
-ael.Operation("beta") { owner = ref.Component("core"), title = "Beta", statement = "Beta." }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Operation("alpha")) { code = [impl.Label("alpha")] }
-impl.Bind(ref.Operation("beta")) { code = [impl.Label("beta")] }
+ael.Component("core") { title = "Core", statement = "Core.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
+ael.Operation("alpha") {
+    owner = ref.Component("core")
+    title = "Alpha"
+    statement = "Alpha."
+    binds = [impl.Bind {code = [impl.Label("alpha")]}]
+}
+ael.Operation("beta") {
+    owner = ref.Component("core")
+    title = "Beta"
+    statement = "Beta."
+    binds = [impl.Bind {code = [impl.Label("beta")]}]
+}
 "#,
             ),
         );
@@ -1473,12 +1480,18 @@ impl.Bind(ref.Operation("beta")) { code = [impl.Label("beta")] }
             "system.k",
             &ael_testkit::kcl(
                 r#"
-ael.Component("caller") { title = "Caller", statement = "Caller.", uses = [ref.Component("providers")] }
-ael.Component("providers") { title = "Providers", statement = "Providers." }
-ael.Component("special") { title = "Special", statement = "Symbol-claimed component." }
-impl.Bind(ref.Component("caller")) { code = [impl.Glob("src/caller.rs")] }
-impl.Bind(ref.Component("providers")) { code = [impl.Glob("src/providers/**")] }
-impl.Bind(ref.Component("special")) { code = [impl.Symbol("special_hook")] }
+ael.Component("caller") {
+    title = "Caller"
+    statement = "Caller."
+    uses = [ref.Component("providers")]
+    binds = [impl.Bind {code = [impl.Glob("src/caller.rs")]}]
+}
+ael.Component("providers") { title = "Providers", statement = "Providers.", binds = [impl.Bind {code = [impl.Glob("src/providers/**")]}] }
+ael.Component("special") {
+    title = "Special"
+    statement = "Symbol-claimed component."
+    binds = [impl.Bind {code = [impl.Symbol("special_hook")]}]
+}
 "#,
             ),
         )

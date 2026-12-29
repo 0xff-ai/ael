@@ -1457,7 +1457,7 @@ impl<'a> BoundWorkspace<'a> {
         }
         let exact = crate::anchor_recipe::file_recipe(file);
         let mut hint = format!(
-            "All production siblings are listed by `{owner}`. Consider adding `{exact}` to its code bindings."
+            "All production siblings are listed by `{owner}`. Consider adding `{exact}` to `code` in the `impl.Bind` of `{owner}`."
         );
         if source_only {
             let glob = serde_json::Value::String(format!("{}/*", ael_ast::escape_glob_path(dir)));

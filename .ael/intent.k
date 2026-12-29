@@ -42,10 +42,11 @@ ael.Invariant("static_evidence") {
     statement = "Verification uses declared relationships and observable source evidence without executing bound tests or treating prose as proof."
     description = "A body-only edit can escape signature drift. Dynamic dependencies can escape import checks. Review the statements and run verifiers separately."
     scope = [ref.Component("core"), ref.Component("ael_wasm")]
-}
-
-impl.Bind(ref.Invariant("static_evidence")) {
-    gaps = [impl.Gap {reason = "No test asserts that a check leaves bound tests unexecuted. A verification path that runs one would escape."}]
+    binds = [
+        impl.Bind {
+            gaps = [impl.Gap {reason = "No test asserts that a check leaves bound tests unexecuted. A verification path that runs one would escape."}]
+        }
+    ]
 }
 
 ael.Requirement("portable_compilation") {

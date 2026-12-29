@@ -18,10 +18,8 @@ enum BaseModel {
 
 const SPEC: &str = r#"import ael
 import ael.impl
-import ael.ref
 
-ael.Component("fixture") { title = "Fixture", statement = "Owns the source." }
-impl.Bind(ref.Component("fixture")) { code = [impl.Glob("src/**")] }
+ael.Component("fixture") { title = "Fixture", statement = "Owns the source.", binds = [impl.Bind {code = [impl.Glob("src/**")]}] }
 "#;
 
 struct Fixture {

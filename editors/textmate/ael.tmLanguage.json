@@ -63,7 +63,7 @@
           }
         },
         {
-          "match": "\\b(impl)\\.(Bind)\\b",
+          "match": "\\b(impl|security)\\.(Bind)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
             "2": { "name": "entity.name.type.bind.ael" }

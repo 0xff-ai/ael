@@ -416,14 +416,10 @@ mod tests {
                 "system.k",
                 r#"import ael
 import ael.impl
-import ael.ref
 
 ael.Component("store") {
     title = "Fixture", statement = "Stores records."
-}
-
-impl.Bind(ref.Component("store")) {
-    code = [impl.Glob("src/lib.rs"), impl.Symbol("store")]
+    binds = [impl.Bind {code = [impl.Glob("src/lib.rs"), impl.Symbol("store")]}]
 }
 "#,
             )

@@ -36,12 +36,21 @@ fn check_reports_resolved_verifiers_and_actionable_guidance() {
         .spec(
             "system.k",
             &kcl(r#"
-ael.Component("core") { title = "Fixture", statement = "Core service." }
-ael.Invariant("safe") { category = "safety", title = "Fixture", statement = "Safety invariant.", scope = [ref.Component("core")] }
-ael.Operation("run") { owner = ref.Component("core"), title = "Fixture", statement = "Run work.", preserves = [ref.Invariant("safe")] }
-impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
-impl.Bind(ref.Operation("run")) { code = [impl.Symbol("run_work")] }
-impl.Bind(ref.Invariant("safe")) { verifiers = [impl.Symbol("test_present"), impl.Symbol("test_missing")] }
+ael.Component("core") { title = "Fixture", statement = "Core service.", binds = [impl.Bind {code = [impl.Glob("src/core/**")]}] }
+ael.Invariant("safe") {
+    category = "safety"
+    title = "Fixture"
+    statement = "Safety invariant."
+    scope = [ref.Component("core")]
+    binds = [impl.Bind {verifiers = [impl.Symbol("test_present"), impl.Symbol("test_missing")]}]
+}
+ael.Operation("run") {
+    owner = ref.Component("core")
+    title = "Fixture"
+    statement = "Run work."
+    preserves = [ref.Invariant("safe")]
+    binds = [impl.Bind {code = [impl.Symbol("run_work")]}]
+}
 "#),
         )
         .write("src/core/mod.rs", "pub fn run_work() -> i32 { 1 }\n")
