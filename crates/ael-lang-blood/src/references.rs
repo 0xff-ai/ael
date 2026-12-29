@@ -433,6 +433,10 @@ pub(super) fn collect(
                         site = path;
                     }
                 }
+                // tag"..." calls tag.begin, even for a string with no substitutions.
+                if node.kind() == "path" && src[path.end_byte()..].starts_with('"') {
+                    parts.push("begin");
+                }
                 // Only an unapplied call such as T.default() dispatches on a type parameter.
                 let parameter_call = parts.len() == 2
                     && generic(head)

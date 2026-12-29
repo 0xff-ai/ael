@@ -126,6 +126,33 @@ fn parse_input<'s>(
     }
 }
 
+// The grammar reads `f<T>\narg` as two comparisons. Ask it to recognize the type list
+// in a call before splitting, so `a < b && c >\nd` remains a comparison.
+fn ends_specialization(op: Node<'_>, src: &str, grammar: &tree_sitter::Language) -> bool {
+    if !op
+        .parent()
+        .and_then(|p| p.child_by_field_name("right"))
+        .is_some_and(|rhs| rhs.start_position().row > op.end_position().row)
+    {
+        return false;
+    }
+    let Some(statement) = op.ancestors().find(|n| n.kind() == "statement") else {
+        return false;
+    };
+    let prefix = &src[statement.start_byte()..op.end_byte()];
+    if !prefix.contains('<') {
+        return false;
+    }
+    let call = format!("fn f() {{ {prefix}() }}");
+    let open = call.len() - "() }".len();
+    parse_tree(grammar, &call).is_some_and(|tree| {
+        tree.root_node()
+            .descendant_for_byte_range(open, open + 1)
+            .and_then(|n| n.parent())
+            .is_some_and(|p| p.kind() == "generic_call_expr" && !p.has_error())
+    })
+}
+
 #[derive(Default, PartialEq)]
 struct FileFacts {
     owners: BTreeSet<usize>,
@@ -156,12 +183,7 @@ impl Language for BloodLang {
         let (mut tree, mut text) = parse_input(&grammar, source)?;
         let mut edits = Vec::new();
         // The grammar can split a trailing closure or join two expressions without an error.
-        let ambiguous = text.contains("=>")
-            || text.lines().skip(1).any(|line| {
-                let line = line.trim_start();
-                line.starts_with(['|', '-']) || line.starts_with("is(")
-            });
-        while ambiguous || tree.root_node().has_error() {
+        loop {
             let mut changed = false;
             let mut after_let = false;
             let mut type_header = false;
@@ -182,6 +204,15 @@ impl Language for BloodLang {
                     && text[call.end_byte()..range.start].trim().is_empty()
                 {
                     insertions.push((call, "()"));
+                } else if matches!(node.kind(), "call_expr" | "generic_call_expr")
+                    && trailing_pipe(&text[range.end..])
+                {
+                    // A synthetic infix lets the grammar parse the closure as a single operand.
+                    insertions.push((node, "+"));
+                } else if matches!(node.kind(), ">" | ">>")
+                    && ends_specialization(node, &text, &grammar)
+                {
+                    insertions.push((node, "()"));
                 } else if node.kind() == "type_arguments"
                     && !node.has_error()
                     && node.parent().is_some_and(|p| p.is_error())
@@ -193,6 +224,20 @@ impl Language for BloodLang {
                     {
                         insertions.push((node, "()"));
                     }
+                } else if node.kind() == "["
+                    && node.parent().is_some_and(|p| p.kind() == "index_expr")
+                    && skip_trivia(&text[range.end..]).starts_with("..=")
+                {
+                    // The grammar needs a lower bound to recognize the inclusive operator.
+                    insertions.push((node, "0"));
+                } else if node.kind() == "view"
+                    && let Some(ty) = node.parent().filter(|p| p.kind() == "view_type")
+                    && ty
+                        .first_named()
+                        .is_some_and(|arg| arg.start_position().row > node.end_position().row)
+                {
+                    // The borrow modifier cannot cross a line break: (view\nstr) is a tuple.
+                    insertions.push((node, ","));
                 } else if matches!(node.kind(), "|" | "-" | "is")
                     && let Some(left) = node.parent().and_then(|p| p.child_by_field_name("left"))
                     && significant_gap(left, node, text.as_bytes()).is_some()
@@ -227,6 +272,12 @@ impl Language for BloodLang {
                         let sep = if param.has_child_kind(":") { "+" } else { ":" };
                         text.to_mut().replace_range(range, sep);
                         changed = true;
+                    } else if node.kind() == "view"
+                        && node.parent().is_some_and(|p| p.kind() == "argument")
+                    {
+                        // Blood allows a variable named view but has no view argument binder.
+                        text.to_mut().replace_range(range, "_iew");
+                        changed = true;
                     } else if after_let && node.kind() == "assert" {
                         // Keep the pattern distinct from a plain let without shifting offsets.
                         text.to_mut().replace_range(node.byte_range(), "!     ");
@@ -246,6 +297,8 @@ impl Language for BloodLang {
                 }
                 true
             });
+            // A call can contain another recovery. Edit right to left, not in tree order.
+            insertions.sort_unstable_by_key(|(node, _)| node.end_byte());
             for (after, syntax) in insertions.into_iter().rev() {
                 let byte = after.end_byte();
                 let point = after.end_position();
@@ -957,7 +1010,7 @@ fn push_declaration(
     let mut last: Option<Node<'_>> = None;
     // Normalize gaps between tokens only. Blood strings can contain literal newlines.
     node.walk_preorder(|n| {
-        if n.start_byte() >= end || n.is_extra() || implicit_paren(n) {
+        if n.start_byte() >= end || n.is_extra() || synthetic_token(n) {
             return false;
         }
         if n.child_count() > 0 && n.kind() != "string" {
@@ -981,7 +1034,11 @@ fn push_declaration(
         } else {
             hash_token(&mut header_hash, token_bytes(n, source.as_bytes()));
         }
-        header.push_str(n.text(source));
+        if n.byte_range().is_empty() && matches!(n.kind(), "," | ";") {
+            header.push_str(n.kind());
+        } else {
+            header.push_str(n.text(source));
+        }
         last = Some(n);
         false
     });
@@ -1005,34 +1062,78 @@ fn default_operation(node: Node<'_>) -> bool {
         .is_some_and(|p| matches!(p.kind(), "service_item" | "trait_item"))
 }
 
-// A single untyped parameter needs a same-line closing bar: a\n|b\n|c is a chain of ORs.
-fn pipe_parameters(mut token: Node<'_>, source: &[u8]) -> bool {
-    let mut count = 0;
-    loop {
-        let Some(mut next) = std::iter::once(token)
-            .chain(token.ancestors())
-            .find_map(|n| n.next_sibling())
-        else {
-            return false;
-        };
-        while let Some(child) = next.child(0) {
-            next = child;
-        }
-        let newline = next.start_position().row != token.end_position().row;
-        match next.kind() {
-            "identifier" | "raw_identifier" if count == 0 || token.kind() == "," || newline => {
-                count += 1
-            }
-            "identifier" | "raw_identifier"
-                if matches!(&source[token.byte_range()], b"mut" | b"move" | b"view") => {}
-            ":" if count > 0 && !newline => return true,
-            "," if count != 0 => {}
-            "|" => return count > 1 || (count == 1 && !newline),
-            _ if next.is_extra() => {}
-            _ => return false,
-        }
-        token = next;
+// Only a same-line typed first parameter distinguishes a trailing pipe from bitwise OR.
+fn trailing_pipe(rest: &str) -> bool {
+    let Some((head, _)) = rest
+        .trim_start_matches([' ', '\t'])
+        .strip_prefix('|')
+        .and_then(|s| s.split(['\n', '\r', '|']).next()?.split_once(':'))
+    else {
+        return false;
+    };
+    let mut words = head.split_ascii_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some(name), None, None) | (Some("mut" | "move" | "view"), Some(name), None) => name
+            .trim_start_matches("r#")
+            .chars()
+            .all(|c| c == '_' || c.is_alphanumeric()),
+        _ => false,
     }
+}
+
+// A colon could belong to the next labeled argument. Require a complete closure header.
+fn pipe_parameters(token: Node<'_>, source: &[u8]) -> bool {
+    let end = token
+        .ancestors()
+        .find(|n| {
+            matches!(
+                n.kind(),
+                "statement" | "list_expr" | "tuple_expr" | "call_expr" | "generic_call_expr"
+            )
+        })
+        .map_or(source.len(), |n| n.end_byte());
+    let tail = &source[token.end_byte()..end];
+    if !tail.contains(&b'|') {
+        return false;
+    }
+    let prefix = "fn f() { ";
+    let probe = format!("{prefix}|{} }}", String::from_utf8_lossy(tail));
+    let Some(tree) = parse_tree(&tree_sitter_blood::LANGUAGE.into(), &probe) else {
+        return false;
+    };
+    let Some(closure) = tree
+        .root_node()
+        .descendant_for_byte_range(prefix.len(), prefix.len() + 1)
+        .and_then(|p| p.parent())
+        .filter(|p| p.kind() == "closure")
+    else {
+        return false;
+    };
+    let mut count = 0;
+    let mut single_bare = false;
+    let mut row = 0;
+    for part in closure.child_iter().skip(1) {
+        if part.has_error() {
+            return false;
+        }
+        if part.is_extra() {
+            continue;
+        }
+        match part.kind() {
+            // A single untyped parameter with a newline before the closing bar is a chain of ORs.
+            "|" => {
+                return !probe[part.end_byte()..].starts_with('=')
+                    && (!single_bare || row == part.start_position().row);
+            }
+            "closure_parameter" => {
+                count += 1;
+                single_bare = count == 1 && part.child_count() == 1;
+            }
+            _ => {}
+        }
+        row = part.end_position().row;
+    }
+    false
 }
 
 // The grammar parses both a pattern test and a line-leading is(x) call as binary_expr.
@@ -1044,8 +1145,8 @@ fn is_call(op: Node<'_>, source: &[u8]) -> bool {
             .is_some_and(|left| left.end_position().row != op.start_position().row)
 }
 
-fn implicit_paren(node: Node<'_>) -> bool {
-    node.byte_range().is_empty() && matches!(node.kind(), "(" | ")")
+fn synthetic_token(node: Node<'_>) -> bool {
+    node.byte_range().is_empty() && matches!(node.kind(), "(" | ")" | "+" | "number")
 }
 
 // Spell contextual names as raw identifiers so they never hash like prefix operators.
@@ -1079,6 +1180,8 @@ fn significant_gap(prev: Node<'_>, node: Node<'_>, source: &[u8]) -> Option<&'st
         || std::iter::successors(node.next_sibling(), Node::next_sibling).find(|n| !n.is_extra());
     // A newline before a tight minus starts another expression: [4 - 1] vs [4\n-1].
     let separates = match node.kind() {
+        // An adjacent quote invokes the interpolator, but a newline starts another value.
+        "\"" | "string" | "block_string" => matches!(prev.kind(), "identifier" | "raw_identifier"),
         "is" => is_call(node, source),
         "-" | "|" => {
             node.parent().is_some_and(|p| p.kind() == "binary_expr")
@@ -1136,7 +1239,7 @@ fn hash_tokens<'tree>(root: Node<'tree>, source: &[u8], contract: bool) -> blake
             return false;
         }
         if node.child_count() == 0 || Some(node) == title {
-            if implicit_paren(node) {
+            if synthetic_token(node) {
                 return false;
             }
             if let Some(gap) = previous.and_then(|prev| significant_gap(prev, node, source)) {

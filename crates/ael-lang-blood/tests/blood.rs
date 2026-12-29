@@ -159,6 +159,74 @@ fn specialized_functions_as_values_keep_type_uses_and_source_offsets() {
 }
 
 #[test]
+fn specialization_before_a_newline_uses_type_scope_not_value_scope() {
+    let file = "run.blood";
+    let i = REGISTRY.test_index(&[
+        ("model.blood", "struct Metric {}"),
+        (
+            file,
+            "fn read(Metric: u64) {
+            use_it(gw<Metric>
+                Metric)
+            use_it(gw<Vec<Metric>>
+                Metric)
+            use_it(gw<Metric, Metric>
+                Metric)
+            let ok = 0 < Metric && Metric >
+                0
+        }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    let lines: Vec<_> = i
+        .file_imports(file)
+        .filter(|s| s.import_ref().unwrap().specifier == "Metric")
+        .map(ael_ast::SymbolSpan::start_line)
+        .collect();
+    assert_eq!(lines, [2, 4, 6, 6]);
+}
+
+#[test]
+fn view_on_its_own_line_is_a_tuple_field_not_a_borrow() {
+    let file = "signature.blood";
+    let mut i = REGISTRY.test_index(&[
+        ("model.blood", "pub struct view {}"),
+        (file, "fn take(x: (view str)) {}"),
+    ]);
+    let borrowed = contract_hash(i.file(file), "take");
+    assert!(i.imports(file).is_empty());
+    i.replace_file(file, "fn take(x: (view\n str)) {}");
+    assert_ne!(borrowed, contract_hash(i.file(file), "take"));
+    assert_eq!(i.imports(file), [vec!["model.blood"]]);
+    assert!(
+        i.resolve("take")
+            .next()
+            .unwrap()
+            .signature()
+            .unwrap()
+            .contains("(view, str)")
+    );
+}
+
+#[test]
+fn view_is_a_name_in_call_arguments() {
+    let i = REGISTRY.test_index(&[
+        ("values.blood", "pub const view: u64 = 7"),
+        (
+            "use.blood",
+            "fn add(a: u64, b: u64) -> u64 { a + b }
+             fn read() -> u64 { add(view\n 3) + add(view - 1, view) }",
+        ),
+    ]);
+    let sites: Vec<_> = i
+        .file_imports("use.blood")
+        .filter(|s| s.name == "view")
+        .map(|s| i.resolve_import_targets(s))
+        .collect();
+    assert_eq!(sites, vec![vec!["values.blood"]; 3]);
+}
+
+#[test]
 fn code_contracts_and_test_bodies_are_pinned_independently() {
     let file = "core.blood";
     let code = r#"
@@ -266,6 +334,10 @@ fn expression_separators_affect_test_and_label_pins() {
 fn verifier_hashes_follow_blood_line_boundaries() {
     let file = "lines.blood";
     for (before, after, changed) in [
+        ("xs[..=limit]", "xs[..limit]", true),
+        ("xs[..=1]", "xs[ ..= 1 ]", false),
+        ("pick(tag\"hi\")", "pick(tag\n\"hi\")", true),
+        (r#"pick(tag"""hi""")"#, "pick(tag\n\"\"\"hi\"\"\")", true),
         ("pick(s.B)", "pick(s\n.B)", true),
         ("pick(s.B)", "pick(s\n. // flag\nB)", true),
         ("[4\n-1]", "[4\n-// subtraction\n1]", true),
@@ -287,6 +359,7 @@ fn verifier_hashes_follow_blood_line_boundaries() {
         ("pick(\n.B)", "pick(.B)", false),
         ("[f |x| x]", "[f\n|x| x]", true),
         ("1 |0xff", "1\n|0xff", false),
+        ("calc(1 |MASK, add: 2)", "calc(1\n|MASK, add: 2)", false),
         ("a |b |c", "a\n|b\n|c", false),
         ("// note\r assert true", "// note\r assert false", true),
         (
@@ -322,6 +395,25 @@ fn verifier_hashes_follow_blood_line_boundaries() {
         ["function.blood"]
     );
     assert!(calls.next().is_none());
+}
+
+#[test]
+fn adjacent_string_tags_select_the_interpolator_instead_of_a_value() {
+    let file = "main.blood";
+    let i = REGISTRY.test_index(&[
+        (
+            "tag.blood",
+            "@interpolator pub fn tag.begin(n: u64, size: u64) -> Builder { Builder {} }",
+        ),
+        ("value.blood", "pub const tag: u64 = 0"),
+        (file, "test \"tag\" { pick(tag\"hi\"); pick(tag\n\"hi\") }"),
+    ]);
+    let sites: Vec<_> = i
+        .file_inline_test_imports(file)
+        .filter(|s| s.name.starts_with("tag"))
+        .map(|s| i.resolve_import_targets(s))
+        .collect();
+    assert_eq!(sites, [vec!["tag.blood"], vec!["value.blood"]]);
 }
 
 #[test]
@@ -387,6 +479,29 @@ fn trailing_closures_belong_to_the_initializer_even_without_parentheses() {
 }
 
 #[test]
+fn typed_trailing_pipes_bind_their_body_but_leave_bitwise_or_alone() {
+    let file = "calls.blood";
+    let i = REGISTRY.test_index(&[
+        ("values.blood", "const x: u64 = 7"),
+        (
+            file,
+            "fn read() -> u64 {
+            if check() |x: u64| { x } is 1 { 2 } else { 3 }
+        }
+        fn plus() { apply(7) |mut x: u64, y: u64| x + y }
+        fn nested() -> u64 { combine(gw<u64>) |x: u64| x }
+        fn mask() -> u64 { bits() | x }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    let names: Vec<_> = i
+        .file_imports(file)
+        .map(|s| s.import_ref().unwrap().specifier.as_str())
+        .collect();
+    assert_eq!(names, ["check", "apply", "combine", "gw", "bits", "x"]);
+}
+
+#[test]
 fn newline_separated_closure_arguments_bind_parameters_instead_of_reading_globals() {
     let file = "calls.blood";
     let i = REGISTRY.test_index(&[
@@ -401,6 +516,8 @@ fn newline_separated_closure_arguments_bind_parameters_instead_of_reading_global
             let bits = x
                 |y
                 |x
+            calc(1u64
+                |x, add: 2)
         }",
         ),
     ]);
@@ -409,7 +526,7 @@ fn newline_separated_closure_arguments_bind_parameters_instead_of_reading_global
         .file_imports(file)
         .map(|s| s.import_ref().unwrap().specifier.as_str())
         .collect();
-    assert_eq!(names, ["apply", "y", "apply2", "x", "y", "x"]);
+    assert_eq!(names, ["apply", "y", "apply2", "x", "y", "x", "calc", "x"]);
 }
 
 #[test]
