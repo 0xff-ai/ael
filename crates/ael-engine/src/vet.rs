@@ -388,6 +388,8 @@ pub fn normalize_vet_section(raw: &str) -> EngineResult<&'static str> {
 
 #[derive(Default)]
 struct DirectEdgeAcc {
+    /// Whether any import on the edge survives to run time.
+    at_run_time: bool,
     files: BTreeSet<String>,
     samples: Vec<String>,
     has_transitive_includes: bool,
@@ -737,11 +739,7 @@ impl VetReport {
                 if !src_owners.is_empty()
                     && (!direct_target_comps.is_empty() || !transitive_target_comps.is_empty())
                 {
-                    span_hits.push((
-                        span.start_line(),
-                        direct_target_comps,
-                        transitive_target_comps,
-                    ));
+                    span_hits.push((span, direct_target_comps, transitive_target_comps));
                 }
             }
             (has_transitive_includes, src_owners, links, span_hits)
@@ -750,7 +748,8 @@ impl VetReport {
 
         for (file, (has_transitive_includes, src_owners, links, span_hits)) in per_file {
             direct_file_links.extend(links);
-            for (line, direct_target_comps, transitive_target_comps) in span_hits {
+            for (span, direct_target_comps, transitive_target_comps) in span_hits {
+                let line = span.start_line();
                 for &src_id in &src_owners {
                     for &dst_id in &direct_target_comps {
                         if dst_id == src_id {
@@ -763,6 +762,7 @@ impl VetReport {
                             .entry((src_id.to_owned(), dst_id.to_owned()))
                             .or_default();
                         entry.files.insert(file.to_owned());
+                        entry.at_run_time |= !span.is_erased_import();
                         entry.has_transitive_includes |= has_transitive_includes;
                         let sample = format!("{file}:{line}");
                         if entry.samples.len() < 3 && !entry.samples.contains(&sample) {
@@ -825,7 +825,9 @@ impl VetReport {
             if !touches_focus(from, to) {
                 continue;
             }
-            if !declared_uses.contains_key(&(from.clone(), to.clone())) {
+            // An erased import confirms a declared edge above, but it creates no dependency that
+            // the spec would have to declare: `forbids` may even name the same target.
+            if acc.at_run_time && !declared_uses.contains_key(&(from.clone(), to.clone())) {
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
                     .map_or(0, BTreeSet::len);

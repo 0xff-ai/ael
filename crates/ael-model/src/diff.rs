@@ -92,12 +92,6 @@ pub enum BreakingChange {
         key: EntityKey,
         field: String,
     },
-    /// An effective boundary now permits explicit types, possibly through inheritance
-    /// or target reparenting rather than a directly amended local field.
-    TypeOnlyBoundaryWeakened {
-        key: EntityKey,
-        target: EntityKey,
-    },
     ConfigChanged {
         field: String,
         detail: String,
@@ -120,10 +114,6 @@ impl fmt::Display for BreakingChange {
         match self {
             Self::EntityRemoved { key } => write!(f, "removed `{key}`"),
             Self::FieldChanged { key, field } => write!(f, "breaking change on `{key}.{field}`"),
-            Self::TypeOnlyBoundaryWeakened { key, target } => write!(
-                f,
-                "explicit type-only imports/exports of `{target}` now allowed by effective boundary on `{key}`"
-            ),
             Self::ConfigChanged { field, detail } => {
                 write!(f, "breaking config change on `{field}`: {detail}")
             }
@@ -481,15 +471,6 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             when: FieldCondition::VisibilityNarrowed,
         },
         statement: "Narrowing a component's visibility, with unset counting as public, cuts off existing dependents.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Component],
-            fields: &["forbids[*].allow_explicit_type_only_imports"],
-            when: FieldCondition::AnyChange,
-        },
-        statement: "Changing a forbid's type-only import exemption changes the enforced component boundary.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -882,18 +863,8 @@ impl<'a> GraphDiffer<'a> {
             &mut impacted_decisions,
         );
 
-        let (mut breaking_changes, contract_text_changes) =
+        let (breaking_changes, contract_text_changes) =
             self.classify_changes(&changes, drift_findings);
-        for (key, target) in self.type_only_boundary_weakenings(&changes) {
-            let field = format!("forbids[{target}].allow_explicit_type_only_imports");
-            if ChangeRule::for_field(key.kind, &field, Some(&Value::Bool(false)), Some(&Value::Bool(true)))
-                .is_some_and(|rule| rule.tier.fails_gate())
-                && !breaking_changes.iter().any(|change| matches!(change,
-                    BreakingChange::FieldChanged { key: existing, field: name } if existing == &key && name == &field))
-            {
-                breaking_changes.push(BreakingChange::TypeOnlyBoundaryWeakened { key, target });
-            }
-        }
 
         GraphDiff {
             changes,
@@ -902,121 +873,6 @@ impl<'a> GraphDiffer<'a> {
             breaking_changes,
             contract_text_changes,
         }
-    }
-
-    /// Check effective modes only where source policy or target ancestry changed.
-    /// A newly overriding entry can weaken an inherited rule without flipping a local field.
-    fn type_only_boundary_weakenings(
-        &self,
-        changes: &[EntityChange],
-    ) -> BTreeSet<(EntityKey, EntityKey)> {
-        let mut sources = BTreeSet::new();
-        let mut targets = BTreeSet::new();
-        for change in changes {
-            let key = change.key();
-            if key.kind != EntityKind::Component {
-                continue;
-            }
-            let (policy, ancestry) = match change {
-                EntityChange::Added { .. } | EntityChange::Removed { .. } => (true, true),
-                EntityChange::Amended { fields, .. }
-                | EntityChange::RenamedEntity { fields, .. } => (
-                    fields
-                        .iter()
-                        .any(|field| field.field.starts_with("forbids")),
-                    fields.iter().any(|field| field.field == "parent"),
-                ),
-            };
-            if policy || ancestry {
-                sources.extend(self.after.component_subtree(key));
-            }
-            if ancestry {
-                targets.extend(self.after.component_subtree(key));
-            }
-        }
-        if sources.is_empty() && targets.is_empty() {
-            return BTreeSet::new();
-        }
-        let reverse: BTreeMap<_, _> = self
-            .rename_old_to_new
-            .iter()
-            .map(|(before, after)| (after, before))
-            .collect();
-        // New descendants inherit their nearest pre-existing ancestor's baseline policy.
-        let before_key = |key: &EntityKey| {
-            self.after
-                .component_ancestors(key)
-                .into_iter()
-                .find_map(|ancestor| {
-                    let key = reverse.get(&ancestor).copied().unwrap_or(&ancestor);
-                    self.before
-                        .entities
-                        .get(key)?
-                        .as_component()
-                        .map(|_| key.clone())
-                })
-        };
-        let mut subtrees = BTreeMap::new();
-        let mut weakened = BTreeSet::new();
-        for (source, entity) in &self.after.entities {
-            if entity.as_component().is_none() {
-                continue;
-            }
-            let Some(old_source) = before_key(source) else {
-                continue;
-            };
-            let after = self.after.component_forbids(source);
-            if after.is_empty() {
-                continue;
-            }
-            let before = self.before.component_forbids(&old_source);
-            if before.is_empty() {
-                continue;
-            }
-            let mut candidates = targets.clone();
-            if sources.contains(source) {
-                for ancestor in self.after.component_ancestors(source) {
-                    let Some(spec) = self.after.entities[&ancestor].as_component() else {
-                        continue;
-                    };
-                    for entry in spec
-                        .forbids
-                        .iter()
-                        .filter(|entry| entry.allow_explicit_type_only_imports)
-                    {
-                        candidates.extend(
-                            subtrees
-                                .entry(entry.key())
-                                .or_insert_with(|| self.after.component_subtree(&entry.key()))
-                                .iter()
-                                .cloned(),
-                        );
-                    }
-                }
-            }
-            for target in candidates {
-                if source == &target {
-                    continue;
-                }
-                let Some((declared_by, entry)) = after
-                    .origin(&target)
-                    .filter(|(_, entry)| entry.allow_explicit_type_only_imports)
-                else {
-                    continue;
-                };
-                let Some(old_target) = before_key(&target) else {
-                    continue;
-                };
-                if old_source != old_target
-                    && before
-                        .origin(&old_target)
-                        .is_some_and(|(_, entry)| !entry.allow_explicit_type_only_imports)
-                {
-                    weakened.insert((declared_by.clone(), entry.key()));
-                }
-            }
-        }
-        weakened
     }
 
     fn diff_entity_with_overlays(
@@ -1079,12 +935,6 @@ impl<'a> GraphDiffer<'a> {
                         fb.per
                             .as_ref()
                             .and_then(|rule| serde_json::to_value(rule).ok()),
-                        out,
-                    );
-                    self.diff_optional_field(
-                        &format!("forbids[{target}].allow_explicit_type_only_imports"),
-                        Some(Value::Bool(fa.allow_explicit_type_only_imports)),
-                        Some(Value::Bool(fb.allow_explicit_type_only_imports)),
                         out,
                     );
                     self.diff_optional_field(

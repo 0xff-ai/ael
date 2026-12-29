@@ -47,6 +47,6 @@ export const RuleCategory = z.enum([
 export const useTarget = (u: ComponentUse): EntityRef => ('target' in u ? u.target : u);
 export const forbidTarget = ({ kind, id }: ComponentForbid): EntityRef => ({ kind, id });
 export const isExplained = (f: ComponentForbid): boolean =>
-  f.per !== undefined || f.reason !== undefined || f.allow_explicit_type_only_imports === true;
+  f.per !== undefined || f.reason !== undefined;
 
 export { bodyOf, type KindBody, stepMeta } from './body';

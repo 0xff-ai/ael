@@ -479,11 +479,6 @@ export type VerifierKind = z.infer<typeof VerifierKind>;
 export const BreakingChange = z.discriminatedUnion('kind', [
   z.strictObject({ key: EntityKey, kind: z.literal('entity_removed') }),
   z.strictObject({ field: z.string(), key: EntityKey, kind: z.literal('field_changed') }),
-  z.strictObject({
-    key: EntityKey,
-    kind: z.literal('type_only_boundary_weakened'),
-    target: EntityKey,
-  }),
   z.strictObject({ detail: z.string(), field: z.string(), kind: z.literal('config_changed') }),
   z.strictObject({
     entity: z.union([EntityKey, z.null()]),
@@ -792,7 +787,6 @@ export const DecisionRef = z.strictObject({ id: EntityId, kind: z.literal('decis
 export type DecisionRef = z.infer<typeof DecisionRef>;
 
 export const ComponentForbid = z.strictObject({
-  allow_explicit_type_only_imports: z.boolean().optional(),
   id: EntityId,
   kind: z.literal('component'),
   per: z.union([RequirementRef, InvariantRef, DecisionRef]).optional(),
@@ -850,7 +844,6 @@ export const ComponentSpec = z.strictObject({
 export type ComponentSpec = z.infer<typeof ComponentSpec>;
 
 export const EffectiveForbid = z.strictObject({
-  allow_explicit_type_only_imports: z.boolean().optional(),
   declared_by: z.strictObject({ id: EntityId, kind: EntityKind }).optional(),
   reason: z.string().optional(),
   target: EntityKey,
@@ -1761,7 +1754,6 @@ export const EffectForbidDto = z.strictObject({
 export type EffectForbidDto = z.infer<typeof EffectForbidDto>;
 
 export const ForbidRuleDto = z.strictObject({
-  allow_explicit_type_only_imports: z.boolean().optional(),
   declared_by: z.string(),
   per: z.string().nullable(),
   reason: z.string().nullable(),
@@ -2352,7 +2344,6 @@ export type ManifestFacts = z.infer<typeof ManifestFacts>;
 
 export const MapComponent = z.strictObject({
   forbids: z.array(z.string()).optional(),
-  forbids_allowing_explicit_type_only_imports: z.array(z.string()).optional(),
   id: z.string(),
   owns: z.array(z.string()).optional(),
   parent: z.string().nullable().optional(),

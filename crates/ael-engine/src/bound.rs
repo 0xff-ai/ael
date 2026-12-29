@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport, TypeOnlyOrigin};
+use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport};
 use ael_ast::{
     ByteSpan, CompiledGlobSet, IgnoreFilter, ImportFlags, LabelSpan, RepoFiles, RepoPath,
     ResolvedImportTarget, SymbolIndex, SymbolSpan, glob_specificity, normalize_repo_path,
@@ -1614,9 +1614,23 @@ fn merge_import_hit<'a>(
 }
 
 impl<'a> BoundWorkspace<'a> {
-    /// Resolve an import [`SymbolSpan`] to its target component owners and [`ImportPrecedence`].
+    /// Components that `span` makes its file depend on when the program runs, with the
+    /// [`ImportPrecedence`] of each. Empty when the import is certain to be erased.
     #[must_use]
     pub fn import_components(
+        &self,
+        span: &SymbolSpan,
+    ) -> BTreeMap<&'a EntityKey, ImportPrecedence> {
+        if span.is_erased_import() {
+            return BTreeMap::new();
+        }
+        self.observed_import_components(span)
+    }
+
+    /// Components that own what `span` names in source, whether or not the import is erased.
+    /// This is evidence for a reader, not a dependency: see [`Self::import_components`].
+    #[must_use]
+    pub(crate) fn observed_import_components(
         &self,
         span: &SymbolSpan,
     ) -> BTreeMap<&'a EntityKey, ImportPrecedence> {
@@ -1632,11 +1646,6 @@ impl<'a> BoundWorkspace<'a> {
         mut resolution: ImportResolution,
         unavailable: Option<&mut BTreeSet<String>>,
     ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
-        // A proven typing guard never executes at runtime, so it does not form a
-        // runtime component dependency edge (while `refs`/`scan` keep the file edge).
-        if self.index.import_type_only_origin(span) == TypeOnlyOrigin::ProvenTypingGuard {
-            return BTreeMap::new();
-        }
         if resolution.files.is_empty()
             && resolution.external.is_empty()
             && let Some(target) = self.unindexed_relative_import_target(span, unavailable)

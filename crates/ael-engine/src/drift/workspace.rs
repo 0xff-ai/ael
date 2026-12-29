@@ -6,8 +6,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::core::ImportFlags;
-use ael_ast::model::{ImportResolution, TypeOnlyOrigin};
+use ael_ast::model::ImportResolution;
 use ael_ast::resolve::LookupMode;
 use ael_ast::{IgnoreFilter, NamedImport, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
@@ -998,9 +997,8 @@ impl<'a> BoundWorkspace<'a> {
         let mut inline_hits = BTreeMap::new();
         let mut mixed_cache = MixedFileCache::default();
         for span in self.index().file_imports(file) {
-            // A proven typing guard is type-only: it never runs at runtime, so it
-            // cannot violate a runtime dependency firewall.
-            if self.index().import_type_only_origin(span) == TypeOnlyOrigin::ProvenTypingGuard {
+            // `forbids` covers dependencies that exist when the program runs.
+            if span.is_erased_import() {
                 continue;
             }
             let inline = span.is_inline_import();
@@ -1031,9 +1029,6 @@ impl<'a> BoundWorkspace<'a> {
                     let Some((declared_by, entry)) = forbids.origin(target) else {
                         continue;
                     };
-                    if exempt_type_only_import(span, entry) {
-                        continue;
-                    }
                     let pair = (*source, declared_by, entry);
                     if inline {
                         ForbiddenHit::record(
@@ -1145,22 +1140,13 @@ impl<'a> BoundWorkspace<'a> {
             components,
         } = cache;
         let forbids = graph.component_forbids(source);
-        let forbidden = |span: &SymbolSpan, target: &&EntityKey| {
-            *target != source
-                && forbids
-                    .origin(target)
-                    .is_some_and(|(_, entry)| !exempt_type_only_import(span, entry))
-        };
+        let forbidden = |target: &&EntityKey| *target != source && forbids.origin(target).is_some();
         let violating: Vec<_> = self
             .index()
             .file_named_imports(file)
             .into_iter()
             .filter(|import| import.span.start_line() as u64 == loc.line)
-            .filter(|import| {
-                self.import_components(import.span)
-                    .keys()
-                    .any(|target| forbidden(import.span, target))
-            })
+            .filter(|import| self.import_components(import.span).keys().any(forbidden))
             .collect();
         let needs_value = violating
             .iter()
@@ -1229,9 +1215,7 @@ impl<'a> BoundWorkspace<'a> {
             let targets = components
                 .entry(std::ptr::from_ref(import.span))
                 .or_insert_with(|| self.import_components(import.span));
-            if targets.keys().any(|target| forbidden(import.span, target))
-                || !self.declares_all(import.span, &facade_names)
-            {
+            if targets.keys().any(forbidden) || !self.declares_all(import.span, &facade_names) {
                 continue;
             }
             if let Some((target, _)) = targets.iter().find(|(target, precedence)| {
@@ -1337,11 +1321,4 @@ impl<'a> BoundWorkspace<'a> {
 fn is_type_reference(span: &SymbolSpan) -> bool {
     span.import_ref()
         .is_some_and(|import| import.mode == LookupMode::Type)
-}
-
-fn exempt_type_only_import(span: &SymbolSpan, entry: &ael_model::ComponentForbid) -> bool {
-    entry.allow_explicit_type_only_imports
-        && span
-            .import_ref()
-            .is_some_and(|import| import.flags.contains(ImportFlags::EXPLICIT_TYPE_DECL))
 }

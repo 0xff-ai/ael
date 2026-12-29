@@ -25,7 +25,7 @@ struct EdgeArgument {
     field: &'static str,
 }
 
-static EDGE_ARGUMENTS: [EdgeArgument; 3] = [
+static EDGE_ARGUMENTS: [EdgeArgument; 2] = [
     EdgeArgument {
         name: "reason",
         position: 1,
@@ -34,11 +34,6 @@ static EDGE_ARGUMENTS: [EdgeArgument; 3] = [
     EdgeArgument {
         name: "per",
         position: 2,
-        field: "forbids",
-    },
-    EdgeArgument {
-        name: "allow_explicit_type_only_imports",
-        position: 3,
         field: "forbids",
     },
 ];

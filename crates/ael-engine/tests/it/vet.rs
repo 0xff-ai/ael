@@ -69,6 +69,62 @@ impl.Bind(ref.component("axios")) { code = [impl.package("axios")] }
     assert_eq!(row("core_sub").owned_files, 2);
 }
 
+/// An erased import confirms a declared `uses` edge, but asks for no new one.
+#[test]
+fn erased_imports_confirm_declared_uses_without_adding_divergences() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("erased", &[])
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("app") {
+    title = "App", statement = "Caller."
+    uses = [ref.component("types")], forbids = [ref.component("private")]
+}
+ael.Component("types") { title = "Types", statement = "Shared types." }
+ael.Component("private") { title = "Private", statement = "Implementation." }
+impl.Bind(ref.component("app")) { code = [impl.glob("app/**")] }
+impl.Bind(ref.component("types")) { code = [impl.glob("types/**")] }
+impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
+"#),
+        )
+        .write("types/api.ts", "export type Id = string;\n")
+        .write("private/api.ts", "export type Secret = string;\n")
+        .write(
+            "app/main.ts",
+            "import type { Id } from '../types/api';\nimport type { Secret } from '../private/api';\n",
+        );
+    let mut engine = open_engine(&repo);
+    let edges = |rows: &[ael_engine::VetEdgeRow]| -> Vec<_> {
+        rows.iter()
+            .map(|row| (row.from.clone(), row.to.clone()))
+            .collect()
+    };
+    let edge = |to: &str| ("app".to_owned(), to.to_owned());
+
+    let erased = engine.vet(&VetOptions::default()).unwrap();
+    assert_eq!(edges(&erased.agreements.items), [edge("types")]);
+    assert!(edges(&erased.divergences.items).is_empty());
+    assert!(erased.absences.items.is_empty());
+    assert!(erased.failing_forbids.items.is_empty());
+
+    // The contract lists source imports, so an erased one stays visible to a reader.
+    let contract = engine.edit_contracts(&["app/main.ts".into()]).unwrap();
+    let wire = serde_json::to_value(contract).unwrap();
+    assert_eq!(
+        wire["items"][0]["contract"]["dependencies"][0]["observed_import_lines"],
+        serde_json::json!([1])
+    );
+
+    repo.write(
+        "app/main.ts",
+        "import type { Id } from '../types/api';\nimport { type Secret } from '../private/api';\n",
+    );
+    let inline = open_engine(&repo).vet(&VetOptions::default()).unwrap();
+    assert_eq!(edges(&inline.divergences.items), [edge("private")]);
+    assert_eq!(inline.failing_forbids.items.len(), 1);
+}
+
 #[test]
 fn vet_notes_umbrella_header_mediated_c_absences() {
     let repo = TestRepo::new();
