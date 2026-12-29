@@ -341,6 +341,21 @@ fn verifier_hashes_follow_blood_line_boundaries() {
     for (before, after, changed) in [
         ("xs[..=limit]", "xs[..limit]", true),
         ("xs[..=1]", "xs[ ..= 1 ]", false),
+        (
+            "pick((Packet\n) { value })",
+            "pick(Packet\n { value })",
+            true,
+        ),
+        (
+            "pick((Packet\n) { value })",
+            "pick(Packet { value })",
+            false,
+        ),
+        (
+            "pick((Packet) { value })",
+            "pick((Packet)\n { value })",
+            true,
+        ),
         ("pick(tag\"hi\")", "pick(tag\n\"hi\")", true),
         (r#"pick(tag"""hi""")"#, "pick(tag\n\"\"\"hi\"\"\")", true),
         ("pick(s.B)", "pick(s\n.B)", true),
@@ -400,6 +415,35 @@ fn verifier_hashes_follow_blood_line_boundaries() {
         ["function.blood"]
     );
     assert!(calls.next().is_none());
+}
+
+#[test]
+fn constructor_heads_use_item_scope_only_on_the_same_line() {
+    let file = "run.blood";
+    let i = REGISTRY.test_index(&[
+        ("model.blood", "pub struct Packet { value: u64 }"),
+        (
+            file,
+            "fn run(Packet: bool, value: u64) {
+            if (Packet) { pick((Packet) { value }) }
+            pick((Packet)
+                 { value })
+            let packet = ((Packet)) { value: 1 }
+            pick(Packet
+                 { value })
+            pick(Packet { value })
+            pick((Packet
+            ) { value })
+        }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    let sites: Vec<_> = i
+        .file_imports(file)
+        .filter(|site| site.name == "Packet")
+        .map(ael_ast::SymbolSpan::start_line)
+        .collect();
+    assert_eq!(sites, [2, 5, 8, 9]);
 }
 
 #[test]
@@ -1872,6 +1916,12 @@ fn nested_workspaces_resolve_dependencies_and_batches_relative_to_their_root() {
     ]);
     assert_eq!(i.imports(main), [vec!["tools/ws/lib/api.blood"]]);
     assert!(i.is_manifest(workspace));
+    i.replace_file(workspace, r#"((.Workspace)) { members: ["app", "lib"] }"#);
+    assert!(i.is_manifest(workspace));
+    i.replace_file("tools/ws/app/package.blood",
+        r#"((Package) { name: "app", deps: [(Dep) { name: "lib" }], unloaded: ["app/old.blood"] })"#);
+    assert_eq!(i.classify_path("tools/ws/app/old.blood"), Role::Irrelevant);
+    assert_eq!(i.imports(main), [vec!["tools/ws/lib/api.blood"]]);
     i.replace_file(workspace, "fn other() {}");
     assert!(!i.is_manifest(workspace));
     i.assert_external(i.file_imports(main).next().unwrap(), "lib.run");

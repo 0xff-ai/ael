@@ -178,7 +178,13 @@ impl ProjectModel for BloodModel {
         head.strip_prefix("r#")
             .unwrap_or(head)
             .strip_prefix("Workspace")
-            .is_some_and(|rest| skip_trivia(rest).starts_with('{'))
+            .is_some_and(|rest| {
+                let mut rest = skip_trivia(rest);
+                while let Some(tail) = rest.strip_prefix(')') {
+                    rest = skip_trivia(tail);
+                }
+                rest.starts_with('{')
+            })
     }
 
     fn load(&self, files: &ManifestFiles) -> ModelLoad<Projects> {
@@ -187,7 +193,7 @@ impl ProjectModel for BloodModel {
             // doesn't accept grouped constructors or implicit variants.
             let src = &format!("const spec: Manifest = {}", manifest_source(src?));
             let (dir, filename) = manifest_parts(path);
-            let (tree, _) = super::parse_input(&tree_sitter_blood::LANGUAGE.into(), src)
+            let tree = super::parse_input(&tree_sitter_blood::LANGUAGE.into(), src)
                 .ok_or("cannot parse Blood manifest")?;
             let root = tree.root_node();
             let manifest = root

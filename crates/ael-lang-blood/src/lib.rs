@@ -63,10 +63,7 @@ struct BloodLang;
 
 // The grammar misses CR line endings and treats escaped triple quotes as block closers.
 // Keep the source byte offsets for extraction and hashing.
-fn parse_input<'s>(
-    grammar: &tree_sitter::Language,
-    source: &'s str,
-) -> Option<(Tree, Cow<'s, str>)> {
+fn parse_input(grammar: &tree_sitter::Language, source: &str) -> Option<Tree> {
     let mut text = Cow::Borrowed(source);
     for (i, _) in source.match_indices('\r') {
         if source.as_bytes().get(i + 1) != Some(&b'\n') {
@@ -90,8 +87,21 @@ fn parse_input<'s>(
                 true
             });
         }
-        if !changed && (text.contains("fail") || text.contains("try") || text.contains("defer")) {
+        if !changed {
             tree.root_node().walk_preorder(|node| {
+                if node.kind() == "tuple_expr"
+                    && let Some(head) = grouped_constructor(tree.root_node(), node, &text)
+                {
+                    // Blank the grouping only. The constructor starts at the real identifier.
+                    for range in [
+                        node.start_byte()..head.start_byte(),
+                        head.end_byte()..node.end_byte(),
+                    ] {
+                        let bare = text[range.clone()].replace(['(', ')'], " ");
+                        text.to_mut().replace_range(range, &bare);
+                    }
+                    changed = true;
+                }
                 // Only a layer member can put a cleanup action on the following line.
                 let cleanup = matches!(node.kind(), "defer" | "errdefer");
                 if cleanup
@@ -121,9 +131,30 @@ fn parse_input<'s>(
             });
         }
         if !changed {
-            return Some((tree, text));
+            return Some(tree);
         }
     }
+}
+
+// A same-line brace can construct (Packet) { value } or (Package) { ... }.
+// A control-flow body such as if (ready) { ... } is not a constructor.
+fn grouped_constructor<'t>(root: Node<'t>, node: Node<'t>, text: &str) -> Option<Node<'t>> {
+    let rest = text[node.end_byte()..].trim_start_matches([' ', '\t', '\x0b', '\x0c']);
+    if !rest.starts_with('{') || node.has_error() {
+        return None;
+    }
+    let start = text.len() - rest.len();
+    let block = root.descendant_for_byte_range(start, start + 1)?.parent()?;
+    if block.kind() != "block"
+        || block.has_child_kind("=>")
+        || block
+            .parent()
+            .is_some_and(|p| p.kind() == "if_expr" || p.body() == Some(block))
+    {
+        return None;
+    }
+    let head = ungroup(node);
+    matches!(head.kind(), "path" | "implicit_variant" | "member_expr").then_some(head)
 }
 
 // The grammar reads `f<T>\narg` as two comparisons. Ask it to recognize the type list
@@ -243,7 +274,8 @@ impl Language for BloodLang {
 
     fn parse_source(&self, path: &Path, source: &str) -> Option<Tree> {
         let grammar = self.grammar(path);
-        let (mut tree, mut text) = parse_input(&grammar, source)?;
+        let mut tree = parse_input(&grammar, source)?;
+        let mut text = Cow::Borrowed(source);
         let mut edits = Vec::new();
         // The grammar can split a trailing closure or join two expressions without an error.
         loop {
@@ -301,15 +333,26 @@ impl Language for BloodLang {
                 {
                     // The borrow modifier cannot cross a line break: (view\nstr) is a tuple.
                     insertions.push((node, ","));
-                } else if matches!(node.kind(), "|" | "-" | "is")
-                    && let Some(left) = node.parent().and_then(|p| p.child_by_field_name("left"))
-                    && significant_gap(left, node, text.as_bytes()).is_some()
-                    && let Some(sep) = node.ancestors().find_map(|p| match p.kind() {
-                        "argument" | "list_expr" | "tuple_expr" | "field_initializer" => Some(","),
-                        "statement" => Some(";"),
-                        _ => None,
-                    })
-                    && !text[left.end_byte()..].starts_with(sep)
+                } else if let Some(left) = match node.kind() {
+                    // A block on the next line is a separate expression, not constructor fields.
+                    "{" => node
+                        .parent()
+                        .filter(|p| p.kind() == "construct_expr")
+                        .and_then(NodeExt::first_named)
+                        .filter(|head| {
+                            head.end_position().row < node.start_position().row
+                                && significant_gap(*head, node, text.as_bytes()).is_some()
+                        }),
+                    "|" | "-" | "is" => node
+                        .parent()
+                        .and_then(|p| p.child_by_field_name("left"))
+                        .filter(|left| significant_gap(*left, node, text.as_bytes()).is_some()),
+                    _ => None,
+                } && let Some(sep) = node.ancestors().find_map(|p| match p.kind() {
+                    "argument" | "list_expr" | "tuple_expr" | "field_initializer" => Some(","),
+                    "statement" => Some(";"),
+                    _ => None,
+                }) && !text[left.end_byte()..].starts_with(sep)
                 {
                     insertions.push((left, sep));
                 }
@@ -379,7 +422,7 @@ impl Language for BloodLang {
             if !changed {
                 break;
             }
-            tree = parse_input(&grammar, &text)?.0;
+            tree = parse_input(&grammar, &text)?;
         }
         // Use the same interpolation tree for references, verifier bodies and labels.
         if let Some(expanded) = references::expose_interpolations(&tree, &text)
@@ -1259,6 +1302,11 @@ fn significant_gap(prev: Node<'_>, node: Node<'_>, source: &[u8]) -> Option<&'st
     if gap.is_empty() {
         return None;
     }
+    // Grouping is blanked only for parsing. A brace attaches to the closing parenthesis.
+    if node.kind() == "{" && node.parent().is_some_and(|p| p.kind() == "construct_expr") {
+        let tail = gap.rsplit(|b| *b == b')').next()?;
+        return (tail.contains(&b'\n') || tail.contains(&b'\r')).then_some("\n");
+    }
     let newline = gap.contains(&b'\n') || gap.contains(&b'\r');
     if node.kind() == "." && prev.kind() == "assert" {
         return Some(if newline { "\n" } else { " " });
@@ -1290,7 +1338,6 @@ fn significant_gap(prev: Node<'_>, node: Node<'_>, source: &[u8]) -> Option<&'st
         "(" | "[" | "{" | "." => {
             node.parent().is_some_and(|p| {
                 (p.start_byte() == node.start_byte() && p.kind() != "block")
-                    || p.kind() == "construct_expr"
                     || (p.kind() == "block"
                         && p.parent().is_some_and(|g| g.kind() == "call_block_expr"))
             }) && prev
