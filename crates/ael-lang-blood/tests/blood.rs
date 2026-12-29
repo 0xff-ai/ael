@@ -1466,13 +1466,11 @@ fn companion_identity_follows_the_declared_owner_across_files_and_edits() {
 
 #[test]
 fn explicit_companions_keep_their_type_and_recursive_calls_keep_their_target() {
+    let caller = "namespace shop; fn run() { (\n  cart).open(); cart.check() }";
     let i = REGISTRY.test_index(&[
         ("model.blood", "namespace shop; struct cart {}"),
         ("factory.blood", "pub fn shop.cart.open() {}"),
-        (
-            "caller.blood",
-            "namespace shop; fn run() { (cart).open(); cart.check() }",
-        ),
+        ("caller.blood", caller),
         (
             "other.blood",
             "namespace shop.cart; fn check() {} namespace shop.api; fn f() {}",
@@ -1483,6 +1481,9 @@ fn explicit_companions_keep_their_type_and_recursive_calls_keep_their_target() {
         i.imports("caller.blood"),
         [vec!["factory.blood", "model.blood"], vec!["other.blood"]]
     );
+    let first = i.file_imports("caller.blood").next().unwrap();
+    assert_eq!(first.start_line(), 2);
+    assert_eq!(first.bytes.start, caller.find("cart").unwrap());
     assert_eq!(i.imports("self.blood"), [vec!["self.blood"]]);
     let owner = i.resolve_scoped(&Default::default(), "shop.cart");
     assert_eq!(owner.len(), 1);

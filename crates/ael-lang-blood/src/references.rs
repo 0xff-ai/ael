@@ -412,6 +412,7 @@ pub(super) fn collect(
                 }
                 // The grammar can split a dotted name between path and member_expr nodes.
                 let mut path = node;
+                let mut site = node;
                 while let Some(parent) = path.parent() {
                     match parent.kind() {
                         _ if grouping(parent) => {}
@@ -427,6 +428,10 @@ pub(super) fn collect(
                         _ => break,
                     }
                     path = parent;
+                    // Parentheses affect lookup, not the location of the first identifier.
+                    if path.start_byte() == node.start_byte() {
+                        site = path;
+                    }
                 }
                 // Only an unapplied call such as T.default() dispatches on a type parameter.
                 let parameter_call = parts.len() == 2
@@ -434,7 +439,7 @@ pub(super) fn collect(
                     && ungroup(path).kind() != "applied_member_expr"
                     && path.parent().is_some_and(|p| p.kind() == "call_expr");
                 if quote.is_some() || !parameter_call {
-                    record(path, &parts);
+                    record(site, &parts);
                 }
             }
             "attribute" => {
