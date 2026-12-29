@@ -5,6 +5,7 @@
 // the System Map pays for it. Pure in effect: the same boxes and links, in any order, give the
 // same drawing.
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
+import { compareCodeUnits } from '../ael/keys';
 import type { Box, Point } from '../diagrams/geometry';
 
 export interface LayoutBox {
@@ -125,8 +126,7 @@ export function warmElk(): void {
   elk().catch(() => undefined);
 }
 
-const byKey = (a: { key: string }, b: { key: string }) =>
-  a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+const byKey = (a: { key: string }, b: { key: string }) => compareCodeUnits(a.key, b.key);
 
 function toElk(box: LayoutBox): ElkNode {
   if (box.members.length === 0) {
@@ -151,7 +151,7 @@ export async function layoutAtlas(input: {
   frame?: boolean;
 }): Promise<AtlasGeometry> {
   const nodes = [...input.nodes].sort(byKey);
-  const links = [...input.links].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const links = [...input.links].sort((a, b) => compareCodeUnits(a.id, b.id));
   const sideKeys = new Set(nodes.filter((n) => n.side).map((n) => n.key));
   const main = nodes.filter((n) => !n.side);
   const framed = input.frame === true && main.length > 0;
@@ -169,12 +169,16 @@ export async function layoutAtlas(input: {
     : nodes.map(toElk);
   // ELK runs each edge from its source down to its target: the upper end is the source.
   const reversed = new Set<string>();
-  const edges: ElkExtendedEdge[] = links.map((l) => {
-    const flip = l.upper !== undefined && l.upper === l.dst;
+  const edges: ElkExtendedEdge[] = links.map((link) => {
+    const flip = link.upper !== undefined && link.upper === link.dst;
     if (flip) {
-      reversed.add(l.id);
+      reversed.add(link.id);
     }
-    return { id: l.id, sources: [flip ? l.dst : l.src], targets: [flip ? l.src : l.dst] };
+    return {
+      id: link.id,
+      sources: [flip ? link.dst : link.src],
+      targets: [flip ? link.src : link.dst],
+    };
   });
   const out = await (await elk()).layout({
     id: 'root',
@@ -185,26 +189,26 @@ export async function layoutAtlas(input: {
 
   const placed: PlacedNode[] = [];
   let frame: Box | undefined;
-  const boxOf = (n: ElkNode): Box => ({
-    x: n.x ?? 0,
-    y: n.y ?? 0,
-    w: n.width ?? 0,
-    h: n.height ?? 0,
+  const boxOf = (elkNode: ElkNode): Box => ({
+    x: elkNode.x ?? 0,
+    y: elkNode.y ?? 0,
+    w: elkNode.width ?? 0,
+    h: elkNode.height ?? 0,
   });
   const heads = new Map<string, number>();
   const headOf = (boxes: readonly LayoutBox[]) => {
-    for (const b of boxes) {
-      if (b.members.length > 0) {
-        heads.set(b.key, b.h);
+    for (const layoutBox of boxes) {
+      if (layoutBox.members.length > 0) {
+        heads.set(layoutBox.key, layoutBox.h);
       }
-      headOf(b.members);
+      headOf(layoutBox.members);
     }
   };
   headOf(nodes);
   const routed: RoutedEdge[] = [];
-  const walk = (n: ElkNode, parent: string | undefined) => {
-    for (const e of n.edges ?? []) {
-      const section = e.sections?.[0];
+  const walk = (elkNode: ElkNode, parent: string | undefined) => {
+    for (const elkEdge of elkNode.edges ?? []) {
+      const section = elkEdge.sections?.[0];
       if (section === undefined) {
         continue;
       }
@@ -213,24 +217,24 @@ export async function layoutAtlas(input: {
         ...(section.bendPoints ?? []),
         section.endPoint,
       ]);
-      routed.push({ id: e.id, points: reversed.has(e.id) ? points.reverse() : points });
+      routed.push({ id: elkEdge.id, points: reversed.has(elkEdge.id) ? points.reverse() : points });
     }
-    for (const c of n.children ?? []) {
-      if (c.id === FRAME_ID) {
-        frame = boxOf(c);
-        walk(c, undefined);
+    for (const child of elkNode.children ?? []) {
+      if (child.id === FRAME_ID) {
+        frame = boxOf(child);
+        walk(child, undefined);
         continue;
       }
-      const box = boxOf(c);
-      const head = heads.get(c.id);
+      const box = boxOf(child);
+      const head = heads.get(child.id);
       placed.push({
-        key: c.id,
+        key: child.id,
         box,
         ...(head === undefined ? {} : { label: { x: box.x, y: box.y, w: box.w, h: head } }),
         ...(parent === undefined ? {} : { parent }),
-        side: sideKeys.has(c.id),
+        side: sideKeys.has(child.id),
       });
-      walk(c, c.id);
+      walk(child, child.id);
     }
   };
   walk(out, undefined);
@@ -238,7 +242,7 @@ export async function layoutAtlas(input: {
     width: Math.ceil(out.width ?? 0),
     height: Math.ceil(out.height ?? 0),
     nodes: placed,
-    edges: routed.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    edges: routed.sort((a, b) => compareCodeUnits(a.id, b.id)),
     ...(frame === undefined ? {} : { frame }),
   };
 }
@@ -246,22 +250,26 @@ export async function layoutAtlas(input: {
 /** Drops repeated points and those in the middle of a straight run. */
 function simplify(pts: readonly Point[]): Point[] {
   const out: Point[] = [];
-  for (const p of pts) {
+  for (const point of pts) {
     const last = out.at(-1);
-    if (last !== undefined && Math.abs(last.x - p.x) < 0.01 && Math.abs(last.y - p.y) < 0.01) {
+    if (
+      last !== undefined &&
+      Math.abs(last.x - point.x) < 0.01 &&
+      Math.abs(last.y - point.y) < 0.01
+    ) {
       continue;
     }
     const before = out.at(-2);
     if (
       before !== undefined &&
       last !== undefined &&
-      ((Math.abs(before.x - last.x) < 0.01 && Math.abs(last.x - p.x) < 0.01) ||
-        (Math.abs(before.y - last.y) < 0.01 && Math.abs(last.y - p.y) < 0.01))
+      ((Math.abs(before.x - last.x) < 0.01 && Math.abs(last.x - point.x) < 0.01) ||
+        (Math.abs(before.y - last.y) < 0.01 && Math.abs(last.y - point.y) < 0.01))
     ) {
-      out[out.length - 1] = p;
+      out[out.length - 1] = point;
       continue;
     }
-    out.push({ x: p.x, y: p.y });
+    out.push({ x: point.x, y: point.y });
   }
   return out;
 }
@@ -271,32 +279,32 @@ function simplify(pts: readonly Point[]): Point[] {
  * upper box's bottom, across halfway between them, into the lower box's top; side by side, from
  * one box's flank into the other's.
  */
-export function elbow(a: Box, b: Box): Point[] {
-  const ax = a.x + a.w / 2;
-  const bx = b.x + b.w / 2;
-  if (a.y + a.h <= b.y) {
-    const mid = (a.y + a.h + b.y) / 2;
+export function elbow(firstBox: Box, secondBox: Box): Point[] {
+  const ax = firstBox.x + firstBox.w / 2;
+  const bx = secondBox.x + secondBox.w / 2;
+  if (firstBox.y + firstBox.h <= secondBox.y) {
+    const mid = (firstBox.y + firstBox.h + secondBox.y) / 2;
     return simplify([
-      { x: ax, y: a.y + a.h },
+      { x: ax, y: firstBox.y + firstBox.h },
       { x: ax, y: mid },
       { x: bx, y: mid },
-      { x: bx, y: b.y },
+      { x: bx, y: secondBox.y },
     ]);
   }
-  if (b.y + b.h <= a.y) {
-    const mid = (b.y + b.h + a.y) / 2;
+  if (secondBox.y + secondBox.h <= firstBox.y) {
+    const mid = (secondBox.y + secondBox.h + firstBox.y) / 2;
     return simplify([
-      { x: ax, y: a.y },
+      { x: ax, y: firstBox.y },
       { x: ax, y: mid },
       { x: bx, y: mid },
-      { x: bx, y: b.y + b.h },
+      { x: bx, y: secondBox.y + secondBox.h },
     ]);
   }
-  const ay = a.y + a.h / 2;
-  const by = b.y + b.h / 2;
-  const right = a.x + a.w <= b.x;
-  const from = right ? a.x + a.w : a.x;
-  const to = right ? b.x : b.x + b.w;
+  const ay = firstBox.y + firstBox.h / 2;
+  const by = secondBox.y + secondBox.h / 2;
+  const right = firstBox.x + firstBox.w <= secondBox.x;
+  const from = right ? firstBox.x + firstBox.w : firstBox.x;
+  const to = right ? secondBox.x : secondBox.x + secondBox.w;
   const mid = (from + to) / 2;
   return simplify([
     { x: from, y: ay },

@@ -94,9 +94,9 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     }
     const glyphs = new Map<string, TrustMark[]>();
     for (const key of shown.standsFor.values()) {
-      const t = trustOf(graph, key);
-      if (t.length > 0) {
-        glyphs.set(key, t);
+      const trustMarks = trustOf(graph, key);
+      if (trustMarks.length > 0) {
+        glyphs.set(key, trustMarks);
       }
     }
     return { glyphs, crossings: trustCrossings(graph, edges) };
@@ -118,8 +118,8 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     if (!picking) {
       return;
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
         setPicking(false);
       }
     };
@@ -127,9 +127,9 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [picking]);
   const spot = search.spot !== undefined && graph.get(search.spot) ? search.spot : undefined;
-  const pick = (key: string) => {
+  const pickEntity = (entityKey: string) => {
     setPicking(false);
-    set((prev) => ({ ...atMap(prev, key), spot: key }), false);
+    set((prev) => ({ ...atMap(prev, entityKey), spot: entityKey }), false);
   };
   const { spotlight, error: spotlightError } = useSpotlight(
     ws,
@@ -156,9 +156,9 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     setHover(undefined);
     set((prev) => ({ ...prev, open: openParam(graph, next) }), false);
   };
-  const drill = (key: string) => {
+  const drill = (entityKey: string) => {
     setHover(undefined);
-    set((prev) => ({ ...prev, scope: key }), false);
+    set((prev) => ({ ...prev, scope: entityKey }), false);
   };
 
   const toolbar = useRef<HTMLDivElement>(null);
@@ -193,10 +193,10 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
         marks={marks}
         trust={trust}
         selected={selectedNode}
-        onPick={picking ? pick : undefined}
+        onPick={picking ? pickEntity : undefined}
         onHover={setHover}
-        onSelect={(key) => {
-          if (key === undefined && search.at !== undefined) {
+        onSelect={(entityKey) => {
+          if (entityKey === undefined && search.at !== undefined) {
             set((prev) => ({ ...prev, at: undefined }));
           }
         }}
@@ -216,7 +216,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
       spotlight={spotlight}
       marks={marks}
       selected={at}
-      onPick={picking ? pick : undefined}
+      onPick={picking ? pickEntity : undefined}
       onHover={setHover}
     />
   );
@@ -249,18 +249,18 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
             multiple
             value={OVERLAYS.filter((o) => overlays.has(o))}
             onValueChange={(value) => {
-              for (const o of OVERLAYS) {
-                const on = value.includes(o);
-                if (on !== overlays.has(o)) {
-                  set((prev) => withOverlay(prev, o, on));
+              for (const overlay of OVERLAYS) {
+                const on = value.includes(overlay);
+                if (on !== overlays.has(overlay)) {
+                  set((prev) => withOverlay(prev, overlay, on));
                 }
               }
             }}
             className={`${SEGMENTS} ${stacked ? 'shrink-0 flex-nowrap' : 'flex-wrap'}`}
           >
-            {OVERLAYS.filter((o) => o !== 'trust' || trustable).map((o: Overlay) => (
-              <Toggle key={o} value={o} className={SEGMENT}>
-                {OVERLAY_LABEL[o]}
+            {OVERLAYS.filter((o) => o !== 'trust' || trustable).map((overlay: Overlay) => (
+              <Toggle key={overlay} value={overlay} className={SEGMENT}>
+                {OVERLAY_LABEL[overlay]}
               </Toggle>
             ))}
           </ToggleGroup>
@@ -454,8 +454,8 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
 function useSettled<T>(value: T | undefined, ms: number): T | undefined {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
-    const t = window.setTimeout(() => setSettled(value), ms);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setSettled(value), ms);
+    return () => window.clearTimeout(timer);
   }, [value, ms]);
   return settled;
 }
@@ -529,11 +529,11 @@ function Levels({
           {rootLabel}
         </Link>
       )}
-      {chain.map((c, i) => {
-        const title = nodeTitle(graph, c);
+      {chain.map((componentKey, i) => {
+        const title = nodeTitle(graph, componentKey);
         const cls = title.mono ? 't-mono' : 't-body';
         return (
-          <span key={c} className="flex min-w-0 items-baseline gap-x-1.5">
+          <span key={componentKey} className="flex min-w-0 items-baseline gap-x-1.5">
             <span aria-hidden className="t-body text-tertiary">
               /
             </span>
@@ -545,7 +545,7 @@ function Levels({
               <Link
                 to="/w/$ws"
                 params={{ ws }}
-                search={to(c)}
+                search={to(componentKey)}
                 className={`${link} ${cls} min-w-0 break-words`}
               >
                 {title.text}
@@ -559,13 +559,13 @@ function Levels({
 }
 
 /** The graph's own controls, which a move between its levels keeps. */
-const pick = (s: ShellSearch): Partial<ShellSearch> => ({
-  overlays: s.overlays,
-  open: s.open,
-  ports: s.ports,
-  spot: s.spot,
-  contextScope: s.contextScope,
-  snippets: s.snippets,
+const pick = (search: ShellSearch): Partial<ShellSearch> => ({
+  overlays: search.overlays,
+  open: search.open,
+  ports: search.ports,
+  spot: search.spot,
+  contextScope: search.contextScope,
+  snippets: search.snippets,
 });
 
 // ---------------------------------------------------------------- spotlight
@@ -652,6 +652,24 @@ const SPOT_LABEL: Record<Exclude<SpotClass, 'out'>, string> = {
   related: 'full only',
 };
 
+const SPOT_FILL: Record<SpotClass, string> = {
+  root: 'bg-invert text-on-invert',
+  kept: 'bg-yellow text-bar',
+  related: 'text-secondary',
+  out: '',
+};
+
+const SPOT_ARIA_WORD: Partial<Record<SpotClass, string>> = {
+  root: 'root',
+  kept: 'in scope',
+  related: 'related',
+};
+
+const SPOT_ICON_INK: Partial<Record<SpotClass, string>> = {
+  root: 'text-on-invert',
+  kept: 'text-bar',
+};
+
 /** What the drawing's strokes and fills mean, for what is on screen. */
 function Key({
   rels,
@@ -721,10 +739,10 @@ function Key({
       </KeyItem>,
     );
   }
-  for (const t of trust) {
+  for (const trustMark of trust) {
     items.push(
-      <KeyItem key={t} label={t}>
-        <TrustGlyph mark={t} />
+      <KeyItem key={trustMark} label={trustMark}>
+        <TrustGlyph mark={trustMark} />
       </KeyItem>,
     );
   }
@@ -799,8 +817,8 @@ function CrossCutting({
           <h2 className="t-caps text-secondary">{kindPlural(group.kind)}</h2>
           <ul className="flex flex-col">
             {group.keys.map((key) => {
-              const d = graph.get(key);
-              if (d === undefined) {
+              const detail = graph.get(key);
+              if (detail === undefined) {
                 return null;
               }
               const title = nodeTitle(graph, key);
@@ -808,15 +826,8 @@ function CrossCutting({
               const essential = spotlight?.essential.has(key) ?? false;
               const faded =
                 (highlighting && !highlight.has(key)) || spot === 'out' ? 'opacity-35' : '';
-              const fill =
-                spot === 'root'
-                  ? 'bg-invert text-on-invert'
-                  : spot === 'kept'
-                    ? 'bg-yellow text-bar'
-                    : spot === 'related'
-                      ? 'text-secondary'
-                      : '';
-              const m = marks.get(key);
+              const fill = spot === undefined ? '' : SPOT_FILL[spot];
+              const entityMarks = marks.get(key);
               return (
                 <li key={key} className={`relative ${faded}`}>
                   {essential && (
@@ -829,20 +840,20 @@ function CrossCutting({
                     to="."
                     search={(prev: unknown) => atMap(shellSearch.parse(prev), key)}
                     resetScroll={false}
-                    onClick={(e) => {
+                    onClick={(event) => {
                       if (onPick === undefined) {
                         return;
                       }
-                      e.preventDefault();
+                      event.preventDefault();
                       onPick(key);
                     }}
-                    onPointerEnter={(e) => {
-                      if (e.pointerType !== 'touch') {
+                    onPointerEnter={(event) => {
+                      if (event.pointerType !== 'touch') {
                         onHover(key);
                       }
                     }}
-                    onPointerLeave={(e) => {
-                      if (e.pointerType !== 'touch') {
+                    onPointerLeave={(event) => {
+                      if (event.pointerType !== 'touch') {
                         onHover(undefined);
                       }
                     }}
@@ -851,14 +862,10 @@ function CrossCutting({
                     aria-current={selected === key ? 'true' : undefined}
                     aria-label={[
                       title.text,
-                      d.entity.key.kind,
-                      spot === undefined || spot === 'out'
-                        ? undefined
-                        : spot === 'kept'
-                          ? 'in scope'
-                          : spot,
+                      detail.entity.key.kind,
+                      spot === undefined ? undefined : SPOT_ARIA_WORD[spot],
                       essential ? 'essential' : undefined,
-                      ...markWords(m),
+                      ...markWords(entityMarks),
                     ]
                       .filter((w) => w !== undefined)
                       .join(',')}
@@ -866,19 +873,13 @@ function CrossCutting({
                     className={`flex h-7 min-w-0 items-center gap-1.5 px-1.5 outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-10 ${fill} ${selected === key ? 'underline decoration-accent decoration-[1.5px] underline-offset-[3px]' : ''}`}
                   >
                     <KindIcon
-                      kind={d.entity.key.kind}
-                      className={
-                        spot === 'root'
-                          ? 'text-on-invert'
-                          : spot === 'kept'
-                            ? 'text-bar'
-                            : undefined
-                      }
+                      kind={detail.entity.key.kind}
+                      className={spot === undefined ? undefined : SPOT_ICON_INK[spot]}
                     />
                     <span className={`min-w-0 flex-1 truncate ${title.mono ? 't-mono' : 't-body'}`}>
                       {title.text}
                     </span>
-                    <Glyphs marks={m} trust={[]} />
+                    <Glyphs marks={entityMarks} trust={[]} />
                   </Link>
                 </li>
               );

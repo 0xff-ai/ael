@@ -32,81 +32,91 @@ const EPS = 0.01;
 export const boxesOverlap = (a: Box, b: Box): boolean =>
   a.x < b.x + b.w - EPS && b.x < a.x + a.w - EPS && a.y < b.y + b.h - EPS && b.y < a.y + a.h - EPS;
 
-const labelName = (l: Label): string => {
-  const c = l.content;
+const labelName = (label: Label): string => {
+  const content = label.content;
   const what =
-    c.kind === 'ref' || c.kind === 'plate' ? `${c.key.kind}.${c.key.id}` : c.lines.join(' / ');
-  return `${c.kind} "${what}" @${l.box.x.toFixed(1)},${l.box.y.toFixed(1)} ${l.box.w.toFixed(1)}x${l.box.h}`;
+    content.kind === 'ref' || content.kind === 'plate'
+      ? `${content.key.kind}.${content.key.id}`
+      : content.lines.join(' / ');
+  return `${content.kind} "${what}" @${label.box.x.toFixed(1)},${label.box.y.toFixed(1)} ${label.box.w.toFixed(1)}x${label.box.h}`;
 };
 
 /** Pairs of label boxes that overlap, described for a failure message. */
-export function labelOverlaps(d: Pick<Drawing, 'labels'>): string[] {
+export function labelOverlaps(drawing: Pick<Drawing, 'labels'>): string[] {
   const out: string[] = [];
-  d.labels.forEach((a, i) => {
-    for (const b of d.labels.slice(i + 1)) {
-      if (boxesOverlap(a.box, b.box)) {
-        out.push(`${labelName(a)} overlaps ${labelName(b)}`);
+  drawing.labels.forEach((label, i) => {
+    for (const laterLabel of drawing.labels.slice(i + 1)) {
+      if (boxesOverlap(label.box, laterLabel.box)) {
+        out.push(`${labelName(label)} overlaps ${labelName(laterLabel)}`);
       }
     }
   });
   return out;
 }
 
-// Liang-Barsky: does segment p->q pass through the open interior of `box`?
-function segmentEntersBox(p: { x: number; y: number }, q: { x: number; y: number }, box: Box) {
-  const dx = q.x - p.x;
-  const dy = q.y - p.y;
+// Liang-Barsky: does segment start->end pass through the open interior of `box`?
+function segmentEntersBox(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  box: Box,
+) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
   let t0 = 0;
   let t1 = 1;
   const clip = (den: number, num: number): boolean => {
     if (Math.abs(den) < 1e-9) {
       return num > EPS;
     }
-    const t = num / den;
+    const paramAtBoundary = num / den;
     if (den < 0) {
-      if (t > t1) {
+      if (paramAtBoundary > t1) {
         return false;
       }
-      if (t > t0) {
-        t0 = t;
+      if (paramAtBoundary > t0) {
+        t0 = paramAtBoundary;
       }
     } else {
-      if (t < t0) {
+      if (paramAtBoundary < t0) {
         return false;
       }
-      if (t < t1) {
-        t1 = t;
+      if (paramAtBoundary < t1) {
+        t1 = paramAtBoundary;
       }
     }
     return true;
   };
   const ok =
-    clip(-dx, p.x - box.x - EPS) &&
-    clip(dx, box.x + box.w - EPS - p.x) &&
-    clip(-dy, p.y - box.y - EPS) &&
-    clip(dy, box.y + box.h - EPS - p.y);
+    clip(-dx, start.x - box.x - EPS) &&
+    clip(dx, box.x + box.w - EPS - start.x) &&
+    clip(-dy, start.y - box.y - EPS) &&
+    clip(dy, box.y + box.h - EPS - start.y);
   return ok && t0 < t1;
 }
 
-const inflate = (b: Box, by: number): Box => ({
-  x: b.x - by,
-  y: b.y - by,
-  w: b.w + 2 * by,
-  h: b.h + 2 * by,
+const inflate = (box: Box, by: number): Box => ({
+  x: box.x - by,
+  y: box.y - by,
+  w: box.w + 2 * by,
+  h: box.h + 2 * by,
 });
 
 /** Strokes (as 1.5px bands with square caps) that pass through a label box. */
-export function strokeCrossings(d: Pick<Drawing, 'labels' | 'strokes'>): string[] {
+export function strokeCrossings(drawing: Pick<Drawing, 'labels' | 'strokes'>): string[] {
   const out: string[] = [];
-  const crosses = (s: Stroke, box: Box) =>
-    s.some((p, i) => {
-      const q = s[i + 1];
-      return q !== undefined && segmentEntersBox(p, q, inflate(box, STROKE / 2));
+  const crosses = (stroke: Stroke, box: Box) =>
+    stroke.some((point, i) => {
+      const nextPoint = stroke[i + 1];
+      return (
+        nextPoint !== undefined && segmentEntersBox(point, nextPoint, inflate(box, STROKE / 2))
+      );
     });
-  d.strokes.forEach((s, i) => {
-    for (const l of d.labels) {
-      if (crosses(s, l.box)) {
-        out.push(`stroke ${i} ${JSON.stringify(s.map((p) => [p.x, p.y]))} crosses ${labelName(l)}`);
+  drawing.strokes.forEach((stroke, i) => {
+    for (const label of drawing.labels) {
+      if (crosses(stroke, label.box)) {
+        out.push(
+          `stroke ${i} ${JSON.stringify(stroke.map((p) => [p.x, p.y]))} crosses ${labelName(label)}`,
+        );
       }
     }
   });
@@ -114,19 +124,25 @@ export function strokeCrossings(d: Pick<Drawing, 'labels' | 'strokes'>): string[
 }
 
 /** Anything drawn outside [0, width] x [0, height]. */
-export function outOfBounds(d: Drawing): string[] {
+export function outOfBounds(drawing: Drawing): string[] {
   const out: string[] = [];
   const inside = (x: number, y: number) =>
-    x >= -EPS - STROKE && y >= -EPS - STROKE && x <= d.width + EPS && y <= d.height + EPS;
-  for (const l of d.labels) {
-    if (!inside(l.box.x, l.box.y) || !inside(l.box.x + l.box.w, l.box.y + l.box.h)) {
-      out.push(`${labelName(l)} outside ${d.width}x${d.height}`);
+    x >= -EPS - STROKE &&
+    y >= -EPS - STROKE &&
+    x <= drawing.width + EPS &&
+    y <= drawing.height + EPS;
+  for (const label of drawing.labels) {
+    if (
+      !inside(label.box.x, label.box.y) ||
+      !inside(label.box.x + label.box.w, label.box.y + label.box.h)
+    ) {
+      out.push(`${labelName(label)} outside ${drawing.width}x${drawing.height}`);
     }
   }
-  for (const s of d.strokes) {
-    for (const p of s) {
-      if (!inside(p.x, p.y)) {
-        out.push(`stroke point ${p.x},${p.y} outside`);
+  for (const stroke of drawing.strokes) {
+    for (const point of stroke) {
+      if (!inside(point.x, point.y)) {
+        out.push(`stroke point ${point.x},${point.y} outside`);
       }
     }
   }
@@ -135,9 +151,9 @@ export function outOfBounds(d: Drawing): string[] {
 
 /** Count of each string in a list. */
 export const tally = (items: readonly string[]): Map<string, number> => {
-  const m = new Map<string, number>();
-  for (const i of items) {
-    m.set(i, (m.get(i) ?? 0) + 1);
+  const counts = new Map<string, number>();
+  for (const text of items) {
+    counts.set(text, (counts.get(text) ?? 0) + 1);
   }
-  return m;
+  return counts;
 };

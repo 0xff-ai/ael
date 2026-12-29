@@ -75,8 +75,8 @@ export function ownerOf(body: EntityBody): EntityRef | undefined {
 }
 
 /** Each answered guarantee with its field name, in the order of the KCL schema. */
-export const guaranteeAnswers = (g: StateGuarantees): (readonly [string, string])[] => [
-  ['durability', g.durability],
-  ['isolation', g.isolation],
-  ...(g.freshness === undefined ? [] : [['freshness', g.freshness] as const]),
+export const guaranteeAnswers = (guarantees: StateGuarantees): (readonly [string, string])[] => [
+  ['durability', guarantees.durability],
+  ['isolation', guarantees.isolation],
+  ...(guarantees.freshness === undefined ? [] : [['freshness', guarantees.freshness] as const]),
 ];

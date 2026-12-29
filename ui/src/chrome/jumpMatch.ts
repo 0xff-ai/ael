@@ -17,33 +17,37 @@ export type JumpItem =
 export const JUMP_LIMIT = 50;
 
 /** Case, `_`, `-` and runs of spaces are not significant: "run check" names `run_check`. */
-const normalise = (s: string): string =>
-  s
+const normalise = (text: string): string =>
+  text
     .toLowerCase()
     .replace(/[_\s-]+/g, ' ')
     .trim();
 
 /** Lower is better; undefined is no match. */
-function rank(d: ShowEntityDetail, q: string): number | undefined {
-  const { key } = d.entity;
-  const title = normalise(titleOf(d.entity).text);
+function rank(detail: ShowEntityDetail, normalisedQuery: string): number | undefined {
+  const { key } = detail.entity;
+  const title = normalise(titleOf(detail.entity).text);
   const id = normalise(key.id);
-  if (title === q || id === q || normalise(keyOf(key)) === q) {
+  if (
+    title === normalisedQuery ||
+    id === normalisedQuery ||
+    normalise(keyOf(key)) === normalisedQuery
+  ) {
     return 0;
   }
-  if (title.startsWith(q) || id.startsWith(q)) {
+  if (title.startsWith(normalisedQuery) || id.startsWith(normalisedQuery)) {
     return 1;
   }
-  if (`${title} ${id}`.split(' ').some((w) => w.startsWith(q))) {
+  if (`${title} ${id}`.split(' ').some((w) => w.startsWith(normalisedQuery))) {
     return 2;
   }
-  if (title.includes(q) || id.includes(q)) {
+  if (title.includes(normalisedQuery) || id.includes(normalisedQuery)) {
     return 3;
   }
-  if (normalise(ownerOf(d.entity.body)?.id ?? '').startsWith(q)) {
+  if (normalise(ownerOf(detail.entity.body)?.id ?? '').startsWith(normalisedQuery)) {
     return 4;
   }
-  if (key.kind.startsWith(q)) {
+  if (key.kind.startsWith(normalisedQuery)) {
     return 5;
   }
   return undefined;
@@ -58,21 +62,21 @@ export function jumpResults(
   if (raw.startsWith('/')) {
     return files(graph, raw.slice(1).trim(), extraFiles);
   }
-  const q = normalise(raw);
-  if (q === '') {
+  const normalisedQuery = normalise(raw);
+  if (normalisedQuery === '') {
     return graph.all
       .slice(0, JUMP_LIMIT)
       .map((detail) => ({ type: 'entity', key: keyOf(detail.entity.key), detail }));
   }
   const entities = graph.all
     .flatMap((detail, order) => {
-      const r = rank(detail, q);
-      return r === undefined ? [] : [{ r, order, detail }];
+      const score = rank(detail, normalisedQuery);
+      return score === undefined ? [] : [{ r: score, order, detail }];
     })
     .sort((a, b) => a.r - b.r || a.order - b.order)
     .map(({ detail }): JumpItem => ({ type: 'entity', key: keyOf(detail.entity.key), detail }));
   const rules = Rule.options
-    .filter((rule) => normalise(rule).includes(q))
+    .filter((rule) => normalise(rule).includes(normalisedQuery))
     .map((rule): JumpItem => ({ type: 'rule', rule }));
   return [...entities, ...rules].slice(0, JUMP_LIMIT);
 }

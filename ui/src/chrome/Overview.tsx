@@ -34,13 +34,13 @@ export function Overview({
 }) {
   const roots = map.components.filter((c) => c.parent == null);
   const stubs = (components: readonly MapComponent[]) =>
-    components.flatMap((c) => {
-      const key = `component.${c.id}`;
+    components.flatMap((component) => {
+      const key = `component.${component.id}`;
       const detail = graph.get(key);
       if (detail === undefined) {
         return [];
       }
-      const owns = c.owns ?? [];
+      const owns = component.owns ?? [];
       return [
         <StubRow key={key} detail={detail}>
           {owns.length > 0 && (
@@ -92,15 +92,15 @@ function FacetLegend({ graph }: { graph: Graph }) {
   for (const layer of LAYER_ORDER) {
     counts.set(layer, { count: 0 });
   }
-  for (const d of graph.all) {
-    const layer = layerOf(d.entity.key.kind);
+  for (const detail of graph.all) {
+    const layer = layerOf(detail.entity.key.kind);
     const entry = counts.get(layer);
     if (entry === undefined) {
       continue;
     }
     entry.count++;
     if (entry.first === undefined) {
-      entry.first = keyOf(d.entity.key);
+      entry.first = keyOf(detail.entity.key);
     }
   }
   const active = LAYER_ORDER.map((layer) => ({

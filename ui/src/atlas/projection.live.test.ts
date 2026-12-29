@@ -38,31 +38,36 @@ describe('atlas projection', () => {
 
     it(`${ws}: system edges join drawn nodes, uses and forbids between components`, () => {
       const drawn = new Set(flat(system.nodes).map((n) => n.key));
-      for (const e of system.edges) {
-        expect(drawn.has(e.src) && drawn.has(e.dst), e.id).toBe(true);
-        if (e.rel === 'uses' || e.rel === 'forbids') {
-          expect(e.src.startsWith('component.') && e.dst.startsWith('component.'), e.id).toBe(true);
+      for (const edge of system.edges) {
+        expect(drawn.has(edge.src) && drawn.has(edge.dst), edge.id).toBe(true);
+        if (edge.rel === 'uses' || edge.rel === 'forbids') {
+          expect(
+            edge.src.startsWith('component.') && edge.dst.startsWith('component.'),
+            edge.id,
+          ).toBe(true);
         }
-        if (e.rel === 'forbids') {
-          expect(e.upper, e.id).toBeUndefined();
+        if (edge.rel === 'forbids') {
+          expect(edge.upper, edge.id).toBeUndefined();
         }
       }
     });
 
     it(`${ws}: a scope draws its interior, and every edge leaving it ends at a stub`, () => {
-      for (const c of components) {
-        const p = project(graph, { kind: 'scope', component: c });
-        const nodes = new Map(p.nodes.map((n) => [n.key, n]));
-        const interior = new Set(interiorOf(graph, c));
+      for (const componentKey of components) {
+        const scopeProjection = project(graph, { kind: 'scope', component: componentKey });
+        const nodes = new Map(scopeProjection.nodes.map((n) => [n.key, n]));
+        const interior = new Set(interiorOf(graph, componentKey));
         for (const key of interior) {
-          expect(nodes.get(key)?.stub, `${c}: ${key}`).toBe(false);
+          expect(nodes.get(key)?.stub, `${componentKey}: ${key}`).toBe(false);
         }
-        for (const e of p.edges) {
-          const src = nodes.get(e.src);
-          const dst = nodes.get(e.dst);
-          expect(src !== undefined && dst !== undefined, `${c}: ${e.id}`).toBe(true);
+        for (const edge of scopeProjection.edges) {
+          const src = nodes.get(edge.src);
+          const dst = nodes.get(edge.dst);
+          expect(src !== undefined && dst !== undefined, `${componentKey}: ${edge.id}`).toBe(true);
           // An edge never runs stub to stub: one end is always inside the component.
-          expect(src?.stub === true && dst?.stub === true, `${c}: ${e.id}`).toBe(false);
+          expect(src?.stub === true && dst?.stub === true, `${componentKey}: ${edge.id}`).toBe(
+            false,
+          );
         }
       }
     });

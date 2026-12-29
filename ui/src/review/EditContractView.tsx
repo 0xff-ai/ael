@@ -116,15 +116,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       )}
       <Section label="Leaf owners">
         {owners.length === 0 ? (
-          <p className="t-label">
-            {contract.ownership === 'unowned_will_fail'
-              ? 'Unbound production file (bind/unbound-file)'
-              : contract.ownership === 'ignored'
-                ? 'Excluded from production indexing'
-                : contract.ownership === 'irrelevant'
-                  ? 'Irrelevant file (outside ownership and checks)'
-                  : 'No matching owner'}
-          </p>
+          <p className="t-label">{unownedFileText(contract.ownership)}</p>
         ) : (
           <ul className="flex flex-col gap-1.5">
             {owners.map((owner) => (
@@ -229,8 +221,8 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       {contract.assumptions && (
         <Section label="Assumptions">
           <div className="flex flex-col gap-3">
-            {contract.assumptions.map((a) => (
-              <AssumptionRow key={a.key.id} a={a} />
+            {contract.assumptions.map((assumption) => (
+              <AssumptionRow key={assumption.key.id} assumption={assumption} />
             ))}
           </div>
         </Section>
@@ -252,20 +244,20 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           verifiers && (
             <Section key={label} label={label}>
               <ul className="flex flex-col gap-2">
-                {verifiers.map(({ entity, kind, target, file, line, purpose }) => (
+                {verifiers.map(({ entity, kind, target, file: verifierFile, line, purpose }) => (
                   <li
-                    key={JSON.stringify([entity, kind, target, file, line])}
+                    key={JSON.stringify([entity, kind, target, verifierFile, line])}
                     className="flex flex-col gap-1"
                   >
                     <ContractRefs keys={[entity]} />
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
                       <span className="t-label">{kind}</span>
                       <ContractText>{target}</ContractText>
-                      {file !== null && line !== null && (
-                        <Anchor state="clean" file={file} start={line} end={line} />
+                      {verifierFile !== null && line !== null && (
+                        <Anchor state="clean" file={verifierFile} start={line} end={line} />
                       )}
-                      {file !== null && file !== target && line === null && (
-                        <ContractText>{file}</ContractText>
+                      {verifierFile !== null && verifierFile !== target && line === null && (
+                        <ContractText>{verifierFile}</ContractText>
                       )}
                     </div>
                     {purpose && <Prose text={purpose} />}
@@ -280,6 +272,19 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       {contract.also_in_scope && <RelatedEntities scope={contract.also_in_scope} />}
     </>
   );
+}
+
+function unownedFileText(ownership: EditContract['ownership']): string {
+  if (ownership === 'unowned_will_fail') {
+    return 'Unbound production file (bind/unbound-file)';
+  }
+  if (ownership === 'ignored') {
+    return 'Excluded from production indexing';
+  }
+  if (ownership === 'irrelevant') {
+    return 'Irrelevant file (outside ownership and checks)';
+  }
+  return 'No matching owner';
 }
 
 /** What a leaf owner claims: a glob, the exact file, or named declarations in it. */
@@ -471,14 +476,14 @@ function OperationBody({ operation }: { operation: OperationContractDto }) {
  * Items grouped under the entity they come from: each owner once, its items indented on a
  * hairline beneath it, so the owner is never repeated per item.
  */
-function ByOwner<T>({
+function ByOwner<Item>({
   items,
   owner,
   children,
 }: {
-  items: readonly T[];
-  owner: (item: T) => string;
-  children: (items: T[]) => ReactNode;
+  items: readonly Item[];
+  owner: (item: Item) => string;
+  children: (items: Item[]) => ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-3">

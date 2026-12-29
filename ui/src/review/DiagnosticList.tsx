@@ -19,11 +19,11 @@ export function DiagnosticList({ check }: { check: CheckReport }) {
   }
   return (
     <div className="flex flex-col gap-6">
-      {groups.map((g) => (
-        <Section key={g.category} label={g.category}>
+      {groups.map((diagnosticGroup) => (
+        <Section key={diagnosticGroup.category} label={diagnosticGroup.category}>
           <div className="flex flex-col gap-5">
-            {g.rules.map((r) => (
-              <Rule key={r.rule} group={r} />
+            {diagnosticGroup.rules.map((ruleGroup) => (
+              <Rule key={ruleGroup.rule} group={ruleGroup} />
             ))}
           </div>
         </Section>
@@ -31,9 +31,13 @@ export function DiagnosticList({ check }: { check: CheckReport }) {
       {waived.length > 0 && (
         <Section label="Waived">
           <div className="flex flex-col gap-5">
-            {waived.map((w, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the list is the engine's, never reordered
-              <DiagnosticCard key={i} d={w.diagnostic} waiver={w} />
+            {waived.map((waivedDiagnostic, i) => (
+              <DiagnosticCard
+                // biome-ignore lint/suspicious/noArrayIndexKey: the list is the engine's, never reordered
+                key={i}
+                diagnostic={waivedDiagnostic.diagnostic}
+                waiver={waivedDiagnostic}
+              />
             ))}
           </div>
         </Section>
@@ -49,13 +53,13 @@ function Rule({ group }: { group: RuleGroup }) {
       {group.fix !== undefined && <FixInCode text={group.fix} />}
       {group.governing !== undefined && <GovernedBy decisions={group.governing} />}
       <div className="mt-1.5 flex flex-col gap-3">
-        {group.items.map((f, i) => (
+        {group.items.map((finding, i) => (
           // Findings repeat rule and entity (one per call site), so position is the identity.
           // biome-ignore lint/suspicious/noArrayIndexKey: the list is the engine's, never reordered
           <div key={i} className="flex flex-col gap-1.5">
-            <FindingLines d={f.d} />
-            {f.fix !== undefined && <FixInCode text={f.fix} />}
-            {f.governing !== undefined && <GovernedBy decisions={f.governing} />}
+            <FindingLines diagnostic={finding.d} />
+            {finding.fix !== undefined && <FixInCode text={finding.fix} />}
+            {finding.governing !== undefined && <GovernedBy decisions={finding.governing} />}
           </div>
         ))}
       </div>

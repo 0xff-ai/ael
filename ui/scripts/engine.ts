@@ -131,8 +131,8 @@ export function runAel(root: string, args: readonly string[]): Promise<AelResult
   });
 }
 
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function mapRevisionExports(text: string, root: string): string {
@@ -151,22 +151,22 @@ function relativize<T>(json: T, root: string): T {
 
   const walk = (value: unknown): unknown => {
     if (typeof value === 'string') {
-      let s = mapRevisionExports(value, root);
-      for (const r of roots) {
-        s = s.replaceAll(`${r}/`, '');
-        if (s === r) {
-          s = '.';
+      let rewritten = mapRevisionExports(value, root);
+      for (const rootDir of roots) {
+        rewritten = rewritten.replaceAll(`${rootDir}/`, '');
+        if (rewritten === rootDir) {
+          rewritten = '.';
         }
       }
-      return s;
+      return rewritten;
     }
     if (Array.isArray(value)) {
       return value.map(walk);
     }
     if (value !== null && typeof value === 'object') {
       const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value)) {
-        out[k] = walk(v);
+      for (const [key, child] of Object.entries(value)) {
+        out[key] = walk(child);
       }
       return out;
     }

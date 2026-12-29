@@ -22,99 +22,109 @@ const inside = (inner: Box, outer: Box) =>
   inner.x + inner.w <= outer.x + outer.w + EPS &&
   inner.y + inner.h <= outer.y + outer.h + EPS;
 
-/** On `b`'s border, or within a hair of it. */
-const onBorder = (p: Point, b: Box) => {
-  const inX = p.x >= b.x - EPS && p.x <= b.x + b.w + EPS;
-  const inY = p.y >= b.y - EPS && p.y <= b.y + b.h + EPS;
-  const atX = Math.abs(p.x - b.x) < EPS || Math.abs(p.x - (b.x + b.w)) < EPS;
-  const atY = Math.abs(p.y - b.y) < EPS || Math.abs(p.y - (b.y + b.h)) < EPS;
+/** On `box`'s border, or within a hair of it. */
+const onBorder = (point: Point, box: Box) => {
+  const inX = point.x >= box.x - EPS && point.x <= box.x + box.w + EPS;
+  const inY = point.y >= box.y - EPS && point.y <= box.y + box.h + EPS;
+  const atX = Math.abs(point.x - box.x) < EPS || Math.abs(point.x - (box.x + box.w)) < EPS;
+  const atY = Math.abs(point.y - box.y) < EPS || Math.abs(point.y - (box.y + box.h)) < EPS;
   return (inX && atY) || (inY && atX);
 };
 
 /** Every violated property, described; empty when the drawing is sound. */
 export function geometryProblems(
-  g: AtlasGeometry,
+  geometry: AtlasGeometry,
   links: readonly { id: string; src: string; dst: string }[],
 ): string[] {
   const out: string[] = [];
-  const byKey = new Map(g.nodes.map((n) => [n.key, n]));
+  const nodesByKey = new Map(geometry.nodes.map((n) => [n.key, n]));
   const ancestors = (key: string): string[] => {
     const chain: string[] = [];
-    let at = byKey.get(key)?.parent;
+    let at = nodesByKey.get(key)?.parent;
     while (at !== undefined) {
       chain.push(at);
-      at = byKey.get(at)?.parent;
+      at = nodesByKey.get(at)?.parent;
     }
     return chain;
   };
 
   // Nodes: no overlaps except a member inside its own containers; members below the header.
-  g.nodes.forEach((a, i) => {
-    for (const b of g.nodes.slice(i + 1)) {
-      if (ancestors(a.key).includes(b.key) || ancestors(b.key).includes(a.key)) {
+  geometry.nodes.forEach((placedNode, i) => {
+    for (const laterNode of geometry.nodes.slice(i + 1)) {
+      if (
+        ancestors(placedNode.key).includes(laterNode.key) ||
+        ancestors(laterNode.key).includes(placedNode.key)
+      ) {
         continue;
       }
-      if (boxesOverlap(a.box, b.box)) {
-        out.push(`node ${a.key} overlaps ${b.key}`);
+      if (boxesOverlap(placedNode.box, laterNode.box)) {
+        out.push(`node ${placedNode.key} overlaps ${laterNode.key}`);
       }
     }
-    if (a.parent !== undefined) {
-      const p = byKey.get(a.parent);
-      if (p === undefined || !inside(a.box, p.box)) {
-        out.push(`member ${a.key} outside ${a.parent}`);
+    if (placedNode.parent !== undefined) {
+      const parentNode = nodesByKey.get(placedNode.parent);
+      if (parentNode === undefined || !inside(placedNode.box, parentNode.box)) {
+        out.push(`member ${placedNode.key} outside ${placedNode.parent}`);
       }
-      if (p?.label !== undefined && boxesOverlap(a.box, p.label)) {
-        out.push(`member ${a.key} overlaps ${a.parent}'s header`);
+      if (parentNode?.label !== undefined && boxesOverlap(placedNode.box, parentNode.label)) {
+        out.push(`member ${placedNode.key} overlaps ${placedNode.parent}'s header`);
       }
     }
-    if (a.box.x < -EPS || a.box.y < -EPS) {
-      out.push(`node ${a.key} at negative position`);
+    if (placedNode.box.x < -EPS || placedNode.box.y < -EPS) {
+      out.push(`node ${placedNode.key} at negative position`);
     }
-    if (a.box.x + a.box.w > g.width + EPS || a.box.y + a.box.h > g.height + EPS) {
-      out.push(`node ${a.key} beyond the drawing`);
+    if (
+      placedNode.box.x + placedNode.box.w > geometry.width + EPS ||
+      placedNode.box.y + placedNode.box.h > geometry.height + EPS
+    ) {
+      out.push(`node ${placedNode.key} beyond the drawing`);
     }
   });
-  if (g.frame !== undefined) {
-    for (const n of g.nodes) {
-      if (n.side && boxesOverlap(n.box, g.frame)) {
-        out.push(`stub ${n.key} inside the frame`);
+  if (geometry.frame !== undefined) {
+    for (const placedNode of geometry.nodes) {
+      if (placedNode.side && boxesOverlap(placedNode.box, geometry.frame)) {
+        out.push(`stub ${placedNode.key} inside the frame`);
       }
-      if (!n.side && n.parent === undefined && !inside(n.box, g.frame)) {
-        out.push(`node ${n.key} outside the frame`);
+      if (
+        !placedNode.side &&
+        placedNode.parent === undefined &&
+        !inside(placedNode.box, geometry.frame)
+      ) {
+        out.push(`node ${placedNode.key} outside the frame`);
       }
     }
   }
 
   // Edges: one per link, orthogonal, from one end's border to the other's.
-  const drawn = new Map(g.edges.map((e) => [e.id, e]));
-  for (const l of links) {
-    const src = byKey.get(l.src);
-    const dst = byKey.get(l.dst);
+  const drawn = new Map(geometry.edges.map((e) => [e.id, e]));
+  for (const link of links) {
+    const src = nodesByKey.get(link.src);
+    const dst = nodesByKey.get(link.dst);
     if (src === undefined || dst === undefined) {
       continue;
     }
-    const e = drawn.get(l.id);
-    if (e === undefined) {
-      out.push(`link ${l.id} not drawn`);
+    const edge = drawn.get(link.id);
+    if (edge === undefined) {
+      out.push(`link ${link.id} not drawn`);
       continue;
     }
-    const first = e.points[0];
-    const last = e.points.at(-1);
+    const first = edge.points[0];
+    const last = edge.points.at(-1);
     if (first === undefined || last === undefined) {
-      out.push(`edge ${l.id} empty`);
+      out.push(`edge ${link.id} empty`);
       continue;
     }
     if (!onBorder(first, src.box)) {
-      out.push(`edge ${l.id} starts off ${l.src}`);
+      out.push(`edge ${link.id} starts off ${link.src}`);
     }
     if (!onBorder(last, dst.box)) {
-      out.push(`edge ${l.id} ends off ${l.dst}`);
+      out.push(`edge ${link.id} ends off ${link.dst}`);
     }
-    for (let i = 1; i < e.points.length; i++) {
-      const p = e.points[i - 1] as Point;
-      const q = e.points[i] as Point;
-      if (Math.abs(p.x - q.x) > EPS && Math.abs(p.y - q.y) > EPS) {
-        out.push(`edge ${l.id} has a diagonal`);
+    for (let i = 1; i < edge.points.length; i++) {
+      const prevPoint = edge.points[i - 1] as Point;
+      const nextPoint = edge.points[i] as Point;
+      if (Math.abs(prevPoint.x - nextPoint.x) > EPS && Math.abs(prevPoint.y - nextPoint.y) > EPS) {
+        out.push(`edge ${link.id} has a diagonal`);
       }
     }
   }

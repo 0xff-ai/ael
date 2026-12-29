@@ -40,11 +40,11 @@ export function OperationContract({ detail }: { detail: ShowEntityDetail }) {
 /** Two-digit step numbers. */
 const stepNumber = (i: number): string => String(i + 1).padStart(2, '0');
 
-function Step({ step, n }: { step: FlowStep; n: string }) {
+function Step({ step, label }: { step: FlowStep; label: string }) {
   return (
     <li className="flex flex-col gap-0.5">
       <div className="flex items-start gap-3">
-        <span className="t-mono-s w-6 shrink-0 pt-0.5">{n}</span>
+        <span className="t-mono-s w-6 shrink-0 pt-0.5">{label}</span>
         <span className="min-w-0 flex-1">
           {step.run === undefined ? (
             <span className="t-body">{step.action}</span>
@@ -99,7 +99,7 @@ export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
           <ol className="flex flex-col gap-1.5">
             {steps.map((step, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: steps are a sequence; position is identity
-              <Step key={i} step={step} n={stepNumber(i)} />
+              <Step key={i} step={step} label={stepNumber(i)} />
             ))}
           </ol>
         </Group>
@@ -143,22 +143,24 @@ export function StateSection({ detail }: { detail: ShowEntityDetail }) {
           <table className="w-full border-collapse text-left">
             <thead>
               <tr>
-                {['from', 'to', 'via', 'condition'].map((h) => (
-                  <th key={h} scope="col" className="t-label pr-3 pb-1.5 font-normal">
-                    {h}
+                {['from', 'to', 'via', 'condition'].map((heading) => (
+                  <th key={heading} scope="col" className="t-label pr-3 pb-1.5 font-normal">
+                    {heading}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {transitions.map((t) => (
-                <tr key={`${t.from.name}>${t.to.name}:${t.via.map((v) => v.id).join()}`}>
-                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.from.name}</td>
-                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{t.to.name}</td>
+              {transitions.map((transition) => (
+                <tr
+                  key={`${transition.from.name}>${transition.to.name}:${transition.via.map((v) => v.id).join()}`}
+                >
+                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{transition.from.name}</td>
+                  <td className="t-mono w-[120px] pr-3 pb-1.5 align-top">{transition.to.name}</td>
                   <td className="pr-3 pb-1.5 align-top">
-                    <RefList keys={t.via} />
+                    <RefList keys={transition.via} />
                   </td>
-                  <td className="t-note pb-1.5 align-top">{t.condition}</td>
+                  <td className="t-note pb-1.5 align-top">{transition.condition}</td>
                 </tr>
               ))}
             </tbody>
@@ -219,11 +221,11 @@ export function TradeoffSection({ detail }: { detail: ShowEntityDetail }) {
       )}
       {(sides?.length ?? 0) > 0 && (
         <div className="grid grid-cols-2 gap-x-6">
-          {columns.map((c) => (
-            <Group key={c.direction} label={c.direction}>
+          {columns.map((column) => (
+            <Group key={column.direction} label={column.direction}>
               <ul className="flex flex-col gap-3">
-                {c.sides.map((s) => (
-                  <Side key={keyOf(s.item)} side={s} />
+                {column.sides.map((side) => (
+                  <Side key={keyOf(side.item)} side={side} />
                 ))}
               </ul>
             </Group>

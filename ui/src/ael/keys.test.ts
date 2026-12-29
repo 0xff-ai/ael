@@ -5,8 +5,8 @@ import { EntityKind } from './schema.generated';
 // `properties.test.ts` fuzzes the `<kind>.<id>` round trip and the rejected forms; what is left
 // here are the names its generators cannot draw and the two tables that must not drift.
 describe('keys', () => {
-  it.each(['', 'toString.x', '.run_check', 'operation.', 'widget.x'])('rejects %j', (s) => {
-    expect(parseKey(s)).toBeNull();
+  it.each(['', 'toString.x', '.run_check', 'operation.', 'widget.x'])('rejects %j', (input) => {
+    expect(parseKey(input)).toBeNull();
   });
 
   it('groups every kind under a layer, layers in order', () => {

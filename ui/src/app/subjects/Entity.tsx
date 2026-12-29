@@ -147,8 +147,8 @@ function ContinueReading({
     <section className="flex flex-col gap-1.5" aria-label="Continue reading">
       <CapsLabel>Continue reading</CapsLabel>
       <div className="flex flex-col">
-        {next.map((d) => (
-          <StubRow key={keyOf(d.entity.key)} detail={d} showKind />
+        {next.map((detail) => (
+          <StubRow key={keyOf(detail.entity.key)} detail={detail} showKind />
         ))}
       </div>
     </section>

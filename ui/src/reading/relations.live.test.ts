@@ -12,15 +12,15 @@ const redis = fixtureGraph('redis');
 describe('relationGroups', () => {
   it('keeps every edge once, grouped by direction and relation', () => {
     for (const graph of [self, redis]) {
-      for (const d of graph.all) {
-        const groups = relationGroups(d);
-        for (const g of groups) {
-          expect(g.id).toBe(`${g.dir}.${g.rel}`);
+      for (const detail of graph.all) {
+        const groups = relationGroups(detail);
+        for (const group of groups) {
+          expect(group.id).toBe(`${group.dir}.${group.rel}`);
         }
         const shown = groups.flatMap((g) => g.refs.map((k) => `${g.id} ${keyOf(k)}`));
         const edges = new Set([
-          ...(d.outgoing ?? []).map((e) => `out.${e.rel} ${keyOf(e.dst)}`),
-          ...(d.incoming ?? []).map((e) => `in.${e.rel} ${keyOf(e.src)}`),
+          ...(detail.outgoing ?? []).map((e) => `out.${e.rel} ${keyOf(e.dst)}`),
+          ...(detail.incoming ?? []).map((e) => `in.${e.rel} ${keyOf(e.src)}`),
         ]);
         expect(shown.sort()).toEqual([...edges].sort());
       }

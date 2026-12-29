@@ -35,12 +35,14 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
     }
     return (
       <span className="flex flex-col gap-1.5">
-        {uses.data.map((u) => {
-          const target = usedTarget(u);
+        {uses.data.map((componentUse) => {
+          const target = usedTarget(componentUse);
           return (
             <span key={keyOf(target)} className="flex flex-col gap-0.5">
               <Ref entityKey={target} />
-              {u.purpose !== undefined && <Prose text={u.purpose} className="t-note" />}
+              {componentUse.purpose !== undefined && (
+                <Prose text={componentUse.purpose} className="t-note" />
+              )}
             </span>
           );
         })}
@@ -54,11 +56,13 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
     }
     return (
       <span className="flex flex-col gap-1.5">
-        {triggers.data.map((t, i) => (
+        {triggers.data.map((trigger, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: one source can appear with two conditions
           <span key={i} className="flex flex-col gap-0.5">
-            <Ref entityKey={triggerSource(t)} />
-            {t.condition !== undefined && <Prose text={t.condition} className="t-note" />}
+            <Ref entityKey={triggerSource(trigger)} />
+            {trigger.condition !== undefined && (
+              <Prose text={trigger.condition} className="t-note" />
+            )}
           </span>
         ))}
       </span>
@@ -74,16 +78,18 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
     }
     return (
       <span className="flex flex-col gap-1.5">
-        {forbids.data.map((f) => {
-          const target = forbidTarget(f);
+        {forbids.data.map((componentForbid) => {
+          const target = forbidTarget(componentForbid);
           return (
             <span key={target.id} className="flex flex-col gap-0.5">
               <Ref entityKey={target} tone="forbid" />
-              {f.reason !== undefined && <Prose text={f.reason} className="t-note" />}
-              {f.per !== undefined && (
+              {componentForbid.reason !== undefined && (
+                <Prose text={componentForbid.reason} className="t-note" />
+              )}
+              {componentForbid.per !== undefined && (
                 <span className="flex flex-wrap items-baseline gap-x-2">
                   <span className="t-label">per</span>
-                  <Ref entityKey={f.per} />
+                  <Ref entityKey={componentForbid.per} />
                 </span>
               )}
             </span>

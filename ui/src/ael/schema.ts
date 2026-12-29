@@ -48,7 +48,7 @@ export const RuleCategory = z.enum([
 export const usedTarget = ({ kind, id }: ComponentUse): EntityRef => ({ kind, id });
 export const triggerSource = ({ kind, id }: FlowTrigger): EntityRef => ({ kind, id });
 export const forbidTarget = ({ kind, id }: ComponentForbid): EntityRef => ({ kind, id });
-export const isExplained = (f: ComponentForbid): boolean =>
-  f.per !== undefined || f.reason !== undefined;
+export const isExplained = (forbid: ComponentForbid): boolean =>
+  forbid.per !== undefined || forbid.reason !== undefined;
 
 export { bodyOf, guaranteeAnswers, type KindBody, ownerOf } from './body';

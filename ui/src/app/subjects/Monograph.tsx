@@ -121,7 +121,7 @@ function connectorPath(
   const x1 = Math.min(from.right + 8, edge - 4);
   const x2 = pane.getBoundingClientRect().left + 12;
   // Half-pixel coordinates: a 1px line on whole pixels, crisp.
-  const px = (v: number, o: number) => Math.round(v - o) + 0.5;
+  const px = (coordinate: number, offset: number) => Math.round(coordinate - offset) + 0.5;
   const [ax, bx, cx] = [px(x1, origin.left), px(gutter, origin.left), px(x2, origin.left)];
   const [ay, by] = [px(y1, origin.top), px(y2, origin.top)];
   return `M${ax} ${ay}H${bx}V${by}H${cx}`;
@@ -249,8 +249,8 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
     if (pin === undefined) {
       return;
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
         setPin(undefined);
       }
     };
@@ -259,39 +259,39 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   }, [pin]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const onPointerOver = (e: PointerEvent) => {
-    if (!margin || e.pointerType === 'touch') {
+  const onPointerOver = (event: PointerEvent) => {
+    if (!margin || event.pointerType === 'touch') {
       return;
     }
-    if (e.target instanceof Element && e.target.closest('[data-margin]') !== null) {
+    if (event.target instanceof Element && event.target.closest('[data-margin]') !== null) {
       window.clearTimeout(timer.current);
       return;
     }
-    follow(e.target, HOVER_DELAY);
+    follow(event.target, HOVER_DELAY);
   };
-  const onFocus = (e: FocusEvent) => {
+  const onFocus = (event: FocusEvent) => {
     if (!margin) {
       return;
     }
-    if (e.target instanceof Element && e.target.closest('[data-margin]') !== null) {
+    if (event.target instanceof Element && event.target.closest('[data-margin]') !== null) {
       return;
     }
-    follow(e.target, 0);
+    follow(event.target, 0);
   };
   // Cmd/ctrl-click on a reference pins it in the margin instead of opening a tab.
-  const onClickCapture = (e: MouseEvent) => {
-    if (!(e.metaKey || e.ctrlKey) || !(e.target instanceof Element)) {
+  const onClickCapture = (event: MouseEvent) => {
+    if (!(event.metaKey || event.ctrlKey) || !(event.target instanceof Element)) {
       return;
     }
-    if (e.target.closest('[data-margin]') !== null) {
+    if (event.target.closest('[data-margin]') !== null) {
       return;
     }
-    const hit = entityAt(e.target);
+    const hit = entityAt(event.target);
     if (hit === undefined) {
       return;
     }
-    e.preventDefault();
-    e.stopPropagation();
+    event.preventDefault();
+    event.stopPropagation();
     pinAt(hit.key, hit.el);
   };
 
@@ -399,9 +399,9 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
                     }}
                     className={SEGMENTS}
                   >
-                    {DENSITIES.map((d) => (
-                      <Toggle key={d} value={d} className={SEGMENT}>
-                        {DENSITY_LABEL[d]}
+                    {DENSITIES.map((densityOption) => (
+                      <Toggle key={densityOption} value={densityOption} className={SEGMENT}>
+                        {DENSITY_LABEL[densityOption]}
                       </Toggle>
                     ))}
                   </ToggleGroup>
@@ -412,10 +412,15 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
                   width="w-[240px]"
                   items={[
                     { value: '', label: 'Every component' },
-                    ...components.flatMap((s) =>
-                      s.lead === undefined
+                    ...components.flatMap((component) =>
+                      component.lead === undefined
                         ? []
-                        : [{ value: keyOf(s.lead.entity.key), label: titleOf(s.lead.entity).text }],
+                        : [
+                            {
+                              value: keyOf(component.lead.entity.key),
+                              label: titleOf(component.lead.entity).text,
+                            },
+                          ],
                     ),
                   ]}
                   onChange={(v) => set({ scope: v === '' ? undefined : v })}

@@ -318,12 +318,12 @@ function Loaded({
       touched.current = true;
     };
     const events = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
-    for (const e of events) {
-      pane.addEventListener(e, touch, { passive: true });
+    for (const eventName of events) {
+      pane.addEventListener(eventName, touch, { passive: true });
     }
     return () => {
-      for (const e of events) {
-        pane.removeEventListener(e, touch);
+      for (const eventName of events) {
+        pane.removeEventListener(eventName, touch);
       }
     };
   }, []);
@@ -351,23 +351,23 @@ function Loaded({
             width: wrap ? '100%' : `max(100%, calc(${columns}ch + ${GUTTER + 48}px))`,
           }}
         >
-          {items.map((v) => {
-            const row = model.rows[v.index];
+          {items.map((virtualItem) => {
+            const row = model.rows[virtualItem.index];
             if (row === undefined) {
               return null;
             }
             const meta = row.type === 'line' ? aelMeta?.[row.line - 1] : undefined;
             return (
               <div
-                key={v.key}
-                data-index={v.index}
+                key={virtualItem.key}
+                data-index={virtualItem.index}
                 ref={
                   wrap || row.type !== 'line' || meta?.blockStart
                     ? virtualizer.measureElement
                     : undefined
                 }
                 className="absolute top-0 left-0 w-full"
-                style={{ transform: `translateY(${v.start}px)` }}
+                style={{ transform: `translateY(${virtualItem.start}px)` }}
               >
                 <Row
                   row={row}
@@ -393,6 +393,17 @@ function Loaded({
 }
 
 // ---------------------------------------------------------------- toolbar
+
+/** The copy-lines button's label: `Copied` right after a copy, else what a copy takes. */
+function copyLinesLabel(copied: 'link' | 'lines' | undefined, selected: LineRange | null): string {
+  if (copied === 'lines') {
+    return 'Copied';
+  }
+  if (selected === null) {
+    return 'Copy file';
+  }
+  return 'Copy lines';
+}
 
 function Toolbar({
   file,
@@ -445,7 +456,7 @@ function Toolbar({
           {copied === 'link' ? 'Copied' : 'Copy link'}
         </button>
         <button type="button" className={button} onClick={() => copy('lines')}>
-          {copied === 'lines' ? 'Copied' : selected === null ? 'Copy file' : 'Copy lines'}
+          {copyLinesLabel(copied, selected)}
         </button>
       </span>
     </div>
@@ -467,12 +478,23 @@ interface RowProps {
   onLink: (link: AelLink) => void;
 }
 
+/** The class of the rail: coral on a `forbids` target, accent inside an anchor, none otherwise. */
+function railClass(on: boolean, forbid: boolean): string {
+  if (forbid) {
+    return 'bg-forbid';
+  }
+  if (on) {
+    return 'bg-accent';
+  }
+  return '';
+}
+
 /** The extent rule beside the code: inside an anchor, accent; on a `forbids` target, coral. */
 function Rail({ on, forbid }: { on: boolean; forbid: boolean }) {
   return (
     <span
       aria-hidden
-      className={`absolute top-0 bottom-0 w-0.5 ${forbid ? 'bg-forbid' : on ? 'bg-accent' : ''}`}
+      className={`absolute top-0 bottom-0 w-0.5 ${railClass(on, forbid)}`}
       style={{ left: GUTTER + 6 }}
     />
   );
@@ -500,25 +522,25 @@ function Row({
   const indent = wrap ? Math.min(20, leadingSpaces(text)) : 0;
   const links = meta?.links;
   const breaks = wrap && meta !== undefined ? structuralBreaks(tokens, text) : undefined;
-  const renderToken = (t: ThemedToken) => {
-    const link = links?.get(t.offset);
+  const renderToken = (token: ThemedToken) => {
+    const link = links?.get(token.offset);
     if (link !== undefined) {
       return (
         <button
-          key={t.offset}
+          key={token.offset}
           type="button"
           title={aelLinkTitle(link)}
           onClick={() => onLink(link)}
-          style={tokenStyle(t)}
+          style={tokenStyle(token)}
           className="inline cursor-pointer p-0 font-inherit underline decoration-current/40 underline-offset-2 hover:decoration-current"
         >
-          {t.content}
+          {token.content}
         </button>
       );
     }
     return (
-      <span key={t.offset} style={tokenStyle(t)}>
-        {t.content}
+      <span key={token.offset} style={tokenStyle(token)}>
+        {token.content}
       </span>
     );
   };
@@ -527,7 +549,7 @@ function Row({
     // Group tokens into semantic sub-lines while keeping exact verbatim characters and line number.
     const segments: { indent: number; items: ThemedToken[] }[] = [{ indent, items: [] }];
     for (let i = 0; i < tokens.length; i++) {
-      const t = tokens[i] as ThemedToken;
+      const token = tokens[i] as ThemedToken;
       const nextIndent = breaks.get(i);
       if (nextIndent !== undefined) {
         // Trim trailing whitespace-only token before the visual break.
@@ -535,9 +557,9 @@ function Row({
         if (cur !== undefined && cur.length > 0 && /^\s+$/.test(cur.at(-1)?.content ?? '')) {
           cur.pop();
         }
-        segments.push({ indent: nextIndent, items: [t] });
+        segments.push({ indent: nextIndent, items: [token] });
       } else {
-        segments.at(-1)?.items.push(t);
+        segments.at(-1)?.items.push(token);
       }
     }
     body = (
@@ -603,24 +625,24 @@ function Band({ anchors, paneWidth }: { anchors: readonly SourceAnchor[]; paneWi
         className="sticky left-0 flex flex-col gap-1.5 pr-4"
         style={{ width: paneWidth > 0 ? paneWidth : undefined, paddingLeft: GUTTER + 16 }}
       >
-        {anchors.map((a) => (
+        {anchors.map((anchor) => (
           <li
-            key={`${a.entity} ${a.symbol}`}
-            data-anchor={a.symbol}
-            data-anchor-kind={a.kind}
+            key={`${anchor.entity} ${anchor.symbol}`}
+            data-anchor={anchor.symbol}
+            data-anchor-kind={anchor.kind}
             className="flex min-w-0 flex-col font-sans"
           >
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="t-caps text-secondary">{KIND_LABEL[a.kind]}</span>
-              <Ref entityKey={a.entity} />
-              <span className="t-mono-s min-w-0 truncate" title={a.symbol}>
-                {a.symbol}
+              <span className="t-caps text-secondary">{KIND_LABEL[anchor.kind]}</span>
+              <Ref entityKey={anchor.entity} />
+              <span className="t-mono-s min-w-0 truncate" title={anchor.symbol}>
+                {anchor.symbol}
               </span>
-              {a.pinned !== undefined && <Stamp tone="inherited">pinned</Stamp>}
-              {a.dirty && <Stamp tone="direct">dirty</Stamp>}
+              {anchor.pinned !== undefined && <Stamp tone="inherited">pinned</Stamp>}
+              {anchor.dirty && <Stamp tone="direct">dirty</Stamp>}
             </span>
-            {a.purpose !== undefined && (
-              <span className="t-body max-w-[72ch] text-secondary">{a.purpose}</span>
+            {anchor.purpose !== undefined && (
+              <span className="t-body max-w-[72ch] text-secondary">{anchor.purpose}</span>
             )}
           </li>
         ))}
@@ -646,16 +668,16 @@ function Findings({
         className="sticky left-0 flex flex-col gap-1 pr-4"
         style={{ width: paneWidth > 0 ? paneWidth : undefined, paddingLeft: GUTTER + 16 }}
       >
-        {findings.map((f, i) => (
+        {findings.map((finding, i) => (
           <li
             // biome-ignore lint/suspicious/noArrayIndexKey: findings on one line have no identity
             key={i}
-            data-finding={f.severity}
+            data-finding={finding.severity}
             className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans"
           >
-            <RuleMark rule={f.rule} severity={f.severity} />
-            <span className="t-body min-w-0 text-ink">{f.message}</span>
-            {f.entity !== undefined && <Ref entityKey={f.entity} />}
+            <RuleMark rule={finding.rule} severity={finding.severity} />
+            <span className="t-body min-w-0 text-ink">{finding.message}</span>
+            {finding.entity !== undefined && <Ref entityKey={finding.entity} />}
           </li>
         ))}
       </ul>

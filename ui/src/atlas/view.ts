@@ -25,12 +25,12 @@ const VERTICAL_BIAS = 0.25;
 export const clampK = (k: number) => Math.min(MAX_K, Math.max(MIN_K, k));
 
 /** The whole drawing framed in `area`, never above 1:1. */
-export function fitView(g: AtlasGeometry, a: Area): View {
-  const k = clampK(Math.min(1, a.w / g.width, a.h / g.height));
+export function fitView(geometry: AtlasGeometry, area: Area): View {
+  const scale = clampK(Math.min(1, area.w / geometry.width, area.h / geometry.height));
   return {
-    k,
-    x: a.x + (a.w - g.width * k) / 2,
-    y: a.y + Math.max(0, (a.h - g.height * k) * VERTICAL_BIAS),
+    k: scale,
+    x: area.x + (area.w - geometry.width * scale) / 2,
+    y: area.y + Math.max(0, (area.h - geometry.height * scale) * VERTICAL_BIAS),
     smooth: true,
   };
 }
@@ -39,8 +39,8 @@ export function fitView(g: AtlasGeometry, a: Area): View {
  * The top rank's horizontal extent: the containers and nodes drawn at the drawing's highest
  * edge. Ranks sit at least a node and the layer gap apart, so the margin finds that one rank.
  */
-function topRank(g: AtlasGeometry): { left: number; right: number } | undefined {
-  const roots = g.nodes.filter((n) => n.parent === undefined);
+function topRank(geometry: AtlasGeometry): { left: number; right: number } | undefined {
+  const roots = geometry.nodes.filter((n) => n.parent === undefined);
   if (roots.length === 0) {
     return undefined;
   }
@@ -58,21 +58,24 @@ function topRank(g: AtlasGeometry): { left: number; right: number } | undefined 
  * content, not its empty left edge), clamped so its edges stay off screen; along one that fits,
  * the drawing is centred horizontally and anchored near the upper third vertically.
  */
-export function initialView(g: AtlasGeometry, a: Area, floor = LEGIBLE_K): View {
-  const fitted = fitView(g, a);
+export function initialView(geometry: AtlasGeometry, area: Area, floor = LEGIBLE_K): View {
+  const fitted = fitView(geometry, area);
   if (fitted.k >= floor) {
     return fitted;
   }
-  const k = floor;
-  const w = g.width * k;
-  const h = g.height * k;
-  const rank = topRank(g);
-  const top = rank === undefined ? g.width / 2 : (rank.left + rank.right) / 2;
-  const centre = a.x + a.w / 2 - top * k;
+  const scale = floor;
+  const w = geometry.width * scale;
+  const h = geometry.height * scale;
+  const rank = topRank(geometry);
+  const top = rank === undefined ? geometry.width / 2 : (rank.left + rank.right) / 2;
+  const centre = area.x + area.w / 2 - top * scale;
   return {
-    k,
-    x: w <= a.w ? a.x + (a.w - w) / 2 : Math.min(a.x, Math.max(a.x + a.w - w, centre)),
-    y: h <= a.h ? a.y + (a.h - h) * VERTICAL_BIAS : a.y,
+    k: scale,
+    x:
+      w <= area.w
+        ? area.x + (area.w - w) / 2
+        : Math.min(area.x, Math.max(area.x + area.w - w, centre)),
+    y: h <= area.h ? area.y + (area.h - h) * VERTICAL_BIAS : area.y,
     smooth: true,
   };
 }

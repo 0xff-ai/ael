@@ -33,27 +33,27 @@ export interface PassageProps {
 /** Inline fields typeset; consecutive one-value fields share a line. */
 function PassageBody({ detail, fields }: { detail: ShowEntityDetail; fields: readonly FieldId[] }) {
   const runs: (FieldId | FieldId[])[] = [];
-  for (const f of fields) {
+  for (const field of fields) {
     const last = runs.at(-1);
-    if (isFact(detail, f)) {
+    if (isFact(detail, field)) {
       if (Array.isArray(last)) {
-        last.push(f);
+        last.push(field);
       } else {
-        runs.push([f]);
+        runs.push([field]);
       }
     } else {
-      runs.push(f);
+      runs.push(field);
     }
   }
   return (
     <>
       {runs.map(
-        (r): ReactNode =>
-          Array.isArray(r) ? (
-            <Facts key={r.join()} d={detail} fields={r} />
+        (run): ReactNode =>
+          Array.isArray(run) ? (
+            <Facts key={run.join()} detail={detail} fields={run} />
           ) : (
-            <div key={r} data-field={r}>
-              <FieldView d={detail} field={r} />
+            <div key={run} data-field={run}>
+              <FieldView detail={detail} field={run} />
             </div>
           ),
       )}

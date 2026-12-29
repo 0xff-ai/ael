@@ -32,6 +32,19 @@ function sanitize(data, root) {
 const repo = repoRoot();
 const hasSpec = (root) => existsSync(join(root, '.ael/kcl.mod'));
 const entityKey = ({ kind, id }) => `${kind}.${id}`;
+/**
+ * The workspace file a code binding names: a file binding's path, a symbol binding's file, or
+ * `undefined`.
+ */
+function bindingFile(ref) {
+  if (ref.kind === 'file') {
+    return ref.path;
+  }
+  if (ref.kind === 'symbol') {
+    return ref.file;
+  }
+  return undefined;
+}
 const { values } = parseArgs({
   options: { workspace: { type: 'string', multiple: true }, out: { type: 'string' } },
 });
@@ -51,12 +64,12 @@ const workspaces = await Promise.all(
 );
 
 // One server per workspace, rooted at it, so each export reads `/api/w/self`.
-function startServer(root, runtime) {
+function startServer(root, runtimeDir) {
   const child = spawn(
     aelBin(repo),
     ['--root', root, 'serve', '--host', '127.0.0.1', '--port', '0', '--api-only'],
     {
-      env: { ...process.env, AEL_NO_DAEMON: '1', XDG_RUNTIME_DIR: runtime },
+      env: { ...process.env, AEL_NO_DAEMON: '1', XDG_RUNTIME_DIR: runtimeDir },
       stdio: ['ignore', 'ignore', 'pipe'],
     },
   );
@@ -151,7 +164,7 @@ async function exportWorkspace(base, id, root) {
     const essential = await read(`context/${encoded}?scope=essential&snippets=false`);
     await save(`entity/${index}`, {
       context,
-      essential: essential.entities.map(({ key }) => entityKey(key)),
+      essential: essential.entities.map(({ key: essentialKey }) => entityKey(essentialKey)),
       history: await read(`history/${encoded}`),
     });
     for (const anchor of context.envelope.resolved_anchors) {
@@ -159,7 +172,7 @@ async function exportWorkspace(base, id, root) {
       files.add(anchor.file);
     }
     for (const ref of [...(impl_binding?.code ?? []), ...(impl_binding?.verifiers ?? [])]) {
-      const file = ref.kind === 'file' ? ref.path : ref.kind === 'symbol' ? ref.file : undefined;
+      const file = bindingFile(ref);
       if (file) {
         files.add(file);
       }

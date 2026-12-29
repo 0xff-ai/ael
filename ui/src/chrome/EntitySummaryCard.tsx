@@ -14,11 +14,11 @@ import { HoldsIn, KindIcon, kindLabel, layerText, Ref, RefHandlerProvider } from
 import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 
 function findNode(nodes: readonly AtlasNode[], key: string): AtlasNode | undefined {
-  for (const n of nodes) {
-    if (n.key === key) {
-      return n;
+  for (const atlasNode of nodes) {
+    if (atlasNode.key === key) {
+      return atlasNode;
     }
-    const inner = findNode(n.members, key);
+    const inner = findNode(atlasNode.members, key);
     if (inner !== undefined) {
       return inner;
     }
@@ -57,24 +57,24 @@ export function EntitySummaryCard({
   const navigate = useNavigate();
   const activeView = useSearch({ strict: false, select: (s) => (s as { view?: string }).view });
   const extraPerspectives = useWorkbenchPerspectives();
-  const d = graph.get(entity);
+  const detail = graph.get(entity);
   const node = useMemo(
     () => (projection === undefined ? undefined : findNode(projection.nodes, entity)),
     [projection, entity],
   );
-  if (d === undefined) {
+  if (detail === undefined) {
     return null;
   }
-  const title = titleOf(d.entity);
+  const title = titleOf(detail.entity);
   const related = (rel: string, incoming = false) =>
-    (incoming ? graph.incoming(entity, rel) : graph.outgoing(entity, rel)).map((e) =>
-      keyOf(incoming ? e.src : e.dst),
+    (incoming ? graph.incoming(entity, rel) : graph.outgoing(entity, rel)).map((edge) =>
+      keyOf(incoming ? edge.src : edge.dst),
     );
   const groups: { label: string; keys: string[]; tone?: 'forbid' }[] = [
     { label: 'Uses', keys: related('uses') },
     { label: 'Forbids', keys: related('forbids'), tone: 'forbid' as const },
     { label: 'Used by', keys: related('uses', true) },
-  ].filter((g) => g.keys.length > 0);
+  ].filter((group) => group.keys.length > 0);
   const action = mapCard
     ? 't-label inline-flex items-center border border-resting px-1.5 py-px text-ink hover:bg-selection focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-9 pointer-coarse:px-2.5'
     : 't-label inline-flex items-center border border-resting px-2 py-0.5 text-ink hover:bg-selection transition-transform duration-100 ease-out active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-9 pointer-coarse:px-2.5';
@@ -101,10 +101,10 @@ export function EntitySummaryCard({
         className={`flex flex-col ${mapCard ? 'gap-2.5' : 'gap-3'}`}
       >
         <header className="flex items-start gap-2">
-          <KindIcon kind={d.entity.key.kind} size={18} className="mt-[14px] shrink-0" />
+          <KindIcon kind={detail.entity.key.kind} size={18} className="mt-[14px] shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className={`t-note leading-none ${layerText(d.entity.key.kind)}`}>
-              {kindLabel(d.entity.key.kind)}
+            <span className={`t-note leading-none ${layerText(detail.entity.key.kind)}`}>
+              {kindLabel(detail.entity.key.kind)}
             </span>
             <h2 className={`${title.mono ? 't-mono' : 't-strong'} break-words`}>{title.text}</h2>
             <span className="t-mono-s break-all text-tertiary">{entity}</span>
@@ -121,20 +121,22 @@ export function EntitySummaryCard({
             </button>
           )}
         </header>
-        {d.entity.statement !== '' && (
+        {detail.entity.statement !== '' && (
           <p className={`t-body text-pretty ${mapCard ? 'line-clamp-4' : ''}`}>
-            {d.entity.statement}
+            {detail.entity.statement}
           </p>
         )}
-        <HoldsIn regimes={regimesOf(d.entity.body)} />
+        <HoldsIn regimes={regimesOf(detail.entity.body)} />
         {node?.parts !== undefined && <p className="t-label">{partsText(node.parts)}</p>}
-        {groups.map((g) => (
-          <div key={g.label} className="flex flex-col gap-1">
-            <span className={`t-label ${g.tone === 'forbid' ? 'text-forbid' : ''}`}>{g.label}</span>
+        {groups.map((group) => (
+          <div key={group.label} className="flex flex-col gap-1">
+            <span className={`t-label ${group.tone === 'forbid' ? 'text-forbid' : ''}`}>
+              {group.label}
+            </span>
             <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
-              {g.keys.map((k) => (
-                <li key={k} className="min-w-0">
-                  <Ref entityKey={k} tone={g.tone} />
+              {group.keys.map((entityKey) => (
+                <li key={entityKey} className="min-w-0">
+                  <Ref entityKey={entityKey} tone={group.tone} />
                 </li>
               ))}
             </ul>
@@ -179,16 +181,21 @@ export function EntitySummaryCard({
             </button>
           )}
           {extraPerspectives
-            .filter((p) => p.entityActionLabel !== undefined && activeView !== p.id)
-            .map((p) => (
+            .filter(
+              (perspective) =>
+                perspective.entityActionLabel !== undefined && activeView !== perspective.id,
+            )
+            .map((perspective) => (
               <Link
-                key={p.id}
+                key={perspective.id}
                 to="/w/$ws"
                 params={{ ws }}
-                search={(prev: unknown) => atPerspective(shellSearch.parse(prev), p, entity)}
+                search={(prev: unknown) =>
+                  atPerspective(shellSearch.parse(prev), perspective, entity)
+                }
                 className={action}
               >
-                {p.entityActionLabel}
+                {perspective.entityActionLabel}
               </Link>
             ))}
         </div>

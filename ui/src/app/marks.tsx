@@ -22,11 +22,11 @@ export const useMarks = (): MarkData => use(MarksContext);
 
 function healthMarks(check: CheckReport): Map<string, number> {
   const out = new Map<string, number>();
-  for (const d of check.diagnostics) {
-    if (d.entity === null) {
+  for (const diagnostic of check.diagnostics) {
+    if (diagnostic.entity === null) {
       continue;
     }
-    const key = keyOf(d.entity);
+    const key = keyOf(diagnostic.entity);
     out.set(key, (out.get(key) ?? 0) + 1);
   }
   return out;
@@ -42,13 +42,13 @@ function pinnedMarks(
   anchors: Pick<ContextEnvelope, 'resolved_anchors'>,
 ): Map<string, Set<AnchorPinKind>> {
   const out = new Map<string, Set<AnchorPinKind>>();
-  for (const a of anchors.resolved_anchors) {
-    if (a.pinned === undefined) {
+  for (const resolvedAnchor of anchors.resolved_anchors) {
+    if (resolvedAnchor.pinned === undefined) {
       continue;
     }
-    const key = keyOf(a.entity);
+    const key = keyOf(resolvedAnchor.entity);
     const kinds = out.get(key) ?? new Set();
-    kinds.add(a.pinned);
+    kinds.add(resolvedAnchor.pinned);
     out.set(key, kinds);
   }
   return out;

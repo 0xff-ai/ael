@@ -1,7 +1,7 @@
 // An entity's relations as the reading view shows them: every edge, grouped by direction and
 // relation, each group named by a verb that reads from this entity's side.
 import type { EntityKey } from '../ael/keys';
-import { byKey, keyOf } from '../ael/keys';
+import { byKey, compareCodeUnits, keyOf } from '../ael/keys';
 import type { CoreEdgeRel, Edge, ShowEntityDetail } from '../ael/schema';
 import { relationPhrase } from '../document/references';
 
@@ -86,7 +86,7 @@ const relRank = (rel: string): number => {
 function groups(dir: 'out' | 'in', edges: readonly Edge[]): RelGroup[] {
   const byRel = Map.groupBy(edges, (e) => e.rel);
   return [...byRel]
-    .sort(([a], [b]) => relRank(a) - relRank(b) || (a < b ? -1 : a > b ? 1 : 0))
+    .sort(([a], [b]) => relRank(a) - relRank(b) || compareCodeUnits(a, b))
     .map(([rel, list]) => {
       const other = list.map((e) => (dir === 'out' ? e.dst : e.src));
       const refs = [...new Map(other.map((k) => [keyOf(k), k])).values()].sort(byKey);
@@ -96,9 +96,9 @@ function groups(dir: 'out' | 'in', edges: readonly Edge[]): RelGroup[] {
 }
 
 /** Outgoing groups, then incoming; within each, why relations first. */
-export const relationGroups = (d: ShowEntityDetail): RelGroup[] => [
-  ...groups('out', d.outgoing ?? []),
-  ...groups('in', d.incoming ?? []),
+export const relationGroups = (detail: ShowEntityDetail): RelGroup[] => [
+  ...groups('out', detail.outgoing ?? []),
+  ...groups('in', detail.incoming ?? []),
 ];
 
 /** "broken anchor" for `bind/broken-anchor`. */

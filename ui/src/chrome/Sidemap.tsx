@@ -52,43 +52,44 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
     }
   }, [layout, dpr, here, marks, hover, theme]);
 
-  const rowFor = (e: PointerEvent<HTMLCanvasElement>) => rowAt(layout, e.nativeEvent.offsetY);
+  const rowFor = (event: PointerEvent<HTMLCanvasElement>) =>
+    rowAt(layout, event.nativeEvent.offsetY);
 
-  const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0) {
+  const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (event.button !== 0) {
       return;
     }
-    e.currentTarget.setPointerCapture(e.pointerId);
-    press.current = { y: e.clientY, scrubbing: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    press.current = { y: event.clientY, scrubbing: false };
   };
-  const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
-    const row = rowFor(e);
+  const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
+    const row = rowFor(event);
     const right = box.current?.getBoundingClientRect().right;
     setHover(
       row === undefined || right === undefined
         ? null
-        : { key: row.key, left: right + 6, y: e.clientY },
+        : { key: row.key, left: right + 6, y: event.clientY },
     );
-    const p = press.current;
-    if (p === null) {
+    const activePress = press.current;
+    if (activePress === null) {
       return;
     }
-    if (!p.scrubbing && Math.abs(e.clientY - p.y) < DRAG) {
+    if (!activePress.scrubbing && Math.abs(event.clientY - activePress.y) < DRAG) {
       return;
     }
-    p.scrubbing = true;
-    if (row !== undefined && row.key !== p.last) {
-      p.last = row.key;
+    activePress.scrubbing = true;
+    if (row !== undefined && row.key !== activePress.last) {
+      activePress.last = row.key;
       onSelect(row.key, { scrub: true });
     }
   };
-  const onPointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
-    const p = press.current;
+  const onPointerUp = (event: PointerEvent<HTMLCanvasElement>) => {
+    const activePress = press.current;
     press.current = null;
-    if (p === null || p.scrubbing) {
+    if (activePress === null || activePress.scrubbing) {
       return;
     }
-    const row = rowFor(e);
+    const row = rowFor(event);
     if (row !== undefined) {
       onSelect(row.key, { scrub: false });
     }
@@ -179,6 +180,21 @@ function draw(
   const hazard = hazardPattern(ctx, ink, color('--ael-ground'), dpr);
   const fill = (x: number, y: number, w: number, h: number) =>
     ctx.fillRect(...deviceRect(x, y, w, h, dpr));
+  const barFill = (key: string) => {
+    if (key === hovered) {
+      return ink;
+    }
+    if (here.has(key)) {
+      return accent;
+    }
+    if (marks.diff?.has(key)) {
+      return ink;
+    }
+    if (marks.pinned?.has(key)) {
+      return secondary;
+    }
+    return resting;
+  };
   const { row: rowH } = layout.rung;
 
   ctx.clearRect(0, 0, el.width, el.height);
@@ -200,16 +216,7 @@ function draw(
       fill(barX, row.y, row.bar, rowH);
       continue;
     }
-    ctx.fillStyle =
-      row.key === hovered
-        ? ink
-        : here.has(row.key)
-          ? accent
-          : marks.diff?.has(row.key)
-            ? ink
-            : marks.pinned?.has(row.key)
-              ? secondary
-              : resting;
+    ctx.fillStyle = barFill(row.key);
     fill(barX, row.y, row.bar, rowH);
   }
 }
@@ -218,23 +225,23 @@ function draw(
 function hazardPattern(ctx: CanvasRenderingContext2D, ink: string, ground: string, dpr: number) {
   const size = Math.round(8 * dpr);
   const tile = new OffscreenCanvas(size, size);
-  const t = tile.getContext('2d');
-  if (t === null) {
+  const tileCtx = tile.getContext('2d');
+  if (tileCtx === null) {
     return null;
   }
-  t.fillStyle = ground;
-  t.fillRect(0, 0, size, size);
-  t.fillStyle = ink;
+  tileCtx.fillStyle = ground;
+  tileCtx.fillRect(0, 0, size, size);
+  tileCtx.fillStyle = ink;
   const half = size / 2;
   // Two parallelograms make a seamless 135deg stripe across the tile.
   for (const offset of [0, size]) {
-    t.beginPath();
-    t.moveTo(offset - size, size);
-    t.lineTo(offset - size + half, size);
-    t.lineTo(offset + half, 0);
-    t.lineTo(offset, 0);
-    t.closePath();
-    t.fill();
+    tileCtx.beginPath();
+    tileCtx.moveTo(offset - size, size);
+    tileCtx.lineTo(offset - size + half, size);
+    tileCtx.lineTo(offset + half, 0);
+    tileCtx.lineTo(offset, 0);
+    tileCtx.closePath();
+    tileCtx.fill();
   }
   return ctx.createPattern(tile, 'repeat');
 }

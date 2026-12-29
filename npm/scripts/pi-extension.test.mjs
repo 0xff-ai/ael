@@ -144,7 +144,7 @@ async function withEnv(overrides, fn) {
 /** One loaded extension: its handlers, recorded exec calls, and notices. */
 function load({
   install = { bin },
-  session,
+  session: sessionId,
   cwd = repo,
   timeoutCapMs = Infinity,
   hasUI = true,
@@ -158,7 +158,7 @@ function load({
     cwd,
     hasUI,
     ...(hasUI ? { ui: { notify: (message, level) => notices.push({ message, level }) } } : {}),
-    sessionManager: { getSessionId: () => session },
+    sessionManager: { getSessionId: () => sessionId },
   };
   const fire = (name, event) => handlers.get(name)?.({ type: name, ...event }, ctx);
   return { fire, notices, calls };
@@ -325,19 +325,19 @@ ael.Term {
   writeFileSync(healthy, '');
 
   const pi = await session('compact', { cwd: ctxRepo, install: { bin: flaky, noMap: false } });
-  const before = (await start(pi)).ael_system_map;
-  assert.match(before, /^# System map: Gorilla Mux\n\n## Context\n/);
-  assert.match(before, /Reverse routing/);
+  const beforeCompaction = (await start(pi)).ael_system_map;
+  assert.match(beforeCompaction, /^# System map: Gorilla Mux\n\n## Context\n/);
+  assert.match(beforeCompaction, /Reverse routing/);
   assert.equal(pi.calls.length, 1);
 
   // Compaction triggers a refresh on the next before_agent_start.
   await pi.fire('session_compact', {});
-  const after = (await start(pi)).ael_system_map;
-  assert.equal(after, before);
+  const afterCompaction = (await start(pi)).ael_system_map;
+  assert.equal(afterCompaction, beforeCompaction);
   assert.equal(pi.calls.length, 2, 'session_compact forces a fresh session-start fetch');
 
   // Without another compaction, follow-up runs stay cached.
-  assert.equal((await start(pi)).ael_system_map, after);
+  assert.equal((await start(pi)).ael_system_map, afterCompaction);
   assert.equal(pi.calls.length, 2);
 
   // If refresh fails transiently after compaction, keep injecting the previous cached map.
@@ -346,7 +346,7 @@ ael.Term {
   const fallback = (await start(pi)).ael_system_map;
   assert.equal(
     fallback,
-    after,
+    afterCompaction,
     'transient refresh failure keeps prior cached map after compaction',
   );
   assert.equal(pi.calls.length, 3);
@@ -621,14 +621,14 @@ test('a repository without a committed spec gets nothing and caches the miss per
 test('release staging ships the extension as its own package', () => {
   const work = join(scratch, 'staging');
   const binaries = join(work, 'binaries');
-  for (const [target, bin] of [
+  for (const [target, binaryName] of [
     ['aarch64-apple-darwin', 'ael'],
     ['x86_64-apple-darwin', 'ael'],
     ['x86_64-unknown-linux-gnu', 'ael'],
     ['aarch64-unknown-linux-gnu', 'ael'],
     ['x86_64-pc-windows-msvc', 'ael.exe'],
   ]) {
-    write(binaries, `${target}/${bin}`, '#!/bin/sh\n');
+    write(binaries, `${target}/${binaryName}`, '#!/bin/sh\n');
   }
   const stage = fileURLToPath(new URL('./stage-packages.mjs', import.meta.url));
   execFileSync(process.execPath, [stage, '--version', '1.2.3', '--binaries-dir', binaries], {

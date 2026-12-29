@@ -23,6 +23,20 @@ const TAB =
 const tab = (current: boolean) =>
   `${TAB} ${current ? 'bg-invert text-on-invert' : 'text-secondary hover:bg-selection hover:text-ink'}`;
 
+/**
+ * `aria-current` of the Document tab: `page` on the document, `true` on an entity's spec, else
+ * unset.
+ */
+function documentCurrent(onDocument: boolean, onEntity: boolean): 'page' | 'true' | undefined {
+  if (onDocument) {
+    return 'page';
+  }
+  if (onEntity) {
+    return 'true';
+  }
+  return undefined;
+}
+
 export function Perspectives({
   subject,
   context,
@@ -121,7 +135,7 @@ export function Perspectives({
               params={{ ws }}
               search={(prev) => ({ ...keep(prev), view: 'read' as const, at: entity })}
               // An entity's spec is a page of the document this leads to.
-              aria-current={system('read') ? 'page' : onEntity ? 'true' : undefined}
+              aria-current={documentCurrent(system('read'), onEntity)}
               className={className}
             >
               Document
@@ -160,18 +174,18 @@ export function Perspectives({
             .ael
           </Link>
         ))}
-        {extraPerspectives.map((p) =>
-          item(p.label, system(p.id), (className) => (
+        {extraPerspectives.map((perspective) =>
+          item(perspective.label, system(perspective.id), (className) => (
             <Link
               activeOptions={EXACT}
               to="/w/$ws"
               params={{ ws }}
-              search={(prev) => atPerspective(shellSearch.parse(prev), p, entity)}
-              aria-current={system(p.id) ? 'page' : undefined}
+              search={(prev) => atPerspective(shellSearch.parse(prev), perspective, entity)}
+              aria-current={system(perspective.id) ? 'page' : undefined}
               className={className}
             >
-              {p.icon}
-              {p.label}
+              {perspective.icon}
+              {perspective.label}
             </Link>
           )),
         )}

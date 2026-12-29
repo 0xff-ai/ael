@@ -119,9 +119,9 @@ test('a state says what its phases mean, under the rail and on each station', as
   await expect(statement).toHaveCount(2);
   // A phase without a statement has nothing to peek.
   expect(phases.some((phase) => phase.statement === undefined)).toBe(true);
-  for (const { name, statement } of phases) {
+  for (const { name, statement: phaseStatement } of phases) {
     await expect(page.getByRole('button', { name, exact: true })).toHaveCount(
-      statement === undefined ? 0 : 1,
+      phaseStatement === undefined ? 0 : 1,
     );
   }
   assertNoErrors();

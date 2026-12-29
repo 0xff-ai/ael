@@ -88,17 +88,23 @@ function JumpPanel({
 
   // Base UI answers Enter with a synthetic click that carries no modifier keys, so the
   // page variant is taken here, before Base UI sees the key.
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler: () => void }) => {
-    if (e.key === 'Escape' && onDismiss !== undefined) {
-      e.preventBaseUIHandler();
+  const onKeyDown = (
+    event: KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler: () => void },
+  ) => {
+    if (event.key === 'Escape' && onDismiss !== undefined) {
+      event.preventBaseUIHandler();
       onDismiss();
       return;
     }
-    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || highlighted.current === undefined) {
+    if (
+      event.key !== 'Enter' ||
+      !(event.metaKey || event.ctrlKey) ||
+      highlighted.current === undefined
+    ) {
       return;
     }
-    e.preventBaseUIHandler();
-    e.preventDefault();
+    event.preventBaseUIHandler();
+    event.preventDefault();
     onPick(highlighted.current, true);
   };
 
@@ -198,16 +204,22 @@ function Row({ item }: { item: JumpItem }) {
   }
 }
 
-const itemId = (item: JumpItem): string =>
-  item.type === 'entity'
-    ? item.key
-    : item.type === 'file'
-      ? `file:${item.path}`
-      : `rule:${item.rule}`;
+const itemId = (item: JumpItem): string => {
+  if (item.type === 'entity') {
+    return item.key;
+  }
+  if (item.type === 'file') {
+    return `file:${item.path}`;
+  }
+  return `rule:${item.rule}`;
+};
 
-const itemText = (item: JumpItem): string =>
-  item.type === 'entity'
-    ? titleOf(item.detail.entity).text
-    : item.type === 'file'
-      ? `/${item.path}`
-      : item.rule;
+const itemText = (item: JumpItem): string => {
+  if (item.type === 'entity') {
+    return titleOf(item.detail.entity).text;
+  }
+  if (item.type === 'file') {
+    return `/${item.path}`;
+  }
+  return item.rule;
+};

@@ -9,7 +9,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { checkQuery, renderedDiffQuery, revisionsQuery, staticDemo } from '../../ael/api';
-import type { DiffReport } from '../../ael/schema';
+import type { DiffReport, RenderedDiff } from '../../ael/schema';
 import type { ShellSearch } from '../../ael/search';
 import { carried, shellSearch } from '../../ael/search';
 import { CapsLabel, ErrorMessage } from '../../atoms';
@@ -88,50 +88,80 @@ function LiveChange({ ws, search }: { ws: string; search: ShellSearch }) {
               </div>
             </SubjectHeader>
             {handoff && <Handoff ws={ws} base={base} />}
-            {error !== null && data === undefined ? (
-              <section className="flex flex-col gap-1.5">
-                <p className="t-body">
-                  Could not compare {base} with {head}.
-                </p>
-                <ErrorMessage error={error} />
-              </section>
-            ) : data === undefined ? (
-              <p className="t-note">
-                Comparing {base} with {head}…
-              </p>
-            ) : (
-              <>
-                <Tiers diff={data.report} />
-                <section
-                  aria-label="Review"
-                  className={`flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink ${isPlaceholderData ? 'opacity-60' : ''}`}
-                >
-                  {search.raw === true ? (
-                    <pre className="t-mono-s overflow-x-auto whitespace-pre-wrap">
-                      {data.markdown}
-                    </pre>
-                  ) : (
-                    <MarkdownView markdown={data.markdown} files={driftFiles(data.report)} />
-                  )}
-                </section>
-                {(data.report.active_changes ?? []).length > 0 && (
-                  <section className="flex flex-col gap-3">
-                    <CapsLabel>Active changes</CapsLabel>
-                    {(data.report.active_changes ?? []).map((c) => (
-                      <ChangeEnvelope
-                        key={c.id}
-                        change={c}
-                        unused={data.report.unmatched_waivers}
-                      />
-                    ))}
-                  </section>
-                )}
-              </>
-            )}
+            <ChangeBody
+              base={base}
+              head={head}
+              raw={search.raw}
+              data={data}
+              error={error}
+              isPlaceholderData={isPlaceholderData}
+            />
           </div>
         }
       />
     </Document>
+  );
+}
+
+/** The comparison's review, or its failure or pending state while it loads. */
+function ChangeBody({
+  base,
+  head,
+  raw,
+  data,
+  error,
+  isPlaceholderData,
+}: {
+  base: string;
+  head: string;
+  raw: boolean | undefined;
+  data: RenderedDiff | undefined;
+  error: Error | null;
+  isPlaceholderData: boolean;
+}) {
+  if (error !== null && data === undefined) {
+    return (
+      <section className="flex flex-col gap-1.5">
+        <p className="t-body">
+          Could not compare {base} with {head}.
+        </p>
+        <ErrorMessage error={error} />
+      </section>
+    );
+  }
+  if (data === undefined) {
+    return (
+      <p className="t-note">
+        Comparing {base} with {head}…
+      </p>
+    );
+  }
+  return (
+    <>
+      <Tiers diff={data.report} />
+      <section
+        aria-label="Review"
+        className={`flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink ${isPlaceholderData ? 'opacity-60' : ''}`}
+      >
+        {raw === true ? (
+          <pre className="t-mono-s overflow-x-auto whitespace-pre-wrap">{data.markdown}</pre>
+        ) : (
+          <MarkdownView markdown={data.markdown} files={driftFiles(data.report)} />
+        )}
+      </section>
+      {(data.report.active_changes ?? []).length > 0 && (
+        <section className="flex flex-col gap-3">
+          <CapsLabel>Active changes</CapsLabel>
+          {(data.report.active_changes ?? []).map((activeChange) => (
+            <ChangeEnvelope
+              key={activeChange.id}
+              change={activeChange}
+              unused={data.report.unmatched_waivers}
+            />
+          ))}
+        </section>
+      )}
+    </>
   );
 }
 
@@ -153,16 +183,16 @@ function Tiers({ diff }: { diff: DiffReport }) {
     ['Waived', diff.waived_drift?.length ?? 0],
     ['Unmatched waivers', diff.unmatched_waivers?.length ?? 0],
   ];
-  const shown = tiers.filter(([, n]) => n > 0);
+  const shown = tiers.filter(([, count]) => count > 0);
   if (shown.length === 0) {
     return null;
   }
   return (
     <Ruled label="Tiers">
       <ul className="flex flex-wrap gap-x-5 gap-y-1">
-        {shown.map(([label, n]) => (
+        {shown.map(([label, count]) => (
           <li key={label} className="flex items-baseline gap-1.5">
-            <span className="t-mono">{n}</span>
+            <span className="t-mono">{count}</span>
             <span className="t-label">{label}</span>
           </li>
         ))}

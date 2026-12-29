@@ -219,12 +219,15 @@ function Peek({ edge, title }: { edge: BoundaryEdge; title: string }) {
 
 type Lit = 'rest' | 'lit' | 'dim';
 /** A row lights its own tick and its branch's trunk; the hub lights everything. */
-const litOf = (hot: Hot, id: string, group: BoundaryGroup): Lit =>
-  hot === undefined
-    ? 'rest'
-    : hot === 'center' || hot === id || hot === `${group}:branch`
-      ? 'lit'
-      : 'dim';
+const litOf = (hot: Hot, id: string, group: BoundaryGroup): Lit => {
+  if (hot === undefined) {
+    return 'rest';
+  }
+  if (hot === 'center' || hot === id || hot === `${group}:branch`) {
+    return 'lit';
+  }
+  return 'dim';
+};
 const groupOf = (hot: Hot): string | undefined => hot?.split(':')[0];
 
 const STROKE: Record<'plain' | 'forbid', Record<Lit, string>> = {
@@ -238,8 +241,30 @@ const FILL: Record<Lit, string> = {
 };
 const SMOOTH = 'transition-[opacity,stroke] duration-150 motion-reduce:transition-none';
 
-const slotKey = (s: Slot): string =>
-  s.type === 'target' ? slotId(s.group, s.key) : `${s.group}:more`;
+const slotKey = (slot: Slot): string =>
+  slot.type === 'target' ? slotId(slot.group, slot.key) : `${slot.group}:more`;
+
+/** The end mark of a row: none for a more row, a ring with a slash for a forbid, an arrowhead otherwise. */
+function slotMark(slot: Slot, width: number, stroke: string, fill: string) {
+  if (slot.type === 'more') {
+    return null;
+  }
+  if (slot.group === 'forbids') {
+    const cx = width - 5;
+    return (
+      <g className={`${stroke} fill-ground`} strokeWidth={1.25}>
+        <circle cx={cx} cy={slot.y} r={4} />
+        <line x1={cx - 2.8} y1={slot.y + 2.8} x2={cx + 2.8} y2={slot.y - 2.8} />
+      </g>
+    );
+  }
+  return (
+    <path
+      d={`M ${width - MARK_ROOM.arrow} ${slot.y - 3.5} L ${width - 1} ${slot.y} L ${width - MARK_ROOM.arrow} ${slot.y + 3.5} Z`}
+      className={fill}
+    />
+  );
+}
 
 /** The trunks with their relation named on them, the bus and a tick to every row. */
 function Gutter({
@@ -252,8 +277,12 @@ function Gutter({
   onHot: (id: Hot) => void;
 }) {
   const { width, bus } = GUTTER;
-  const branchLit = (group: BoundaryGroup): Lit =>
-    hot === undefined ? 'rest' : hot === 'center' || groupOf(hot) === group ? 'lit' : 'dim';
+  const branchLit = (group: BoundaryGroup): Lit => {
+    if (hot === undefined) {
+      return 'rest';
+    }
+    return hot === 'center' || groupOf(hot) === group ? 'lit' : 'dim';
+  };
   return (
     <div className="relative" style={{ width, height: layout.height }}>
       <svg
@@ -263,73 +292,62 @@ function Gutter({
         viewBox={`0 0 ${width} ${layout.height}`}
         className="absolute inset-0 overflow-visible"
       >
-        {layout.branches.map((b) => {
-          const lit = branchLit(b.group);
-          const forbid = b.group === 'forbids';
+        {layout.branches.map((branch) => {
+          const lit = branchLit(branch.group);
+          const forbid = branch.group === 'forbids';
           return (
             <path
-              key={b.group}
+              key={branch.group}
               data-lit={lit}
-              d={trunk(layout.center, b.y)}
+              d={trunk(layout.center, branch.y)}
               fill="none"
               strokeWidth={lit === 'lit' ? 1.5 : 1}
               className={`${STROKE[forbid ? 'forbid' : 'plain'][lit]} ${SMOOTH}`}
             />
           );
         })}
-        {layout.slots.map((s) => {
-          const id = slotKey(s);
-          const lit = litOf(hot, id, s.group);
-          const forbid = s.group === 'forbids';
-          const branch = layout.branches.find((b) => b.group === s.group);
-          const from = branch?.y ?? s.y;
+        {layout.slots.map((slot) => {
+          const id = slotKey(slot);
+          const lit = litOf(hot, id, slot.group);
+          const forbid = slot.group === 'forbids';
+          const branch = layout.branches.find((b) => b.group === slot.group);
+          const from = branch?.y ?? slot.y;
           const stroke = STROKE[forbid ? 'forbid' : 'plain'][lit];
-          const cx = width - 5;
           return (
             <g key={id}>
               <path
                 data-lit={lit}
-                d={tick(from, s.y, forbid ? MARK_ROOM.forbid : MARK_ROOM.arrow)}
+                d={tick(from, slot.y, forbid ? MARK_ROOM.forbid : MARK_ROOM.arrow)}
                 fill="none"
                 strokeWidth={lit === 'lit' ? 1.5 : 1}
-                strokeDasharray={s.type === 'more' ? '2 3' : undefined}
+                strokeDasharray={slot.type === 'more' ? '2 3' : undefined}
                 className={`${stroke} ${SMOOTH}`}
               />
-              {s.type === 'more' ? null : forbid ? (
-                <g className={`${stroke} fill-ground`} strokeWidth={1.25}>
-                  <circle cx={cx} cy={s.y} r={4} />
-                  <line x1={cx - 2.8} y1={s.y + 2.8} x2={cx + 2.8} y2={s.y - 2.8} />
-                </g>
-              ) : (
-                <path
-                  d={`M ${width - MARK_ROOM.arrow} ${s.y - 3.5} L ${width - 1} ${s.y} L ${width - MARK_ROOM.arrow} ${s.y + 3.5} Z`}
-                  className={FILL[lit]}
-                />
-              )}
+              {slotMark(slot, width, stroke, FILL[lit])}
             </g>
           );
         })}
         {/* The bus never outruns its rows: a dot where a lone row's trunk meets it. */}
         {layout.branches
           .filter((b) => b.top !== b.bottom)
-          .map((b) => (
+          .map((branch) => (
             <circle
-              key={`${b.group}:join`}
+              key={`${branch.group}:join`}
               cx={bus}
-              cy={b.y}
+              cy={branch.y}
               r={1.5}
-              className={FILL[branchLit(b.group)]}
+              className={FILL[branchLit(branch.group)]}
             />
           ))}
       </svg>
-      {layout.branches.map((b) => (
+      {layout.branches.map((branch) => (
         <span
-          key={b.group}
+          key={branch.group}
           className="absolute flex h-4 -translate-x-1/2 -translate-y-1/2 items-center bg-ground px-1"
-          style={{ left: GUTTER.label, top: b.y }}
-          onPointerEnter={() => onHot(`${b.group}:branch`)}
+          style={{ left: GUTTER.label, top: branch.y }}
+          onPointerEnter={() => onHot(`${branch.group}:branch`)}
         >
-          <GroupName group={b.group} />
+          <GroupName group={branch.group} />
         </span>
       ))}
     </div>
@@ -417,20 +435,20 @@ function Rows({
   const byKey = new Map(GROUPS.flatMap((g) => edges[g].map((e) => [slotId(g, e.key), e])));
   return (
     <div className="relative min-w-0" style={{ height: layout.height }}>
-      {layout.headings.map((h) => (
+      {layout.headings.map((heading) => (
         <h4
-          key={h.kind}
+          key={heading.kind}
           className="t-caps absolute inset-x-0 flex h-5 items-center px-2 text-secondary"
-          style={{ top: h.y }}
+          style={{ top: heading.y }}
         >
-          {kindPlural(h.kind)}
+          {kindPlural(heading.kind)}
         </h4>
       ))}
-      {layout.slots.map((s) => (
+      {layout.slots.map((slot) => (
         <Row
-          key={slotKey(s)}
-          slot={s}
-          edge={s.type === 'target' ? byKey.get(slotId(s.group, s.key)) : undefined}
+          key={slotKey(slot)}
+          slot={slot}
+          edge={slot.type === 'target' ? byKey.get(slotId(slot.group, slot.key)) : undefined}
           hot={hot}
           title={title}
           onHot={onHot}
@@ -454,8 +472,8 @@ function Chart({
 }) {
   const [hot, setHot] = useState<Hot>();
   const layout = boundaryLayout(edges, open);
-  const leave = (e: FocusEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.contains(e.relatedTarget)) {
+  const leave = (event: FocusEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
       setHot(undefined);
     }
   };
@@ -524,14 +542,14 @@ function List({
                 <div key={group} className="flex flex-col gap-1.5">
                   <GroupName group={group} />
                   <ul className="flex flex-col gap-2 border-resting border-l pl-3">
-                    {shown.map((e) => (
-                      <li key={e.key} className="flex min-w-0 flex-col gap-0.5">
+                    {shown.map((edge) => (
+                      <li key={edge.key} className="flex min-w-0 flex-col gap-0.5">
                         <Ref
-                          entityKey={e.target}
+                          entityKey={edge.target}
                           peek={false}
                           tone={group === 'forbids' ? 'forbid' : undefined}
                         />
-                        {e.notes !== undefined && <Notes notes={e.notes} />}
+                        {edge.notes !== undefined && <Notes notes={edge.notes} />}
                       </li>
                     ))}
                     {more > 0 && (

@@ -72,8 +72,8 @@ export function RejectedList({ rejected }: { rejected: Record<string, string> })
 export function Refs({ keys }: { keys: EntityRef[] }) {
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1">
-      {keys.map((k) => (
-        <Ref key={keyOf(k)} entityKey={k} />
+      {keys.map((entityKey) => (
+        <Ref key={keyOf(entityKey)} entityKey={entityKey} />
       ))}
     </span>
   );

@@ -33,12 +33,12 @@ const STROKE_PAINT: Record<Paint, string> = {
   reasoning: 'stroke-layer-reasoning',
 };
 
-export const place = (b: Box): CSSProperties => ({
+export const place = (box: Box): CSSProperties => ({
   position: 'absolute',
-  left: b.x,
-  top: b.y,
-  width: b.w,
-  height: b.h,
+  left: box.x,
+  top: box.y,
+  width: box.w,
+  height: box.h,
 });
 
 const points = (s: Stroke) => s.map((p) => `${p.x},${p.y}`).join(' ');
@@ -85,17 +85,17 @@ function Plate({ entityKey, lines, id }: PlateProps) {
           <KindIcon kind={entityKey.kind} size={18} />
         </span>
         <span className="t-strong">
-          {lines.map((l) => (
-            <span key={l} className="block">
-              {l}
+          {lines.map((line) => (
+            <span key={line} className="block">
+              {line}
             </span>
           ))}
         </span>
       </div>
       <span className="t-mono-s">
-        {id.map((l) => (
-          <span key={l} className="block">
-            {l}
+        {id.map((line) => (
+          <span key={line} className="block">
+            {line}
           </span>
         ))}
       </span>
@@ -125,11 +125,11 @@ function LabelView({ label }: { label: Label }) {
           style={{ ...place(box), lineHeight }}
           className={`${ROLE_CLASS[content.role]} whitespace-nowrap ${content.tone === 'secondary' ? 'text-secondary' : ''}`}
         >
-          {content.lines.map((l, i) => (
+          {content.lines.map((line, i) => (
             // Lines of one paragraph can repeat; their order is their identity.
             // biome-ignore lint/suspicious/noArrayIndexKey: see above
             <span key={i} className="block" style={{ lineHeight }}>
-              {l}
+              {line}
             </span>
           ))}
         </div>
@@ -163,20 +163,20 @@ export function Figure({ drawing, under, children }: FigureProps) {
             strokeLinecap="square"
             strokeLinejoin="miter"
           >
-            {drawing.strokes.map((s) => (
+            {drawing.strokes.map((stroke) => (
               <polyline
-                key={points(s)}
-                points={points(s)}
+                key={points(stroke)}
+                points={points(stroke)}
                 className="fill-none stroke-rail"
                 strokeWidth={STROKE}
               />
             ))}
-            {drawing.rects.map((r) => (
-              <RectShape key={`${r.box.x},${r.box.y},${r.box.w}`} rect={r} />
+            {drawing.rects.map((rect) => (
+              <RectShape key={`${rect.box.x},${rect.box.y},${rect.box.w}`} rect={rect} />
             ))}
           </svg>
-          {drawing.labels.map((l) => (
-            <LabelView key={`${l.box.x},${l.box.y},${l.content.kind}`} label={l} />
+          {drawing.labels.map((label) => (
+            <LabelView key={`${label.box.x},${label.box.y},${label.content.kind}`} label={label} />
           ))}
           {children}
         </div>

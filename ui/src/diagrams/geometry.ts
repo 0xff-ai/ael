@@ -111,8 +111,8 @@ export function textLabel(
 export function wrap(text: string, role: TypeRole, maxW: number, measure: Measure): string[] {
   const lines: string[] = [];
   let line = '';
-  const fits = (s: string) => measure(s, role) <= maxW;
-  for (const word of text.split(/\s+/).filter((w) => w !== '')) {
+  const fits = (candidate: string) => measure(candidate, role) <= maxW;
+  for (const word of text.split(/\s+/).filter((part) => part !== '')) {
     const joined = line === '' ? word : `${line} ${word}`;
     if (fits(joined)) {
       line = joined;
@@ -146,7 +146,7 @@ export function paragraph(
   measure: Measure,
 ): Label {
   const lines = wrap(text, role, maxW, measure);
-  const w = Math.min(maxW, Math.max(...lines.map((l) => textWidth(l, role, measure))));
+  const w = Math.min(maxW, Math.max(...lines.map((line) => textWidth(line, role, measure))));
   return { box: { x, y, w, h: lines.length * LINE[role] }, content: { kind: 'text', role, lines } };
 }
 
@@ -184,39 +184,39 @@ const CHEVRON = 4;
 /** A small open arrowhead whose tip is at `tip`, pointing `dir`. */
 export function chevron(tip: Point, dir: Direction): Stroke {
   const { x, y } = tip;
-  const s = CHEVRON;
+  const armLength = CHEVRON;
   switch (dir) {
     case 'right':
       return [
-        { x: x - s, y: y - s },
+        { x: x - armLength, y: y - armLength },
         { x, y },
-        { x: x - s, y: y + s },
+        { x: x - armLength, y: y + armLength },
       ];
     case 'left':
       return [
-        { x: x + s, y: y - s },
+        { x: x + armLength, y: y - armLength },
         { x, y },
-        { x: x + s, y: y + s },
+        { x: x + armLength, y: y + armLength },
       ];
     case 'up':
       return [
-        { x: x - s, y: y + s },
+        { x: x - armLength, y: y + armLength },
         { x, y },
-        { x: x + s, y: y + s },
+        { x: x + armLength, y: y + armLength },
       ];
     case 'down':
       return [
-        { x: x - s, y: y - s },
+        { x: x - armLength, y: y - armLength },
         { x, y },
-        { x: x + s, y: y - s },
+        { x: x + armLength, y: y - armLength },
       ];
   }
 }
 
-/** A square of side `size` centred on `c`. */
-export const square = (c: Point, size: number): Box => ({
-  x: c.x - size / 2,
-  y: c.y - size / 2,
+/** A square of side `size` centred on `center`. */
+export const square = (center: Point, size: number): Box => ({
+  x: center.x - size / 2,
+  y: center.y - size / 2,
   w: size,
   h: size,
 });
@@ -235,16 +235,16 @@ export function extent(
     right = Math.max(right, x);
     bottom = Math.max(bottom, y);
   };
-  for (const s of parts.strokes) {
-    for (const p of s) {
-      grow(p.x, p.y);
+  for (const stroke of parts.strokes) {
+    for (const point of stroke) {
+      grow(point.x, point.y);
     }
   }
-  for (const r of parts.rects) {
-    grow(r.box.x + r.box.w, r.box.y + r.box.h);
+  for (const rect of parts.rects) {
+    grow(rect.box.x + rect.box.w, rect.box.y + rect.box.h);
   }
-  for (const l of parts.labels) {
-    grow(l.box.x + l.box.w, l.box.y + l.box.h);
+  for (const label of parts.labels) {
+    grow(label.box.x + label.box.w, label.box.y + label.box.h);
   }
   return { width: Math.ceil(right), height: Math.ceil(bottom) };
 }

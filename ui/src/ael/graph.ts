@@ -21,8 +21,8 @@ const byOrder = (a: ShowEntityDetail, b: ShowEntityDetail): number =>
 
 const str = (key: EntityKey | string): string => (typeof key === 'string' ? key : keyOf(key));
 
-export const buildGraph = (r: GraphReport): Graph => {
-  const all = [...r.matches].sort(byOrder);
+export const buildGraph = (graphReport: GraphReport): Graph => {
+  const all = [...graphReport.matches].sort(byOrder);
   const index = new Map(all.map((d) => [keyOf(d.entity.key), d]));
   const kinds = Map.groupBy(all, (d) => d.entity.key.kind);
   const edges = (list: Edge[] | undefined, rel: EdgeRel | undefined) =>
@@ -30,7 +30,7 @@ export const buildGraph = (r: GraphReport): Graph => {
   const children = new Map<string, ShowEntityDetail[]>();
   const graph: Graph = {
     all,
-    compileErrors: r.compile_errors ?? [],
+    compileErrors: graphReport.compile_errors ?? [],
     get: (key) => index.get(str(key)),
     byKind: (kind) => kinds.get(kind) ?? [],
     outgoing: (key, rel) => edges(index.get(str(key))?.outgoing, rel),
@@ -52,8 +52,8 @@ export const buildGraph = (r: GraphReport): Graph => {
 
 /** Entities with code or verifiers to anchor: the only ones with resolved anchors. */
 export const anchoredKeys = (graph: Graph): string[] =>
-  graph.all.flatMap((d) =>
-    (d.impl_binding?.code?.length ?? 0) + (d.impl_binding?.verifiers?.length ?? 0) > 0
-      ? [keyOf(d.entity.key)]
+  graph.all.flatMap((detail) =>
+    (detail.impl_binding?.code?.length ?? 0) + (detail.impl_binding?.verifiers?.length ?? 0) > 0
+      ? [keyOf(detail.entity.key)]
       : [],
   );

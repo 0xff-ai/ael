@@ -18,8 +18,8 @@ describe('atlas layout', () => {
   for (const ws of WORKSPACES) {
     it(`${ws}: the default system level is sound`, async () => {
       const graph = fixtureGraph(ws);
-      const d = await atlasDrawing(project(graph, { kind: 'system' }), graph, normal);
-      expect(geometryProblems(d.geometry, routed(d.projection))).toEqual([]);
+      const drawing = await atlasDrawing(project(graph, { kind: 'system' }), graph, normal);
+      expect(geometryProblems(drawing.geometry, routed(drawing.projection))).toEqual([]);
     });
 
     // A system small enough to read whole already opens everything by default.
@@ -29,8 +29,8 @@ describe('atlas layout', () => {
       continue;
     }
     it(`${ws}: the whole system, every container open, is sound`, async () => {
-      const d = await atlasDrawing(whole, graph, normal);
-      expect(geometryProblems(d.geometry, routed(d.projection))).toEqual([]);
+      const drawing = await atlasDrawing(whole, graph, normal);
+      expect(geometryProblems(drawing.geometry, routed(drawing.projection))).toEqual([]);
     });
   }
 
@@ -54,20 +54,20 @@ describe('atlas layout', () => {
 
   it('runs a link from its upper end down, and returns its points from src to dst', async () => {
     const nodes = ['a', 'b'].map((key) => ({ key, w: 100, h: 34, members: [], side: false }));
-    const g = await layoutAtlas({
+    const layout = await layoutAtlas({
       nodes,
       links: [{ id: 'b impl a', src: 'b', dst: 'a', upper: 'a' }],
     });
-    const a = g.nodes.find((n) => n.key === 'a');
-    const b = g.nodes.find((n) => n.key === 'b');
-    expect(a !== undefined && b !== undefined && a.box.y < b.box.y).toBe(true);
-    const e = g.edges[0];
-    expect(e?.points[0]?.y).toBeCloseTo(b?.box.y ?? Number.NaN);
-    expect(e?.points.at(-1)?.y).toBeCloseTo((a?.box.y ?? 0) + (a?.box.h ?? 0));
+    const nodeA = layout.nodes.find((n) => n.key === 'a');
+    const nodeB = layout.nodes.find((n) => n.key === 'b');
+    expect(nodeA !== undefined && nodeB !== undefined && nodeA.box.y < nodeB.box.y).toBe(true);
+    const edge = layout.edges[0];
+    expect(edge?.points[0]?.y).toBeCloseTo(nodeB?.box.y ?? Number.NaN);
+    expect(edge?.points.at(-1)?.y).toBeCloseTo((nodeA?.box.y ?? 0) + (nodeA?.box.h ?? 0));
   });
 
   it('sizes open containers tightly to their children while honoring minimum header width', async () => {
-    const g = await layoutAtlas({
+    const layout = await layoutAtlas({
       nodes: [
         {
           key: 'wide_container',
@@ -82,36 +82,36 @@ describe('atlas layout', () => {
       ],
       links: [],
     });
-    const parent = g.nodes.find((n) => n.key === 'wide_container');
-    const a = g.nodes.find((n) => n.key === 'a');
+    const parent = layout.nodes.find((n) => n.key === 'wide_container');
+    const nodeA = layout.nodes.find((n) => n.key === 'a');
     expect(parent).toBeDefined();
-    expect(a).toBeDefined();
+    expect(nodeA).toBeDefined();
     // Minimum header width is honored without transposing width into height.
     expect(parent?.box.w).toBeGreaterThanOrEqual(280);
     expect(parent?.box.h).toBeLessThan(280);
     // Not enough room under the members for another row of them.
     const bottom = (b: { y: number; h: number } | undefined) => (b?.y ?? 0) + (b?.h ?? 0);
-    expect(bottom(parent?.box) - bottom(a?.box)).toBeLessThan(a?.box.h ?? 0);
+    expect(bottom(parent?.box) - bottom(nodeA?.box)).toBeLessThan(nodeA?.box.h ?? 0);
   });
 
   it('frames a scoped level, its stubs outside the frame', async () => {
     const graph = fixtureGraph('self');
-    const p = project(graph, { kind: 'scope', component: 'component.ael_engine' });
-    const d = await atlasDrawing(p, graph, normal);
-    expect(d.geometry.frame).toBeDefined();
-    expect(geometryProblems(d.geometry, routed(p))).toEqual([]);
+    const projection = project(graph, { kind: 'scope', component: 'component.ael_engine' });
+    const drawing = await atlasDrawing(projection, graph, normal);
+    expect(drawing.geometry.frame).toBeDefined();
+    expect(geometryProblems(drawing.geometry, routed(projection))).toEqual([]);
   });
 
   it('routes an unrouted edge orthogonally from one box to the other', () => {
-    const a = { x: 0, y: 0, w: 100, h: 34 };
-    const b = { x: 200, y: 100, w: 100, h: 34 };
-    const pts = elbow(a, b);
+    const srcBox = { x: 0, y: 0, w: 100, h: 34 };
+    const dstBox = { x: 200, y: 100, w: 100, h: 34 };
+    const pts = elbow(srcBox, dstBox);
     expect(pts[0]).toEqual({ x: 50, y: 34 });
     expect(pts.at(-1)).toEqual({ x: 250, y: 100 });
     for (let i = 1; i < pts.length; i++) {
-      const p = pts[i - 1];
-      const q = pts[i];
-      expect(p?.x === q?.x || p?.y === q?.y).toBe(true);
+      const prevPoint = pts[i - 1];
+      const point = pts[i];
+      expect(prevPoint?.x === point?.x || prevPoint?.y === point?.y).toBe(true);
     }
     const side = elbow({ x: 0, y: 0, w: 100, h: 34 }, { x: 200, y: 10, w: 100, h: 34 });
     expect(side[0]).toEqual({ x: 100, y: 17 });
@@ -128,12 +128,12 @@ function deepSystem(): Graph {
   const key = (id: string) => ({ kind: 'component' as const, id });
   const edges: { src: string; rel: string; dst: string }[] = [];
   const ids: string[] = ['core', 'ext'];
-  for (const g of ['btree', 'vdbe', 'pager', 'vfs']) {
-    ids.push(g);
-    edges.push({ src: g, rel: 'parent', dst: 'core' });
+  for (const subsystem of ['btree', 'vdbe', 'pager', 'vfs']) {
+    ids.push(subsystem);
+    edges.push({ src: subsystem, rel: 'parent', dst: 'core' });
     for (const i of [1, 2, 3]) {
-      ids.push(`${g}_${i}`);
-      edges.push({ src: `${g}_${i}`, rel: 'parent', dst: g });
+      ids.push(`${subsystem}_${i}`);
+      edges.push({ src: `${subsystem}_${i}`, rel: 'parent', dst: subsystem });
     }
   }
   for (const i of [1, 2, 3, 4, 5, 6]) {
@@ -169,26 +169,26 @@ describe('system view', () => {
     const graph = deepSystem();
     const view = systemView(graph, undefined, undefined);
     expect([...view.open]).toEqual(['component.core']);
-    const p = project(graph, { kind: 'system' }, view);
-    const core = p.nodes.find((n) => n.key === 'component.core');
+    const projection = project(graph, { kind: 'system' }, view);
+    const core = projection.nodes.find((n) => n.key === 'component.core');
     expect(core?.open).toBe(true);
     const vfs = core?.members.find((m) => m.key === 'component.vfs');
     expect(vfs?.parts).toBe(3);
     expect(vfs?.rolled).toEqual({ uses: 0, forbids: 1 });
-    const ext = p.nodes.find((n) => n.key === 'component.ext');
+    const ext = projection.nodes.find((n) => n.key === 'component.ext');
     expect(ext?.open).toBeUndefined();
     expect(ext?.parts).toBe(6);
     // Its parts' uses roll up onto the card: ext_1 uses part of the VDBE.
     expect(ext?.rolled).toEqual({ uses: 1, forbids: 0 });
-    expect(p.standsFor.get('component.ext_1')).toBe('component.ext');
+    expect(projection.standsFor.get('component.ext_1')).toBe('component.ext');
   });
 
   it('lays a deep system out legibly: a 1104x810 canvas shows it above 85%', async () => {
     const graph = deepSystem();
-    const d = await atlasDrawing(project(graph, { kind: 'system' }), graph, normal);
-    const fit = Math.min(1104 / d.geometry.width, 810 / d.geometry.height);
+    const drawing = await atlasDrawing(project(graph, { kind: 'system' }), graph, normal);
+    const fit = Math.min(1104 / drawing.geometry.width, 810 / drawing.geometry.height);
     expect(fit).toBeGreaterThan(0.85);
-    expect(geometryProblems(d.geometry, routed(d.projection))).toEqual([]);
+    expect(geometryProblems(drawing.geometry, routed(drawing.projection))).toEqual([]);
   });
 
   it('opens every container of a system small enough to read whole', () => {
@@ -235,12 +235,14 @@ describe('system view', () => {
 
   it('leaves a use another chain of uses implies out of the resting skeleton', () => {
     const graph = deepSystem();
-    const p = project(graph, { kind: 'system' }, ALL_OPEN(graph));
-    expect(p.edges.find((e) => e.id === 'component.vdbe uses component.pager')?.route).toBe(false);
-    const uses = p.edges.filter((e) => e.rel === 'uses');
+    const projection = project(graph, { kind: 'system' }, ALL_OPEN(graph));
+    expect(
+      projection.edges.find((e) => e.id === 'component.vdbe uses component.pager')?.route,
+    ).toBe(false);
+    const uses = projection.edges.filter((e) => e.rel === 'uses');
     const routedUses = uses.filter((e) => e.route);
     expect(routedUses.length).toBeGreaterThan(0);
-    expect(p.edges.filter((e) => e.rel === 'forbids').every((e) => !e.route)).toBe(true);
+    expect(projection.edges.filter((e) => e.rel === 'forbids').every((e) => !e.route)).toBe(true);
     // Every reduced use is still reachable through the routed ones.
     const next = Map.groupBy(routedUses, (e) => e.src);
     const reaches = (from: string, to: string) => {
@@ -255,14 +257,14 @@ describe('system view', () => {
           continue;
         }
         seen.add(at);
-        for (const e of next.get(at) ?? []) {
-          stack.push(e.dst);
+        for (const edge of next.get(at) ?? []) {
+          stack.push(edge.dst);
         }
       }
       return false;
     };
-    for (const e of uses.filter((u) => !u.route)) {
-      expect(reaches(e.src, e.dst), e.id).toBe(true);
+    for (const edge of uses.filter((u) => !u.route)) {
+      expect(reaches(edge.src, edge.dst), edge.id).toBe(true);
     }
   });
 });

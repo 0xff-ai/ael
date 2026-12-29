@@ -60,20 +60,7 @@ export function TopBar({
 }: TopBarProps) {
   const shown =
     check !== undefined && !(problemsOnly && statusOf(check).kind === 'clean') ? check : undefined;
-  const plate =
-    shown === undefined ? null : onStatus === undefined ? (
-      <StatusPlate check={shown} compact tiny={compact} />
-    ) : (
-      <button
-        type="button"
-        onClick={onStatus}
-        className="flex shrink-0 items-center pointer-coarse:h-10"
-      >
-        <StatusPlate check={shown} compact tiny={compact} />
-        {/* After the plate, so the button's name starts with what it shows. */}
-        <span className="sr-only">, open the check</span>
-      </button>
-    );
+  const plate = shown === undefined ? null : renderStatusPlate(shown, compact, onStatus);
   if (compact) {
     return (
       <div className={`flex h-10 items-center gap-2 bg-bar px-2 text-ink ${ON_BAR}`}>
@@ -139,6 +126,24 @@ export function TopBar({
   );
 }
 
+/** The status plate; with `onStatus`, a button that opens the check. */
+function renderStatusPlate(check: CheckReport, compact: boolean, onStatus?: () => void) {
+  if (onStatus === undefined) {
+    return <StatusPlate check={check} compact tiny={compact} />;
+  }
+  return (
+    <button
+      type="button"
+      onClick={onStatus}
+      className="flex shrink-0 items-center pointer-coarse:h-10"
+    >
+      <StatusPlate check={check} compact tiny={compact} />
+      {/* After the plate, so the button's name starts with what it shows. */}
+      <span className="sr-only">, open the check</span>
+    </button>
+  );
+}
+
 function WorkspaceSwitcher({
   ws,
   workspaces,
@@ -175,13 +180,13 @@ function WorkspaceSwitcher({
           <Select.Popup className="surface-popup motion-popup min-w-[160px] py-1">
             <Glide source="highlighted" fill="bg-selection">
               <Select.List>
-                {workspaces.map((w) => (
+                {workspaces.map((workspace) => (
                   <Select.Item
-                    key={w}
-                    value={w}
+                    key={workspace}
+                    value={workspace}
                     className="t-body flex h-7 cursor-default items-center px-3 data-selected:t-strong pointer-coarse:h-10"
                   >
-                    <Select.ItemText>{workspaceLabel(w)}</Select.ItemText>
+                    <Select.ItemText>{workspaceLabel(workspace)}</Select.ItemText>
                   </Select.Item>
                 ))}
               </Select.List>

@@ -6,21 +6,21 @@ import { historySummary, provenanceRows, shortDate } from './provenance';
 const report = (path: string) => fixture(path, HistoryReport);
 const runCheck = report('self/history/operation.run_check.json');
 
-const history = (r: typeof runCheck) => {
-  if (r.git.status !== 'history') {
+const history = (historyReport: typeof runCheck) => {
+  if (historyReport.git.status !== 'history') {
     throw new Error('fixture has history');
   }
-  return r.git;
+  return historyReport.git;
 };
 
 const commit = (
   seed: NonNullable<ReturnType<typeof history>['value'][number]>,
-  n: number,
+  digit: number,
   date: string,
 ) => ({
   ...seed,
-  hash: String(n).repeat(40),
-  short_hash: String(n).repeat(7),
+  hash: String(digit).repeat(40),
+  short_hash: String(digit).repeat(7),
   date,
 });
 
@@ -31,13 +31,13 @@ describe('provenanceRows', () => {
     if (seed === undefined) {
       throw new Error('expected at least one commit');
     }
-    const value = [
+    const commits = [
       commit(seed, 3, '2026-12-01T03:00:00+00:00'),
       commit(seed, 4, '2026-11-30T22:00:00-05:00'),
       commit(seed, 2, '2026-12-01T10:00:00+09:00'),
       commit(seed, 1, ''),
     ];
-    const rows = provenanceRows({ ...git, value }, 'run_check');
+    const rows = provenanceRows({ ...git, value: commits }, 'run_check');
     expect(rows.map((r) => r.commit.short_hash[0])).toEqual(['3', '4', '2', '1']);
     expect(rows.map((r) => r.date)).toEqual(['2026-12-01', '2026-11-30', '2026-12-01', '']);
   });
@@ -50,8 +50,10 @@ describe('provenanceRows', () => {
     }
     const current = 'run_check';
     const prior = 'check_drift';
-    const value = [{ ...seed, event: 'renamed' as const, matched_names: [current, prior] }];
-    expect(provenanceRows({ ...git, value }, current).map((row) => row.formerly)).toEqual([prior]);
+    const commits = [{ ...seed, event: 'renamed' as const, matched_names: [current, prior] }];
+    expect(provenanceRows({ ...git, value: commits }, current).map((row) => row.formerly)).toEqual([
+      prior,
+    ]);
   });
 
   it('names nothing when the commit matched only the current id', () => {
@@ -82,10 +84,10 @@ describe('historySummary', () => {
     const rows = provenanceRows(history(runCheck), 'run_check');
     const { latest, events } = historySummary(rows);
     expect(latest).toEqual({ date: rows[0]?.date, author: rows[0]?.commit.author });
-    expect(events.reduce((n, [, k]) => n + k, 0)).toBe(rows.length);
-    expect(events.map(([e]) => e)).toEqual(
-      ['introduced', 'renamed', 'amended', 'referenced'].filter((e) =>
-        rows.some((r) => r.commit.event === e),
+    expect(events.reduce((total, [, count]) => total + count, 0)).toBe(rows.length);
+    expect(events.map(([eventName]) => eventName)).toEqual(
+      ['introduced', 'renamed', 'amended', 'referenced'].filter((event) =>
+        rows.some((row) => row.commit.event === event),
       ),
     );
   });

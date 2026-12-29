@@ -51,8 +51,8 @@ export interface SidemapLayout {
   height: number;
 }
 
-const edgesOf = (d: ShowEntityDetail): number =>
-  (d.incoming?.length ?? 0) + (d.outgoing?.length ?? 0);
+const edgesOf = (detail: ShowEntityDetail): number =>
+  (detail.incoming?.length ?? 0) + (detail.outgoing?.length ?? 0);
 
 /** The room a bar has after the lead mark. */
 export const barRoom = (width: number): number =>
@@ -75,11 +75,11 @@ function place(
     if (rows.length > 0) {
       y += rung.groupGap - rung.gap;
     }
-    for (const d of group) {
-      const share = SIDEMAP.floor + (1 - SIDEMAP.floor) * (edgesOf(d) / busiest);
+    for (const detail of group) {
+      const share = SIDEMAP.floor + (1 - SIDEMAP.floor) * (edgesOf(detail) / busiest);
       rows.push({
-        key: keyOf(d.entity.key),
-        kind: d.entity.key.kind,
+        key: keyOf(detail.entity.key),
+        kind: detail.entity.key.kind,
         y,
         bar: Math.round(share * room),
       });
@@ -120,21 +120,24 @@ export function rowAt(layout: SidemapLayout, y: number): SidemapRow | undefined 
   let hi = rows.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    const r = rows[mid];
-    if (r !== undefined && r.y + rung.row / 2 < y) {
+    const row = rows[mid];
+    if (row !== undefined && row.y + rung.row / 2 < y) {
       lo = mid + 1;
     } else {
       hi = mid;
     }
   }
   let best: SidemapRow | undefined;
-  for (const r of [rows[lo - 1], rows[lo]]) {
-    if (r === undefined) {
+  for (const candidate of [rows[lo - 1], rows[lo]]) {
+    if (candidate === undefined) {
       continue;
     }
-    const d = Math.abs(r.y + rung.row / 2 - y);
-    if (d <= reach && (best === undefined || d < Math.abs(best.y + rung.row / 2 - y))) {
-      best = r;
+    const distance = Math.abs(candidate.y + rung.row / 2 - y);
+    if (
+      distance <= reach &&
+      (best === undefined || distance < Math.abs(best.y + rung.row / 2 - y))
+    ) {
+      best = candidate;
     }
   }
   return best;
@@ -147,12 +150,12 @@ export function viewportBand(
 ): { top: number; bottom: number } | undefined {
   let top = Number.POSITIVE_INFINITY;
   let bottom = Number.NEGATIVE_INFINITY;
-  for (const r of layout.rows) {
-    if (!here.has(r.key)) {
+  for (const row of layout.rows) {
+    if (!here.has(row.key)) {
       continue;
     }
-    top = Math.min(top, r.y);
-    bottom = Math.max(bottom, r.y + layout.rung.row);
+    top = Math.min(top, row.y);
+    bottom = Math.max(bottom, row.y + layout.rung.row);
   }
   return top > bottom ? undefined : { top, bottom };
 }

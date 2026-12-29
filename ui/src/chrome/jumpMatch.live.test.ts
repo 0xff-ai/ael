@@ -7,12 +7,15 @@ import { JUMP_LIMIT, jumpResults } from './jumpMatch';
 const self = fixtureGraph('self');
 const redis = fixtureGraph('redis');
 
-const label = (item: JumpItem): string =>
-  item.type === 'entity'
-    ? item.key
-    : item.type === 'file'
-      ? `file:${item.path}`
-      : `rule:${item.rule}`;
+const label = (item: JumpItem): string => {
+  if (item.type === 'entity') {
+    return item.key;
+  }
+  if (item.type === 'file') {
+    return `file:${item.path}`;
+  }
+  return `rule:${item.rule}`;
+};
 const labels = (graph: typeof self, query: string) => jumpResults(graph, query).map(label);
 
 describe('jumpResults', () => {

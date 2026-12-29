@@ -8,6 +8,7 @@ import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { ArrowSquareOutIcon, CaretDownIcon, CrosshairIcon, XIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { fullSourceQuery, snapshotFilesQuery, staticDemo, useMapReport } from '../ael/api';
 import type { Graph } from '../ael/graph';
@@ -53,8 +54,8 @@ function collectSpecFiles(
       files.add(file);
     }
   }
-  for (const d of graph.all) {
-    const file = d.entity.loc?.file;
+  for (const detail of graph.all) {
+    const file = detail.entity.loc?.file;
     if (file !== undefined && file !== '') {
       files.add(file);
     }
@@ -92,11 +93,11 @@ function blockEnd(lines: readonly string[], startLine: number): number {
   for (let i = start; i < lines.length; i++) {
     const line = lines[i] ?? '';
     let quote = false;
-    for (let c = 0; c < line.length; c++) {
-      const ch = line[c];
+    for (let column = 0; column < line.length; column++) {
+      const ch = line[column];
       if (quote) {
         if (ch === '\\') {
-          c++;
+          column++;
         } else if (ch === '"') {
           quote = false;
         }
@@ -186,6 +187,53 @@ export function SpecPane({
   const activeRange = manualRange ?? autoRange;
   const displayTitle = detail === undefined ? undefined : titleOf(detail.entity).text;
 
+  let paneContent: ReactNode;
+  if (activeMode === 'summary' && detail !== undefined) {
+    paneContent = (
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {documentView ? (
+          <DocumentGrounding ws={ws} detail={detail} />
+        ) : (
+          <EntitySummary
+            ws={ws}
+            graph={graph}
+            entity={keyOf(detail.entity.key)}
+            onShowSpec={() => setMode('spec')}
+          />
+        )}
+      </div>
+    );
+  } else if (activeFile === undefined) {
+    paneContent = (
+      <div className="p-5">
+        <Note>No .ael spec files in this workspace.</Note>
+      </div>
+    );
+  } else {
+    paneContent = (
+      <>
+        <SourceViewer
+          ws={ws}
+          file={activeFile}
+          range={activeRange}
+          onRange={setManualRange}
+          embedded
+        />
+        <section
+          aria-label="Color key"
+          className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1 border-resting border-t bg-panel px-3 py-1.5"
+        >
+          {SPEC_KEY.map(({ label, swatch }) => (
+            <span key={label} className="inline-flex items-center gap-1.5">
+              <span aria-hidden className={`size-[7px] shrink-0 ${swatch}`} />
+              <span className="t-note text-secondary">{label}</span>
+            </span>
+          ))}
+        </section>
+      </>
+    );
+  }
+
   const body = (
     <>
       <header className="flex h-9 shrink-0 items-center gap-2 border-resting border-b bg-panel px-2.5">
@@ -272,45 +320,7 @@ export function SpecPane({
           )}
         </div>
       </header>
-      {activeMode === 'summary' && detail !== undefined ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          {documentView ? (
-            <DocumentGrounding ws={ws} detail={detail} />
-          ) : (
-            <EntitySummary
-              ws={ws}
-              graph={graph}
-              entity={keyOf(detail.entity.key)}
-              onShowSpec={() => setMode('spec')}
-            />
-          )}
-        </div>
-      ) : activeFile === undefined ? (
-        <div className="p-5">
-          <Note>No .ael spec files in this workspace.</Note>
-        </div>
-      ) : (
-        <>
-          <SourceViewer
-            ws={ws}
-            file={activeFile}
-            range={activeRange}
-            onRange={setManualRange}
-            embedded
-          />
-          <section
-            aria-label="Color key"
-            className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1 border-resting border-t bg-panel px-3 py-1.5"
-          >
-            {SPEC_KEY.map(({ label, swatch }) => (
-              <span key={label} className="inline-flex items-center gap-1.5">
-                <span aria-hidden className={`size-[7px] shrink-0 ${swatch}`} />
-                <span className="t-note text-secondary">{label}</span>
-              </span>
-            ))}
-          </section>
-        </>
-      )}
+      {paneContent}
     </>
   );
 

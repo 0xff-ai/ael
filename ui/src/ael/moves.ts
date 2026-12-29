@@ -52,16 +52,29 @@ export const atSpec = (search: ShellSearch, key: string): ShellSearch => ({
 export type Place = 'map' | 'document' | 'spec';
 
 /** The place corresponding to a built-in `?view=` parameter, or `undefined` for non-place views. */
-export const placeForView = (view: string | undefined): Place | undefined =>
-  view === 'graph' ? 'map' : view === 'spec' ? 'spec' : view === 'read' ? 'document' : undefined;
+export const placeForView = (view: string | undefined): Place | undefined => {
+  if (view === 'graph') {
+    return 'map';
+  }
+  if (view === 'spec') {
+    return 'spec';
+  }
+  if (view === 'read') {
+    return 'document';
+  }
+  return undefined;
+};
 
 /** The search state for focusing `key` at `place`. */
-export const atPlace = (search: ShellSearch, place: Place, key: string): ShellSearch =>
-  place === 'map'
-    ? atMap(search, key)
-    : place === 'spec'
-      ? atSpec(search, key)
-      : atDocument(search, key);
+export const atPlace = (search: ShellSearch, place: Place, key: string): ShellSearch => {
+  if (place === 'map') {
+    return atMap(search, key);
+  }
+  if (place === 'spec') {
+    return atSpec(search, key);
+  }
+  return atDocument(search, key);
+};
 
 /** Navigate to `key` in-place when `place` (or `atCustomPlace`) is active, else open its entity page. */
 export function navigateToEntity(
