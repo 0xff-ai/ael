@@ -48,7 +48,6 @@ pub(crate) use ael_engine::render::{code_list, md_cell};
 pub(crate) const fn kind_label(kind: EntityKind) -> &'static str {
     match kind {
         EntityKind::Requirement => "Requirement",
-        EntityKind::Constraint => "Constraint",
         EntityKind::Invariant => "Invariant",
         EntityKind::Component => "Component",
         EntityKind::Interface => "Interface",

@@ -511,12 +511,7 @@ impl<'a> ImpactSnapshot<'a> {
         for component in &components {
             component_chains.push(ImpactEvidenceChain::scoped(graph, component, None));
             for rule in graph.incoming(component) {
-                if rule.rel != EdgeRel::Scope
-                    || !matches!(
-                        rule.src.kind,
-                        EntityKind::Invariant | EntityKind::Constraint
-                    )
-                {
+                if rule.rel != EdgeRel::Scope || rule.src.kind != EntityKind::Invariant {
                     continue;
                 }
                 component_chains.push(ImpactEvidenceChain::scoped(

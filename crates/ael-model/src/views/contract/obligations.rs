@@ -205,7 +205,6 @@ impl<'a> ContractObligations<'a> {
             decisions: self.decisions,
             unverified_gaps: self.unverified_gaps,
             invariants: self.rules.invariants.into_values().collect(),
-            constraints: self.rules.constraints.into_values().collect(),
             assumptions: self.rules.assumptions,
             also_in_scope: super::AlsoInScopeDto::default(),
             target_symbol: None,

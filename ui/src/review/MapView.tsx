@@ -38,7 +38,6 @@ export function MapView({ map }: { map: MapReport }) {
           </ContractField>
         )}
       </dl>
-      <Rules label="Constraints" rules={map.constraints} />
       <Rules label="Invariants" rules={map.invariants} />
       {map.external_components && (
         <Section label="External components">

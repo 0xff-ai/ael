@@ -20,10 +20,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -426,10 +425,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -1089,10 +1087,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -1812,51 +1809,6 @@
         ],
         "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
       },
-      "ConstraintCategory": {
-        "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
-        "enum": ["platform", "resource", "security", "compatibility", "policy"],
-        "type": "string"
-      },
-      "ConstraintRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["constraint"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "ConstraintSpec": {
-        "additionalProperties": false,
-        "description": "Typed body of a `Constraint` entity (`schema/ael/intent.k`).",
-        "properties": {
-          "category": {
-            "$ref": "#/$defs/ConstraintCategory"
-          },
-          "holds_in": {
-            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
-            "items": {
-              "$ref": "#/$defs/Regime"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
-          "scope": {
-            "items": {
-              "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["category"],
-        "type": "object"
-      },
       "ContextScope": {
         "description": "Which entities to return around the requested roots.",
         "oneOf": [
@@ -1867,7 +1819,7 @@
           },
           {
             "const": "essential",
-            "description": "Roots, their direct invariants and constraints, and decisions governing the roots.",
+            "description": "Roots, their direct invariants, and decisions governing the roots.",
             "type": "string"
           }
         ]
@@ -2026,7 +1978,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 11 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 10 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -2036,16 +1988,6 @@
               }
             },
             "required": ["Requirement"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "Constraint": {
-                "$ref": "#/$defs/ConstraintSpec"
-              }
-            },
-            "required": ["Constraint"],
             "type": "object"
           },
           {
@@ -2159,10 +2101,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -2253,7 +2194,7 @@
       "ForbidRule": {
         "anyOf": [
           {
-            "$ref": "#/$defs/ConstraintRef"
+            "$ref": "#/$defs/RequirementRef"
           },
           {
             "$ref": "#/$defs/InvariantRef"
@@ -2262,7 +2203,7 @@
             "$ref": "#/$defs/DecisionRef"
           }
         ],
-        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
+        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`RequirementRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
       },
       "Gap": {
         "additionalProperties": false,
@@ -2950,13 +2891,10 @@
             "$ref": "#/$defs/RequirementRef"
           },
           {
-            "$ref": "#/$defs/ConstraintRef"
-          },
-          {
             "$ref": "#/$defs/InvariantRef"
           }
         ],
-        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | ConstraintRef | InvariantRef`)."
+        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`)."
       },
       "TradeoffSide": {
         "additionalProperties": false,
@@ -3236,10 +3174,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -4564,10 +4501,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -5210,13 +5146,6 @@
         "additionalProperties": false,
         "description": "IDs of entities in scope beyond the contract's own sections, by kind.",
         "properties": {
-          "constraints": {
-            "description": "Constraints that scope, or are preserved by, anything in scope.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "decisions": {
             "description": "Decisions that govern anything in scope or are motivated by its rules.",
             "items": {
@@ -5233,6 +5162,13 @@
           },
           "operations": {
             "description": "Operations of the owning components, and operations that local operations call.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "requirements": {
+            "description": "Requirements satisfied by anything in scope.",
             "items": {
               "type": "string"
             },
@@ -5504,12 +5440,6 @@
             },
             "type": "array"
           },
-          "constraints": {
-            "items": {
-              "$ref": "#/$defs/ScopedRuleDto"
-            },
-            "type": "array"
-          },
           "decisions": {
             "items": {
               "$ref": "#/$defs/DecisionRefDto"
@@ -5722,10 +5652,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -6037,7 +5966,7 @@
       },
       "ScopedRuleDto": {
         "additionalProperties": false,
-        "description": "Invariant or constraint scoped to bound code, the owning component, or an ancestor.",
+        "description": "Requirement or invariant that applies to bound code, the owning component, or an ancestor.",
         "properties": {
           "assumes": {
             "items": {
@@ -6356,21 +6285,6 @@
         "enum": ["deprecated", "motivated_by", "waived"],
         "type": "string"
       },
-      "ConstraintRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["constraint"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
       "EntityId": {
         "description": "Validated non-empty canonical entity slug (`Entity.id`).",
         "type": "string"
@@ -6390,10 +6304,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -6841,13 +6754,10 @@
             "$ref": "#/$defs/RequirementRef"
           },
           {
-            "$ref": "#/$defs/ConstraintRef"
-          },
-          {
             "$ref": "#/$defs/InvariantRef"
           }
         ],
-        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | ConstraintRef | InvariantRef`)."
+        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`)."
       },
       "TradeoffSide": {
         "additionalProperties": false,
@@ -6909,21 +6819,6 @@
         "enum": ["deprecated", "motivated_by", "waived"],
         "type": "string"
       },
-      "ConstraintRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["constraint"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
       "EntityId": {
         "description": "Validated non-empty canonical entity slug (`Entity.id`).",
         "type": "string"
@@ -6943,10 +6838,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -7227,13 +7121,10 @@
             "$ref": "#/$defs/RequirementRef"
           },
           {
-            "$ref": "#/$defs/ConstraintRef"
-          },
-          {
             "$ref": "#/$defs/InvariantRef"
           }
         ],
-        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | ConstraintRef | InvariantRef`)."
+        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`)."
       },
       "TradeoffSide": {
         "additionalProperties": false,
@@ -7371,10 +7262,9 @@
         "type": "string"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -7515,7 +7405,7 @@
       },
       "MapMatchedEntity": {
         "additionalProperties": false,
-        "description": "A matched entity that is not already rendered as a component, constraint, or invariant.",
+        "description": "A matched entity that is not already rendered as a component or invariant.",
         "properties": {
           "entity": {
             "type": "string"
@@ -7549,7 +7439,7 @@
       },
       "MapRule": {
         "additionalProperties": false,
-        "description": "A constraint or a system-wide invariant.",
+        "description": "A system-wide invariant.",
         "properties": {
           "assumes": {
             "items": {
@@ -7713,12 +7603,6 @@
         },
         "type": "array"
       },
-      "constraints": {
-        "items": {
-          "$ref": "#/$defs/MapRule"
-        },
-        "type": "array"
-      },
       "context": {
         "$ref": "#/$defs/WorkspaceContext",
         "description": "Optional workspace Context (`ael.System` and `ael.Term`), omitted when empty."
@@ -7757,7 +7641,7 @@
         "type": "integer"
       },
       "matched_entities": {
-        "description": "Matched entities not already rendered as components, constraints, or invariants.",
+        "description": "Matched entities not already rendered as components or invariants.",
         "items": {
           "$ref": "#/$defs/MapMatchedEntity"
         },
@@ -8489,51 +8373,6 @@
         ],
         "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
       },
-      "ConstraintCategory": {
-        "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
-        "enum": ["platform", "resource", "security", "compatibility", "policy"],
-        "type": "string"
-      },
-      "ConstraintRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["constraint"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "ConstraintSpec": {
-        "additionalProperties": false,
-        "description": "Typed body of a `Constraint` entity (`schema/ael/intent.k`).",
-        "properties": {
-          "category": {
-            "$ref": "#/$defs/ConstraintCategory"
-          },
-          "holds_in": {
-            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
-            "items": {
-              "$ref": "#/$defs/Regime"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
-          "scope": {
-            "items": {
-              "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["category"],
-        "type": "object"
-      },
       "ContextEnvelope": {
         "additionalProperties": false,
         "description": "Deterministic, self-renderable context envelope tailored for an engineering target.\n\nWraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal\nrendering metadata used by `ael-engine`.",
@@ -8630,7 +8469,7 @@
           },
           {
             "const": "essential",
-            "description": "Roots, their direct invariants and constraints, and decisions governing the roots.",
+            "description": "Roots, their direct invariants, and decisions governing the roots.",
             "type": "string"
           }
         ]
@@ -8789,7 +8628,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 11 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 10 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -8799,16 +8638,6 @@
               }
             },
             "required": ["Requirement"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "Constraint": {
-                "$ref": "#/$defs/ConstraintSpec"
-              }
-            },
-            "required": ["Constraint"],
             "type": "object"
           },
           {
@@ -8922,10 +8751,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -9016,7 +8844,7 @@
       "ForbidRule": {
         "anyOf": [
           {
-            "$ref": "#/$defs/ConstraintRef"
+            "$ref": "#/$defs/RequirementRef"
           },
           {
             "$ref": "#/$defs/InvariantRef"
@@ -9025,7 +8853,7 @@
             "$ref": "#/$defs/DecisionRef"
           }
         ],
-        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
+        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`RequirementRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
       },
       "Gap": {
         "additionalProperties": false,
@@ -9713,13 +9541,10 @@
             "$ref": "#/$defs/RequirementRef"
           },
           {
-            "$ref": "#/$defs/ConstraintRef"
-          },
-          {
             "$ref": "#/$defs/InvariantRef"
           }
         ],
-        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | ConstraintRef | InvariantRef`)."
+        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`)."
       },
       "TradeoffSide": {
         "additionalProperties": false,
@@ -10357,10 +10182,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -12061,51 +11885,6 @@
         ],
         "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
       },
-      "ConstraintCategory": {
-        "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
-        "enum": ["platform", "resource", "security", "compatibility", "policy"],
-        "type": "string"
-      },
-      "ConstraintRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["constraint"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "ConstraintSpec": {
-        "additionalProperties": false,
-        "description": "Typed body of a `Constraint` entity (`schema/ael/intent.k`).",
-        "properties": {
-          "category": {
-            "$ref": "#/$defs/ConstraintCategory"
-          },
-          "holds_in": {
-            "description": "Regimes in which the guarantee holds; any one is enough. Empty means it always holds.",
-            "items": {
-              "$ref": "#/$defs/Regime"
-            },
-            "type": "array",
-            "uniqueItems": true
-          },
-          "scope": {
-            "items": {
-              "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["category"],
-        "type": "object"
-      },
       "DecisionRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -12286,7 +12065,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 11 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 10 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -12296,16 +12075,6 @@
               }
             },
             "required": ["Requirement"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "Constraint": {
-                "$ref": "#/$defs/ConstraintSpec"
-              }
-            },
-            "required": ["Constraint"],
             "type": "object"
           },
           {
@@ -12419,10 +12188,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",
@@ -12513,7 +12281,7 @@
       "ForbidRule": {
         "anyOf": [
           {
-            "$ref": "#/$defs/ConstraintRef"
+            "$ref": "#/$defs/RequirementRef"
           },
           {
             "$ref": "#/$defs/InvariantRef"
@@ -12522,7 +12290,7 @@
             "$ref": "#/$defs/DecisionRef"
           }
         ],
-        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
+        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`RequirementRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
       },
       "Gap": {
         "additionalProperties": false,
@@ -13129,13 +12897,10 @@
             "$ref": "#/$defs/RequirementRef"
           },
           {
-            "$ref": "#/$defs/ConstraintRef"
-          },
-          {
             "$ref": "#/$defs/InvariantRef"
           }
         ],
-        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | ConstraintRef | InvariantRef`)."
+        "description": "Commitment referenced by a [`TradeoffSide`] (`RequirementRef | InvariantRef`)."
       },
       "TradeoffSide": {
         "additionalProperties": false,
@@ -13580,10 +13345,9 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 11 canonical entity kinds in AEL.",
+        "description": "The 10 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
-          "constraint",
           "invariant",
           "component",
           "interface",

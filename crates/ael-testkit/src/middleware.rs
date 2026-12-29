@@ -167,6 +167,7 @@ ael.Component("core") { title = "Fixture", statement = "Core." }
 impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 ael.Operation(ref.component("core"), "run") {
 title = "Fixture", statement = "Run."
+satisfies = [ref.requirement("run_limit")]
 preserves = [ref.invariant("run_rule")]
 }
 impl.Bind(ref.component("core").operation("run")) {
@@ -182,10 +183,8 @@ ael.Invariant("run_rule") {
 title = "Fixture", statement = "Run is idempotent."
 scope = [ref.component("core").operation("run")]
 }
-ael.Constraint("run_limit") {
-category = "resource"
-title = "Fixture", statement = "Run stays under a second."
-scope = [ref.component("core").operation("run")]
+ael.Requirement("run_limit") {
+title = "Fixture", statement = "Users see a result within a second."
 }
 ael.Decision("run_design") {
 title = "Fixture", statement = "Run in one pass."

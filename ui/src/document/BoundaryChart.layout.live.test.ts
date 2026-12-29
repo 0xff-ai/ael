@@ -36,9 +36,9 @@ const rows = (layout: ChartLayout) =>
   ].sort((a, b) => a.top - b.top);
 
 describe('boundaryEdges', () => {
-  it('keeps the reason and constraint on the forbidden target', () => {
+  it('keeps the reason and requirement on the forbidden target', () => {
     const target = { kind: 'component', id: 'legacy' } as const;
-    const per = [{ kind: 'constraint', id: 'isolation' } as const];
+    const per = [{ kind: 'requirement', id: 'isolation' } as const];
     const reason = 'Keep the engine independent';
     const edges = boundaryEdges({
       external: false,

@@ -332,7 +332,8 @@ impl ForbiddenBoundary {
             .iter()
             .map(ael_model::ForbidRule::key)
             .collect();
-        let mut keys: BTreeSet<_> = per
+        // A bare forbid cites no rule, so no decision explains it.
+        let keys: BTreeSet<_> = per
             .iter()
             .flat_map(|target| graph.incoming(target))
             .filter(|edge| {
@@ -342,25 +343,6 @@ impl ForbiddenBoundary {
             .map(|edge| &edge.src)
             .chain(per.iter().filter(|key| key.kind == EntityKind::Decision))
             .collect();
-        if per.is_empty() {
-            // A bare forbid has no cited policy. A decision governing its declared target
-            // can explain the boundary when the decision is itself motivated by a constraint.
-            keys.extend(
-                graph
-                    .incoming(&self.origin.entry.key())
-                    .iter()
-                    .filter(|edge| {
-                        edge.rel == EdgeRel::Affects && edge.src.kind == EntityKind::Decision
-                    })
-                    .filter(|edge| {
-                        graph.outgoing(&edge.src).iter().any(|motivation| {
-                            motivation.rel == EdgeRel::MotivatedBy
-                                && motivation.dst.kind == EntityKind::Constraint
-                        })
-                    })
-                    .map(|edge| &edge.src),
-            );
-        }
         keys.into_iter()
             .filter_map(|key| governing_decision(graph, key))
             .collect()

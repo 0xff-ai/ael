@@ -85,7 +85,7 @@ describe('strictness', () => {
     }
   });
 
-  it('rejects a constraint as a flow step target in a graph report', () => {
+  it('rejects a requirement as a flow step target in a graph report', () => {
     const graph = fixture('redis/graph.json', GraphReport);
     const match = graph.matches.find(({ entity }) => 'Flow' in entity.body);
     if (!match || !('Flow' in match.entity.body)) throw new Error('Expected a flow');
@@ -93,7 +93,7 @@ describe('strictness', () => {
 
     for (const [kind, accepted] of [
       ['operation', true],
-      ['constraint', false],
+      ['requirement', false],
     ] as const) {
       const target = { kind, id: 'target' };
       for (const step of [target, { target, action: 'recover' }]) {

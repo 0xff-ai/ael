@@ -10,7 +10,7 @@ ael.Decision("layered_workspace") {
         ref.component("ael_model"), ref.component("ael_langs"), ref.component("ael_engine"), ref.component("ael_cli")
         ref.component("ael_ast"), ref.component("ael_kcl"), ref.component("ael_wasm")
     ]
-    motivated_by = [ref.requirement("deterministic_verification"), ref.constraint("portable_compilation")]
+    motivated_by = [ref.requirement("deterministic_verification"), ref.requirement("portable_compilation")]
 }
 
 ael.Decision("isolated_language_packs") {
@@ -40,7 +40,7 @@ ael.Decision("portable_projection") {
     rationale = "A browser can receive just the specification at a revision. It has no evidence about the repository's live imports or pinned signatures."
     rejected_alternatives = {link_native_engine = "The native engine brings Git and Tree-sitter dependencies into the WASI build."}
     affects = [ref.component("ael_wasm"), ref.component("ael_kcl"), ref.component("workspace_data"), ref.interface("workbench_reports")]
-    motivated_by = [ref.constraint("portable_compilation"), ref.requirement("explore_workspace")]
+    motivated_by = [ref.requirement("portable_compilation"), ref.requirement("explore_workspace")]
 }
 
 ael.Tradeoff("in_memory_rebuild_vs_incremental_cache") {
@@ -75,7 +75,7 @@ ael.Decision("immutable_base") {
     statement = "Each verification resolves its comparison base to one commit before enforcing protection, computing drift and comparing diagnostics."
     rationale = "A branch can move between stages. Comparing against different trees could suppress a new finding as pre-existing."
     affects = [ref.component("ael_engine")]
-    motivated_by = [ref.requirement("deterministic_verification"), ref.constraint("review_authority")]
+    motivated_by = [ref.requirement("deterministic_verification"), ref.requirement("review_authority")]
     assumes = [ref.assumption("trusted_base")]
 }
 
@@ -84,7 +84,7 @@ ael.Decision("selective_pins") {
     statement = "Production symbols contribute signatures while verifier bodies and labeled regions contribute hashes of the covered content."
     rationale = "Routine implementation changes should preserve the contract. Weakening an assertion or changing an explicitly guarded section needs review."
     affects = [ref.component("ael_engine").state("pins"), ref.component("ael_engine").operation("record_pins")]
-    motivated_by = [ref.requirement("review_changes"), ref.constraint("static_evidence")]
+    motivated_by = [ref.requirement("review_changes"), ref.invariant("static_evidence")]
 }
 
 ael.Decision("separate_transports") {

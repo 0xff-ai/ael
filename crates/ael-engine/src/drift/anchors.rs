@@ -507,7 +507,7 @@ impl<'a> VerifierScope<'a> {
                         self.decision(&edge.src);
                     } else if matches!(
                         edge.src.kind,
-                        EntityKind::Invariant | EntityKind::Constraint | EntityKind::Requirement
+                        EntityKind::Invariant | EntityKind::Requirement
                     ) {
                         self.check(&edge.src);
                     }
@@ -530,7 +530,7 @@ impl<'a> VerifierScope<'a> {
             }
             if matches!(
                 edge.dst.kind,
-                EntityKind::Invariant | EntityKind::Constraint | EntityKind::Requirement
+                EntityKind::Invariant | EntityKind::Requirement
             ) {
                 self.check(&edge.dst);
             } else {

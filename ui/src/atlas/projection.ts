@@ -70,7 +70,6 @@ export interface SystemView {
 /** Rail groups in display order: the kinds no component contains. */
 const RAIL_KINDS = [
   'invariant',
-  'constraint',
   'flow',
   'decision',
   'requirement',

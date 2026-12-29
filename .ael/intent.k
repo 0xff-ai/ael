@@ -1,4 +1,5 @@
 import ael
+import ael.impl
 import ael.ref
 
 ael.Requirement("deterministic_verification") {
@@ -36,26 +37,25 @@ ael.Requirement("agent_feedback") {
     statement = "Agents receive repository guidance and feedback on new violations, and maintainers can gate commits on staged changes."
 }
 
-ael.Constraint("static_evidence") {
+ael.Invariant("static_evidence") {
     title = "Limits of static evidence"
-    category = "policy"
     statement = "Verification uses declared relationships and observable source evidence without executing bound tests or treating prose as proof."
     description = "A body-only edit can escape signature drift. Dynamic dependencies can escape import checks. Review the statements and run verifiers separately."
     scope = [ref.component("core"), ref.component("ael_wasm")]
 }
 
-ael.Constraint("portable_compilation") {
-    title = "Browser compilation boundary"
-    category = "platform"
-    statement = "The browser compiler must build for WASI without native source grammars or repository access through gix."
-    scope = [ref.component("ael_wasm"), ref.component("ael_kcl"), ref.component("ael_model")]
+impl.Bind(ref.invariant("static_evidence")) {
+    gaps = [impl.Gap {reason = "No test asserts that a check leaves bound tests unexecuted. A verification path that runs one would escape."}]
 }
 
-ael.Constraint("review_authority") {
+ael.Requirement("portable_compilation") {
+    title = "Browser compilation boundary"
+    statement = "The browser compiler must build for WASI without native source grammars or repository access through gix."
+}
+
+ael.Requirement("review_authority") {
     title = "Human review authority"
-    category = "policy"
     statement = "Maintainers review changes to specifications and pins against a trusted base independently of local acceptance."
-    scope = [ref.component("ael_cli"), ref.component("ael_engine"), ref.component("delivery")]
 }
 
 ael.Assumption("trusted_base") {

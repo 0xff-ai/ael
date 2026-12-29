@@ -98,7 +98,7 @@ ael.Operation(ref.component("ael_engine"), "run_check") {
         protected_edit = "If the changed workspace cannot load, report the protection failure without claiming that verification ran."
     }
     satisfies = [ref.requirement("deterministic_verification")]
-    preserves = [ref.invariant("protected_spec")]
+    preserves = [ref.invariant("protected_spec"), ref.invariant("static_evidence")]
 }
 
 impl.Bind(ref.component("ael_engine").operation("run_check")) {

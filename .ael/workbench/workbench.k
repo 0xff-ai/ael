@@ -117,5 +117,5 @@ ael.Decision("browser_report_boundary") {
     statement = "Workbench views consume validated reports and delegate repository access and compilation to the server or browser worker."
     rationale = "The same views run from a static site where no native repository, Node filesystem or subprocess API is available."
     affects = [ref.component("workbench"), ref.component("workspace_data")]
-    motivated_by = [ref.requirement("explore_workspace"), ref.constraint("portable_compilation")]
+    motivated_by = [ref.requirement("explore_workspace"), ref.requirement("portable_compilation")]
 }

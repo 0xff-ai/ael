@@ -151,18 +151,16 @@ fn routed_import_repairs_match_for_one_or_many_callers() {
 ael.Component("caller") {
     title = "Caller", statement = "Independent caller."
     forbids = [ael.Forbid(ref.component("legacy")) {
-        per = [ref.constraint("standalone")]
+        per = [ref.requirement("standalone")]
         reason = "Keep the caller independent."
     }]
+    satisfies = [ref.requirement("standalone")]
 }
-ael.Constraint("standalone") {
-    category = "platform", title = "Standalone", statement = "Use standalone services."
-    scope = [ref.component("caller")]
-}
+ael.Requirement("standalone") { title = "Standalone", statement = "Use standalone services." }
 ael.Decision("isolation") {
     title = "Isolation", statement = "Keep services separate."
     rationale = "Avoid coupling."
-    affects = [ref.constraint("standalone")]
+    affects = [ref.requirement("standalone")]
 }
 impl.Bind(ref.component("caller")) { code = [impl.glob("caller/**")] }
 impl.Bind(ref.component("legacy")) { code = [impl.glob("legacy/**")] }

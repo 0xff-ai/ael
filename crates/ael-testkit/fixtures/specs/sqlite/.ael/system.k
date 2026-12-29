@@ -21,15 +21,15 @@ ael.Requirement("concurrent_readers_in_wal") {
     statement = "Readers do not block writers and writers do not block readers when WAL mode is enabled."
 }
 
-ael.Constraint("no_daemon_process") {
-    category = "platform"
+ael.Invariant("no_daemon_process") {
+    category = "safety"
     title = "No daemon process"
     statement = "No background server process; multi-process coordination uses OS file locking and shared memory via VFS."
     scope = [ref.component("pager"), ref.component("wal"), ref.component("os_vfs")]
 }
 
-ael.Constraint("backward_compat_file_format") {
-    category = "compatibility"
+ael.Invariant("backward_compat_file_format") {
+    category = "safety"
     title = "Backward compat file format"
     statement = "SQLite3 database files remain readable and writable across releases without migration (stable through 2050)."
     scope = [ref.interface("db_file_v3")]
@@ -115,7 +115,7 @@ ael.Component("pager") {
     uses = [ref.component("wal"), ref.component("os_vfs")]
     consumes = [ref.interface("vfs_abi")]
     satisfies = [ref.requirement("acid_transactions"), ref.requirement("zero_config_embedded")]
-    preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("single_writer_serialization")]
+    preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("no_daemon_process"), ref.invariant("single_writer_serialization")]
 }
 
 ael.Component("wal") {
@@ -127,7 +127,7 @@ ael.Component("wal") {
     implements = [ref.interface("wal_file_v1")]
     consumes = [ref.interface("vfs_abi")]
     satisfies = [ref.requirement("concurrent_readers_in_wal")]
-    preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("wal_commit_durable"), ref.invariant("wal_snapshot_isolation")]
+    preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("no_daemon_process"), ref.invariant("wal_commit_durable"), ref.invariant("wal_snapshot_isolation")]
 }
 
 ael.Interface("c_api") {
@@ -149,6 +149,7 @@ ext.FileFormat("db_file_v3") {
     title = "Db file v3"
     statement = "Single-file cross-platform SQLite3 B-tree page format."
     compatibility = "Stable binary format across endianness and architectures."
+    preserves = [ref.invariant("backward_compat_file_format")]
 }
 
 ext.FileFormat("wal_file_v1") {
@@ -289,7 +290,7 @@ ael.Decision("wal_uses_shared_memory_index") {
     statement = "Use a memory-mapped -shm wal-index file alongside -wal for O(1) page-to-frame lookup across processes."
     rationale = "Avoids linear WAL scans on every page read without introducing a background daemon process."
     rejected_alternatives = {
-        background_coordinator = "Violates constraint.no_daemon_process and requirement.zero_config_embedded."
+        background_coordinator = "Violates invariant.no_daemon_process and requirement.zero_config_embedded."
         linear_wal_scan = "Degrades read latency proportionally to uncheckpointed WAL size."
     }
     affects = [ref.component("wal"), ref.component("wal").state("wal_file")]
@@ -309,6 +310,14 @@ ael.Assumption("posix_locks_honored") {
 }
 
 # --- Implementation Bindings ---
+
+impl.Bind(ref.invariant("no_daemon_process")) {
+    gaps = [impl.Gap { reason = "No test is bound to this claim. A coordinator process started when a database opens would escape." }]
+}
+
+impl.Bind(ref.invariant("backward_compat_file_format")) {
+    gaps = [impl.Gap { reason = "No test is bound that opens files written by another release. A page layout change that older releases cannot read would escape." }]
+}
 
 impl.Bind(ref.invariant("atomic_commit_on_power_loss")) {
     verifiers = [

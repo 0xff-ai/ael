@@ -10,10 +10,11 @@ Look for reasoning in architecture decision records (ADRs), pull request discuss
 
 | Claim | Evidence to look for |
 | --- | --- |
-| `Requirement` | An outcome that a caller relies on across implementations, including a latency or throughput target. |
-| `Constraint` | A platform, policy, quota or compatibility limit in CI, manifests or wire schemas. |
-| `Invariant` | A property a regression test, crash test or safety comment protects. |
+| `Requirement` | An outcome that a caller relies on across implementations, including a latency or throughput target. A condition someone imposes: a platform in the CI matrix, a supported version in a manifest, a policy document. |
+| `Invariant` | A property a regression test, crash test or safety comment protects. A limit that one step can break: a quota in a manifest, or compatibility with a wire schema or file format. |
 | `Decision` | A choice still in force and the reason it shapes today's boundaries. |
+
+`ael doc authoring` has the questions that separate a requirement from an invariant.
 
 Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map` stays focused and `ael contract <file>` shows the local guarantees. Put cross-component invariants in `.ael/system.k` and list the components they span in `scope`.
 

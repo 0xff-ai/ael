@@ -47,20 +47,20 @@ fn contract_verify_section_and_also_in_scope_cover_file_component_and_unowned_sc
         (
             &scope.operations[..],
             &scope.invariants[..],
-            &scope.constraints[..],
+            &scope.requirements[..],
             &scope.decisions[..],
         ),
         (
             &["operation.core::run".to_owned()][..],
             &["invariant.run_rule".to_owned()][..],
-            &["constraint.run_limit".to_owned()][..],
+            &["requirement.run_limit".to_owned()][..],
             &["decision.run_design".to_owned()][..],
         )
     );
     for id in [
         "`operation.core::run`",
         "`invariant.run_rule`",
-        "`constraint.run_limit`",
+        "`requirement.run_limit`",
         "`decision.run_design`",
     ] {
         assert!(md.contains(id), "missing {id}");

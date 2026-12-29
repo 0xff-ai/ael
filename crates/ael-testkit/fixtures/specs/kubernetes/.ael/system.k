@@ -22,15 +22,15 @@ ael.Requirement("multi_tenant_isolation") {
     statement = "API requests are authenticated, authorized (RBAC), and validated before mutating cluster state; workloads run sandboxed."
 }
 
-ael.Constraint("apiserver_only_etcd_writer") {
+ael.Invariant("apiserver_only_etcd_writer") {
     category = "security"
     title = "kube-apiserver only etcd writer"
     statement = "Only kube-apiserver reads or writes etcd directly; all controllers, schedulers, and kubelets communicate solely through k8s_api."
     scope = [ref.component("apiserver"), ref.component("etcd")]
 }
 
-ael.Constraint("level_triggered_reconcilers") {
-    category = "policy"
+ael.Invariant("level_triggered_reconcilers") {
+    category = "liveness"
     title = "Level triggered reconcilers"
     statement = "Controllers reconcile observed state against current desired spec (level-triggered), never assuming every edge event is delivered."
     scope = [ref.component("deployment_controller"), ref.component("scheduler"), ref.component("kubelet")]
@@ -83,7 +83,7 @@ ael.Component("apiserver") {
     implements = [ref.interface("k8s_api")]
     consumes = [ref.interface("admission_webhook")]
     satisfies = [ref.requirement("multi_tenant_isolation")]
-    preserves = [ref.invariant("optimistic_concurrency_rv"), ref.invariant("watch_monotonic_rv")]
+    preserves = [ref.invariant("apiserver_only_etcd_writer"), ref.invariant("optimistic_concurrency_rv"), ref.invariant("watch_monotonic_rv")]
 }
 
 ael.Component("controller_manager") {
@@ -105,6 +105,7 @@ ext.Controller("deployment_controller") {
     watches = [ref.component("apiserver").state("deployments"), ref.component("apiserver").state("pods")]
     owns_resources = [ref.component("apiserver").state("pods")]
     satisfies = [ref.requirement("declarative_convergence")]
+    preserves = [ref.invariant("level_triggered_reconcilers")]
 }
 
 ext.Controller("scheduler") {
@@ -115,6 +116,7 @@ ext.Controller("scheduler") {
     forbids = [ref.component("etcd")]
     watches = [ref.component("apiserver").state("pods")]
     satisfies = [ref.requirement("declarative_convergence")]
+    preserves = [ref.invariant("level_triggered_reconcilers")]
 }
 
 ael.Component("kubelet") {
@@ -138,7 +140,7 @@ ael.Component("kubelet") {
     ]
     consumes = [ref.interface("cni")]
     satisfies = [ref.requirement("declarative_convergence"), ref.requirement("pluggable_node_runtime")]
-    preserves = [ref.invariant("pod_sandbox_isolation")]
+    preserves = [ref.invariant("level_triggered_reconcilers"), ref.invariant("pod_sandbox_isolation")]
 }
 
 ael.Interface("k8s_api") {
@@ -314,6 +316,10 @@ ael.Assumption("controllers_are_idempotent") {
 }
 
 # --- Implementation Bindings ---
+
+impl.Bind(ref.invariant("apiserver_only_etcd_writer")) {
+    gaps = [impl.Gap { reason = "No test is bound to this claim. The `forbids` entries on etcd catch an import, but a component that dials etcd without its client package would escape." }]
+}
 
 impl.Bind(ref.invariant("optimistic_concurrency_rv")) {
     verifiers = [impl.symbol("apply_test::TestOptimisticConcurrencyRV")]

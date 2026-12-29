@@ -6,11 +6,14 @@ use super::{
     AlsoInScopeDto, CodeBindingDto, DecisionRefDto, EditContract, OwnerClaim, OwnerRef, ScopeLevel,
     ScopedRuleDto, UnverifiedGap, reference_ids,
 };
-use crate::entity::{EntityBody, EntityKey, EntityKind};
+use crate::entity::{EntityKey, EntityKind};
 use crate::graph::{EdgeRel, Graph};
 use crate::views::history::HistoryAssumption;
 
-fn applicable_rules<'a>(graph: &'a Graph, via: &EntityKey) -> impl Iterator<Item = &'a EntityKey> {
+fn applicable_invariants<'a>(
+    graph: &'a Graph,
+    via: &EntityKey,
+) -> impl Iterator<Item = &'a EntityKey> {
     let scoped = graph
         .incoming(via)
         .iter()
@@ -23,7 +26,7 @@ fn applicable_rules<'a>(graph: &'a Graph, via: &EntityKey) -> impl Iterator<Item
         .map(|edge| &edge.dst);
     scoped
         .chain(preserved)
-        .filter(|key| matches!(key.kind, EntityKind::Invariant | EntityKind::Constraint))
+        .filter(|key| key.kind == EntityKind::Invariant)
 }
 
 /// Leaf owners govern file obligations. Every parent contributes inherited rules,
@@ -75,7 +78,6 @@ impl<'a> OwnerScope<'a> {
 /// Rule keys stay available for selecting verifiers and governing decisions before serialization.
 pub struct ScopedRules<'a> {
     pub invariants: BTreeMap<&'a EntityKey, ScopedRuleDto>,
-    pub constraints: BTreeMap<&'a EntityKey, ScopedRuleDto>,
     pub assumptions: Vec<HistoryAssumption>,
 }
 
@@ -90,7 +92,6 @@ impl<'a> ScopedRules<'a> {
         ancestors: &BTreeSet<EntityKey>,
     ) -> Self {
         let mut invariants = BTreeMap::new();
-        let mut constraints = BTreeMap::new();
         let mut assumptions = BTreeSet::new();
         let scopes = local
             .iter()
@@ -99,21 +100,15 @@ impl<'a> ScopedRules<'a> {
             .chain(primary.iter().map(|&key| (key, ScopeLevel::Component)))
             .chain(ancestors.iter().map(|key| (key, ScopeLevel::Ancestor)));
         for (via, scope) in scopes {
-            for key in applicable_rules(graph, via) {
+            for key in applicable_invariants(graph, via) {
                 let Some(entity) = graph.entities.get(key) else {
                     continue;
                 };
-                let (rules, category, premises) = match &entity.body {
-                    EntityBody::Invariant(inv) => (
-                        &mut invariants,
-                        inv.category.as_ref(),
-                        inv.assumes.as_slice(),
-                    ),
-                    EntityBody::Constraint(c) => (&mut constraints, c.category.as_ref(), &[][..]),
-                    _ => continue,
+                let Some(invariant) = entity.as_invariant() else {
+                    continue;
                 };
-                rules.entry(&entity.key).or_insert_with(|| {
-                    assumptions.extend(premises.iter().map(crate::entity::TypedRef::key));
+                invariants.entry(&entity.key).or_insert_with(|| {
+                    assumptions.extend(invariant.assumes.iter().map(crate::entity::TypedRef::key));
                     let via = via.to_string();
                     let scope = if scope == ScopeLevel::Symbol
                         && code_bindings.iter().any(|site| site.entity == via)
@@ -125,21 +120,20 @@ impl<'a> ScopedRules<'a> {
                     ScopedRuleDto {
                         entity: entity.key.to_string(),
                         title: entity.title.clone(),
-                        category: category.to_owned(),
+                        category: invariant.category.to_string(),
                         statement: entity.statement.clone(),
                         description: entity.description.clone(),
                         rationale: entity.rationale.clone(),
                         scope,
                         via,
                         holds_in: entity.holds_in().clone(),
-                        assumes: reference_ids(premises),
+                        assumes: reference_ids(&invariant.assumes),
                     }
                 });
             }
         }
         Self {
             invariants,
-            constraints,
             assumptions: assumptions
                 .into_iter()
                 .filter_map(|key| HistoryAssumption::from_entity(graph.entities.get(&key)?))
@@ -193,7 +187,6 @@ impl<'a> ScopedRules<'a> {
             .iter()
             .chain(primary)
             .chain(self.invariants.keys())
-            .chain(self.constraints.keys())
             .copied()
             .chain(verified);
         UnverifiedGap::collect(graph, graph.applicable_subjects(subjects))
@@ -230,7 +223,6 @@ impl<'a> ScopedRules<'a> {
         let rules = self
             .invariants
             .iter()
-            .chain(&self.constraints)
             .filter(|(key, rule)| {
                 rule.scope == ScopeLevel::Ancestor
                     || graph
@@ -258,7 +250,7 @@ impl EditContract {
         );
         listed.extend(self.invariants.iter().map(|rule| rule.entity.as_str()));
         listed.extend(self.unverified_gaps.iter().map(|gap| gap.entity.as_str()));
-        listed.extend(self.constraints.iter().map(|rule| rule.entity.as_str()));
+        listed.extend(self.requirements.iter().map(|rule| rule.entity.as_str()));
         listed.extend(
             self.dependencies
                 .iter()
@@ -284,7 +276,7 @@ impl EditContract {
         listed
     }
 
-    /// Operations, rules and decisions reachable from the file's owners and anchors that no other
+    /// Operations, invariants, requirements and decisions reachable from the file's owners and anchors that no other
     /// section lists.
     #[must_use]
     pub fn related_entities(
@@ -325,13 +317,20 @@ impl EditContract {
             .chain(local.iter().copied())
             .chain(operations.iter().copied())
             .collect();
-        let rules: BTreeSet<_> = in_scope
+        let invariants: BTreeSet<_> = in_scope
             .iter()
-            .flat_map(|key| applicable_rules(graph, key))
+            .flat_map(|key| applicable_invariants(graph, key))
+            .collect();
+        let requirements: BTreeSet<_> = in_scope
+            .iter()
+            .flat_map(|key| graph.outgoing(key))
+            .filter(|edge| edge.rel == EdgeRel::Satisfies)
+            .map(|edge| &edge.dst)
             .collect();
         let decisions: BTreeSet<&EntityKey> = in_scope
             .iter()
-            .chain(&rules)
+            .chain(&invariants)
+            .chain(&requirements)
             .flat_map(|key| graph.incoming(key))
             .filter(|edge| {
                 matches!(edge.rel, EdgeRel::Affects | EdgeRel::MotivatedBy)
@@ -351,8 +350,8 @@ impl EditContract {
         };
         AlsoInScopeDto {
             operations: ids(&operations, EntityKind::Operation),
-            invariants: ids(&rules, EntityKind::Invariant),
-            constraints: ids(&rules, EntityKind::Constraint),
+            invariants: ids(&invariants, EntityKind::Invariant),
+            requirements: ids(&requirements, EntityKind::Requirement),
             decisions: ids(&decisions, EntityKind::Decision),
         }
     }

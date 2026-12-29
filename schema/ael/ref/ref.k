@@ -7,9 +7,6 @@ import ael
 # Build a typed `RequirementRef` for `ael.Requirement("<slug>")`.
 requirement = lambda slug: str -> ael.RequirementRef { ael.RequirementRef { id = slug } }
 
-# Build a typed `ConstraintRef` for `ael.Constraint("<slug>")`.
-constraint = lambda slug: str -> ael.ConstraintRef { ael.ConstraintRef { id = slug } }
-
 # Build a typed `InvariantRef` for `ael.Invariant("<slug>")`.
 invariant = lambda slug: str -> ael.InvariantRef { ael.InvariantRef { id = slug } }
 

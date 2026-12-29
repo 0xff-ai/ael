@@ -27,14 +27,7 @@ ael.Requirement("bounded_confirm_latency") {
     statement = "Payment confirmation completes within 400 ms at p99 under peak load."
 }
 
-ael.Constraint("card_networks_not_rollbackable") {
-    category = "platform"
-    title = "Card networks not rollbackable"
-    statement = "External card-network authorizations cannot participate in local DB two-phase commit; crashes require async reversal or reconciliation."
-    scope = [ref.component("payment_intents"), ref.component("card_network")]
-}
-
-ael.Constraint("no_raw_pan_outside_vault") {
+ael.Invariant("no_raw_pan_outside_vault") {
     category = "security"
     title = "No raw PAN outside vault"
     statement = "No log, database table, or service outside card_vault may store or inspect raw card numbers."
@@ -79,7 +72,7 @@ ael.Component("card_network") {
     external = True
     runtime = "external_acquirer_network"
     title = "Card network"
-    statement = "External Visa/Mastercard/acquirer networks executing card authorizations and T+1 clearing files."
+    statement = "External Visa, Mastercard and acquirer networks execute card authorizations that no local two-phase commit can roll back, and deliver T+1 clearing files."
     implements = [ref.interface("iso8583_acquirer")]
 }
 
@@ -101,7 +94,7 @@ ael.Component("card_vault") {
     forbids = [ref.component("api_gateway"), ref.component("ledger")]
     consumes = [ref.interface("iso8583_acquirer")]
     satisfies = [ref.requirement("pci_isolation")]
-    preserves = [ref.invariant("pan_never_leaves_pci_zone")]
+    preserves = [ref.invariant("no_raw_pan_outside_vault"), ref.invariant("pan_never_leaves_pci_zone")]
 }
 
 ael.Component("payment_intents") {
@@ -342,6 +335,10 @@ impl.Bind(ref.invariant("zero_sum_double_entry")) {
 
 impl.Bind(ref.invariant("idempotent_retry_safety")) {
     verifiers = [impl.symbol("idempotency_tests::idempotency_race")]
+}
+
+impl.Bind(ref.invariant("no_raw_pan_outside_vault")) {
+    gaps = [impl.Gap { reason = "No test is bound to this claim. A handler outside card_vault that logs a raw card number would escape." }]
 }
 
 impl.Bind(ref.invariant("pan_never_leaves_pci_zone")) {

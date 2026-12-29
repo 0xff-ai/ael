@@ -7,7 +7,6 @@ import {
   AssumptionSpec,
   bodyOf,
   ComponentSpec,
-  ConstraintSpec,
   DecisionSpec,
   type Entity,
   FlowSpec,
@@ -39,7 +38,6 @@ type Placements = {
 /** The zod schema of each kind's body, the source of truth `PLACEMENT` is checked against. */
 export const KIND_SPEC = {
   requirement: RequirementSpec,
-  constraint: ConstraintSpec,
   invariant: InvariantSpec,
   component: ComponentSpec,
   interface: InterfaceSpec,
@@ -53,11 +51,6 @@ export const KIND_SPEC = {
 
 export const PLACEMENT: Placements = {
   requirement: {},
-  constraint: {
-    category: 'table',
-    scope: 'table',
-    holds_in: 'heading',
-  },
   invariant: {
     category: 'table',
     scope: 'table',
@@ -151,7 +144,6 @@ type DensityTable = {
  */
 export const DENSITY: DensityTable = {
   requirement: {},
-  constraint: { category: 'full', scope: 'full', holds_in: 'headline' },
   invariant: {
     category: 'full',
     scope: 'full',

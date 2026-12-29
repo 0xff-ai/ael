@@ -3,7 +3,6 @@
 import type {
   AssumptionSpec,
   ComponentSpec,
-  ConstraintSpec,
   DecisionSpec,
   EntityBody,
   EntityRef,
@@ -22,7 +21,6 @@ import type {
 /** The body as a kind-discriminated pair, for code that switches on kind. */
 export type KindBody =
   | { kind: 'requirement'; spec: RequirementSpec }
-  | { kind: 'constraint'; spec: ConstraintSpec }
   | { kind: 'invariant'; spec: InvariantSpec }
   | { kind: 'component'; spec: ComponentSpec }
   | { kind: 'interface'; spec: InterfaceSpec }
@@ -36,7 +34,6 @@ export type KindBody =
 /** Unwraps the externally tagged body. The engine guarantees the tag matches `key.kind`. */
 export function bodyOf(body: EntityBody): KindBody {
   if ('Requirement' in body) return { kind: 'requirement', spec: body.Requirement };
-  if ('Constraint' in body) return { kind: 'constraint', spec: body.Constraint };
   if ('Invariant' in body) return { kind: 'invariant', spec: body.Invariant };
   if ('Component' in body) return { kind: 'component', spec: body.Component };
   if ('Interface' in body) return { kind: 'interface', spec: body.Interface };
@@ -51,7 +48,7 @@ export function bodyOf(body: EntityBody): KindBody {
 /** The regimes a guarantee is limited to, any one being enough. Empty when it always holds. */
 export function regimesOf(body: EntityBody): readonly Regime[] {
   const { kind, spec } = bodyOf(body);
-  return kind === 'constraint' || kind === 'invariant' ? (spec.holds_in ?? []) : [];
+  return kind === 'invariant' ? (spec.holds_in ?? []) : [];
 }
 
 export const stepMeta = (

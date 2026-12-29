@@ -11,7 +11,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
 ## Find the entities that answer the question
 
-1. Run `ael map` from the repository root for ownership, forbidden dependencies, constraints and system invariants. It omits requirements, decisions and flows.
+1. Run `ael map` from the repository root for ownership, forbidden dependencies and system invariants. It lists requirements, decisions and flows by ID only, 12 of each at most.
 
    If there's no `.k` spec yet, report that. Stop there for a spec audit. For a first-spec proposal, follow `ael skill show init` read-only. Answer questions and review code using `ael scan` and primary sources (docs, code, tests, history) without initializing `.ael/`.
 
@@ -19,7 +19,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
    | Question | Facet | Kinds |
    | --- | --- | --- |
-   | What must the system achieve? | Intent | `requirement`, `constraint`, `invariant` |
+   | What is demanded of the system, and what must it never break? | Intent | `requirement`, `invariant` |
    | Who owns what? | Architecture | `component`, `interface`, `state` |
    | What happens on failure? | Behavior | `operation`, `flow` |
    | Why this design? | Reasoning | `decision`, `tradeoff`, `assumption` |

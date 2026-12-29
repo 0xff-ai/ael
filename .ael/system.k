@@ -11,7 +11,7 @@ ael.Component("ael_model") {
     title = "AEL Model"
     statement = "Defines typed entities, graph relations, diagnostics and the report types shared across runtimes."
     parent = ref.component("core")
-    satisfies = [ref.requirement("deterministic_verification")]
+    satisfies = [ref.requirement("deterministic_verification"), ref.requirement("portable_compilation")]
     forbids = [
         ael.Forbid(ref.component("ael_kcl")) {per = [ref.decision("layered_workspace")]}
         ael.Forbid(ref.component("ael_ast")) {per = [ref.decision("layered_workspace")]}
@@ -235,6 +235,7 @@ ael.Component("ael_kcl") {
     statement = "Discovers authored packages, supplies built-in schemas and lowers KCL declarations into a typed workspace."
     parent = ref.component("core")
     implements = [ref.interface("workspace_format")]
+    satisfies = [ref.requirement("portable_compilation")]
     uses = [
         ref.component("ael_model")
         ref.component("kcl_runner")
@@ -309,6 +310,8 @@ ael.Component("ael_wasm") {
     statement = "Projects a spec into a Workbench bundle in environments without native indexing and Git support."
     runtime = "wasm32-wasip1"
     implements = [ref.interface("workbench_reports")]
+    satisfies = [ref.requirement("portable_compilation")]
+    preserves = [ref.invariant("static_evidence")]
     uses = [
         ref.component("ael_kcl")
         ref.component("ael_model")
@@ -456,6 +459,7 @@ ael.Component("delivery") {
     title = "Release and CI tooling"
     statement = "Runs repository gates, coordinates releases and stages platform packages for distribution."
     parent = ref.component("cli_and_dist")
+    satisfies = [ref.requirement("review_authority")]
     uses = [ref.component("node_fs")]
 }
 

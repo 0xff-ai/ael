@@ -254,7 +254,6 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
         </Section>
       )}
       <Rules label="Invariants" rules={contract.invariants} />
-      <Rules label="Constraints" rules={contract.constraints} />
       {contract.assumptions && (
         <Section label="Assumptions">
           <div className="flex flex-col gap-3">
@@ -353,7 +352,7 @@ function RelatedEntities({ scope }: { scope: AlsoInScopeDto }) {
   const groups = [
     ['Operations', scope.operations],
     ['Invariants', scope.invariants],
-    ['Constraints', scope.constraints],
+    ['Requirements', scope.requirements],
     ['Decisions', scope.decisions],
   ] as const;
   return (

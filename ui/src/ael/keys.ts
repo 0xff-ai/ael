@@ -12,7 +12,6 @@ export type Layer = 'intent' | 'architecture' | 'behavior' | 'reasoning';
  */
 export const KIND_ORDER = [
   'requirement',
-  'constraint',
   'invariant',
   'component',
   'interface',
@@ -40,7 +39,6 @@ export const LAYER_ORDER = [
 
 const LAYER: Record<EntityKind, Layer> = {
   requirement: 'intent',
-  constraint: 'intent',
   invariant: 'intent',
   component: 'architecture',
   interface: 'architecture',

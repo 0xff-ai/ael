@@ -1,11 +1,8 @@
-"""Intent Facet — Goals and guarantees (`Requirement`, `Constraint`, `Invariant`, `Regime`).
+"""Intent Facet — Goals and guarantees (`Requirement`, `Invariant`, `Regime`).
 
-Captures what the system delivers, external limits, and safety/correctness properties.
+Captures what is demanded of the system and the properties it maintains.
 Keep intent free of code paths. Attach tests and proofs via `impl.Bind`.
 """
-
-# Classification of an external or policy `Constraint`.
-type ConstraintCategory = "platform" | "resource" | "security" | "compatibility" | "policy"
 
 # Classification of an `Invariant` (`safety` and `security` require `verifiers` or `gaps`).
 type InvariantCategory = "safety" | "security" | "consistency" | "liveness" | "budget"
@@ -33,10 +30,13 @@ schema Regime:
     """
 
 schema Requirement[slug: str](Entity):
-    """Capability or outcome the system delivers today. Link via `satisfies`.
+    """Outcome or condition that users, a platform or a policy demand, and the system meets today. Link via `satisfies`.
+
+    Say in `statement` who imposes it, unless it is the system's users. A property that a single state or step of the
+    running system could break is an `Invariant`, even if someone imposes it or the promise spans many releases.
 
     State a numeric limit in `statement`, with its unit or percentile and the load it applies to, and attach the
-    benchmark through `verifiers` in `impl.Bind`. The same applies to `Constraint` and `Invariant`.
+    benchmark through `verifiers` in `impl.Bind`. The same applies to `Invariant`.
 
     Examples
     --------
@@ -53,28 +53,8 @@ schema Requirement[slug: str](Entity):
     id = slug
     kind = "requirement"
 
-schema Constraint[slug: str](Entity):
-    """Hard external, platform, resource, compatibility, or policy boundary in force today."""
-    id = slug
-    kind = "constraint"
-    category: ConstraintCategory # Limit class (`platform`, `resource`, `security`, `compatibility`, or `policy`).
-    scope: [Ref] # Non-empty list of entities bound by this constraint.
-    holds_in?: [Regime] # Regimes in which this constraint applies; any one is enough. Omit it if the constraint always applies.
-
-    check:
-        len(scope) > 0, "Constraints must declare a non-empty scope"
-        len(holds_in) > 0 if holds_in is not Undefined and holds_in is not None, "holds_in must list at least one regime; omit it if the guarantee always holds"
-        all regime in holds_in {
-            any _, values in regime { values is not None and values is not Undefined }
-        } if holds_in, "every regime in holds_in must set at least one field"
-        all regime in holds_in {
-            all _, values in regime {
-                values is None or values is Undefined or (typeof(values) == "list" and len(values) > 0 and all_true([typeof(value) == "str" for value in values]))
-            }
-        } if holds_in, "every regime field must be a non-empty list of strings"
-
 schema Invariant[slug: str](Entity):
-    """Property that holds always, or in every regime listed in `holds_in`. Must be preserved by an in-scope entity (`arch/invariant-coverage`).
+    """Property that holds always, or in every regime listed in `holds_in`. A single state or step of the running system could break it. Must be preserved by an in-scope entity (`arch/invariant-coverage`).
 
     Examples
     --------

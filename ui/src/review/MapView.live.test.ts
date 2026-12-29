@@ -29,14 +29,12 @@ const baseMap = (): MapReport => ({
       statement: 'The command line.',
     },
   ],
-  constraints: [
+  invariants: [
     {
-      entity: 'constraint.pure_model',
-      category: 'architecture',
+      entity: 'invariant.pure_model',
+      category: 'consistency',
       statement: 'The model stays pure.',
     },
-  ],
-  invariants: [
     { entity: 'invariant.safe_io', category: 'safety', statement: 'Confine workspace reads.' },
   ],
   local_invariants: 4,
@@ -74,15 +72,13 @@ it('renders the pin status and the rule statements, without the boundaries the o
 it('keeps the active modes, premise and workload with the rule they limit', () => {
   const rendered = render({
     ...baseMap(),
-    constraints: [
+    invariants: [
       {
-        entity: 'constraint.offline',
+        entity: 'invariant.offline',
         statement: 'Keep the job on this host.',
         scope: ['tasks'],
         holds_in: [{ mode: ['disconnected'] }],
       },
-    ],
-    invariants: [
       {
         entity: 'invariant.durable',
         statement: 'Wait for sync.',
@@ -92,10 +88,10 @@ it('keeps the active modes, premise and workload with the rule they limit', () =
       },
     ],
   });
-  const [constraints, invariants] = rendered.split('Wait for sync.');
-  expect(constraints).toContain('component.tasks');
-  expect(constraints).toContain('disconnected');
-  expect(constraints).not.toContain('assumption.storage');
+  const [offline, durable] = rendered.split('Wait for sync.');
+  expect(offline).toContain('component.tasks');
+  expect(offline).toContain('disconnected');
+  expect(offline).not.toContain('assumption.storage');
   for (const detail of [
     'A receipt alone never confirms a job.',
     'Holds only when',
@@ -104,6 +100,6 @@ it('keeps the active modes, premise and workload with the rule they limit', () =
     'local',
     'assumption.storage',
   ]) {
-    expect(invariants).toContain(detail);
+    expect(durable).toContain(detail);
   }
 });
