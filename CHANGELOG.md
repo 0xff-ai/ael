@@ -296,6 +296,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that AEL no longer has, such as `constraint.wal_only`. `ael check` warns about them and
   `ael pin` removes and lists them. Before, both stopped with an error, and the
   entries had to be deleted by hand.
+- Test detection recognizes `test_log`, `googletest` and `sqlx` attributes in Rust,
+  `[DataTestMethod]` and `[TestCaseSource]` in C#, and follows Go's `go test`
+  naming rule for `Test`, `Benchmark` and `Fuzz` entries.
+- The npm launcher skips network-interface enumeration when checking for glibc
+  on Linux, and the staged npm README links `EVOLUTION.md` to GitHub.
 
 ## [0.3.0] - 2026-12-16
 
