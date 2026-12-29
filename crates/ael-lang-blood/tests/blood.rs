@@ -2215,6 +2215,40 @@ fn a_newline_before_pattern_alternatives_does_not_start_a_closure() {
 }
 
 #[test]
+fn handlers_after_is_are_outside_even_the_last_pattern_alternative() {
+    let i = REGISTRY.test_index(&[
+        ("policy.blood", "pub fn allowed(v: bool) -> bool { v }"),
+        (
+            "check.blood",
+            "fn check() -> bool { read(false)? is true catch { _ => allowed(false) } }
+            fn either() -> bool { read(false)? is true | false catch { _ => allowed(true) } }
+            fn negative() -> bool { num(false)? is -1 catch { _ => allowed(false) } }
+            fn chain(m: Option<bool>) -> bool {
+                m is .Some(allowed) && num(allowed)? is 1 catch {
+                    _ => allowed(true)
+                }
+            }
+            fn nested(m: Option<bool>) -> bool {
+                if (m is .Some(allowed) &&
+                    apply(false) |v: bool| num(v)? is 1 catch { _ => true }) {
+                    allowed
+                } else { false }
+            }
+            fn check_try(m: Option<bool>, expected: Result<i64, Fault>) -> bool {
+                m is .Some(allowed) && num(allowed)? == 1 &&
+                    expected == try num(allowed) catch { _ => allowed(true) }
+            }",
+        ),
+    ]);
+    let sites: Vec<_> = i
+        .file_imports("check.blood")
+        .filter(|s| i.resolve_import_targets(s) == ["policy.blood"])
+        .map(ael_ast::SymbolSpan::start_line)
+        .collect();
+    assert_eq!(sites, [1, 2, 3, 6, 17]);
+}
+
+#[test]
 fn comparisons_after_is_are_outside_the_pattern() {
     let i = REGISTRY.test_index(&[
         ("policy.blood", "pub fn allowed(v: bool) -> bool { v }"),

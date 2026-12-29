@@ -24,11 +24,33 @@ impl ImportData for BindingNamespace {
     }
 }
 
+// Blood catches the whole operator chain. The grammar attaches the handler to its last operand.
+fn before_catch(mut tail: Node<'_>) -> Option<usize> {
+    // Follow operators only: a trailing closure can end with its own catch.
+    while tail.kind() != "catch_expr" {
+        tail = match tail.kind() {
+            "binary_expr" if !tail.has_child_kind("??") => tail.child_by_field_name("right")?,
+            "unary_expr" => tail.first_named()?,
+            "try_result_expr" => tail.child_by_field_name("operand")?,
+            _ => return None,
+        };
+    }
+    while tail.kind() == "catch_expr" {
+        tail = tail.child_by_field_name("value")?;
+    }
+    Some(tail.end_byte())
+}
+
 // A positive `is` exports to && and the true branch. Only a directly negated `is` exports to ||.
 fn condition_scope(mut node: Node<'_>) -> (usize, Option<Range<usize>>) {
     let mut negated = false;
     let mut chained = false;
     while let Some(parent) = node.parent() {
+        if node.kind() == "binary_expr"
+            && let Some(end) = before_catch(node)
+        {
+            return (end, None);
+        }
         match parent.kind() {
             _ if grouping(parent) => {}
             "statement" => {}
@@ -68,22 +90,32 @@ fn quote_scope(node: Node<'_>) -> Option<usize> {
         .map(|n| n.start_byte())
 }
 
-fn pattern_of(node: Node<'_>) -> Option<Node<'_>> {
-    if node.kind() != "binary_expr" || !node.has_child_kind("is") {
-        return node.child_by_field_name("pattern");
+// Comparisons and catch apply to the entire is test, even after the last alternative.
+fn pattern_bytes(mut pattern: Node<'_>) -> Range<usize> {
+    let start = pattern.start_byte();
+    while pattern.kind() == "binary_expr"
+        && let Some(next) = pattern.child_by_field_name(if pattern.has_child_kind("|") {
+            "right"
+        } else {
+            "left"
+        })
+    {
+        pattern = next;
     }
-    // The grammar puts comparisons inside the right operand of is. Only | joins patterns.
-    let mut pattern = node.child_by_field_name("right")?;
-    while pattern.kind() == "binary_expr" && !pattern.has_child_kind("|") {
-        pattern = pattern.child_by_field_name("left")?;
-    }
-    Some(pattern)
+    start..before_catch(pattern).unwrap_or_else(|| pattern.end_byte())
 }
 
 pub(super) fn in_pattern(node: Node<'_>) -> bool {
-    node.ancestors()
-        .filter_map(pattern_of)
-        .any(|pat| pat.byte_range().contains(&node.start_byte()))
+    node.ancestors().any(|parent| {
+        let field = if parent.kind() == "binary_expr" && parent.has_child_kind("is") {
+            "right"
+        } else {
+            "pattern"
+        };
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|pat| pattern_bytes(pat).contains(&node.start_byte()))
+    })
 }
 
 fn bind_pattern<'s>(
@@ -113,7 +145,11 @@ fn bind_pattern<'s>(
         _ => pattern.end_byte()..node.end_byte(),
     };
     let binder = matches!(node.kind(), "for_expr" | "comprehension");
+    let end = pattern_bytes(pattern).end;
     pattern.walk_preorder(|n| {
+        if n.start_byte() >= end {
+            return false;
+        }
         let name = match n.kind() {
             "field_initializer" if n.child_by_field_name("value").is_none() => n
                 .child_by_field_name("name")
@@ -398,7 +434,7 @@ pub(super) fn collect(
                 if node
                     .child_iter()
                     .any(|op| op.kind() == "is" && !is_call(op, src.as_bytes()))
-                    && let Some(pattern) = pattern_of(node)
+                    && let Some(pattern) = node.child_by_field_name("right")
                 {
                     bind_pattern(node, pattern, src, &mut locals, item_paths);
                 }
