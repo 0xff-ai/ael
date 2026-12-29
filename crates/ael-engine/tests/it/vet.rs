@@ -201,3 +201,92 @@ fn vet_ignores_an_interface_in_uses_that_shares_its_id_with_a_component() {
         .collect();
     assert_eq!(undeclared, [("api", "store")]);
 }
+
+#[test]
+fn vet_excludes_erased_imports_from_cycles_cohesion_one_way_divergence_and_focus() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- src/a/erased.ts
+            import type { BType } from '../b/b';
+            export type AType = BType;
+
+            //- src/a/runtime.ts
+            import { bVal } from '../b/b';
+            export const aVal = bVal;
+
+            //- src/b/b.ts
+            import type { AType } from '../a/erased';
+            import type { CType } from '../c/c';
+            export type BType = string;
+            export const bVal = 1;
+            export type Check = AType | CType;
+
+            //- src/c/c.ts
+            export type CType = number;
+
+            //- .ael/system.k
+            ael.Component("a") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/a/**")]}] }
+            ael.Component("b") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/b/**")]}] }
+            ael.Component("c") { **_doc, binds = [impl.Bind {code = [impl.Glob("src/c/**")]}] }
+        "#,
+    );
+    let mut engine = open_engine(&repo);
+    let report = engine.vet(&VetOptions::default()).unwrap();
+    assert!(report.cycles.is_empty(), "{:?}", report.cycles);
+    let [div] = report.divergences.items.as_slice() else {
+        panic!("{:?}", report.divergences.items);
+    };
+    assert_eq!(
+        (div.from.as_str(), div.to.as_str(), div.importing_files),
+        ("a", "b", 1)
+    );
+    assert_eq!(div.samples, ["src/a/runtime.ts:1"]);
+    let [one] = report.one_way_edges.items.as_slice() else {
+        panic!("{:?}", report.one_way_edges.items);
+    };
+    assert_eq!((one.from.as_str(), one.to.as_str()), ("a", "b"));
+    let stats = |r: &ael_engine::VetReport, id: &str| {
+        let row = r.cohesion.items.iter().find(|r| r.component == id).unwrap();
+        (
+            row.internal_edges,
+            row.external_edges,
+            row.fan_in,
+            row.fan_out,
+            row.in_cycle,
+        )
+    };
+    assert_eq!(
+        (
+            stats(&report, "a"),
+            stats(&report, "b"),
+            stats(&report, "c")
+        ),
+        ((0, 1, 0, 1, false), (0, 0, 1, 0, false), (0, 0, 0, 0, false))
+    );
+
+    // Focusing on `b` must not pull `c` into cohesion through an erased-only edge.
+    let focused = engine
+        .vet(&VetOptions {
+            components: vec!["b".to_owned()],
+            ..VetOptions::default()
+        })
+        .unwrap();
+    let focused_comps: Vec<_> = focused
+        .cohesion
+        .items
+        .iter()
+        .map(|r| r.component.as_str())
+        .collect();
+    assert_eq!(focused_comps, ["a", "b"]);
+
+    // Paging past the end of a non-empty section flags `past_end`.
+    let past = engine
+        .vet(&VetOptions {
+            section: Some("cohesion".to_owned()),
+            offset: 10,
+            ..VetOptions::default()
+        })
+        .unwrap();
+    assert!(past.cohesion.is_past_end());
+    assert_eq!(past.selected_section_past_end(), Some(("cohesion", 3, 3)));
+}

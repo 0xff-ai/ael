@@ -340,11 +340,8 @@ fn extract(
                         },
                         _ => DeclKind::TypeAlias,
                     };
-                    let test = tag == "function"
-                        && is_test_file
-                        && ["Test", "Benchmark", "Fuzz"]
-                            .iter()
-                            .any(|prefix| name.starts_with(prefix));
+                    let test =
+                        tag == "function" && is_test_file && is_go_test_func(node, name, source);
                     let sig = if matches!(tag, "method" | "function") {
                         node.header_before(source, body)
                     } else {
@@ -527,6 +524,52 @@ fn unquote_go_string(raw: &str) -> Option<Cow<'_, str>> {
         }
     }
     Some(Cow::Owned(String::from_utf8(decoded).ok()?))
+}
+
+/// Whether `go test` runs a top-level function: `Test*` (excluding `TestMain`) taking
+/// `*testing.T`, `Benchmark*` taking `*testing.B`, `Fuzz*` taking `*testing.F`, or `Example*`
+/// taking no parameters. The character after the prefix must not be lowercase.
+fn is_go_test_func(node: Node<'_>, name: &str, source: &str) -> bool {
+    if name == "TestMain" {
+        return false;
+    }
+    let Some(params) = node.child_by_field_name("parameters") else {
+        return false;
+    };
+    let expected = if is_go_test_prefix(name, "Test") {
+        Some("*testing.T")
+    } else if is_go_test_prefix(name, "Benchmark") {
+        Some("*testing.B")
+    } else if is_go_test_prefix(name, "Fuzz") {
+        Some("*testing.F")
+    } else if is_go_test_prefix(name, "Example") {
+        None
+    } else {
+        return false;
+    };
+    let mut param_nodes = params.named_child_iter();
+    let Some(expected_type) = expected else {
+        return param_nodes.next().is_none() && node.child_by_field_name("result").is_none();
+    };
+    let (Some(param), None) = (param_nodes.next(), param_nodes.next()) else {
+        return false;
+    };
+    // Reject grouped names like `func TestX(a, b *testing.T)` and variadic params.
+    if param.kind() != "parameter_declaration" {
+        return false;
+    }
+    let mut cursor = param.walk();
+    if param.children_by_field_name("name", &mut cursor).count() > 1 {
+        return false;
+    }
+    param
+        .child_by_field_name("type")
+        .is_some_and(|ty| ty.text(source).split_whitespace().collect::<String>() == expected_type)
+}
+
+fn is_go_test_prefix(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|rest| !rest.starts_with(char::is_lowercase))
 }
 
 fn go_is_exported(name: &str) -> bool {

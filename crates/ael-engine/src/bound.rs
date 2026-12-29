@@ -92,11 +92,7 @@ impl<'a> AnchorResolution<'a> {
         index: &'a SymbolIndex,
         sym: &SymbolRef,
     ) -> (Self, Vec<&'a SymbolSpan>) {
-        let matches: Vec<&'a SymbolSpan> = index
-            .resolve_verification_target_in(None, &sym.name)
-            .into_iter()
-            .filter(|span| span.is_verifier_eligible())
-            .collect();
+        let matches = index.resolve_verification_targets(&sym.name);
         let resolution = Self::classify(&matches);
         (resolution, matches)
     }
@@ -121,20 +117,14 @@ impl ImportPrecedence {
 }
 
 /// Static empty file scope used when a component declares no ownership files.
-static EMPTY_FILES: BTreeSet<String> = BTreeSet::new();
+pub(crate) static EMPTY_FILES: BTreeSet<String> = BTreeSet::new();
 
 /// Resolve a `Component`'s `impl.Symbol(...)` ownership claim against every production declaration.
 pub(crate) fn resolve_component_symbol<'a>(
     index: &'a SymbolIndex,
     sym: &SymbolRef,
 ) -> (AnchorResolution<'a>, Vec<&'a SymbolSpan>) {
-    let matches: Vec<&SymbolSpan> = index
-        .resolve_scoped_in(&EMPTY_FILES, &sym.name)
-        .into_iter()
-        .filter(|span| span.is_production())
-        .collect();
-    let resolution = AnchorResolution::classify(&matches);
-    (resolution, matches)
+    AnchorResolution::resolve_scoped_ref(index, &EMPTY_FILES, sym)
 }
 
 fn insert_scope(map: &mut BTreeMap<EntityKey, usize>, key: EntityKey, spec: usize) {

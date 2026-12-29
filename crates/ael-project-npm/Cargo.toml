@@ -8,8 +8,6 @@ description = "Shared npm, pnpm-workspace, and tsconfig ProjectModel for npm-eco
 
 [dependencies]
 ael-ast.workspace = true
-blake3.workspace = true
-globset.workspace = true
 json-strip-comments.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true

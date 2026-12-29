@@ -216,29 +216,18 @@ fn is_inner_cfg_test(node: Node<'_>, source: &str) -> bool {
 }
 
 fn is_test_attr_node(path: Node<'_>, source: &str) -> bool {
-    // Fast path for plain `#[test]` / `#[bench]` / `#[rstest]` / `#[test_case]` / `#[wasm_bindgen_test]` identifiers.
     if path.child_count() == 0 {
         return matches!(
             path.text(source),
-            "test" | "bench" | "rstest" | "test_case" | "wasm_bindgen_test"
+            "test" | "bench" | "rstest" | "test_case" | "test_matrix" | "wasm_bindgen_test"
         );
     }
     let text = use_path(path, source);
-    let trimmed = text.trim_start_matches("::");
+    let leaf = text.rsplit("::").next().unwrap_or(&text);
     matches!(
-        trimmed,
-        "test"
-            | "bench"
-            | "tokio::test"
-            | "async_std::test"
-            | "rstest"
-            | "rstest::rstest"
-            | "test_case"
-            | "test_case::test_case"
-            | "actix_rt::test"
-            | "actix_web::test"
-            | "wasm_bindgen_test"
-    ) || (trimmed.starts_with("core::prelude::") && trimmed.ends_with("::test"))
+        leaf,
+        "test" | "bench" | "rstest" | "test_case" | "test_matrix" | "wasm_bindgen_test"
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

@@ -618,6 +618,9 @@ impl<'a> ImpactSnapshot<'a> {
                     }
                 }
             } else {
+                if imp.is_erased_import() {
+                    continue;
+                }
                 let outcome = self.side.index.resolve_import_for_scan_outcome(imp);
                 for (dest, _route) in outcome.resolution.reachable_files(imp) {
                     let dest_file = normalize_repo_path(&dest.file).into_owned();

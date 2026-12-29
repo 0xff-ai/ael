@@ -16,4 +16,3 @@ workspace = true
 
 [dev-dependencies]
 ael-ast = { workspace = true, features = ["test-support"] }
-rstest.workspace = true
