@@ -184,15 +184,8 @@ define_rules! {
         slug: "spec/invalid-waiver",
         category: Spec,
         statement: "Fires when a `Change` waiver does not name exactly one waivable rule slug, or its `scope` is empty.",
-        fix: "Name one waivable rule slug per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unbound-file`, `bind/unbound-symbol`, `drift/verifier-modified`, `drift/label-modified`, `pin/needs-update`.",
+        fix: "Name one waivable rule slug per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unbound-file`, `bind/unbound-symbol`, `drift/verifier-modified`, `drift/label-modified`, `lint/unused-regime-field`, `pin/needs-update`.",
         escalate: "Ask a maintainer to fix the underlying violation in the design instead of waiving it.",
-    },
-    SpecConfigGate => {
-        slug: "spec/config-gate",
-        category: Spec,
-        statement: "Fires when a `when` gate's `any_of` lists a value missing from the target `Config`'s `values`; a `Config` with no `values` accepts any value.",
-        fix: "Update the `when` ConfigGate `any_of` to reference only values declared in the target `Config.values`.",
-        escalate: "Escalate if a new configuration mode needs to be added to `Config.values`.",
     },
     SpecSchema => {
         slug: "spec/schema",
@@ -369,6 +362,13 @@ define_rules! {
         fix: "Create or link an active `Change` motivated by the challenged `Assumption`, or resolve the assumption challenge.",
         escalate: "Ask the owner to decide whether to accept the broken assumption or migrate away from it.",
     },
+    LintUnusedRegimeField => {
+        slug: "lint/unused-regime-field",
+        category: Lint,
+        statement: "Fires when a repository's `ael.Regime` extension declares a field that no `holds_in` sets.",
+        fix: "Delete the field from the `Regime` schema in `.ael/ext/`.",
+        escalate: "Ask the owner which guarantee depends on this condition, and state it in that guarantee's `holds_in`.",
+    },
     IndexManifestRejected => {
         slug: "index/manifest-rejected",
         category: Index,
@@ -401,7 +401,9 @@ impl Rule {
             | Self::BindUnboundFile
             | Self::BindUnboundSymbol
             | Self::DriftVerifierModified
-            | Self::DriftLabelModified => false,
+            | Self::DriftLabelModified
+            // No entity to scope a waiver to.
+            | Self::LintUnusedRegimeField => false,
             _ => self.category().is_waivable(),
         }
     }

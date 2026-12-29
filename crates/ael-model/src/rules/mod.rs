@@ -1,7 +1,6 @@
 //! Static model, architecture, and lint rules evaluated over a compiled semantic graph.
 
 mod call;
-mod config_gate;
 mod effect;
 mod forbidden;
 mod invariant;
@@ -78,7 +77,6 @@ impl<'a> RuleRunner<'a> {
     /// Run all static model, architecture, and lint rules against the compiled graph.
     pub(crate) fn run_all(&mut self) {
         self.check_component_dependencies();
-        self.check_config_gates();
         self.check_visibility();
         self.check_forbidden_deps();
         self.check_undeclared_calls();
@@ -146,8 +144,8 @@ impl<'a> InvariantScope<'a> {
     /// In scope means any of:
     /// - `enforcer` is a scope target, or its owning component lies in a scoped component's
     ///   subtree;
-    /// - a component that implements a scoped interface, or whose subtree owns a scoped state,
-    ///   config or operation;
+    /// - a component that implements a scoped interface, or whose subtree owns a scoped state
+    ///   or operation;
     /// - an interface implemented by a component in a scoped subtree, or used by an operation
     ///   that is a scope target, belongs to a scoped subtree, or reads or writes a scoped state;
     /// - an operation that reads or writes a scoped state, or whose interface is scoped;
@@ -178,23 +176,19 @@ impl<'a> InvariantScope<'a> {
                 {
                     return true;
                 }
-                let has_owned_scope_target = self.scope_targets.iter().any(|target| {
-                    matches!(
-                        target.kind,
-                        EntityKind::State | EntityKind::Config | EntityKind::Operation
-                    )
-                });
+                let has_owned_scope_target = self
+                    .scope_targets
+                    .iter()
+                    .any(|target| matches!(target.kind, EntityKind::State | EntityKind::Operation));
                 if !has_owned_scope_target {
                     return false;
                 }
                 let enforcer_subtree = graph.component_subtree(enforcer);
                 self.scope_targets.iter().any(|target| {
-                    matches!(
-                        target.kind,
-                        EntityKind::State | EntityKind::Config | EntityKind::Operation
-                    ) && graph
-                        .owning_component(target)
-                        .is_some_and(|owner| enforcer_subtree.contains(&owner))
+                    matches!(target.kind, EntityKind::State | EntityKind::Operation)
+                        && graph
+                            .owning_component(target)
+                            .is_some_and(|owner| enforcer_subtree.contains(&owner))
                 })
             }
             EntityBody::Interface(_) => {

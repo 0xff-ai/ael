@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::render::{
-    format_component_forbid_context, format_component_use_context, kind_label,
+    format_component_forbid_context, format_component_use_context, holds_in_detail, kind_label,
     write_compile_warning_banner, write_tradeoff_bullet,
 };
 use ael_engine::ShowReport;
@@ -23,6 +23,12 @@ pub fn show(report: &ShowReport) -> String {
                     entity.key,
                     entity.headline().unwrap_or("")
                 );
+                if let Some(condition) = holds_in_detail(entity.holds_in()) {
+                    let _ = writeln!(out, "  - {}", condition.text);
+                    for regime in &condition.children {
+                        let _ = writeln!(out, "    - {regime}");
+                    }
+                }
             }
         }
         ShowReport::Query { query, matches, .. } => {

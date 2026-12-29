@@ -1,5 +1,5 @@
 // Blast radius: what one operation touches. Reads feed the operation plate from the left,
-// writes leave it to the right; effects, gates and what its calls reach sit underneath.
+// writes leave it to the right; effects and what its calls reach sit underneath.
 import type { Graph } from '../ael/graph';
 import { type EntityKey, keyOf } from '../ael/keys';
 import type { Effect, OperationFootprint, OperationSpec } from '../ael/schema';
@@ -32,7 +32,6 @@ export const BLAST_RADIUS_FIELDS = [
   'writes',
   'calls',
   'effects',
-  'when',
 ] as const satisfies readonly (keyof OperationSpec)[];
 
 const SIDE = 200;
@@ -66,7 +65,6 @@ interface BlastSections {
   writes: Label[];
   /** Direct and forbidden effect stamps. */
   effects: Label[];
-  gates: Label[];
   calls: Label[];
   /** Reached only through calls. */
   viaReads: Label[];
@@ -153,7 +151,6 @@ export function layoutBlastRadius(
     reads: side(reads, 'Reads', 'right'),
     writes: side(writes, 'Writes', 'left'),
     effects: [],
-    gates: [],
     calls: [],
     viaReads: [],
     viaWrites: [],
@@ -169,14 +166,8 @@ export function layoutBlastRadius(
   const viaEffects = (footprint?.transitive_effects ?? []).filter(
     (e) => !directEffects.includes(e),
   );
-  const gates = spec.when ?? [];
   const hasEffects = directEffects.length > 0 || (spec.effects?.forbids ?? []).length > 0;
-  const tiers = ['Effects', 'Gated by', 'Via calls'].filter(
-    (t) =>
-      (t === 'Effects' && hasEffects) ||
-      (t === 'Gated by' && gates.length > 0) ||
-      t === 'Via calls',
-  );
+  const tiers = hasEffects ? ['Effects', 'Via calls'] : ['Via calls'];
   const lane = labelLane(tiers, measure);
 
   const stampRow = (effects: { e: Effect; tone: StampTone }[], x: number, y: number) => {
@@ -222,17 +213,6 @@ export function layoutBlastRadius(
       );
       sections.effects = out;
       y = bottom + ROW_GAP;
-    } else if (tier === 'Gated by') {
-      for (const gate of gates) {
-        const config = ref(gate.config, lane, y);
-        const values = add(
-          textLabel(gate.any_of.join(', '), 'note', config.box.x + config.box.w + GAP, y, measure, {
-            h: REF_H,
-          }),
-        );
-        sections.gates.push(config, values);
-        y += REF_H + ROW_GAP;
-      }
     } else if (calls.length + viaReads.length + viaWrites.length + viaEffects.length === 0) {
       add(textLabel('no calls declared', 'note', lane, y, measure, { h: REF_H }));
       y += REF_H + ROW_GAP;

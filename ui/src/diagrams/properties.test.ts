@@ -93,7 +93,6 @@ const invRefGen = shortWordGen.map((id) => ({ kind: 'invariant' as const, id }))
 const reqRefGen = shortWordGen.map((id) => ({ kind: 'requirement' as const, id }));
 const measureRefGen = shortWordGen.map((id) => ({ kind: 'measure' as const, id }));
 const flowRefGen = shortWordGen.map((id) => ({ kind: 'flow' as const, id }));
-const configRefGen = shortWordGen.map((id) => ({ kind: 'config' as const, id }));
 const decisionRefGen = shortWordGen.map((id) => ({ kind: 'decision' as const, id }));
 
 function minimalGraph(details: ShowEntityDetail[] = []): Graph {
@@ -278,21 +277,12 @@ describe('Hegel properties: diagram layouts', () => {
       const calls = tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 3 }));
       const directHas: Effect[] = tc.draw(uniqueEffectsGen);
       const directForbids: Effect[] = tc.draw(uniqueEffectsGen);
-      const gateCount = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
-      const when = [];
-      for (let i = 0; i < gateCount; i++) {
-        when.push({
-          config: tc.draw(configRefGen),
-          any_of: tc.draw(gs.arrays(shortWordGen, { minSize: 1, maxSize: 3 })),
-        });
-      }
       const spec: OperationSpec = {
         component: { kind: 'component', id: 'c0' },
         reads,
         writes,
         calls,
         effects: { has: directHas, forbids: directForbids },
-        when,
       };
       const hasFootprint = tc.draw(gs.booleans());
       const footprint: OperationFootprint | undefined = hasFootprint

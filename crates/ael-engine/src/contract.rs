@@ -996,7 +996,7 @@ fn collect_requirements<'a>(
             } else {
                 ScopeLevel::Symbol
             },
-            when: entity.config_gates().to_vec(),
+            holds_in: entity.holds_in().clone(),
             assumes: Vec::new(),
             bounds: graph.bounds_for_entity(key),
         });

@@ -26,7 +26,7 @@ const REASONED: Record<string, readonly string[]> = {
     'operation.rdb::bgsave_cmd',
     'state.rdb::rdb_child',
     'flow.command_lifecycle',
-    'config.aof::appendfsync',
+    'invariant.aof_always_durable',
   ],
 };
 

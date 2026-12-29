@@ -124,7 +124,7 @@ impl<'a> ContextBuilder<'a> {
     }
 
     /// Build a deterministic 2-hop context envelope with live code coordinates, optional inline
-    /// snippets, transitive operation footprints and active config gates.
+    /// snippets, and transitive operation footprints.
     #[must_use]
     pub fn build(self, queries: &[String]) -> ContextEnvelope {
         let scope = self.options.scope;

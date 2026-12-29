@@ -48,7 +48,7 @@ fn all_four_fixture_specs_compile_with_zero_errors() {
     let cases = [
         ("kubernetes", "controller"),
         ("redis", "redis_command"),
-        ("sqlite", "pragma"),
+        ("sqlite", "file_format"),
         ("stripe", "payment_endpoint"),
     ];
 

@@ -29,6 +29,7 @@ describe('passage', () => {
       for (const f of present) expect(listed.has(f)).toBe(true);
       const sheet = classifyFields(d.entity);
       const body = [
+        ...sheet.heading,
         ...sheet.prose.map((p) => p.field),
         ...sheet.table.map((r) => r.field),
         ...sheet.section,
@@ -38,11 +39,25 @@ describe('passage', () => {
     }
   });
 
-  it('full inlines everything but the id, headline the statement alone', () => {
+  it('full inlines everything but the id, headline the statement and when it holds', () => {
     for (const [, d] of all) {
       expect(passage(d, 'full').folded.map((f) => f.field)).toEqual(['id']);
-      expect(passage(d, 'headline').inline.map((b) => b.field)).toEqual(['statement']);
+      const headline = passage(d, 'headline').inline.map((b) => b.field);
+      const conditional = presentFields(d).includes('body.holds_in');
+      expect(headline).toEqual(conditional ? ['statement', 'body.holds_in'] : ['statement']);
     }
+  });
+
+  it('writes when a guarantee holds right after its statement, at every density', () => {
+    const conditional = all.filter(([, d]) => presentFields(d).includes('body.holds_in'));
+    expect(conditional.length).toBeGreaterThan(0);
+    for (const [, d] of conditional)
+      for (const density of DENSITIES)
+        expect(
+          passage(d, density)
+            .inline.slice(0, 2)
+            .map((b) => b.field),
+        ).toEqual(['statement', 'body.holds_in']);
   });
 
   it('prose inlines statement, description and rationale in that order, ahead of the body', () => {

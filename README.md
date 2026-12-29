@@ -249,20 +249,20 @@ Layers import strictly downward, keeping the core small while letting any reposi
 └───────────────────────┘ └───────────────────────┘ └────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Core   ael                                                                │
-│  Context (`System`, `Term`) + 13 core kinds across the four facets         │
+│  Context (`System`, `Term`) + 12 core kinds across the four facets         │
 └────────────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Base   ael.base                                                           │
-│  Shared fields (Documented, Entity), typed Refs, ConfigGate, and Bound     │
+│  Shared fields (Documented, Entity), typed Refs, and Bound                 │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Layer | Primitives | Role |
 | --- | --- | --- |
 | **Context** | `System`, `Term` | Optional, anonymous system identity, scope, and canonical domain terms preceding the four facets. |
-| **Intent** | `Requirement`, `Constraint`, `Invariant`, `Measure` | What the system delivers, external limits, invariants, measured bounds. |
+| **Intent** | `Requirement`, `Constraint`, `Invariant`, `Measure` | What the system delivers, external limits, invariants, the regimes they hold in, measured bounds. |
 | **Architecture** | `Component`, `Interface`, `State` | Subsystems, dependency boundaries (`uses`, `forbids`), APIs, owned state. |
-| **Behavior** | `Operation`, `Flow`, `Config` | Entry points, `pre`/`post`/`errors`, runtime effects, flows, feature gates. |
+| **Behavior** | `Operation`, `Flow` | Entry points, `pre`/`post`/`errors`, runtime effects, flows. |
 | **Reasoning** | `Decision`, `Tradeoff`, `Assumption` | Why the design exists, rejected alternatives, tensions, premises. |
 
 See `ael doc overview` for `.ael/` directory layout and multi-file subsystem splitting.

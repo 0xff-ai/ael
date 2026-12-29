@@ -2,13 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Write as _};
 
 use ael_model::diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange};
-use ael_model::{Change, Diagnostic, EntityKey, Rule, Severity, UnusedWaiver, WaivedDiagnostic};
+use ael_model::{
+    Change, Diagnostic, EntityKey, Regime, Rule, Severity, UnusedWaiver, WaivedDiagnostic,
+};
 use askama::Template;
+use serde::Deserialize as _;
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 
 use crate::FailOn;
-use crate::render::code_list;
+use crate::render::{code_list, format_regime};
 use ael_engine::{DiffReport, DiffTarget, GitRev, PinnedChangeKind, PinnedChangeStatus};
 
 /// Keep authored text inside a single Markdown item, including multiline statements.
@@ -54,6 +57,18 @@ fn review_names(report: &DiffReport) -> BTreeMap<&EntityKey, String> {
     titles
 }
 
+/// Render a `holds_in` value as one condition per alternative.
+fn regimes(value: Option<&Value>) -> String {
+    let regimes: BTreeSet<Regime> = value
+        .and_then(|value| BTreeSet::deserialize(value).ok())
+        .unwrap_or_default();
+    if regimes.is_empty() {
+        return "always".into();
+    }
+    let conditions: Vec<_> = regimes.iter().map(format_regime).collect();
+    format!("when {}", conditions.join(", or when "))
+}
+
 fn field_delta(field: &FieldChange) -> String {
     fn values(value: Option<&Value>) -> &[Value] {
         match value {
@@ -61,6 +76,15 @@ fn field_delta(field: &FieldChange) -> String {
             Some(item) => std::slice::from_ref(item),
             None => &[],
         }
+    }
+    if field.field == "holds_in" {
+        // Code spans cannot hold escaped text, so authored values are shown without them.
+        let plain = |value| escape(regimes(value).replace('`', ""));
+        return format!(
+            "**Condition changed** — {} → {}",
+            plain(field.before.as_ref()),
+            plain(field.after.as_ref())
+        );
     }
     let before = values(field.before.as_ref());
     let after = values(field.after.as_ref());
@@ -777,6 +801,13 @@ fn format_added_or_removed(
 
 fn format_field_change_lines(fc: &FieldChange) -> Vec<String> {
     let mut lines = Vec::new();
+    if fc.field == "holds_in" {
+        return vec![
+            "  - `holds_in`:".into(),
+            format!("    - before: {}", regimes(fc.before.as_ref())),
+            format!("    - after: {}", regimes(fc.after.as_ref())),
+        ];
+    }
     match (fc.before.as_ref(), fc.after.as_ref()) {
         (Some(Value::Array(before)), Some(Value::Array(after))) => {
             let left: Vec<String> = before.iter().map(|v| compact_json(Some(v))).collect();

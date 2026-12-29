@@ -33,6 +33,14 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Invariants and constraints can state when they hold. Declare the settings that
+  matter by extending `ael.Regime` in `.ael/ext/`, then list the combinations in
+  `holds_in`; any one is enough. `ael inspect`, `ael contract`, `ael map`,
+  `ael vet` and the Workbench show the condition with the statement.
+- `ael diff` reports a guarantee that now holds in fewer regimes as breaking, and
+  one that holds in more as a change.
+- `ael check` warns about a regime field that no `holds_in` uses
+  (`lint/unused-regime-field`).
 - `ael diff --fail-on=review-required` exits 1 on verifier re-pins and every
   other change that needs review, so CI can block them. `--fail-on=breaking` is
   the new spelling of `--fail-on-breaking`, which still works
@@ -54,6 +62,15 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ael diff` lists added verification gaps and waivers that need review, and no
   longer reports a diff with only those as having no breaking changes
   ([#109](https://github.com/0xff-ai/ael/issues/109)).
+
+### Removed
+
+- **Breaking:** the `Config` kind, `ConfigGate` and the `when` gates on
+  constraints, invariants, operations and flows are gone, along with
+  `spec/config-gate` and `vet/unconditioned-config-ref`. State the condition
+  with `holds_in` on the guarantee, drop gates on operations and flows, and
+  delete `config.*` entries from `.ael/ael.pins` before running `ael pin`.
+  `ael diff` cannot compare against a revision that still declares a `Config`.
 
 ### Fixed
 

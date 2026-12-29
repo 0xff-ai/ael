@@ -79,7 +79,7 @@ fn doc_index_and_topic_order_are_stable() {
 fn compact_and_full_schema_and_rule_docs_differ_as_documented() {
     let (schema, schema_full) = (markdown("schema", false), markdown("schema", true));
     assert!(schema.len() < schema_full.len());
-    for kind in ["Operation", "State", "Config"] {
+    for kind in ["Operation", "State"] {
         let method = kind.to_lowercase();
         assert!(schema.contains(&format!(
             "ref.component(slug).{method}(slug) -> ael.{kind}Ref"
@@ -186,7 +186,7 @@ fn rule_statements_and_structured_reports_are_consistent() {
 fn advisory_topics_render_in_markdown_and_json() {
     let names = "no-transitions isolated-phase missing-file-purpose missing-symbol-purpose
         unverified-entity unconnected-state invariant-without-evidence unresolved-verifier
-        unconditioned-config-ref sole-file-evidence non-public-code whole-file-tests";
+        sole-file-evidence non-public-code whole-file-tests";
     for name in names.split_whitespace() {
         let slug = format!("vet/{name}");
         assert!(markdown(&slug, false).contains(&slug));

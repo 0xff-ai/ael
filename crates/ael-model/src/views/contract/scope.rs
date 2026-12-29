@@ -131,7 +131,7 @@ impl<'a> ScopedRules<'a> {
                         rationale: entity.rationale.clone(),
                         scope,
                         via,
-                        when: entity.config_gates().to_vec(),
+                        holds_in: entity.holds_in().clone(),
                         assumes: reference_ids(premises),
                         bounds: graph.bounds_for_entity(&entity.key),
                     }

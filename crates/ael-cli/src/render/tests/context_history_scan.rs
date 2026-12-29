@@ -333,7 +333,7 @@ security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.in
 }
 
 #[test]
-fn context_test_file_checks_reverse_lookup_pinned_badges_and_config_description() {
+fn context_test_file_checks_reverse_lookup_and_pinned_badges() {
     let (mut repo, mut engine) = engine_with(
         &kcl(r#"
 ael.Component("ledger") {
@@ -349,11 +349,6 @@ ael.Invariant("wal_before_balance") {
 ael.Operation(ref.component("ledger"), "transfer") {
     title = "Fixture", statement = "Transfer funds between accounts."
     preserves = [ref.invariant("wal_before_balance")]
-}
-
-ael.Config(ref.component("ledger"), "fsync_mode") {
-    title = "Fixture", statement = "Controls WAL durability fsync behavior."
-    description = "Sync every commit to durable disk.\nSecond line omitted from 1-line summary."
 }
 
 impl.Bind(ref.component("ledger").operation("transfer")) {
@@ -426,16 +421,6 @@ impl.Bind(ref.invariant("wal_before_balance")) {
             .entities_for_verifier_path("tests/ledger_tests.rs", index)
             .iter()
             .any(|e| e.key == inv_key)
-    );
-
-    // Component context truncates a multi-line Config `description` to one line.
-    let cmp_env = engine
-        .context(&["component.ledger".to_owned()], &ContextOptions::default())
-        .unwrap();
-    assert_md(
-        &render::context(&cmp_env),
-        &["description: Sync every commit to durable disk."],
-        &["Second line omitted from 1-line summary."],
     );
 }
 
@@ -1064,20 +1049,16 @@ fn scan_shows_declarations_only_with_symbols() {
 }
 
 #[test]
-fn transitive_footprints_show_effects_and_config_once() {
+fn transitive_footprints_show_effects_and_the_condition_of_a_guarantee() {
     let (_repo, mut engine) = engine_with(
         &kcl(r#"
 ael.Component("core") { title = "Core", statement = "Core component." }
-ael.Config(ref.component("core"), "sync_mode") {
-    title = "Sync", statement = "Synchronization mode."
-    values = ["strict", "relaxed"]
-    default = "strict"
-    set_at = "boot"
-}
+schema Regime(ael.Regime):
+    sync_mode?: ["strict" | "relaxed"]
+
 ael.Operation(ref.component("core"), "leaf") {
     title = "Leaf", statement = "Leaf operation."
     effects = ["blocking"]
-    when = [ael.ConfigGate { config = ref.component("core").config("sync_mode"), any_of = ["strict"] }]
 }
 ael.Operation(ref.component("core"), "entry") {
     title = "Entry", statement = "Entry operation."
@@ -1088,6 +1069,7 @@ ael.Invariant("durability") {
     title = "Durability", statement = "Ledger writes must flush before ack."
     category = "safety"
     scope = [ref.component("core").operation("leaf")]
+    holds_in = [Regime {sync_mode = ["strict"]}]
 }
 "#),
         &[("src/api.rs", "pub fn handle() -> usize { 1 }\n")],
@@ -1101,13 +1083,10 @@ ael.Invariant("durability") {
         &render::context(&env),
         &[
             "blocking (transitive)",
-            "`config.core::sync_mode` in [strict]",
             "invariant.durability",
+            "holds only when `sync_mode` is `strict`",
         ],
-        &[
-            "- `operation.core::entry` when:",
-            "- `operation.core::leaf` when:",
-        ],
+        &[],
     );
 }
 

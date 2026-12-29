@@ -1,6 +1,6 @@
 """Static typed reference constructors (`import ael.ref`).
 
-Write references inline as `ref.<kind>("slug")` or `ref.component("comp").operation("op")` / `.state("st")` / `.config("cfg")`.
+Write references inline as `ref.<kind>("slug")` or `ref.component("comp").operation("op")` / `.state("st")`.
 """
 import ael
 
@@ -16,7 +16,7 @@ invariant = lambda slug: str -> ael.InvariantRef { ael.InvariantRef { id = slug 
 # Build a typed `MeasureRef` for `ael.Measure("<slug>")`.
 measure = lambda slug: str -> ael.MeasureRef { ael.MeasureRef { id = slug } }
 
-# Build a typed `ComponentRef` for `ael.Component("<slug>")` (exposes `.operation()`, `.state()`, `.config()`).
+# Build a typed `ComponentRef` for `ael.Component("<slug>")` (exposes `.operation()`, `.state()`).
 component = lambda slug: str -> ael.ComponentRef { ael.ComponentRef { id = slug } }
 
 # Build a typed `InterfaceRef` for `ael.Interface("<slug>")`.

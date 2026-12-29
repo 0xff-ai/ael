@@ -8,7 +8,7 @@ pub use anchors::*;
 pub use vocab::*;
 
 use std::borrow::Borrow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
@@ -33,6 +33,10 @@ pub enum ModelParseError {
     InvalidEntityKey { input: String, reason: &'static str },
     #[error("bound limit must be finite, got `{0}`")]
     NonFiniteFloat(String),
+    #[error("regime must set at least one field")]
+    EmptyRegime,
+    #[error("regime field `{0}` must list at least one value")]
+    EmptyRegimeField(String),
     #[error("failed to decode {entity}: {detail}")]
     DecodeSpec { entity: String, detail: String },
 }
@@ -227,7 +231,7 @@ macro_rules! define_entities {
             }
         ),+ $(,)?
     ) => {
-        /// The 13 canonical entity kinds in AEL.
+        /// The 12 canonical entity kinds in AEL.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityKind {
@@ -238,8 +242,8 @@ macro_rules! define_entities {
         }
 
         impl EntityKind {
-            /// All 13 canonical entity kinds in display order.
-            pub const ALL: [Self; 13] = [$(Self::$variant),+];
+            /// All 12 canonical entity kinds in display order.
+            pub const ALL: [Self; 12] = [$(Self::$variant),+];
 
             /// Obligations whose last verifier is protected by the semantic diff gate.
             pub const OBLIGATIONS: &'static [Self] = &[
@@ -299,7 +303,7 @@ macro_rules! define_entities {
             }
         }
 
-        /// Discriminated union of all 13 strongly typed core entity specifications.
+        /// Discriminated union of all 12 strongly typed core entity specifications.
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityBody {
@@ -391,7 +395,7 @@ define_entities! {
         spec: ConstraintSpec,
         accessor: as_constraint,
         layer: Intent,
-        fields: ["category", "scope", "when", "bounds"],
+        fields: ["category", "scope", "holds_in", "bounds"],
     },
     Invariant {
         name: "invariant",
@@ -401,7 +405,7 @@ define_entities! {
         spec: InvariantSpec,
         accessor: as_invariant,
         layer: Intent,
-        fields: ["category", "scope", "when", "bounds", "assumes"],
+        fields: ["category", "scope", "holds_in", "bounds", "assumes"],
     },
     Measure {
         name: "measure",
@@ -461,7 +465,7 @@ define_entities! {
         fields: [
             "component", "interface", "calls", "effects",
             "reads", "writes", "pre", "post", "errors",
-            "when", "satisfies", "preserves",
+            "satisfies", "preserves",
         ],
     },
     Flow {
@@ -474,18 +478,8 @@ define_entities! {
         layer: Behavior,
         fields: [
             "mode", "trigger", "watches", "recovers", "steps",
-            "effects", "when", "satisfies", "preserves",
+            "effects", "satisfies", "preserves",
         ],
-    },
-    Config {
-        name: "config",
-        schema: "Config",
-        ref_alias: ConfigRef,
-        tag: ConfigTag,
-        spec: ConfigSpec,
-        accessor: as_config,
-        layer: Behavior,
-        fields: ["component", "set_at", "values", "default"],
     },
     Decision {
         name: "decision",
@@ -822,15 +816,61 @@ macro_rules! define_ref_union {
     };
 }
 
-/// Conditional activation gate referencing one `Config` knob and its active values.
-#[serde_as]
+/// Set of conditions under which a guarantee holds: a repository's extension of `ael.Regime`
+/// (`schema/ael/intent.k`).
+///
+/// Maps each field to its accepted values. A system is in the regime if, for every field, its
+/// value is one of those listed. A field that is not in the map is unconstrained. Field names are
+/// data because each repository declares its own.
+///
+/// Holds at least one field, and at least one value per field: an empty regime would match every
+/// system and an empty field none. Both levels are sorted sets, so declaration order affects
+/// neither equality nor output.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "BTreeMap<String, Option<BTreeSet<String>>>")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConfigGate {
-    pub config: ConfigRef,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub any_of: Vec<String>,
+#[cfg_attr(
+    feature = "schema",
+    schemars(with = "BTreeMap<String, BTreeSet<String>>")
+)]
+pub struct Regime(BTreeMap<String, BTreeSet<String>>);
+
+impl Regime {
+    /// Accepted values by field, in field name order.
+    #[must_use]
+    pub const fn fields(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        &self.0
+    }
+
+    /// True iff every system in `other` is also in `self`.
+    #[must_use]
+    pub fn covers(&self, other: &Self) -> bool {
+        self.0.iter().all(|(field, accepted)| {
+            other
+                .0
+                .get(field)
+                .is_some_and(|values| values.is_subset(accepted))
+        })
+    }
+}
+
+impl TryFrom<BTreeMap<String, Option<BTreeSet<String>>>> for Regime {
+    type Error = ModelParseError;
+
+    /// Drops `None` fields, which KCL emits for an optional attribute set to `None`.
+    fn try_from(raw: BTreeMap<String, Option<BTreeSet<String>>>) -> Result<Self, Self::Error> {
+        let fields: BTreeMap<_, _> = raw
+            .into_iter()
+            .filter_map(|(field, values)| Some((field, values?)))
+            .collect();
+        if fields.is_empty() {
+            return Err(ModelParseError::EmptyRegime);
+        }
+        if let Some((field, _)) = fields.iter().find(|(_, values)| values.is_empty()) {
+            return Err(ModelParseError::EmptyRegimeField(field.clone()));
+        }
+        Ok(Self(fields))
+    }
 }
 
 /// Quantitative threshold bound to a canonical `Measure`.
@@ -1136,9 +1176,10 @@ pub struct ConstraintSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub scope: Vec<EntityKey>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Regimes in which the guarantee holds; any one is enough. Empty means it always holds.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub when: Vec<ConfigGate>,
+    pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub bounds: Vec<Bound>,
@@ -1155,9 +1196,10 @@ pub struct InvariantSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub scope: Vec<EntityKey>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Regimes in which the guarantee holds; any one is enough. Empty means it always holds.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub when: Vec<ConfigGate>,
+    pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub bounds: Vec<Bound>,
@@ -1181,11 +1223,10 @@ pub struct MeasureSpec {
 
 define_ref_union! {
     /// Concrete target-owned entity referenced by [`ComponentUse::parts`]
-    /// (`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`).
-    pub enum UsePart ("Use.parts must be operation, state, or config") {
+    /// (`OperationRef | StateRef`, matching `schema/ael/arch.k`).
+    pub enum UsePart ("Use.parts must be operation or state") {
         Operation(OperationRef),
         State(StateRef),
-        Config(ConfigRef),
     }
 }
 
@@ -1579,9 +1620,6 @@ pub struct OperationSpec {
     pub errors: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub when: Vec<ConfigGate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub satisfies: Vec<RequirementRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
@@ -1611,30 +1649,10 @@ pub struct FlowSpec {
     pub effects: EffectSpec,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub when: Vec<ConfigGate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub satisfies: Vec<RequirementRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub preserves: Vec<InvariantRef>,
-}
-
-/// Typed body of a `Config` entity (`schema/ael/behavior.k`).
-#[serde_as]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConfigSpec {
-    pub component: ComponentRef,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub set_at: ConfigTiming,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub values: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub default: Option<String>,
 }
 
 /// Typed body of a `Decision` entity (`schema/ael/reasoning.k`).
@@ -2069,15 +2087,15 @@ impl Entity {
         (!self.statement.is_empty()).then_some(self.statement.as_str())
     }
 
-    /// Conditional `when` configuration gates declared on a `Constraint`, `Invariant`, `Operation`, or `Flow`.
+    /// Regimes in which this `Constraint` or `Invariant` holds; any one is enough. Empty if it
+    /// always holds, and for every other kind.
     #[must_use]
-    pub fn config_gates(&self) -> &[ConfigGate] {
+    pub const fn holds_in(&self) -> &BTreeSet<Regime> {
+        static ALWAYS: BTreeSet<Regime> = BTreeSet::new();
         match &self.body {
-            EntityBody::Constraint(c) => &c.when,
-            EntityBody::Invariant(i) => &i.when,
-            EntityBody::Operation(o) => &o.when,
-            EntityBody::Flow(f) => &f.when,
-            _ => &[],
+            EntityBody::Constraint(c) => &c.holds_in,
+            EntityBody::Invariant(i) => &i.holds_in,
+            _ => &ALWAYS,
         }
     }
 
@@ -2113,11 +2131,6 @@ impl Entity {
                 refs.push((rel.clone(), r.key()));
             }
         }
-        let push_gates = |refs: &mut Vec<(EdgeRel, EntityKey)>, gates: &[ConfigGate]| {
-            for g in gates {
-                refs.push((EdgeRel::When, g.config.key()));
-            }
-        };
         let push_bounds = |refs: &mut Vec<(EdgeRel, EntityKey)>, bounds: &[Bound]| {
             for b in bounds {
                 refs.push((EdgeRel::Bounds, b.measure.key()));
@@ -2130,12 +2143,10 @@ impl Entity {
             }
             EntityBody::Constraint(c) => {
                 push_keys(&mut refs, EdgeRel::Scope, &c.scope);
-                push_gates(&mut refs, &c.when);
                 push_bounds(&mut refs, &c.bounds);
             }
             EntityBody::Invariant(i) => {
                 push_keys(&mut refs, EdgeRel::Scope, &i.scope);
-                push_gates(&mut refs, &i.when);
                 push_bounds(&mut refs, &i.bounds);
                 push_typed(&mut refs, EdgeRel::Assumes, &i.assumes);
             }
@@ -2185,7 +2196,6 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Calls, &o.calls);
                 push_typed(&mut refs, EdgeRel::Reads, &o.reads);
                 push_typed(&mut refs, EdgeRel::Writes, &o.writes);
-                push_gates(&mut refs, &o.when);
                 push_typed(&mut refs, EdgeRel::Satisfies, &o.satisfies);
                 push_typed(&mut refs, EdgeRel::Preserves, &o.preserves);
             }
@@ -2203,12 +2213,8 @@ impl Entity {
                         refs.push((EdgeRel::Steps, err_target.entity_key()));
                     }
                 }
-                push_gates(&mut refs, &f.when);
                 push_typed(&mut refs, EdgeRel::Satisfies, &f.satisfies);
                 push_typed(&mut refs, EdgeRel::Preserves, &f.preserves);
-            }
-            EntityBody::Config(c) => {
-                refs.push((EdgeRel::Component, c.component.key()));
             }
             EntityBody::Decision(d) => {
                 push_keys(&mut refs, EdgeRel::MotivatedBy, &d.motivated_by);

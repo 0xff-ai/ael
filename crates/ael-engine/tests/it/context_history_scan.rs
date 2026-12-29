@@ -76,22 +76,12 @@ fn context_builds_transitive_footprints_snippets() {
                 "statement": "Append-only ledger."
             })),
             entity(json!({
-                "kind": "config",
-                "id": "core::sync_mode",
-                "component": {"kind": "component", "id": "core"},
-                "set_at": "boot",
-                "values": ["strict", "relaxed"],
-                "default": "strict",
-                "statement": "Synchronization mode."
-            })),
-            entity(json!({
                 "kind": "operation",
                 "id": "core::leaf",
                 "component": {"kind": "component", "id": "core"},
                 "statement": "Leaf operation.",
                 "writes": [{"kind": "state", "id": "core::ledger"}],
-                "effects": ["blocking"],
-                "when": [{"config": {"kind": "config", "id": "core::sync_mode"}, "any_of": ["strict"]}]
+                "effects": ["blocking"]
             })),
             entity(json!({
                 "kind": "operation",
@@ -152,7 +142,6 @@ fn context_builds_transitive_footprints_snippets() {
     );
     assert!(entry_fp.transitive_effects.contains(&Effect::Blocking));
     assert!(entry_fp.transitive_effects.contains(&Effect::Allocates));
-    assert_eq!(entry_fp.config_gates.len(), 1);
 
     // A callee's invariant is transitive for the caller.
     let essential = ctx_with(

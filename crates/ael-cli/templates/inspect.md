@@ -86,13 +86,10 @@ _Legend: {{ legend }}._
 {{- rows(items) }}
 {%- endif %}
 {%- endfor %}
-{%- if !rationale_items.is_empty() || !remaining_gates.is_empty() %}
+{%- if !rationale_items.is_empty() %}
 
 ## Rationale
 {{- rows(rationale_items) }}
-{%- for gate in remaining_gates %}
-- {{ gate }}
-{%- endfor %}
 {%- endif %}
 {%- endif %}
 {%- if let Some(view) = neighborhood %}

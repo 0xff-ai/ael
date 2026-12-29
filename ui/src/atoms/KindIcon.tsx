@@ -11,7 +11,6 @@ import {
   ScalesIcon,
   ShieldCheckIcon,
   SignpostIcon,
-  SlidersHorizontalIcon,
   TargetIcon,
 } from '@phosphor-icons/react';
 import type { EntityKind } from '../ael/keys';
@@ -27,7 +26,6 @@ const ICONS: Record<EntityKind, Icon> = {
   state: DatabaseIcon,
   operation: LightningIcon,
   flow: FlowArrowIcon,
-  config: SlidersHorizontalIcon,
   decision: SignpostIcon,
   tradeoff: ScalesIcon,
   assumption: QuestionIcon,

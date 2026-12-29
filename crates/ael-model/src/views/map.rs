@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use super::reference_ids;
 use crate::context::WorkspaceContext;
 use crate::entity::{
-    CodeRef, ComponentSpec, ConfigGate, Effect, EffectSpec, Entity, EntityBody, EntityKey,
-    EntityKind, EntityLayer,
+    CodeRef, ComponentSpec, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind,
+    EntityLayer, Regime,
 };
 use crate::graph::{Graph, ParsedBound};
 use crate::workspace::Workspace;
@@ -83,8 +83,9 @@ pub struct MapRule {
     /// A description can qualify the statement with runtime exceptions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub when: Vec<ConfigGate>,
+    /// Regimes in which the rule holds; any one is enough. Empty means it always holds.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -420,7 +421,7 @@ impl MapRule {
             category: category.to_owned(),
             statement: one_line(&entity.statement),
             description: entity.description.as_deref().map(one_line),
-            when: entity.config_gates().to_vec(),
+            holds_in: entity.holds_in().clone(),
             assumes: entity
                 .as_invariant()
                 .map(|inv| reference_ids(&inv.assumes))

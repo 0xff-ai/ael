@@ -1,6 +1,6 @@
-"""Behavior Facet — Operations, flows, and configuration (`Operation`, `Flow`, `Step`, `EffectSpec`, `Config`).
+"""Behavior Facet — Operations and flows (`Operation`, `Flow`, `Step`, `EffectSpec`).
 
-Captures boundary entry points, transitive side effects, multi-component workflows, and behavior-altering config knobs.
+Captures boundary entry points, transitive side effects, and multi-component workflows.
 """
 
 # Transitive runtime hazard tracked by `arch/forbidden-effect`.
@@ -8,9 +8,6 @@ type Effect = "blocking" | "allocates" | "io" | "unsafe"
 
 # Execution topology of a `Flow` (`recovery` requires `recovers`).
 type FlowMode = "pipeline" | "reconcile" | "loop" | "recovery"
-
-# Lifecycle phase when a `Config` knob is bound.
-type ConfigTiming = "compile" | "boot" | "dynamic"
 
 schema EffectSpec:
     """Runtime effect contract declaring direct `has` and forbidden `forbids` hazards."""
@@ -40,7 +37,6 @@ schema Operation[comp: ComponentRef, slug: str](Entity):
     pre?: [str] # Caller-side preconditions required before invocation.
     post?: [str] # Guarantees established on successful return.
     errors?: {str: str} # Map of error names/codes to failure conditions and caller semantics.
-    when?: [ConfigGate] # Config gates under which this operation is enabled.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this operation.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this operation.
 
@@ -74,37 +70,9 @@ schema Flow[slug: str](Entity):
     recovers?: [Ref] # Entities restored to a safe state (required when `mode == "recovery"`).
     steps: [OperationRef | FlowRef | ComponentRef | str | Step] # Non-empty ordered steps (bare refs, prose strings, or `ael.Step(...)`).
     effects?: [Effect] | EffectSpec # Hazards declared or transitively forbidden across all steps and `on_error` handlers. A `ComponentRef` step is not looked inside, so its operations' effects are not checked.
-    when?: [ConfigGate] # Config gates under which this flow runs.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this flow.
     preserves?: [InvariantRef] # `Invariant`s upheld by this flow's ordering or recovery semantics.
 
     check:
         len(steps) > 0, "Flows must declare at least one step"
         (recovers and len(recovers) > 0) if mode == "recovery", "Recovery flows must declare recovered targets"
-
-schema Config[comp: ComponentRef, slug: str](Entity):
-    """Configuration knob that alters behavior, invariants, or tradeoffs.
-
-    Referenced by `ConfigGate`. Both `values` and `default` may be omitted for open-ended
-    caller-supplied config strings (e.g. a policy knob with one special value and a catch-all fallback).
-
-    Examples
-    --------
-    ```kcl
-    ael.Config(ref.component("storage"), "sync_mode") {
-        set_at = "boot"
-        values = ["off", "normal", "full"]
-        default = "full"
-        statement = "Controls whether commits fsync the WAL before acknowledging callers."
-    }
-    ```
-    """
-    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
-    kind = "config"
-    component: ComponentRef = comp
-    set_at: ConfigTiming = "boot" # When bound: `"compile"`, `"boot"` (default), or `"dynamic"`.
-    values?: [str] # Valid enumerated values (validated against `default` and `ConfigGate.any_of`; omit for open-ended strings).
-    default?: str # Default value when unset (must belong to `values` if declared; omit for open-ended or unset knobs).
-
-    check:
-        default in values if (default and values), "Default value must belong to declared values"

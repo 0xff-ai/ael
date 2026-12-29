@@ -598,17 +598,12 @@ ael.Component("tasks") {
     preserves = [ref.invariant("recoverable")]
 }
 impl.Bind(ref.component("tasks")) { code = [impl.glob("src/**")] }
-ael.Config(ref.component("tasks"), "mode") {
-    title = "Mode", statement = "Select the delivery mode."
-    values = ["offline", "local", "remote"]
-}
-ael.Config(ref.component("tasks"), "confirm") {
-    title = "Confirmation", statement = "Choose when to confirm a job."
-    values = ["early", "synced"]
-}
+schema Regime(ael.Regime):
+    mode?: ["offline" | "local" | "remote"]
+    confirm?: ["early" | "synced"]
+
 ael.Operation(ref.component("tasks"), "publish") {
     title = "Publish", statement = "Accept a job."
-    when = [ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["local", "remote"] }]
     preserves = [ref.invariant("durable")]
 }
 impl.Bind(ref.component("tasks").operation("publish")) { code = [impl.symbol("publish")] }
@@ -641,10 +636,7 @@ ael.Invariant("durable") {
     title = "Durable", statement = "Confirm only after sync."
     description = "A receipt alone never confirms a job."
     scope = [ref.component("tasks")]
-    when = [
-        ael.ConfigGate { config = ref.component("tasks").config("confirm"), any_of = ["synced"] }
-        ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["remote"] }
-    ]
+    holds_in = [Regime {confirm = ["synced"], mode = ["remote", "local"]}]
     assumes = [ref.assumption("storage")]
     bounds = [ael.Bound { measure = ref.measure("lag"), op = "<=", limit = 20, workload = "single job" }]
 }
@@ -657,7 +649,7 @@ ael.Constraint("local_only") {
     title = "Local", category = "policy", statement = "Keep all jobs on this host."
     rationale = "The offline host cannot reach the broker."
     scope = [ref.component("tasks")]
-    when = [ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["offline"] }]
+    holds_in = [Regime {mode = ["offline"]}]
 }
 "#),
         );
@@ -693,22 +685,18 @@ fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
         );
         assert_eq!(durable["entity"], "invariant.durable");
         assert_eq!(durable["assumes"][0], "assumption.storage");
-        assert_eq!(durable["when"][0]["config"]["id"], "tasks::confirm");
-        assert_eq!(durable["when"][0]["any_of"][0], "synced");
-        assert_eq!(durable["when"][1]["any_of"][0], "remote");
+        assert_eq!(
+            durable["holds_in"],
+            serde_json::json!([{ "confirm": ["synced"], "mode": ["local", "remote"] }])
+        );
         assert_eq!(durable["bounds"][0]["measure"]["id"], "lag");
         assert_eq!(durable["bounds"][0]["limit"], 20.0);
         assert_eq!(durable["bounds"][0]["unit"], "ms");
-        assert_eq!(wire["constraints"][0]["when"][0]["any_of"][0], "offline");
+        assert_eq!(wire["constraints"][0]["holds_in"][0]["mode"][0], "offline");
         assert_eq!(wire["assumptions"][0]["status"], "challenged");
         if path == "src/tasks.rs" {
             let publish = &wire["operations"]["operation.tasks::publish"];
             let confirm = &wire["operations"]["operation.tasks::confirm"];
-            assert_eq!(
-                publish["when"][0]["any_of"],
-                serde_json::json!(["local", "remote"])
-            );
-            assert!(confirm.get("when").is_none());
             for operation in [publish, confirm] {
                 assert_eq!(
                     operation["preserves"],
@@ -735,7 +723,6 @@ ael.Component("storage") {
 }
 impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage.rs")] }
 ael.State(ref.component("storage"), "journal") { title = "Journal", form = "log", access = "shared_read", statement = "Durable log." }
-ael.Config(ref.component("storage"), "retention") { title = "Retention", statement = "Keep window." }
 ael.Operation(ref.component("storage"), "put") { title = "Put", statement = "Append one job." }
 ael.Operation(ref.component("storage"), "list") { title = "List", statement = "List jobs." }
 impl.Bind(ref.component("storage").operation("put")) { code = [impl.symbol("put")] }
@@ -762,7 +749,6 @@ ael.Component("api") {
     uses = [ael.Use(ref.component("storage")) {
         via = [ref.interface("jobs")]
         parts = [
-            ref.component("storage").config("retention"),
             ref.component("storage").state("journal"),
             ref.component("storage").operation("list"),
         ]

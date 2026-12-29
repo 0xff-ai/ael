@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ael_kcl::{
@@ -998,7 +999,7 @@ fn load_ignore_patterns_works_without_ael_dir_and_without_touching_gen() {
 #[test]
 fn multilevel_extension_inheritance_and_root_import_isolation() {
     // 1. Multi-level extension hierarchy (`ChildOp` -> `BaseOp` -> `ael.Operation`) in `.ael/ext/`,
-    //    plus 2-arg `State` and `Config` extension subclasses inheriting `id` and `component` automatically.
+    //    plus a 2-arg `State` extension subclass inheriting `id` and `component` automatically.
     let repo = workspace(&[
         (
             ".ael/ext/ops.k",
@@ -1012,22 +1013,16 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
              schema DomainState[comp: ael.ComponentRef, slug: str](ael.State):\n    \
                  id = \"${comp.id}::${slug}\" if (comp and len(slug) > 0) else \"\"\n    \
                  subtype = \"domain_state\"\n    \
-                 sharded: bool = True\n\n\
-             schema DomainConfig[comp: ael.ComponentRef, slug: str](ael.Config):\n    \
-                 id = \"${comp.id}::${slug}\" if (comp and len(slug) > 0) else \"\"\n    \
-                 subtype = \"domain_config\"\n    \
-                 hot_reload: bool = True\n",
+                 sharded: bool = True\n",
         ),
         (
             ".ael/system.k",
             "import ael\nimport ael.ref\nimport ext\n\n\
              ael.Component(\"svc\") { title = \"Fixture\", statement = \"Core service.\" }\n\
              ext.DomainState(ref.component(\"svc\"), \"store\") { form = \"store\", title = \"Fixture\", statement = \"Sharded state store.\" }\n\
-             ext.DomainConfig(ref.component(\"svc\"), \"mode\") { values = [\"fast\", \"safe\"], default = \"safe\", title = \"Fixture\", statement = \"Service execution mode.\" }\n\
              ext.ChildOp(ref.component(\"svc\"), \"handle\") {\n    \
                  title = \"Fixture\", statement = \"Handle inbound request.\"\n    \
                  reads = [ref.component(\"svc\").state(\"store\")]\n    \
-                 when = [ael.ConfigGate { config = ref.component(\"svc\").config(\"mode\"), any_of = [\"fast\"] }]\n    \
                  priority = 42\n\
              }\n\
              ael.Operation(ref.component(\"svc\"), \"caller\") {\n    \
@@ -1059,14 +1054,6 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
         .expect("state.svc::store");
     assert_eq!(store.subtype.as_deref(), Some("domain_state"));
     assert_eq!(store.extra.get("sharded"), Some(&serde_json::json!(true)));
-
-    let mode = ws
-        .graph
-        .entities
-        .get(&EntityKey::new(EntityKind::Config, "svc::mode"))
-        .expect("config.svc::mode");
-    assert_eq!(mode.subtype.as_deref(), Some("domain_config"));
-    assert_eq!(mode.extra.get("hot_reload"), Some(&serde_json::json!(true)));
 
     // 2. Root live file importing a subsystem directory directly is rejected.
     let bad = workspace(&[
@@ -1101,8 +1088,7 @@ fn ref_constructors_and_impl_bind_slots() {
          ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.requirement(\"req_1\")]\n    preserves = [ref.invariant(\"inv_1\")]\n}\n\
          ael.Component(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n    external = True\n}\n\
          ael.State(ref.component(\"auth\"), \"tokens\") {\n    form = \"store\"\n    title = \"Fixture\", statement = \"Token store.\"\n}\n\
-         ael.Config(ref.component(\"auth\"), \"ttl\") {\n    values = [\"60\", \"300\"]\n    default = \"60\"\n    title = \"Fixture\", statement = \"Token TTL seconds.\"\n}\n\
-         ael.Operation(ref.component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.component(\"auth\").state(\"tokens\")]\n    when = [ael.ConfigGate { config = ref.component(\"auth\").config(\"ttl\"), any_of = [\"60\"] }]\n}\n\n\
+         ael.Operation(ref.component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.component(\"auth\").state(\"tokens\")]\n}\n\n\
          impl.Bind(ref.component(\"auth\").operation(\"issue\")) {\n    \
              code = [\n        \
                  impl.file(\"src/auth/issue.rs\"),\n        \
@@ -1134,12 +1120,10 @@ fn ref_constructors_and_impl_bind_slots() {
     );
 
     let state_key = EntityKey::new(EntityKind::State, "auth::tokens");
-    let cfg_key = EntityKey::new(EntityKind::Config, "auth::ttl");
     let op_key = EntityKey::new(EntityKind::Operation, "auth::issue");
     let inv_key = EntityKey::new(EntityKind::Invariant, "inv_1");
     let pkg_key = EntityKey::new(EntityKind::Component, "tanstack");
     assert!(ws.graph.entities.contains_key(&state_key));
-    assert!(ws.graph.entities.contains_key(&cfg_key));
     assert!(ws.graph.entities.contains_key(&op_key));
 
     let f_issue = FileRef::new("src/auth/issue.rs");
@@ -1726,4 +1710,132 @@ ael.Component("dup") { title = "Two", statement = "Second." }
             BTreeSet::from(["lang:rust".parse().unwrap()])
         );
     }
+}
+
+const REGIME_EXT: &str = r#"import ael
+
+schema Regime(ael.Regime):
+    journal_mode?: ["WAL" | "DELETE"]
+    synchronous?: ["NORMAL" | "FULL"]
+"#;
+
+/// Compile one invariant whose `holds_in` is the KCL expression `holds_in`.
+fn compile_regimes(ext: &str, holds_in: &str) -> ael_model::Graph {
+    let system = format!(
+        "import ael\nimport ael.ref\nimport ext\n\n\
+         ael.Component(\"wal\") {{ title = \"WAL\", statement = \"Append frames.\", preserves = [ref.invariant(\"durable\")] }}\n\
+         ael.Invariant(\"durable\") {{\n    title = \"Durable\", statement = \"Commits survive.\", category = \"consistency\"\n    \
+         scope = [ref.component(\"wal\")]\n    holds_in = {holds_in}\n}}\n"
+    );
+    let repo = workspace(&[(".ael/ext/regime.k", ext), (".ael/system.k", &system)]);
+    load_workspace(repo.root())
+        .expect("spec errors are diagnostics")
+        .graph
+}
+
+#[test]
+fn regimes_reach_the_model_sorted_by_field_and_value() {
+    let graph = compile_regimes(
+        REGIME_EXT,
+        r#"[
+        ext.Regime {synchronous = ["NORMAL", "FULL"], journal_mode = ["WAL"]}
+        ext.Regime {journal_mode = ["DELETE"]}
+    ]"#,
+    );
+    assert!(graph.diagnostics.is_empty(), "{:?}", graph.diagnostics);
+    let durable = &graph.entities[&EntityKey::new(EntityKind::Invariant, "durable")];
+    assert_eq!(
+        serde_json::to_string(durable.holds_in()).unwrap(),
+        r#"[{"journal_mode":["DELETE"]},{"journal_mode":["WAL"],"synchronous":["FULL","NORMAL"]}]"#
+    );
+}
+
+#[test]
+fn malformed_regimes_are_schema_errors_at_the_guarantee() {
+    let untyped = "import ael\n\nschema Regime(ael.Regime):\n    level?: any\n";
+    for (case, ext, holds_in) in [
+        ("no regime", REGIME_EXT, "[]"),
+        ("no fields", REGIME_EXT, "[ext.Regime {}]"),
+        ("the base schema", REGIME_EXT, "[ael.Regime {}]"),
+        (
+            "one empty alternative",
+            REGIME_EXT,
+            r#"[ext.Regime {journal_mode = ["WAL"]}, ext.Regime {}]"#,
+        ),
+        ("no values", REGIME_EXT, "[ext.Regime {journal_mode = []}]"),
+        (
+            "undeclared field",
+            REGIME_EXT,
+            r#"[ext.Regime {journal_mod = ["WAL"]}]"#,
+        ),
+        (
+            "undeclared value",
+            REGIME_EXT,
+            r#"[ext.Regime {journal_mode = ["wal"]}]"#,
+        ),
+        ("a scalar", untyped, r#"[ext.Regime {level = "FULL"}]"#),
+        ("numbers", untyped, "[ext.Regime {level = [1, 2]}]"),
+    ] {
+        let graph = compile_regimes(ext, holds_in);
+        let [diagnostic] = graph.diagnostics.as_slice() else {
+            panic!(
+                "{case}: expected one diagnostic, got {:?}",
+                graph.diagnostics
+            );
+        };
+        assert_eq!(diagnostic.rule, Rule::SpecSchema, "{case}");
+        let loc = diagnostic.loc.as_ref().expect(case);
+        assert_eq!(loc.file, Path::new(".ael/system.k"), "{case}");
+    }
+}
+
+#[test]
+fn only_guarantees_accept_a_condition() {
+    let repo = workspace(&[
+        (".ael/ext/regime.k", REGIME_EXT),
+        (
+            ".ael/system.k",
+            "import ael\nimport ext\n\n\
+             ael.Requirement(\"r\") {\n    title = \"R\", statement = \"Commits survive.\"\n    \
+             holds_in = [ext.Regime {journal_mode = [\"WAL\"]}]\n}\n",
+        ),
+    ]);
+    let graph = load_workspace(repo.root()).unwrap().graph;
+    assert!(
+        graph.diagnostics.iter().any(|d| d.rule == Rule::SpecSchema),
+        "{:?}",
+        graph.diagnostics
+    );
+}
+
+#[test]
+fn unused_regime_fields_are_reported_at_their_declaration() {
+    let unused = |ext: &str, holds_in: &str| -> Vec<(PathBuf, u64)> {
+        let graph = compile_regimes(ext, holds_in);
+        graph
+            .diagnostics
+            .into_iter()
+            .map(|d| {
+                assert_eq!(d.rule, Rule::LintUnusedRegimeField);
+                let loc = d.loc.expect("declaration site");
+                (loc.file, loc.line)
+            })
+            .collect()
+    };
+    let wal = r#"[ext.Regime {journal_mode = ["WAL"]}]"#;
+    assert_eq!(
+        unused(REGIME_EXT, wal),
+        [(PathBuf::from(".ael/ext/regime.k"), 5)]
+    );
+    assert!(
+        unused(
+            REGIME_EXT,
+            r#"[ext.Regime {journal_mode = ["WAL"]}, ext.Regime {synchronous = ["FULL"]}]"#
+        )
+        .is_empty()
+    );
+    // Fields of an extension of an extension count too.
+    let indirect = REGIME_EXT.replace("schema Regime(ael.Regime)", "schema Base(ael.Regime)")
+        + "\nschema Regime(Base):\n    page_size?: [str]\n";
+    assert_eq!(unused(&indirect, wal).len(), 2);
 }

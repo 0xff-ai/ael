@@ -21,7 +21,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
    | --- | --- | --- |
    | What must the system achieve? | Intent | `requirement`, `constraint`, `invariant`, `measure` |
    | Who owns what? | Architecture | `component`, `interface`, `state` |
-   | What happens on failure? | Behavior | `operation`, `flow`, `config` |
+   | What happens on failure? | Behavior | `operation`, `flow` |
    | Why this design? | Reasoning | `decision`, `tradeoff`, `assumption` |
 
 3. `ael inspect <id>` prints the entity and its direct relations. Pass `--full` (`--scope full`) for the 2-hop neighborhood and anchors. Read rejected alternatives and use `ael history <id>` for the commits behind a choice.
@@ -29,7 +29,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
 ## Review a change
 
-For each affected path, including planned files, read its contract. Follow links in both directions to callers, state owners and verifiers. Trace failure paths and configuration gates.
+For each affected path, including planned files, read its contract. Follow links in both directions to callers, state owners and verifiers. Trace failure paths. A guarantee with `holds_in` is promised only in the regimes it lists, so check which ones the change can run in.
 
 For a PR, run `ael check </dev/null` and `ael diff --base <merge-base> HEAD`. Check which invariants and decisions the changed entities affect. Look for evidence of changed intent behind each weakened or removed claim.
 

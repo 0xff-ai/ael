@@ -57,7 +57,7 @@ Group operations that share preconditions, effects, failure behavior and orderin
 
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
-- Name the interface a dependency crosses in `Use.via` and the target's operations, state or settings it relies on in `Use.parts`. An import alone establishes neither.
+- Name the interface a dependency crosses in `Use.via` and the target's operations or state it relies on in `Use.parts`. An import alone establishes neither.
 - Link a prohibition to its governing constraint, invariant or decision with `Forbid.per`. Use `reason` for a local explanation. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
 - Declare `effects = { forbids = ["blocking", "io"] }` alongside positive `effects` when an event-loop, async or real-time hot-path operation must stay free of synchronous I/O or blocking calls.
 - Trace a `Flow` when ordering across operations matters. Point `Step.on_error` to the operation or flow that handles failure.
@@ -66,10 +66,37 @@ Use optional fields where they change a check or explain a consequence. Omit par
 
 Trace a request from acceptance through scheduling, visibility, persistence and acknowledgment. At each step ask what the caller can observe if the process stops here.
 
-- Put `when` on the narrowest guarantee that changes with configuration. Each `ConfigGate.any_of` matches exact strings. For example, `2-128` matches only that literal value. Keep runtime exceptions such as recovery in the description beside the claim.
+- Use `holds_in` when a setting decides whether a guarantee holds. See [Regimes](#regimes). Keep runtime exceptions such as recovery in the description beside the claim.
 - Use `assumes` for external premises. A device honoring a completed sync is a premise. The writer waiting for that sync is an obligation. Record the consequence of a false premise in `if_broken`.
 - Give each distinct caller response an entry in `errors`. A validation failure can leave storage unchanged. A sync failure can leave a complete append on disk. Explain how to check for that append before retrying.
 - Separate claims that can fail independently. Link an operation to each invariant it protects with `preserves`. A conditional invariant repeated as an unconditional `post` would promise too much.
+
+## Regimes
+
+A regime is a set of conditions under which a guarantee holds. Declare your repository's dimensions once, in `.ael/ext/regime.k`. SQLite has two that decide durability.
+
+    import ael
+
+    schema Regime(ael.Regime):
+        journal_mode?: ["DELETE" | "TRUNCATE" | "PERSIST" | "MEMORY" | "WAL" | "OFF"]
+        synchronous?: ["OFF" | "NORMAL" | "FULL" | "EXTRA"]
+
+Then list the regimes in `holds_in` on an `Invariant` or a `Constraint`.
+
+    ael.Invariant("wal_commit_durable") {
+        title = "WAL commit durable"
+        statement = "A transaction whose commit returned to the caller survives power loss."
+        scope = [ref.component("wal")]
+        holds_in = [ext.Regime {journal_mode = ["WAL"], synchronous = ["FULL", "EXTRA"]}]
+    }
+
+- Within a regime, every field you set must match. A field matches if the system's value is one of those listed. Leave out a field that makes no difference.
+- `holds_in` lists alternatives, and any one is enough. When two modes need different settings, give each its own regime.
+- Omit `holds_in` when the guarantee always holds. A regime that lists every value of a field is not a condition.
+- Add a field when some guarantee holds for one value and not for another. Tuning settings such as cache sizes do not belong: they change speed, not what the system promises. `lint/unused-regime-field` reports a field that no `holds_in` sets.
+- State the condition in `holds_in` and leave it out of `statement`, so the two cannot disagree.
+
+`ael diff` treats a narrower `holds_in` as a breaking change, because the guarantee now covers less.
 
 ## Checked, pinned or reviewed
 
@@ -86,12 +113,30 @@ Trace a request from acceptance through scheduling, visibility, persistence and 
 
 ## A worked slice
 
-The slice below adds a `ledger` component to a spec that already declares `accounts` and `api` and owns their files. See the scratch project in `ael doc onboarding` for those declarations. The code defines `posting::Ledger` and `balance::read_balance`, and the tests define `settlement::rejects_unbalanced_entry`. Save this slice in `.ael/ledger/ledger.k`.
+The slice below adds a `ledger` component to a spec that already declares `accounts` and `api` and owns their files. See the scratch project in `ael doc onboarding` for those declarations. The code defines `posting::Ledger` and `balance::read_balance`, and the tests define `settlement::rejects_unbalanced_entry`. The ledger acknowledges a posting before it is durable when sync is off, so durability needs a regime. Save its dimension in `.ael/ext/regime.k`.
+
+```kcl
+import ael
+
+schema Regime(ael.Regime):
+    """
+    Settings a ledger guarantee can depend on.
+
+    Attributes
+    ----------
+    sync_mode : list[str], optional
+        Whether the ledger waits for fsync before it acknowledges a posting. Set at boot.
+    """
+    sync_mode?: ["off" | "full"]
+```
+
+Save the slice in `.ael/ledger/ledger.k`.
 
 ```kcl
 import ael
 import ael.impl
 import ael.ref
+import ext
 
 ael.Requirement("offline_posting") {
     title = "Offline posting"
@@ -103,14 +148,6 @@ ael.Interface("posting_api") {
     compatibility = "backward-compatible within v1"
     title = "Posting API"
     statement = "Accepts balanced double-entry posting batches and exposes read-only balance queries."
-}
-
-ael.Config(ref.component("ledger"), "sync_mode") {
-    set_at = "boot"
-    values = ["off", "full"]
-    default = "full"
-    title = "Sync mode"
-    statement = "Sync mode controls whether the ledger waits for fsync before confirming a posting."
 }
 
 ael.Assumption("fsync_persists_to_media") {
@@ -129,9 +166,9 @@ ael.Invariant("balanced_double_entry") {
 ael.Invariant("durable_before_ack") {
     category = "consistency"
     title = "Durable before ack"
-    statement = "In full sync mode, the ledger waits for fsync to succeed before acknowledging a posting."
+    statement = "The ledger waits for fsync to succeed before acknowledging a posting."
     scope = [ref.component("ledger")]
-    when = [ael.ConfigGate { config = ref.component("ledger").config("sync_mode"), any_of = ["full"] }]
+    holds_in = [ext.Regime {sync_mode = ["full"]}]
     assumes = [ref.assumption("fsync_persists_to_media")]
 }
 
@@ -256,7 +293,7 @@ Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.ledger:
 
 Use `.ael/ext/*.k` for rules specific to your repository. Subclass a core kind, add typed fields and constrain them with a `check:` block. For example, an idempotent endpoint must name its retry header.
 
-A top-level kind takes `[slug: str]` and sets `id = slug`. A kind owned by a component (`State`, `Operation`, `Config`) takes `[comp: ael.ComponentRef, slug: str]` and sets both `id` and `component`. Save this schema in `.ael/ext/endpoint.k`.
+A top-level kind takes `[slug: str]` and sets `id = slug`. A kind owned by a component (`State`, `Operation`) takes `[comp: ael.ComponentRef, slug: str]` and sets both `id` and `component`. Save this schema in `.ael/ext/endpoint.k`.
 
 ```kcl
 import ael

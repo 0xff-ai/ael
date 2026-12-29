@@ -1,4 +1,4 @@
-"""Redis — Operations, Flows, Config, and Active Reasoning."""
+"""Redis — Operations, Flows, and Active Reasoning."""
 import ael
 import ael.impl
 import ael.ref
@@ -21,7 +21,6 @@ ext.RedisCommand(ref.component("command_table"), "key_write_cmd") {
         READONLY = "reject write on read-only replica"
         WRONGTYPE = "reject when target key holds an incompatible data type"
     }
-    when = [ael.ConfigGate { config = ref.component("keyspace").config("maxmemory_policy"), any_of = ["noeviction", "allkeys-lru", "volatile-lru", "allkeys-lfu", "volatile-ttl"] }]
     satisfies = [ref.requirement("sub_ms_hot_path"), ref.requirement("atomic_commands")]
     preserves = [ref.invariant("no_expired_key_visible"), ref.invariant("deterministic_propagation")]
 }
@@ -119,30 +118,6 @@ ael.Flow("server_cron") {
         "3. send replication heartbeats and prune timed-out replicas"
     ]
     preserves = [ref.invariant("no_expired_key_visible")]
-}
-
-ext.RedisConfig(ref.component("aof"), "appendfsync") {
-    values = ["always", "everysec", "no"]
-    default = "everysec"
-    runtime_mutable = True
-    title = "appendfsync"
-    statement = "Controls when AOF writes are fsynced to disk."
-}
-
-ext.RedisConfig(ref.component("keyspace"), "maxmemory_policy") {
-    values = ["noeviction", "allkeys-lru", "volatile-lru", "allkeys-lfu", "volatile-ttl"]
-    default = "noeviction"
-    runtime_mutable = True
-    title = "maxmemory-policy"
-    statement = "Eviction behavior when memory usage reaches maxmemory."
-}
-
-ext.RedisConfig(ref.component("networking"), "io_threads") {
-    values = ["1", "2", "4", "8"]
-    default = "1"
-    runtime_mutable = False
-    title = "io-threads"
-    statement = "Number of threads used for parallel socket read/write I/O (command execution stays single-threaded)."
 }
 
 ael.Decision("fork_cow_snapshots") {

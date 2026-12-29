@@ -8,7 +8,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use ael_testkit::{AelCommand, CliOutput, DaemonGuard, TestRepo, ael};
+use ael_testkit::{AelCommand, CliOutput, DaemonGuard, TestRepo, ael, fixture_spec_dir};
 use serde_json::{Value, json};
 
 use http::{
@@ -5570,7 +5570,7 @@ impl.Bind(ref.invariant("b")) { verifiers = [impl.file("proof.txt", purpose = "B
 }
 
 #[test]
-fn vet_distinguishes_state_links_and_flow_conditions_from_decision_refs() {
+fn vet_asks_about_states_that_nothing_reads_writes_or_derives() {
     let repo = portable_repo();
     let extra = r#"
 ael.Component("quiet") { title = "Quiet", statement = "No operations." }
@@ -5580,17 +5580,6 @@ ael.State(ref.component("fixture"), "source") { title = "Source", statement = "S
 ael.State(ref.component("fixture"), "derived") {
     title = "Derived", statement = "Derived.", form = "model"
     derived_from = ref.component("fixture").state("source")
-}
-ael.Config(ref.component("fixture"), "active") { title = "A", statement = "A.", set_at = "boot" }
-ael.Config(ref.component("fixture"), "unused") { title = "U", statement = "U.", set_at = "boot" }
-ael.Flow("run") {
-    title = "Run", statement = "Run.", mode = "pipeline"
-    steps = [ref.component("fixture").operation("tick")]
-    when = [ael.ConfigGate { config = ref.component("fixture").config("active"), any_of = ["yes"] }]
-}
-ael.Decision("choice") {
-    title = "Choice", statement = "Choice.", rationale = "For testing."
-    affects = [ref.component("fixture").config("unused")]
 }
 "#;
     repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{extra}"));
@@ -5603,9 +5592,71 @@ ael.Decision("choice") {
         .iter()
         .map(|q| q["entity"]["id"].as_str().unwrap())
         .collect();
-    assert_eq!(subjects.len(), 2, "{report}");
-    assert!(subjects.contains(&"fixture::free"));
-    assert!(subjects.contains(&"fixture::unused"));
+    assert_eq!(subjects, ["fixture::free"], "{report}");
+}
+
+#[test]
+fn sqlite_fixture_shows_when_a_commit_is_durable() {
+    let mut repo = TestRepo::new();
+    repo.copy_dir(fixture_spec_dir("sqlite").parent().unwrap());
+    repo.commit("base");
+
+    let check: Value =
+        serde_json::from_str(&ael_stdout(repo.root(), &["check", "--json"])).unwrap();
+    assert_eq!(check["status"], "evaluated");
+    assert_eq!(check["diagnostics"], json!([]));
+
+    let durable = "invariant.wal_commit_durable";
+    let context: Value =
+        serde_json::from_str(&ael_stdout(repo.root(), &["inspect", durable, "--json"])).unwrap();
+    let entity = |id: &str| {
+        let entities = context["entities"].as_array().unwrap();
+        entities.iter().find(|e| e["key"]["id"] == id).unwrap()
+    };
+    assert_eq!(
+        entity("wal_commit_durable")["body"]["Invariant"]["holds_in"],
+        json!([{ "journal_mode": ["WAL"], "synchronous": ["EXTRA", "FULL"] }])
+    );
+    assert!(
+        entity("single_writer_serialization")["body"]["Invariant"]
+            .get("holds_in")
+            .is_none(),
+        "a guarantee without regimes always holds"
+    );
+
+    let condition = "only when `journal_mode` is `WAL` and `synchronous` is `EXTRA` or `FULL`";
+    for args in [
+        &["inspect", durable][..],
+        &["inspect", "component.wal"],
+        &["inspect", "--kind", "invariant"],
+        &["history", durable],
+        &["map"],
+    ] {
+        assert!(
+            ael_stdout(repo.root(), args).contains(condition),
+            "{args:?}"
+        );
+    }
+
+    // Dropping a value weakens the guarantee, so the diff is breaking and shows both conditions.
+    let source = fs::read_to_string(repo.root().join(".ael/system.k")).unwrap();
+    let narrowed = source.replace(
+        r#"["WAL"], synchronous = ["FULL", "EXTRA"]"#,
+        r#"["WAL"], synchronous = ["EXTRA"]"#,
+    );
+    assert_ne!(source, narrowed);
+    repo.spec("system.k", &narrowed);
+    let diff: Value = serde_json::from_str(&ael_stdout(repo.root(), &["diff", "--json"])).unwrap();
+    assert_eq!(
+        diff["breaking_changes"],
+        json!([{
+            "kind": "field_changed",
+            "key": { "kind": "invariant", "id": "wal_commit_durable" },
+            "field": "holds_in"
+        }])
+    );
+    let review = ael_stdout(repo.root(), &["diff"]);
+    assert!(review.contains("`EXTRA` or `FULL`"), "{review}");
 }
 
 #[test]

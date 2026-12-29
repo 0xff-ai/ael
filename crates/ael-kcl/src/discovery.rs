@@ -104,6 +104,42 @@ impl SchemaHierarchy {
         out
     }
 
+    /// Fields declared by repo-local extensions of `ael.Regime`, direct or indirect, in module and
+    /// declaration order.
+    #[must_use]
+    pub(crate) fn discover_regime_fields(&self, modules: &[ParsedModule]) -> Vec<RegimeField> {
+        let is_regime = |name: &str| (name.rsplit('.').next() == Some("Regime")).then_some(());
+        let mut out = Vec::new();
+        for parsed in modules {
+            for stmt in &parsed.module.body {
+                let Stmt::Schema(schema) = &stmt.node else {
+                    continue;
+                };
+                // Resolve the parent: the extension itself is usually named `Regime` too.
+                if schema
+                    .parent_name
+                    .as_ref()
+                    .and_then(|parent| self.resolve_via(&parent.node.get_name(), is_regime))
+                    .is_none()
+                {
+                    continue;
+                }
+                for member in &schema.body {
+                    if let Stmt::SchemaAttr(attr) = &member.node {
+                        out.push(RegimeField {
+                            name: attr.name.node.clone(),
+                            loc: SourceLoc {
+                                file: parsed.path.clone(),
+                                line: member.line,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Scan parsed KCL modules for entity declarations, resolving repo-local extension subclasses
     /// through `self` and emitting [`Rule::SpecDuplicateId`] diagnostics for duplicate
     /// `id` within an [`EntityKind`].
@@ -229,6 +265,13 @@ pub struct DiscoveredEntity {
     pub loc: SourceLoc,
 }
 
+/// Field declared by a repo-local extension of `ael.Regime`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RegimeField {
+    pub(crate) name: String,
+    pub(crate) loc: SourceLoc,
+}
+
 /// Core Context declaration kind (`ael.System` or `ael.Term`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ContextKind {
@@ -286,10 +329,7 @@ fn collect_schema_exprs<'a>(expr: &'a Expr, line: u64, out: &mut Vec<(&'a Schema
 }
 
 fn extract_entity_id(kind: EntityKind, schema_expr: &SchemaExpr) -> Option<String> {
-    if matches!(
-        kind,
-        EntityKind::State | EntityKind::Operation | EntityKind::Config
-    ) {
+    if matches!(kind, EntityKind::State | EntityKind::Operation) {
         let comp_expr = schema_expr.args.first().map(|a| &a.node).or_else(|| {
             schema_expr.kwargs.iter().find_map(|kw| {
                 (kw.node.arg.node.get_name() == "comp")
@@ -365,7 +405,6 @@ fn extract_ref_entity_key(
             let scoped_kind = |attr: &str| match attr {
                 "operation" => Some(EntityKind::Operation),
                 "state" => Some(EntityKind::State),
-                "config" => Some(EntityKind::Config),
                 _ => None,
             };
             match &call.func.node {

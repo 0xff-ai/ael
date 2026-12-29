@@ -1,4 +1,5 @@
 {% import "pagination.md" as pages -%}
+{% import "rules.md" as facts -%}
 {% macro brief_continuation(page) -%}
 {%- if let Some(cmd) = page.next_command %}
 
@@ -72,9 +73,7 @@ Clean: {{ clean.join(", ") }}
 {%- for purpose in claim.purposes %}
   - Claimed purpose: {{ purpose }}
 {%- endfor %}
-{%- if !claim.when.is_empty() %}
-  - When: {{ super::format_config_gates(claim.when) }}
-{%- endif %}
+{{- facts::holds_in(claim.holds_in) }}
 {%- for bound in claim.bounds %}
   - {{ super::format_bound_inline(bound, false) }}
 {%- endfor %}

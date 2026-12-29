@@ -1,6 +1,6 @@
 //! Ontology-to-Rust parity tests: inspects the live parsed [`ael_kcl::OntologyReference`]
 //! (backed by embedded `schema/ael/**/*.k` and `schema/packs/**/*.k`) and verifies that all
-//! 13 core entity schemas, their declared field names, and every string-union type alias / inline
+//! core entity schemas, their declared field names, and every string-union type alias / inline
 //! discriminator match `ael-model`'s typed structs and enums.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use ael_kcl::{ONTOLOGY_FILES, PACK_FILES, load_ontology_reference};
 use ael_model::{
-    AssumptionStatus, BoundOp, ConcurrencyModel, Confidentiality, ConfigTiming, ConstraintCategory,
+    AssumptionStatus, BoundOp, ConcurrencyModel, Confidentiality, ConstraintCategory,
     DataIntegrity, Effect, EntityKind, FlowMode, InvariantCategory, Mechanism, Persistence,
     Privilege, StateAccess, StateForm, TradeoffDirection, VariantArray as _, VerifierKind,
     Visibility,
@@ -120,7 +120,7 @@ fn embedded_ontology_and_pack_files_match_disk() {
 }
 
 #[test]
-fn all_13_entity_schemas_overlays_and_helpers_match_ael_model() {
+fn all_entity_schemas_overlays_and_helpers_match_ael_model() {
     let reference = load_ontology_reference();
     let mut core_schemas: BTreeMap<EntityKind, Vec<&str>> = BTreeMap::new();
 
@@ -145,7 +145,7 @@ fn all_13_entity_schemas_overlays_and_helpers_match_ael_model() {
         }
     }
 
-    // Exact 13 core entity schemas and their field names.
+    // The core entity schemas and their field names.
     assert_eq!(
         core_schemas.len(),
         EntityKind::ALL.len(),
@@ -206,7 +206,6 @@ fn all_ontology_string_unions_match_ael_model_enums() {
     check_named!("ConcurrencyModel", ConcurrencyModel::VARIANTS);
     check_named!("Effect", Effect::VARIANTS);
     check_named!("FlowMode", FlowMode::VARIANTS);
-    check_named!("ConfigTiming", ConfigTiming::VARIANTS);
     check_named!("TradeoffDirection", TradeoffDirection::VARIANTS);
     check_named!("AssumptionStatus", AssumptionStatus::VARIANTS);
 

@@ -2,6 +2,7 @@
 import ael
 import ael.impl
 import ael.ref
+import ext
 
 ael.Requirement("sub_ms_hot_path") {
     title = "Sub ms hot path"
@@ -34,7 +35,7 @@ ael.Constraint("memory_bounded") {
     category = "resource"
     title = "Memory bounded"
     statement = "Total memory usage respects maxmemory according to maxmemory_policy when configured."
-    scope = [ref.component("keyspace"), ref.component("keyspace").config("maxmemory_policy")]
+    scope = [ref.component("keyspace")]
 }
 
 ael.Constraint("no_gc_pauses") {
@@ -63,7 +64,6 @@ ael.Invariant("io_threads_no_keyspace_access") {
     title = "I/O threads no keyspace access"
     statement = "I/O threads only parse socket reads and flush reply buffers while the main thread is parked; they never access state.keyspace."
     scope = [ref.component("networking"), ref.component("keyspace").state("keyspace")]
-    when = [ael.ConfigGate { config = ref.component("networking").config("io_threads"), any_of = ["2", "4", "8"] }]
 }
 
 ael.Invariant("watched_key_aborts_exec") {
@@ -78,7 +78,7 @@ ael.Invariant("aof_always_durable") {
     title = "AOF always durable"
     statement = "Committed writes are fsynced to the AOF file before replying to the client."
     scope = [ref.component("aof"), ref.component("aof").state("aof_buf")]
-    when = [ael.ConfigGate { config = ref.component("aof").config("appendfsync"), any_of = ["always"] }]
+    holds_in = [ext.Regime {appendfsync = ["always"]}]
 }
 
 impl.Bind(ref.invariant("no_expired_key_visible")) {

@@ -177,8 +177,6 @@ function stubBody(kind: EntityKind): EntityBody {
       return { Operation: { component: dummyComp } };
     case 'flow':
       return { Flow: { mode: 'pipeline' } };
-    case 'config':
-      return { Config: { component: dummyComp, set_at: 'boot' } };
     case 'decision':
       return { Decision: {} };
     case 'tradeoff':
@@ -267,10 +265,10 @@ function syntheticGraphGen(allowCycles: boolean) {
       }
     }
 
-    // Owned entity `component` edges (state, operation, config) to known or dangling component.
+    // Owned entity `component` edges (state, operation) to known or dangling component.
     for (const d of details) {
       const { kind } = d.entity.key;
-      if (kind === 'state' || kind === 'operation' || kind === 'config') {
+      if (kind === 'state' || kind === 'operation') {
         const mode = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
         if (mode === 1) {
           addEdge({ src: d.entity.key, dst: danglingComp, rel: 'component' });
@@ -447,7 +445,6 @@ describe('Hegel properties: orderDocument', () => {
         switch (key.kind) {
           case 'state':
           case 'operation':
-          case 'config':
             return graph.outgoing(key, 'component')[0]?.dst;
           case 'interface':
             return components.find((c) =>

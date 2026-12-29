@@ -8,7 +8,6 @@ import { BoundaryChart } from './BoundaryChart';
 import { BOUNDARY_CHART_FIELDS } from './BoundaryChart.layout';
 import type { FieldOf } from './fields';
 import {
-  ConfigSection,
   DecisionSection,
   FlowSection,
   OperationSection,
@@ -31,7 +30,7 @@ interface SectionRenderer<K extends EntityKind = EntityKind> {
 
 export type Sections = { readonly [K in EntityKind]?: SectionRenderer<K> };
 
-/** What `OperationContract` draws: the operation's contract without its effects and gates. */
+/** What `OperationContract` draws: the operation's contract without its effects. */
 export const OPERATION_CONTRACT_FIELDS = [
   'pre',
   'post',
@@ -44,7 +43,7 @@ export const sections: Sections = {
     render: (detail) => createElement(BoundaryChart, { detail }),
   },
   operation: {
-    owns: [...OPERATION_CONTRACT_FIELDS, 'effects', 'when'],
+    owns: [...OPERATION_CONTRACT_FIELDS, 'effects'],
     render: (detail) => createElement(OperationSection, { detail }),
   },
   flow: {
@@ -54,10 +53,6 @@ export const sections: Sections = {
   state: {
     owns: ['phases', 'transitions'],
     render: (detail) => createElement(StateSection, { detail }),
-  },
-  config: {
-    owns: ['values', 'default'],
-    render: (detail) => createElement(ConfigSection, { detail }),
   },
   decision: {
     owns: ['rejected_alternatives', 'assumes'],

@@ -116,7 +116,7 @@ function byLayer(entities: readonly ShowEntityDetail[], prefix = ''): Section[] 
 }
 
 /**
- * The component an entity belongs to, from the graph's edges: states, operations and configs
+ * The component an entity belongs to, from the graph's edges: states and operations
  * by `component`, interfaces by the first component (graph order) that `implements` them.
  * Everything else (intent, reasoning, flows) belongs to no component.
  */
@@ -125,7 +125,6 @@ function homeOf(graph: Graph, implementer: Map<string, EntityKey>, d: ShowEntity
   switch (key.kind) {
     case 'state':
     case 'operation':
-    case 'config':
       return graph.outgoing(key, 'component')[0]?.dst;
     case 'interface':
       return implementer.get(keyOf(key));

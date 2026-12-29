@@ -13,7 +13,6 @@ import type {
 import { Anchor, Prose, RuleMark, Stamp } from '../atoms';
 import { AssumptionRow } from './AssumptionRow';
 import {
-  Conditions,
   ContractField,
   ContractRefs,
   ContractText,
@@ -469,7 +468,6 @@ function OperationBody({ operation }: { operation: OperationContractDto }) {
   return (
     <>
       <Prose text={operation.statement} />
-      <Conditions gates={operation.when} />
       {operation.description && <Prose text={operation.description} />}
       <dl className="flex flex-col gap-1.5">
         {operation.direct_effects && (

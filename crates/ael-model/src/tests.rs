@@ -4,7 +4,7 @@ use std::str::FromStr;
 use rstest::rstest;
 use serde_json::{Map, Value, json};
 
-use crate::entity::{FiniteF64, UsePart};
+use crate::entity::{FiniteF64, ModelParseError, UsePart};
 use crate::rules::RuleRunner;
 use crate::rules::taint::{FlowState, Taint, TaintSolver};
 use crate::*;
@@ -40,9 +40,6 @@ fn rreq(id: &str) -> Value {
 }
 fn rmsr(id: &str) -> Value {
     r(K::Measure, id)
-}
-fn rcfg(id: &str) -> Value {
-    r(K::Config, id)
 }
 fn rtrd(id: &str) -> Value {
     r(K::Tradeoff, id)
@@ -212,9 +209,6 @@ impl Scn {
     }
     fn flow_with(self, id: &str, raw: Value) -> Self {
         self.merge(K::Flow, id, json!({ "mode": "pipeline" }), raw)
-    }
-    fn cfg(self, id: &str, cmp: &str, raw: Value) -> Self {
-        self.merge(K::Config, id, json!({ "component": rc(cmp) }), raw)
     }
     fn inv(self, id: &str, category: &str, scope: &[&str]) -> Self {
         let mut obj = json!({ "category": category, "statement": format!("{id} invariant") });
@@ -397,12 +391,12 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         })),
         (K::Constraint, "con_linux", json!({
             "category": "platform", "statement": "Runs on Linux 6+", "scope": [rc("storage")],
-            "when": [{ "config": rcfg("mode"), "any_of": ["safe"] }],
+            "holds_in": [{ "mode": ["safe"] }],
             "bounds": [{ "measure": rmsr("p99_write"), "op": "<", "limit": 20.0 }]
         })),
         (K::Invariant, "inv_wal", json!({
             "category": "safety", "statement": "WAL flushed before ack", "scope": [rc("storage")],
-            "when": [{ "config": rcfg("mode"), "any_of": ["safe"] }],
+            "holds_in": [{ "mode": ["safe"] }],
             "bounds": [{ "measure": rmsr("p99_write"), "op": "<=", "limit": 15.0 }], "assumes": [rasm("asm_fsync")]
         })),
         (K::Measure, "p99_write", json!({ "statement": "99th percentile write latency", "scope": [rc("storage")], "unit": "ms" })),
@@ -422,24 +416,22 @@ fn sample_entities() -> BTreeMap<K, Entity> {
             "subtype": "redis_command", "component": rc("storage"), "interface": ri("kv_api"),
             "calls": [ro("seal")], "effects": ["blocking", "allocates", "io"], "reads": [rs("wal_log")], "writes": [rs("wal_log")],
             "pre": ["key non-empty"], "post": ["lsn monotonic"], "errors": { "IoError": "disk full" },
-            "when": [{ "config": rcfg("mode"), "any_of": ["safe"] }],
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")],
             "arity": -3, "flags": ["write", "fast"], "ext_ref": { "id": "fs", "kind": "component" }
         })),
         (K::Flow, "write_path", json!({
             "mode": "pipeline", "trigger": ro("append"), "watches": [rs("wal_log")], "recovers": [rs("wal_log")],
             "steps": [step_err(ro("append"), ro("seal")), step(rc("storage")), step(json!("emit metrics"))],
-            "effects": { "forbids": ["unsafe"] }, "when": [{ "config": rcfg("mode"), "any_of": ["safe"] }],
+            "effects": { "forbids": ["unsafe"] },
             "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),
-        (K::Config, "mode", json!({ "component": rc("storage"), "set_at": "boot", "values": ["fast", "safe"], "default": "safe", "runtime_mutable": false })),
         (K::Decision, "use_wal", json!({
             "statement": "Append-only WAL", "rationale": "Predictable fsync latency",
             "rejected_alternatives": { "b_tree_cow": "High write amplification" },
             "motivated_by": [rtrd("durability_vs_latency")], "affects": [rc("storage")], "assumes": [rasm("asm_fsync")]
         })),
         (K::Tradeoff, "durability_vs_latency", json!({
-            "statement": "Stronger fsync per write", "rationale": "Group commit batching", "via": [rcfg("mode")],
+            "statement": "Stronger fsync per write", "rationale": "Group commit batching", "via": [rc("storage")],
             "sides": [
                 { "item": rinv("inv_wal"), "direction": "improves", "explanation": "Zero committed write loss", "measures": [rmsr("p99_write")] },
                 { "item": rreq("req_durability"), "direction": "degrades", "explanation": "Higher tail latency under burst" }
@@ -483,7 +475,10 @@ fn raw_maps_round_trip_every_kind_and_extension() {
         Some("Committed writes survive crash")
     );
     assert_eq!(samples[&K::Requirement].bounds().len(), 1);
-    assert_eq!(samples[&K::Flow].config_gates().len(), 1);
+    for kind in K::ALL {
+        let conditional = matches!(kind, K::Constraint | K::Invariant);
+        assert_eq!(samples[&kind].holds_in().len(), usize::from(conditional));
+    }
     assert_eq!(
         samples[&K::Flow].as_flow().unwrap().effects.forbids,
         BTreeSet::from([Effect::Unsafe])
@@ -589,7 +584,7 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
         "target": rc("storage"),
         "purpose": "Persist data",
         "via": [ri("kv_api")],
-        "parts": [ro("write"), rs("data"), rcfg("mode")]
+        "parts": [ro("write"), rs("data")]
     });
     assert_eq!(round_trip::<ComponentUse>(rich_use.clone()), rich_use);
     assert!(
@@ -754,18 +749,7 @@ fn ael_pin_json_round_trip() {
 }
 
 #[test]
-fn domain_type_invariants_and_unconstrained_config_gate() {
-    let g = Scn::new()
-        .cmp("core")
-        .cfg("timeout_ms", "core", json!({}))
-        .op_with(
-            "run",
-            "core",
-            json!({ "when": [{ "config": rcfg("timeout_ms"), "any_of": ["500"] }] }),
-        )
-        .build();
-    assert!(!g.has_rule(Rule::SpecConfigGate), "{:#?}", g.diagnostics);
-
+fn domain_types_reject_invalid_values() {
     let bad_op = json!({ "kind": "operation", "id": "bad_ref", "title": "Bad reference", "component": rs("not_a_component") });
     assert!(Entity::from_raw_map(bad_op.as_object().unwrap().clone()).is_err());
 
@@ -809,16 +793,6 @@ fn domain_type_invariants_and_unconstrained_config_gate() {
 fn reverse_indices_and_exact_resolution() {
     let g = Scn::new()
         .cmp("storage")
-        .cfg(
-            "mode",
-            "storage",
-            json!({ "set_at": "boot", "values": ["fast", "safe"], "default": "safe" }),
-        )
-        .op_with(
-            "flush",
-            "storage",
-            json!({ "when": [{ "config": rcfg("mode"), "any_of": ["fast"] }] }),
-        )
         .decision(
             "use_wal",
             json!({
@@ -838,20 +812,12 @@ fn reverse_indices_and_exact_resolution() {
         .build();
 
     assert_eq!(
-        g.config_dependents_of(&key(K::Config, "mode")),
-        vec![key(K::Operation, "flush")]
-    );
-    assert_eq!(
         g.decisions_for(&key(K::Component, "storage"))
             .into_iter()
             .map(|d| d.key)
             .collect::<Vec<_>>(),
         vec![key(K::Decision, "use_wal")]
     );
-    let gates = g.entity_config_gates(&key(K::Operation, "flush"));
-    assert_eq!(gates.len(), 1);
-    assert_eq!(gates[0].default_value.as_deref(), Some("safe"));
-    assert_eq!(gates[0].set_at, Some(ConfigTiming::Boot));
 
     for (q, want) in [
         ("component.storage", Some(key(K::Component, "storage"))),
@@ -883,13 +849,20 @@ fn reverse_indices_and_exact_resolution() {
 fn transitive_closure_handles_diamonds_and_cycles() {
     let g = Scn::new()
         .cmp("core")
-        .cfg("flag", "core", json!({ "set_at": "dynamic", "values": ["on", "off"], "default": "on" }))
         .state("s1", "core", "store")
         .state("s2", "core", "store")
-        .op_with("d", "core", json!({ "writes": [rs("s2")], "effects": ["allocates"], "when": [{ "config": rcfg("flag"), "any_of": ["on"] }] }))
+        .op_with(
+            "d",
+            "core",
+            json!({ "writes": [rs("s2")], "effects": ["allocates"] }),
+        )
         .op_with("b", "core", json!({ "calls": [ro("d")] }))
         .op_with("c", "core", json!({ "calls": [ro("d")] }))
-        .op_with("a", "core", json!({ "reads": [rs("s1")], "calls": [ro("b"), ro("c")] }))
+        .op_with(
+            "a",
+            "core",
+            json!({ "reads": [rs("s1")], "calls": [ro("b"), ro("c")] }),
+        )
         .op_with("m", "core", json!({ "calls": [ro("n")] }))
         .op_with("n", "core", json!({ "calls": [ro("m")] }))
         .op_with("self_op", "core", json!({ "calls": [ro("self_op")] }))
@@ -900,7 +873,6 @@ fn transitive_closure_handles_diamonds_and_cycles() {
     assert_eq!(diamond.direct_reads, BTreeSet::from([key(K::State, "s1")]));
     assert_eq!(diamond.writes, BTreeSet::from([key(K::State, "s2")]));
     assert_eq!(diamond.effects, BTreeSet::from([Effect::Allocates]));
-    assert_eq!(diamond.config_gates.len(), 1);
 
     let mutual = g.transitive_closure_for_op(&key(K::Operation, "m"));
     assert!(mutual.has_cycle);
@@ -971,14 +943,10 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         )
         .cmp("priv")
         .iface("ext_in", "wire")
-        .cfg("cfg", "parent", json!({ "values": ["on", "off"] }))
         .op_with(
             "bad",
             "priv",
-            json!({
-                "interface": ri("ext_in"), "effects": ["blocking"],
-                "when": [{ "config": rcfg("cfg"), "any_of": ["missing"] }]
-            }),
+            json!({ "interface": ri("ext_in"), "effects": ["blocking"] }),
         )
         .flow_with(
             "fast_path",
@@ -1001,7 +969,6 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         BTreeSet::from([
             Rule::ArchVisibility,
             Rule::ArchForbiddenDep,
-            Rule::SpecConfigGate,
             Rule::SecurityTaint,
             Rule::ArchForbiddenEffect,
             Rule::ArchInvariantCoverage,
@@ -2155,6 +2122,95 @@ fn diff_bounds_loosening_and_tightening() {
     }
 }
 
+#[rstest]
+#[case::no_fields(json!({}), ModelParseError::EmptyRegime)]
+#[case::only_unset_fields(json!({ "mode": null }), ModelParseError::EmptyRegime)]
+#[case::no_values(json!({ "mode": [] }), ModelParseError::EmptyRegimeField("mode".into()))]
+fn regime_rejects_conditions_that_match_nothing_or_everything(
+    #[case] raw: Value,
+    #[case] want: ModelParseError,
+) {
+    let error = serde_json::from_value::<Regime>(raw).unwrap_err();
+    assert_eq!(error.to_string(), want.to_string());
+}
+
+#[test]
+fn regime_order_does_not_depend_on_source_order() {
+    let invariant = |holds_in: Value| {
+        make_entity(
+            K::Invariant,
+            "durable",
+            json!({ "scope": [rc("wal")], "holds_in": holds_in }),
+        )
+    };
+    let written = invariant(json!([
+        { "sync": ["full", "extra"], "mode": ["wal"], "unset": null },
+        { "mode": ["delete"] },
+        { "mode": ["wal"], "sync": ["extra", "full"] }
+    ]));
+    assert_eq!(
+        serde_json::to_value(written.holds_in()).unwrap(),
+        json!([{ "mode": ["delete"] }, { "mode": ["wal"], "sync": ["extra", "full"] }])
+    );
+    assert_eq!(
+        written,
+        invariant(json!([{ "mode": ["delete"] }, { "sync": ["extra", "full"], "mode": ["wal"] }]))
+    );
+}
+
+#[rstest]
+#[case::condition_added(json!(null), json!([{ "mode": ["wal"] }]), true)]
+#[case::condition_removed(json!([{ "mode": ["wal"] }]), json!(null), false)]
+#[case::value_removed(json!([{ "sync": ["full", "extra"] }]), json!([{ "sync": ["extra"] }]), true)]
+#[case::value_added(json!([{ "sync": ["extra"] }]), json!([{ "sync": ["full", "extra"] }]), false)]
+#[case::field_added(json!([{ "mode": ["wal"] }]), json!([{ "mode": ["wal"], "sync": ["full"] }]), true)]
+#[case::field_removed(json!([{ "mode": ["wal"], "sync": ["full"] }]), json!([{ "mode": ["wal"] }]), false)]
+#[case::regime_removed(json!([{ "mode": ["wal"] }, { "mode": ["delete"] }]), json!([{ "mode": ["wal"] }]), true)]
+#[case::regime_added(json!([{ "mode": ["wal"] }]), json!([{ "mode": ["wal"] }, { "mode": ["delete"] }]), false)]
+#[case::regimes_merged(json!([{ "mode": ["wal"] }, { "mode": ["delete"] }]), json!([{ "mode": ["wal", "delete"] }]), false)]
+#[case::regime_replaced(json!([{ "mode": ["wal"] }]), json!([{ "mode": ["delete"] }]), true)]
+fn diff_breaks_only_when_a_guarantee_covers_less(
+    #[case] before: Value,
+    #[case] after: Value,
+    #[case] breaking: bool,
+    #[values((K::Invariant, "safety"), (K::Constraint, "policy"))] target: (K, &str),
+) {
+    let (kind, category) = target;
+    let graph = |holds_in: Value| {
+        Scn::new()
+            .cmp("core")
+            .entity(
+                kind,
+                "rule",
+                json!({ "category": category, "scope": [rc("core")], "holds_in": holds_in }),
+            )
+            .build()
+    };
+    let diff = graph(before).diff(&graph(after), &[]);
+    assert_eq!(diff.changes.len(), 1, "the change is always listed");
+    let field = (key(kind, "rule").to_string(), "holds_in".to_string());
+    assert_eq!(breaking_field_set(&diff).contains(&field), breaking);
+}
+
+#[test]
+fn diff_ignores_reordered_regimes_and_values() {
+    let graph = |holds_in: Value| {
+        Scn::new()
+            .cmp("core")
+            .entity(
+                K::Invariant,
+                "rule",
+                json!({ "scope": [rc("core")], "holds_in": holds_in }),
+            )
+            .build()
+    };
+    let diff = graph(json!([{ "mode": ["a", "b"] }, { "mode": ["c"] }])).diff(
+        &graph(json!([{ "mode": ["c"] }, { "mode": ["b", "a"] }])),
+        &[],
+    );
+    assert!(diff.changes.is_empty());
+}
+
 #[test]
 fn waiver_rule_is_strict_explicit_slug_only() {
     use WaiverRule as WR;
@@ -2174,7 +2230,7 @@ fn waiver_rule_is_strict_explicit_slug_only() {
         ("drift/*", true),
         ("*", true),
         ("bogus/not-a-rule", true),
-        ("spec/config-gate", false),
+        ("lint/unused-regime-field", false),
         ("spec/invalid-waiver", false),
         ("arch/deprecated-caller", false),
         ("bind/unbound-file", false),

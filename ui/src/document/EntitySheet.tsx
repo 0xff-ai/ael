@@ -1,12 +1,13 @@
-// One entity as a typeset specification page: breadcrumb, heading and statement, description and
-// rationale, the prose fields, the field table, the kind's section, then extension fields under
-// the subtype's label.
+// One entity as a typeset specification page: breadcrumb, heading, the statement and when it
+// holds, description and rationale, the prose fields, the field table, the kind's section, then
+// extension fields under the subtype's label.
 import { type ReactNode, useState } from 'react';
 import { staticDemo } from '../ael/api';
+import { regimesOf } from '../ael/body';
 import { type EntityKind, keyOf, layerOf } from '../ael/keys';
 import type { Entity, ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import { CapsLabel, KindIcon, Prose, useScope } from '../atoms';
+import { CapsLabel, HoldsIn, KindIcon, Prose, useScope } from '../atoms';
 import { FieldValue } from './FieldValue';
 import { classifyFields, type FieldRow, fieldLabel } from './fields';
 import { Group, Row, Rows } from './layout';
@@ -18,6 +19,7 @@ const plural = (kind: EntityKind): string => `${kind}s`;
 function Heading({ entity }: { entity: Entity }) {
   const { kind } = entity.key;
   const title = titleOf(entity);
+  const regimes = regimesOf(entity.body);
   return (
     <header className="flex flex-col">
       <CapsLabel>
@@ -38,6 +40,11 @@ function Heading({ entity }: { entity: Entity }) {
       <p className="mt-3 max-w-[640px]">
         <Prose text={entity.statement} className="t-lead" />
       </p>
+      {regimes.length > 0 && (
+        <div className="mt-2 max-w-[640px]">
+          <HoldsIn regimes={regimes} />
+        </div>
+      )}
     </header>
   );
 }

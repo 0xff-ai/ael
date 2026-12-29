@@ -45,15 +45,15 @@ Without source files, skip globs, `ael vet`, and bindings. Otherwise run `ael ve
 
 In `.ael/<subsystem>.k` (or a second file), model the mechanisms identified in Step 1 using the constructs that fit their real risks:
 
-- **Intent:** `Requirement` (external capabilities), `Constraint` (hard limits), `Invariant` (properties that must always hold, with `scope` and an in-scope entity that `preserves` it).
+- **Intent:** `Requirement` (external capabilities), `Constraint` (hard limits), `Invariant` (properties that must hold, with `scope` and an in-scope entity that `preserves` it). If a guarantee holds only under some settings, list them in `holds_in` and declare the dimension in `.ael/ext/regime.k` (see `ael doc authoring`). Leave out tuning settings such as cache sizes, which change no guarantee.
 - **Architecture:** `Interface` (API, wire, or format contracts), `State` (shared or durable state; declare `phases`/`transitions` for lifecycles and `invalidation` for caches).
-- **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`, `effects`), `Flow` (multi-step sequences or crash recovery), `Config` (knobs that change behavior).
+- **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`, `effects`), `Flow` (multi-step sequences or crash recovery).
 - **Reasoning:** `Decision` (`rationale`, `affects`, `rejected_alternatives`), `Tradeoff` (competing commitments), `Assumption` (`if_broken` stating what fails if the premise breaks).
 
 Follow five rules while reading the code:
 
 1. **Draft while the code is in front of you.** Write each entity immediately after reading its implementation; batching KCL from memory drops subtle branches and exceptions.
-2. **Separate promises from rules, and distinguish neighboring cases.** Put the promise in a one-sentence `statement`; put conditions, exceptions, and rules in `description` without repeating `statement`. Whenever related paths diverge (timeout vs. explicit error, retry vs. abort, feature enabled vs. disabled), state the condition separating them and each outcome.
+2. **Separate promises from rules, and distinguish neighboring cases.** Put the promise in a one-sentence `statement`; put the settings a guarantee depends on in `holds_in`, and other conditions, exceptions, and rules in `description` without repeating `statement`. Whenever related paths diverge (timeout vs. explicit error, retry vs. abort, feature enabled vs. disabled), state the condition separating them and each outcome.
 3. **Falsify your own claims and scope absolutes.** For every claim, ask when it is false, check the code, and record the exception. Scope absolutes ("no lock protects the log", not "nothing locks"). Use concrete, claim-shaped IDs (`validate_in_ledger`, not `ledger_rules`). Leave rationale open if neither docs nor history support it.
 4. **Complete every claim you open.** Treat any passing mention of a flag, command, or fallback path as a claim: state its actual behavior and exceptions completely, or omit it.
 5. **Keep one editorial owner on large repositories.** Vet `.ael/system.k` first. If you delegate subsystem investigation or drafting to subagents, keep one editor responsible for unifying terminology and cutting redundant entities or tests.

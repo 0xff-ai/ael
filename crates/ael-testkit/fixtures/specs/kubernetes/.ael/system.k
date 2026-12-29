@@ -218,7 +218,7 @@ ael.State(ref.component("kubelet"), "node_containers") {
     statement = "Actual OS containers and sandboxes observed on a node via CRI."
 }
 
-# --- Operations, Flows, Config & Reasoning ---
+# --- Operations, Flows & Reasoning ---
 
 ael.Operation(ref.component("apiserver"), "resource_crud") {
     interface = ref.interface("k8s_api")
@@ -233,7 +233,6 @@ ael.Operation(ref.component("apiserver"), "resource_crud") {
         "403" = "RBAC or validating admission denied mutation"
         "409" = "stale resourceVersion conflict (caller must re-read and retry)"
     }
-    when = [ael.ConfigGate { config = ref.component("apiserver").config("admission_plugins"), any_of = ["default", "custom"] }]
     preserves = [ref.invariant("optimistic_concurrency_rv")]
 }
 
@@ -289,18 +288,6 @@ ael.Flow("kubelet_pod_sync") {
         "3. run liveness/readiness probes and report observed Pod status back to apiserver"
     ]
     preserves = [ref.invariant("pod_sandbox_isolation")]
-}
-
-ael.Config(ref.component("apiserver"), "admission_plugins") {
-    values = ["default", "custom"]
-    default = "default"
-    title = "Admission plugins"
-    statement = "Ordered chain of built-in and webhook admission controllers gating every API write."
-}
-
-ael.Config(ref.component("apiserver"), "feature_gates") {
-    title = "Feature gates"
-    statement = "Alpha/Beta/GA flags enabling experimental behaviors across control plane and node agents."
 }
 
 ael.Decision("watch_cache_in_apiserver") {

@@ -79,7 +79,7 @@ it('keeps the active modes, premise and workload with the rule they limit', () =
         entity: 'constraint.offline',
         statement: 'Keep the job on this host.',
         scope: ['tasks'],
-        when: [{ config: { kind: 'config', id: 'tasks::mode' }, any_of: ['disconnected'] }],
+        holds_in: [{ mode: ['disconnected'] }],
       },
     ],
     invariants: [
@@ -87,7 +87,7 @@ it('keeps the active modes, premise and workload with the rule they limit', () =
         entity: 'invariant.durable',
         statement: 'Wait for sync.',
         description: 'A receipt alone never confirms a job.',
-        when: [{ config: { kind: 'config', id: 'tasks::mode' }, any_of: ['remote', 'local'] }],
+        holds_in: [{ mode: ['local', 'remote'] }],
         assumes: ['assumption.storage'],
         bounds: [
           {
@@ -108,7 +108,8 @@ it('keeps the active modes, premise and workload with the rule they limit', () =
   expect(constraints).not.toContain('assumption.storage');
   for (const detail of [
     'A receipt alone never confirms a job.',
-    'config.tasks::mode',
+    'Holds only when',
+    'mode',
     'remote',
     'local',
     'assumption.storage',
