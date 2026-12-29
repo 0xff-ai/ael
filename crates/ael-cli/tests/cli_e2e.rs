@@ -3969,6 +3969,27 @@ fn doctor_verifies_an_initialized_pinned_and_integrated_workspace() {
 }
 
 #[test]
+fn environment_flags_ignore_letter_case() {
+    let repo = initialized_doctor_repo();
+    for (value, on) in [
+        ("1", true),
+        ("true", true),
+        ("True", true),
+        ("Yes", true),
+        ("0", false),
+        ("False", false),
+        ("", false),
+    ] {
+        let report: Value = ael!(&repo, "doctor", "--json")
+            .env("AEL_NO_DAEMON", value)
+            .ok()
+            .json();
+        let daemon = doctor_check(&report, "daemon")["detail"].as_str().unwrap();
+        assert_eq!(daemon.starts_with("disabled"), on, "{value:?}: {daemon}");
+    }
+}
+
+#[test]
 fn doctor_checks_project_skills_without_hooks() {
     let repo = initialized_doctor_repo();
     ael!(&repo, "skill", "install", "--all").ok();

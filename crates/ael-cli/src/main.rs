@@ -1626,11 +1626,13 @@ fn write_mermaid(
     Ok(())
 }
 
+/// Whether environment variable `name` is `1`, `true` or `yes`, in any letter case.
 pub(crate) fn env_flag(name: &str) -> bool {
-    matches!(
-        std::env::var(name).ok().as_deref(),
-        Some("1" | "true" | "TRUE" | "yes" | "YES")
-    )
+    std::env::var(name).is_ok_and(|value| {
+        ["1", "true", "yes"]
+            .iter()
+            .any(|on| value.eq_ignore_ascii_case(on))
+    })
 }
 
 /// Dispatch a CLI request through the worktree's warm daemon over its per-worktree Unix domain
