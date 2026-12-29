@@ -409,6 +409,43 @@ mod suite {
     }
 
     #[test]
+    fn test_attributes_of_common_and_custom_harnesses_mark_tests() {
+        let syms = REGISTRY.extract_symbols(
+            "src/db.rs".as_ref(),
+            "#[test_log::test] fn logged() {}\n\
+             #[test_log::test(tokio::test)] async fn logged_async() {}\n\
+             #[googletest::test] fn matched() {}\n\
+             #[sqlx::test(migrations = \"./m\")] async fn migrated() {}\n\
+             #[my_custom_harness::test] fn custom() {}\n\
+             #[wasm_bindgen_test::wasm_bindgen_test] fn wasm() {}\n\
+             #[rstest::rstest] fn param() {}\n\
+             #[test_case::test_case(1)] fn case_fn() {}\n\
+             #[test_case::test_matrix([1, 2])] fn matrix() {}\n\
+             #[tracing::instrument] fn production() {}\n\
+             #[test_helper] fn helper() {}\n",
+        );
+        let tests: Vec<_> = syms
+            .iter()
+            .filter(|s| s.is_test())
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(
+            tests,
+            [
+                "logged",
+                "logged_async",
+                "matched",
+                "migrated",
+                "custom",
+                "wasm",
+                "param",
+                "case_fn",
+                "matrix",
+            ]
+        );
+    }
+
+    #[test]
     fn rust_inline_mod_imports_and_cfg_test_isolation() {
         let inline = REGISTRY.test_index(&[
             ("src/other.rs", "pub struct Thing;\n"),

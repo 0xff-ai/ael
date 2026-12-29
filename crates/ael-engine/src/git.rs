@@ -1166,7 +1166,11 @@ impl<'a> GitRepo<'a> {
                 };
                 for sym in binding.symbol_refs() {
                     if let (crate::bound::AnchorResolution::Unique(span), _) =
-                        crate::bound::resolve_component_symbol(index, sym)
+                        crate::bound::AnchorResolution::resolve_scoped_ref(
+                            index,
+                            &crate::bound::EMPTY_FILES,
+                            sym,
+                        )
                         && !snapshot.bytes.contains_key(span.file.as_str())
                         && let Some(bytes) = read_tree_blob_bytes(tree, span.file.as_str())?
                     {
@@ -1426,7 +1430,7 @@ impl<'a> GitRepo<'a> {
     }
 
     /// Compute changed 1-based working-tree line numbers vs `HEAD` for a batch of repo-relative
-    /// files in-process using [`Self::changed_lines_in`].
+    /// files in-process through the same line diff as commit changes.
     #[must_use]
     pub fn working_tree_dirty_lines(&self, files: &[&str]) -> BTreeMap<String, BTreeSet<usize>> {
         if files.is_empty() {

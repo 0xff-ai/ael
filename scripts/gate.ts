@@ -212,6 +212,11 @@ function runCi(root: string, opts: CiOptions): void {
     console.log('==> cargo clippy');
     runInherited(['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'], root);
 
+    console.log('==> cargo doc');
+    runInherited(['cargo', 'doc', '--workspace', '--no-deps'], root, {
+      RUSTDOCFLAGS: '-D warnings',
+    });
+
     console.log('==> rust test suite');
     if (Bun.which('cargo-nextest')) {
       runInherited(['cargo', 'nextest', 'run', '--workspace', '--profile', 'ci'], root);
@@ -255,7 +260,7 @@ function runCi(root: string, opts: CiOptions): void {
     console.log(`==> semantic & pin diff (${base}..HEAD)`);
     const projection = path.join(os.tmpdir(), `ael-review-${crypto.randomUUID()}.md`);
     const { stdout, stderr, exitCode } = capture(
-      [aelBin, 'diff', '--base', base, 'HEAD', '--fail-on-breaking', '--pr-comment-out', projection],
+      [aelBin, 'diff', '--base', base, 'HEAD', '--fail-on=breaking', '--pr-comment-out', projection],
       root
     );
     diffExit = exitCode;

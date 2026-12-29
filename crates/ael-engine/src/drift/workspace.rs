@@ -655,7 +655,7 @@ impl<'a> BoundWorkspace<'a> {
         outcome.diagnostics
     }
 
-    /// Like [`Self::verify_code`], returning the forbidden-import boundaries alongside
+    /// Like `verify_code`, returning the forbidden-import boundaries alongside
     /// diagnostics.
     #[must_use]
     pub(crate) fn verify_code_detailed(
@@ -976,11 +976,7 @@ impl<'a> BoundWorkspace<'a> {
         let mut explicit_hits = BTreeMap::new();
         let mut inline_hits = BTreeMap::new();
         let mut mixed_cache = MixedFileCache::default();
-        for span in self.index().file_imports(file) {
-            // `forbids` covers dependencies that exist when the program runs.
-            if span.is_erased_import() {
-                continue;
-            }
+        for span in self.index().file_runtime_imports(file) {
             let inline = span.is_inline_import();
             let resolution = self.index().resolve_import(span);
             if advise && let Some(warnings) = &mut advice {
@@ -1098,7 +1094,7 @@ impl<'a> BoundWorkspace<'a> {
         )
     }
 
-    /// [`Self::forbidden_dep_precedent`] skipping `violating_files`. Pass one `cache` to every
+    /// `forbidden_dep_precedent` skipping `violating_files`. Pass one `cache` to every
     /// call for the same violating files, so each file's imports are read once.
     pub(crate) fn forbidden_dep_precedent_excluding<'s>(
         &'s self,
