@@ -413,8 +413,44 @@ impl.Bind(ref.component("app").operation("read")) {
             .as_deref()
             .is_some_and(|s| s.contains("a.blood#app::read_me"))
     }));
-    repo.write("a.blood", code);
     let spec = std::fs::read_to_string(repo.path(".ael/system.k")).unwrap();
+    // The survivor's shortened spelling selected its namesake or was ambiguous in the base.
+    for (deleted, spelling, removed) in [
+        ("read()", "app.read_me", "app::read_me"),
+        ("assert true", "read_me", "outer::app::read_me"),
+    ] {
+        repo.write(
+            "a.blood",
+            &code.replace(&format!(r#"test "read me" {{ {deleted} }}"#), ""),
+        )
+        .spec(
+            "system.k",
+            &spec
+                .replace(r#"impl.symbol("outer.app.read_me", file="a.blood"),"#, "")
+                .replace(
+                    r#""app.read_me", file="a.blood""#,
+                    &format!(r#""{spelling}", file="a.blood""#),
+                ),
+        );
+        assert_eq!(open_engine(&repo).pin().unwrap().verifiers, 3);
+        let shortened = diff();
+        assert!(
+            shortened.drift_findings.is_empty(),
+            "{:?}",
+            shortened.drift_findings
+        );
+        assert_eq!(shortened.pinned_changes.len(), 1);
+        assert_eq!(
+            shortened.pinned_changes[0].status,
+            ael_engine::PinnedChangeStatus::RemovedOrRepointed
+        );
+        assert_eq!(
+            shortened.pinned_changes[0].target,
+            format!("a.blood::{removed}")
+        );
+    }
+
+    repo.write("a.blood", code);
     repo.spec(
         "system.k",
         &spec

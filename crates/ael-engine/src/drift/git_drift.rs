@@ -342,6 +342,11 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
                 },
             );
         }
+        let repinned = |span: &SymbolSpan| {
+            head.is_some_and(|pins| {
+                !pins.contains_key(key) && pins.contains_key(symbol_pin_key(span).as_ref())
+            })
+        };
         let mut retained = false;
         let replacement = bindings
             .iter()
@@ -351,19 +356,20 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
                     AnchorResolution::Unique(span) => original_pin(span),
                     _ => None,
                 };
-                if let Some(previous) = previous {
-                    if previous != key {
-                        return None;
-                    }
-                } else {
-                    // Multiple stale suffixes must not hide a retained binding. Once its
-                    // fresh pin has been reviewed, any other unmatched suffix was removed.
-                    if !matches_spelling(sym, key, saved.pinned_file())
-                        || matches!(resolution, AnchorResolution::Unique(span)
-                            if replacements.contains(&symbol_pin_key(span)))
-                    {
-                        return None;
-                    }
+                if !previous.map_or_else(
+                    || matches_spelling(sym, key, saved.pinned_file()),
+                    |p| p == key,
+                ) {
+                    return None;
+                }
+                // A shortened binding can now select a survivor that has its own pin.
+                // Still flag a stale pin if this binding uniquely selected it in the base.
+                if let AnchorResolution::Unique(span) = resolution
+                    && (previous.is_none() || repinned(span))
+                    && (bound_pin(span).is_some_and(|(other, _)| other != key)
+                        || replacements.contains(&symbol_pin_key(span)))
+                {
+                    return None;
                 }
                 retained = true;
                 match resolution {
@@ -377,9 +383,7 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
         let binding = if !retained {
             PinBinding::Removed
         } else if let Some(span) = replacement
-            && let Some(head) = head
-            && !head.contains_key(key)
-            && head.contains_key(symbol_pin_key(span).as_ref())
+            && repinned(span)
             && bound_pin(span).is_none()
             && replacements.insert(symbol_pin_key(span))
         {
