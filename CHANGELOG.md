@@ -59,6 +59,12 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Six CLI usage errors (a missing or non-directory `--root`, a missing Workbench
+  or file target on `ael export`, an unusable `--workspace`, and a shared Git
+  hooks directory on `ael hook install`) now exit 2 instead of 70.
+- `AEL_ALLOW_SPEC_EDIT` and other boolean environment flags accept `True` and
+  `Yes` case-insensitively.
+- `ael watch` labels timestamps as UTC (`[HH:MM:SS UTC]`).
 - **Breaking:** the bindings of an entity move into the entity, as one list `binds`
   with one `Bind` per pack: `binds = [impl.Bind {code = [impl.Symbol("auth::verify")]}]`.
   Standalone `impl.Bind(ref.Component("gateway")) {...}` blocks no longer compile,
@@ -296,6 +302,14 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that AEL no longer has, such as `constraint.wal_only`. `ael check` warns about them and
   `ael pin` removes and lists them. Before, both stopped with an error, and the
   entries had to be deleted by hand.
+- `ael scan` says when no indexed production file sits under `--path` and counts
+  omitted `CODEOWNERS` rules, `ael vet` reports offsets past the end of a
+  section, `ael diff` names the file `--pr-comment-out` cannot write, `ael install`
+  names dangling symbolic links, `ael hook status` reports unreadable settings as
+  invalid, unknown non-UTF-8 commands no longer panic, and CLI/engine counts
+  pluralize cleanly.
+- `ael serve` sends the matching media type for every static asset and lets
+  browsers cache hashed assets under `--ui-dir`.
 
 ## [0.3.0] - 2026-12-16
 
