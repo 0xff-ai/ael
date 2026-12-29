@@ -1,17 +1,18 @@
-//! Blood declarations and test blocks across namespace sections.
+//! Blood declarations, test blocks and references across namespace sections.
 
 mod manifest;
 mod references;
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, hash_token, qualify, strip_quotes};
+use ael_ast::resolve::ResolutionOutcome;
 use ael_ast::{
-    DeclKind, Extracted, ImportSupport, Language, LanguageCapabilities, LanguageId,
+    DeclKind, Extracted, ImportRef, ImportSupport, Language, LanguageCapabilities, LanguageId,
     LanguageMaturity, LanguageMeta, ModelStore, NormalizedSignature, RegistryBuilder, RepoPath,
-    Role, SignatureMode, SyntaxRules, TestDetection, parse_tree,
+    ResolveCx, Role, SignatureMode, SymbolSpan, SyntaxRules, TestDetection, parse_tree,
 };
 use tree_sitter::{Node, Tree};
 
@@ -36,9 +37,10 @@ pub static META: LanguageMeta = LanguageMeta {
         "Trait implementations have their own owner: `impl Show<u64> for Line` exposes `Show_u64_for_Line.show`.",
         "Colliding test names use the `test.` prefix and then `_2`, `_3`, etc. Titles without words use `test`.",
         "A workspace discovers sources under packages. Explicit batches follow the compiler's first match: only batches marked `.Test` or `Test` are test-only. Unclaimed and unloaded paths are excluded. Without batches AEL infers test files by name. Inline `test` and `prop` blocks are always tests.",
+        "Blood has no import statements. AEL follows static paths and same-namespace calls to declarations, and matches external paths against package dependencies and the standard namespaces `std`, `bind`, `cli` and `ws`.",
     ],
     capabilities: LanguageCapabilities {
-        imports: ImportSupport::None,
+        imports: ImportSupport::CanonicalReferences,
         test_detection: TestDetection::BlockOrNaming,
         known_limits: &[
             "receiver and trait dispatch",
@@ -46,7 +48,7 @@ pub static META: LanguageMeta = LanguageMeta {
         ],
         flat_namespace: false,
         precedent_requires_all_names: false,
-        recheck_direct_callers_on_provider_edit: false,
+        recheck_direct_callers_on_provider_edit: true,
     },
     maturity: LanguageMaturity::Experimental,
 };
@@ -126,6 +128,13 @@ fn parse_input<'s>(
 
 #[derive(Default, PartialEq)]
 struct FileFacts {
+    owners: BTreeSet<usize>,
+    members: BTreeMap<usize, BTreeSet<String>>,
+    constant_types: BTreeMap<usize, usize>,
+    item_paths: BTreeSet<usize>,
+    // Dotted declarations bind outside their lexical namespace.
+    lexical: BTreeMap<usize, String>,
+    explicit: BTreeMap<usize, String>,
     // Only files with an implicit opening namespace can change scope on a batch edit.
     implicit: Option<(&'static str, Box<str>)>,
 }
@@ -285,6 +294,87 @@ impl Language for BloodLang {
         let tree = self.parse_source(Path::new(file.as_str()), source)?;
         Some(self.extract_in(file, source, &tree, default))
     }
+
+    fn link_declarations(&self, cx: &ResolveCx<'_, Self>) -> Vec<(String, Vec<SymbolSpan>)> {
+        let mut changes = Vec::new();
+        for (file, role, facts) in cx.slot_files().filter(|(_, _, f)| !f.explicit.is_empty()) {
+            let spans = cx.files.file_all_spans(file);
+            let mut updated = None;
+            for (i, decl) in spans.iter().enumerate() {
+                if decl.as_decl().is_none() || !facts.explicit.contains_key(&decl.bytes.start) {
+                    continue;
+                }
+                // Follow a strictly shorter prefix at each step, never a previously folded split.
+                let mut current = decl;
+                let module = loop {
+                    let Some(written) = cx
+                        .file_data(&current.file)
+                        .and_then(|f| f.explicit.get(&current.bytes.start))
+                    else {
+                        break current.module_path.as_str();
+                    };
+                    let Some(owner) = references::owner_of(cx, current, role == Role::Test) else {
+                        break written.as_str();
+                    };
+                    current = owner;
+                };
+                if module == decl.module_path {
+                    continue;
+                }
+                let output = updated.get_or_insert_with(|| spans.to_vec());
+                for span in output[i..]
+                    .iter_mut()
+                    .take_while(|s| decl.bytes.contains(s.bytes))
+                {
+                    let Some(meta) = span.as_decl_mut() else {
+                        continue;
+                    };
+                    let name = meta.canonical[module.len()..]
+                        .trim_start_matches("::")
+                        .to_owned();
+                    if matches!(meta.kind, DeclKind::Function | DeclKind::Method) {
+                        meta.kind = if name.contains("::") {
+                            DeclKind::Method
+                        } else {
+                            DeclKind::Function
+                        };
+                    }
+                    module.clone_into(&mut span.module_path);
+                    span.qualified = name;
+                }
+            }
+            if let Some(updated) = updated {
+                changes.push((file.to_owned(), updated));
+            }
+        }
+        changes
+    }
+
+    fn resolve(
+        &self,
+        cx: &ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome {
+        references::resolve(cx, span, import)
+    }
+
+    fn import_names(
+        &self,
+        cx: &ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+    ) -> Option<BTreeSet<String>> {
+        let import = span.import_ref()?;
+        let resolved = self.resolve(cx, span, import).resolution;
+        if !resolved.external.is_empty() {
+            return Some(BTreeSet::from([import
+                .specifier
+                .rsplit('.')
+                .next()?
+                .to_owned()]));
+        }
+        Some(resolved.names.into_values().flatten().collect())
+    }
 }
 
 impl BloodLang {
@@ -306,7 +396,7 @@ impl BloodLang {
         {
             facts.implicit = Some((default, source.into()));
         }
-        let local = local_companions(root, source, default);
+        let local = local_companions(root, source, default, &mut facts);
         let mut tests = Vec::new();
         for item in root.named_child_iter().filter(|n| !n.is_extra()) {
             if item.kind() == "namespace_item" {
@@ -316,6 +406,17 @@ impl BloodLang {
             }
             let (module, name) =
                 declaration_name(item, source, &namespace, local.contains(&item.id()));
+            if module != namespace && !name.contains("::") {
+                facts.explicit.insert(item.start_byte(), module.clone());
+            }
+            references::collect(
+                &mut out,
+                item,
+                &namespace,
+                &module,
+                &name,
+                &mut facts.item_paths,
+            );
             if item.kind() == "test_item" {
                 tests.push((item, module, name));
                 continue;
@@ -489,7 +590,12 @@ fn identifiers<'a>(node: Node<'_>, source: &'a str) -> Vec<&'a str> {
 
 // A lowercase owner can itself be a forward-declared companion. Don't publish an
 // absolute name while the declaration could still bind to its lexical namespace.
-fn local_companions(root: Node<'_>, source: &str, default: &str) -> BTreeSet<usize> {
+fn local_companions(
+    root: Node<'_>,
+    source: &str,
+    default: &str,
+    facts: &mut FileFacts,
+) -> BTreeSet<usize> {
     struct Candidate {
         namespace: String,
         written: String,
@@ -511,7 +617,30 @@ fn local_companions(root: Node<'_>, source: &str, default: &str) -> BTreeSet<usi
             item.kind(),
             "struct_item" | "enum_item" | "trait_item" | "service_item"
         ) || (item.kind() == "type_item" && item.has_child_kind("where"));
+        if owner {
+            facts.owners.insert(item.start_byte());
+        }
+        if item.kind() == "const_item"
+            && let Some(ty) = item.child_by_field_name("type").map(ungroup)
+            && ty.kind() == "type_path"
+        {
+            facts
+                .constant_types
+                .insert(item.start_byte(), ty.start_byte());
+        }
+        if matches!(item.kind(), "enum_item" | "struct_item") {
+            let members = item
+                .named_child_iter()
+                .filter(|n| matches!(n.kind(), "variant" | "field"))
+                .filter_map(|v| identifier(v.child_by_field_name("name")?, source))
+                .map(str::to_owned)
+                .collect();
+            facts.members.insert(item.start_byte(), members);
+        }
         let parts = identifiers(item, source);
+        if parts.len() > 1 {
+            facts.lexical.insert(item.start_byte(), namespace.clone());
+        }
         if parts.len() > 1
             && !namespace.is_empty()
             && !parts[0].starts_with(|c: char| c.is_ascii_uppercase())

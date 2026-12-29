@@ -31,8 +31,23 @@ pub(super) struct Projects {
 pub(super) struct Package {
     pub name: String,
     src: String,
+    deps: Vec<Dependency>,
+    test_deps: Vec<Dependency>,
     unloaded: Pathspecs,
     batches: Vec<Batch>,
+}
+
+#[derive(serde::Serialize)]
+struct Dependency {
+    name: String,
+    source: DepSource,
+}
+
+#[derive(serde::Serialize)]
+enum DepSource {
+    Workspace,
+    Path(String),
+    External,
 }
 
 #[derive(serde::Serialize)]
@@ -208,10 +223,38 @@ impl ProjectModel for BloodModel {
             if tag != ["Package"] {
                 return Err("expected Package".into());
             }
+            let dependencies = |key| {
+                list(manifest, src, key)
+                    .map(|dep| {
+                        let source =
+                            field(dep, src, "source").map_or(DepSource::Workspace, |value| {
+                                let head = if value.kind() == "construct_expr" {
+                                    value.first_named().unwrap_or(value)
+                                } else {
+                                    value
+                                };
+                                // A Git path is relative to the fetched repository, not this package.
+                                match identifiers(head, src).last().copied() {
+                                    Some("Workspace") => DepSource::Workspace,
+                                    Some("Path") => string(value, src, "path")
+                                        .and_then(|p| normalize_rel_path(dir, &p))
+                                        .map_or(DepSource::External, DepSource::Path),
+                                    _ => DepSource::External,
+                                }
+                            });
+                        Ok(Dependency {
+                            name: name(dep, src)?,
+                            source,
+                        })
+                    })
+                    .collect::<Result<_, String>>()
+            };
             let package = Package {
                 name: name(manifest, src)?,
                 src: normalize_rel_path("", &string(manifest, src, "src").unwrap_or_default())
                     .ok_or("invalid Blood source directory")?,
+                deps: dependencies("deps")?,
+                test_deps: dependencies("test_deps")?,
                 unloaded: pathspecs(manifest, src, "unloaded"),
                 batches: list(manifest, src, "batches")
                     .map(|batch| Batch {
@@ -352,4 +395,38 @@ impl Projects {
         };
         (role, default)
     }
+}
+
+impl Package {
+    fn dependencies(&self, test: bool) -> impl Iterator<Item = &Dependency> {
+        self.deps
+            .iter()
+            .chain(self.test_deps.iter().filter(move |_| test))
+    }
+
+    pub fn depends_on(
+        &self,
+        dir: &str,
+        target: &Package,
+        test: bool,
+        same_workspace: bool,
+    ) -> bool {
+        self.dependencies(test).any(|dep| match &dep.source {
+            DepSource::Path(path) => path == dir,
+            DepSource::Workspace => same_workspace && dep.name == target.name,
+            DepSource::External => false,
+        })
+    }
+
+    pub fn external_name(&self, path: &str, test: bool) -> Option<&str> {
+        self.dependencies(test)
+            .map(|dep| dep.name.as_str())
+            .filter(|name| within(path, name))
+            .max_by_key(|name| name.len())
+    }
+}
+
+pub(super) fn within(path: &str, package: &str) -> bool {
+    path.strip_prefix(package)
+        .is_some_and(|tail| tail.is_empty() || tail.starts_with('.'))
 }

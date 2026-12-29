@@ -107,6 +107,32 @@ fn forward_owners_and_generic_impls_have_distinct_anchors() {
 }
 
 #[test]
+fn generic_defaults_reference_types_without_creating_new_parameters() {
+    let code = r#"
+        namespace app
+        struct Cell<T = Id> { value: T }
+        enum Choice<T = u64> { Just(T), None }
+        trait Echo<T: Key = Id> { fn echo(x: T) -> T }
+        struct Pair<T = app.Cell<Id>, U = Id> { left: T, right: U }
+        struct Data<T = [u8; 4]> { value: T }
+    "#;
+    let i = REGISTRY.test_index(&[
+        (
+            "types.blood",
+            "namespace app; struct Id {} trait Key {} impl Key for Id {}",
+        ),
+        ("cell.blood", code),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    let names: Vec<_> = i
+        .file_imports("cell.blood")
+        .map(|s| s.import_ref().unwrap().specifier.as_str())
+        .collect();
+    assert_eq!(names, ["Id", "Key", "Id", "app.Cell", "Id", "Id"]);
+    assert_eq!(i.imports("cell.blood")[0], ["types.blood"]);
+}
+
+#[test]
 fn code_contracts_and_test_bodies_are_pinned_independently() {
     let file = "core.blood";
     let code = r#"
@@ -251,6 +277,42 @@ fn verifier_hashes_follow_blood_line_boundaries() {
         };
         assert_eq!(hash(before) != hash(after), changed, "{after}");
     }
+    let i = REGISTRY.test_index(&[
+        ("function.blood", "fn is(x: bool) -> bool { !x }"),
+        (
+            file,
+            "test \"call\" { let v = [true is(true)]; let w = [true\nis(true)] }",
+        ),
+    ]);
+    let mut calls = i.file_inline_test_imports(file);
+    assert_eq!(
+        i.resolve_import_targets(calls.next().unwrap()),
+        ["function.blood"]
+    );
+    assert!(calls.next().is_none());
+}
+
+#[test]
+fn line_ending_contextual_names_do_not_consume_the_next_statement() {
+    let file = "read.blood";
+    let i = REGISTRY.test_index(&[
+        (
+            "values.blood",
+            "pub const fail: u64 = 7; pub const try: u64 = 5; pub const n: u64 = 3",
+        ),
+        (
+            file,
+            "fn read() -> u64 { let n = fail\n n }
+                fn read_other() -> u64 { let n = try // a name\n n }
+                fn shadow(fail: u64) -> u64 { let n = fail\n n }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    let names: Vec<_> = i
+        .file_imports(file)
+        .map(|s| s.import_ref().unwrap().specifier.as_str())
+        .collect();
+    assert_eq!(names, ["fail", "try"]);
 }
 
 #[test]
@@ -347,6 +409,40 @@ second  line"
 }
 
 #[test]
+fn canonical_names_respect_scope_and_labels_follow_the_hashed_declaration() {
+    let file = "checks.blood";
+    let mut i = REGISTRY.test_index(&[(
+        file,
+        r#"
+        test "run" { assert true }
+        namespace a
+        // @ael-label before-test
+        test "read me" { assert true } fn run() { // @ael-label guard
+            work()
+        }
+        namespace b.a
+        test "read-me" { // @ael-label test-only
+            assert false
+        }
+    "#,
+    )]);
+    for name in ["a.read_me", "b.a.read_me"] {
+        assert_eq!(i.resolve_verification_target_in(Some(file), name).len(), 1);
+    }
+    assert_eq!(i.file_labels(file).len(), 1);
+    assert_eq!(i.file_labels(file)[0].tag, "guard");
+    let code = i.resolve_scoped(&Default::default(), "run");
+    assert_eq!(code.len(), 1);
+    assert_eq!(code[0].canonical_name(), "a::run");
+    assert!(i.resolve_verification_target_in(None, "run")[0].is_test_entry());
+    i.insert("other.blood", "namespace b.a; fn run() {}");
+    let owned = ["other.blood".to_owned()].into();
+    let matches = i.resolve_scoped(&owned, "a.run");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].canonical_name(), "b::a::run");
+}
+
+#[test]
 fn literal_titles_and_colliding_slugs_produce_independent_verifiers() {
     let i = REGISTRY.test_index(&[
         ("env.blood", "namespace app; const HOME: str = \"app\""),
@@ -385,6 +481,7 @@ fn literal_titles_and_colliding_slugs_produce_independent_verifiers() {
         assert_eq!(hits.len(), 1, "{name}");
         assert!(hits[0].is_test_entry());
     }
+    assert_eq!(i.file_inline_test_imports(file).count(), 1);
 }
 
 #[test]
@@ -411,6 +508,369 @@ fn block_titles_preserve_escaped_delimiters_and_carriage_return_lines() {
 }
 
 #[test]
+fn test_titles_and_runner_attributes_are_data_not_expressions() {
+    let file = "check.blood";
+    let code = r#"
+        @tag("slow") @timeout(ms: 20) test "price ${x + 4}" { assert true }
+        @skip("soon") @seed(42) @trials(12) prop "valid"(n: i32) { assert n == n }
+    "#;
+    let mut i = REGISTRY.test_index(&[
+        (
+            "lib.blood",
+            "fn tag() {} fn timeout() {} fn seed() {} fn skip() {} fn x() {}",
+        ),
+        (file, code),
+    ]);
+    assert_eq!(i.file_inline_test_imports(file).count(), 0);
+    let title = contract_hash(i.file(file), "price_x_4");
+    let prop = contract_hash(i.file(file), "valid");
+    i.replace_file(file, &code.replace("x + 4", "x+4").replace("42", "43"));
+    assert_ne!(title, contract_hash(i.file(file), "price_x_4"));
+    assert_ne!(prop, contract_hash(i.file(file), "valid"));
+}
+
+#[test]
+fn private_service_operations_and_attribute_paths_remain_visible_to_siblings() {
+    let i = REGISTRY.test_index(&[
+        (
+            "ops.blood",
+            r#"namespace lib; priv extern service Host {
+            fn read() -> u64 = "host_read"
+            @indirect fn call(fp: u64) -> u64;
+        } priv fn Host.hidden() {}
+        pub service fh.Sub.Ctl { priv fn read() -> u64; }
+        namespace fh.Sub; pub service fh.Sub.Local { priv fn ping(); }"#,
+        ),
+        (
+            "attrs.blood",
+            "namespace lib; trait Api {} trait Extra {} fn flag() {} fn cb() {} fn indirect() {}",
+        ),
+        (
+            "use.blood",
+            r#"
+            namespace lib
+            @Api(base: "/api", flag, on_err: cb) @Extra(n: 7) pub service Todos { fn ping(); }
+            fn inside() { Host.read(); Host.hidden() }
+            namespace other
+            fn outside() { lib.Host.read() }
+            namespace fh.Sub
+            fn local() { Ctl.read(); Local.ping() }
+        "#,
+        ),
+    ]);
+    assert!(i.resolve("lib.Host.read").next().unwrap().is_restricted());
+    assert_eq!(i.file_imports("ops.blood").count(), 0);
+    assert!(!i.resolve("lib.Host.hidden").next().unwrap().is_restricted());
+    let names: Vec<_> = i
+        .file_named_imports("use.blood")
+        .into_iter()
+        .map(|imp| imp.symbol)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "lib::Api",
+            "lib::Extra",
+            "lib::cb",
+            "lib::Host",
+            "lib::Host",
+            "lib::Host::read",
+            "fh::Sub::Ctl",
+            "fh::Sub::Ctl::read",
+            "fh::Sub::Local",
+            "fh::Sub::Local::ping"
+        ]
+    );
+}
+
+#[test]
+fn test_helpers_are_providers_only_for_tests_and_named_tests_are_not_calls() {
+    let file = "app_tests.blood";
+    let i = REGISTRY.test_index(&[
+        (
+            "main.blood",
+            "fn fixture() {} namespace app; fn run() { fixture() }",
+        ),
+        (
+            file,
+            r#"namespace app
+            priv fn fixture() {}
+            priv service Host { fn get() }
+            test "use helpers" { fixture(); Host.get() }
+        "#,
+        ),
+        (
+            "more_tests.blood",
+            r#"namespace app; test "other" { fixture(); use_helpers() }"#,
+        ),
+    ]);
+    assert_eq!(i.imports("main.blood"), [vec!["main.blood"]]);
+    let calls = i.file_verification_imports(file);
+    assert_eq!(i.resolve_import_targets(&calls[0]), [file]);
+    assert!(i.resolve_import(&calls[1]).names[file].contains("app::Host::get"));
+    let other = i.file_verification_imports("more_tests.blood");
+    assert_eq!(i.resolve_import_targets(&other[0]), [file]);
+    assert!(i.resolve_import_targets(&other[1]).is_empty());
+}
+
+#[test]
+fn defaults_patterns_derivers_and_file_private_companions_use_item_scope() {
+    let i = REGISTRY.test_index(&[
+        ("root.blood", "fn helper() {}"),
+        (
+            "api.blood",
+            "namespace app; struct T { value: u64 } priv fn T.helper() {} const MAX: u64 = 1",
+        ),
+        (
+            "other.blood",
+            r#"
+            namespace app
+            @deriver(std.meta.derive_eq) @attrs(std.meta.Attrs) @uses(std.meta.build) trait Key {}
+            fn T.run(ui: u64, mask: u64 = ui.NONE) {
+                helper()
+                let MAX = 2
+                match mask { MAX => true, _ => false }
+            }
+            fn build(T: u64) { let x = T { value: T } }
+        "#,
+        ),
+        (
+            "package.blood",
+            r#"Package { name: "app" deps: [Dep { name: "ui" }] }"#,
+        ),
+    ]);
+    let mut imports = i.file_imports("other.blood");
+    for path in [
+        "std.meta.derive_eq",
+        "std.meta.Attrs",
+        "std.meta.build",
+        "ui.NONE",
+    ] {
+        i.assert_external(imports.next().unwrap(), path);
+    }
+    assert_eq!(
+        i.resolve_import_targets(imports.next().unwrap()),
+        ["root.blood"]
+    );
+    for path in ["MAX", "T"] {
+        let usage = imports.next().unwrap();
+        assert_eq!(usage.qualified, path);
+        assert_eq!(i.resolve_import_targets(usage), ["api.blood"]);
+    }
+    assert!(imports.next().is_none());
+}
+
+#[test]
+fn deriver_owners_and_expansions_do_not_search_a_dotted_traits_siblings() {
+    let i = REGISTRY.test_index(&[
+        ("root.blood", "trait Leaf {} trait Inner.Owner {}"),
+        (
+            "scope.blood",
+            "namespace demo.Foo; trait Leaf {} trait Inner.Owner {} fn gen() {}",
+        ),
+        (
+            "traits.blood",
+            "namespace demo
+            @deriver(expand_derives: [Leaf]) pub trait Foo.Group {}
+            @deriver(gen, attr_owner: Inner.Owner) pub trait Foo.Child {}",
+        ),
+    ]);
+    assert_eq!(
+        i.imports("traits.blood"),
+        [vec!["root.blood"], vec!["scope.blood"], vec!["root.blood"]]
+    );
+}
+
+#[test]
+fn package_names_and_wildcards_resolve_only_inside_the_workspace() {
+    let file = "app/main.blood";
+    let workspace = r#"Workspace { members: ["app", "pkg[1]/*"] }"#;
+    let mut i = REGISTRY.test_index(&[
+        ("workspace.blood", workspace),
+        ("app/package.blood", r#"Package { name: "app" deps: [Dep { name: "lib" }] }"#),
+        (file, "fn run() { lib.draw() }"),
+        ("pkg[1]/lib/package.blood", r#"Package { name: "lib" batches: [Batch { include: ["pkg[1]/lib/*.blood"] }] unloaded: ["""
+            pkg[1]/lib/\x6fld.blood
+            """] }"#),
+        ("pkg[1]/lib/draw.blood", "namespace lib; fn draw() {}"),
+        ("pkg[1]/lib/old.blood", "namespace lib; fn draw() {}"),
+        ("examples/lib/package.blood", r#"Package { name: "lib" }"#),
+        ("examples/lib/draw.blood", "namespace lib; fn draw() {}"),
+    ]);
+    assert_eq!(i.imports(file), [vec!["pkg[1]/lib/draw.blood"]]);
+    i.replace_file(
+        "workspace.blood",
+        &workspace.replace("pkg[1]/*", "examples/**"),
+    );
+    assert_eq!(i.imports(file), [vec!["examples/lib/draw.blood"]]);
+}
+
+#[test]
+fn bare_names_prefer_private_siblings_over_public_dependencies() {
+    let i = REGISTRY.test_index(&[
+        (
+            "workspace.blood",
+            r#"Workspace { members: ["app", "lib"] }"#,
+        ),
+        (
+            "app/package.blood",
+            r#"Package { name: "app" deps: [Dep { name: "lib" }] }"#,
+        ),
+        ("lib/package.blood", r#"Package { name: "lib" }"#),
+        (
+            "lib/eq.blood",
+            "namespace app; pub trait Eq {} pub service Clock { fn now(); }",
+        ),
+        (
+            "app/eq.blood",
+            "namespace app; priv trait Eq {} priv service Clock { fn now(); }",
+        ),
+        (
+            "app/use.blood",
+            "namespace app; fn check<T: Eq>() needs { Clock } { Clock.now() }
+             fn explicit<T: app.Eq>() needs { app.Clock } { app.Clock.now() }",
+        ),
+    ]);
+    let uses = i.imports("app/use.blood");
+    assert_eq!(uses[..3], vec![vec!["app/eq.blood"]; 3]);
+    assert_eq!(uses[3..], vec![vec!["lib/eq.blood"]; 3]);
+}
+
+#[test]
+fn service_assignments_use_item_scope_and_operations_capture_all_layer_state() {
+    let i = REGISTRY.test_index(&[
+        (
+            "clock.blood",
+            "namespace app; service Clock { fn now() -> u64; } const seed: u64 = 7",
+        ),
+        (
+            "use.blood",
+            "namespace app
+            layer Fixed: Clock {
+                fn now() -> u64 { seed }
+                let initial: u64 = seed
+                let seed: u64 = 1
+                defer
+                    note()
+            }
+            fn bind(Clock: u64) { provide { Clock = Fixed } { () } }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    assert_eq!(
+        i.file_imports("use.blood")
+            .map(|s| (s.qualified.as_str(), s.start_line()))
+            .collect::<Vec<_>>(),
+        [
+            ("Clock", 2),
+            ("seed", 4),
+            ("note", 7),
+            ("Clock", 9),
+            ("Fixed", 9)
+        ]
+    );
+}
+
+#[test]
+fn constant_fields_and_declared_variants_take_precedence_over_a_package_prefix() {
+    let i = REGISTRY.test_index(&[
+        (
+            "package.blood",
+            r#"Package { name: "app" deps: [Dep { name: "http" }] }"#,
+        ),
+        (
+            "model.blood",
+            "namespace app; priv enum http { FetchRequest { x: u64 } }
+             struct Outer {}
+             struct Outer.Config { port: u64 } priv const cli: Outer.Config = Outer.Config { port: 7 }
+             namespace modes; enum Mode { Off } priv const cli: Mode = Mode.Off
+             namespace refined; type Port = u64 where self > 0
+             priv const cli: Port = 1",
+        ),
+        (
+            "use.blood",
+            "namespace app; fn make() needs { cli.Host } fails { cli.Fault } { http.FetchRequest { x: 1 }; http.send(); cli.port; cli.Options {} }
+             fn check_root() { let _ = cli.ROOT_CMD }
+             namespace other; priv const cli: u64 = 0
+             fn check_root() { let _ = cli.ROOT_CMD }
+             namespace more; priv const cli: (u64, u64) = (0, 0)
+             fn check_root() { let _ = cli.ROOT_CMD }
+             namespace modes; fn check_root() { let _ = cli.ROOT_CMD }
+             namespace refined
+             fn check_root() { let _ = cli.ROOT_CMD }",
+        ),
+    ]);
+    let mut uses = i.file_imports("use.blood");
+    i.assert_external(uses.next().unwrap(), "cli.Host");
+    i.assert_external(uses.next().unwrap(), "cli.Fault");
+    assert_eq!(
+        i.resolve_import_targets(uses.next().unwrap()),
+        ["model.blood"]
+    );
+    i.assert_external(uses.next().unwrap(), "http.send");
+    assert_eq!(
+        i.resolve_import_targets(uses.next().unwrap()),
+        ["model.blood"]
+    );
+    i.assert_external(uses.next().unwrap(), "cli.Options");
+    for _ in 0..5 {
+        i.assert_external(uses.next().unwrap(), "cli.ROOT_CMD");
+    }
+}
+
+#[test]
+fn static_references_respect_packages_locals_and_inline_tests() {
+    let app = "app/main.blood";
+    let api = "namespace lib; service Data { fn get() -> i32 }";
+    let i = REGISTRY.test_index(&[
+        (
+            "app/package.blood",
+            r#"Package {
+            name: "app"
+            deps: [Dep { name: "lib", source: . Path { path: "../lib" } }, Dep { name: "ui", source: .Blood }]
+            test_deps: [Dep { name: "verify", source: .Blood }]
+        }"#,
+        ),
+        ("lib/package.blood", r#"Package { name: "lib" }"#),
+        ("lib/api.blood", api),
+        ("examples/api.blood", api),
+        (
+            "app/util.blood",
+            "namespace app; priv fn local() -> i32 { 1 } fn ui() {}",
+        ),
+        (
+            app,
+            r#"
+            namespace app
+            fn run() { local(); lib.Data.get(); ui.draw() }
+            fn shadow(lib: i32) { lib.Data.get(); let ui = 1; ui.draw() }
+            fn collect(xs: [i32]) { [ui.draw() for ui in xs] }
+            fn steps() -> i32 { loop (ui: i32 = 0, end: i32 = ui.draw()) { break ui + end } }
+            test "draw" { verify.check(run()) }
+        "#,
+        ),
+    ]);
+    assert_eq!(i.build_units().len(), 2);
+    assert_eq!(
+        i.imports(app),
+        [
+            vec!["app/util.blood"],
+            vec!["lib/api.blood"],
+            vec![],
+            vec![]
+        ]
+    );
+    assert_eq!(
+        i.import_names(app)[1]["lib/api.blood"].as_deref().unwrap(),
+        ["lib::Data", "lib::Data::get"]
+    );
+    i.assert_external(i.file_imports(app).last().unwrap(), "ui.draw");
+    let mut tests = i.file_inline_test_imports(app);
+    i.assert_external(tests.next().unwrap(), "verify.check");
+    assert_eq!(i.resolve_import_targets(tests.next().unwrap()), [app]);
+}
+
+#[test]
 fn inherited_std_namespace_follows_paths_and_batch_edits_until_an_explicit_namespace() {
     let mut i = REGISTRY.test_index(&[
         (
@@ -433,12 +893,480 @@ fn inherited_std_namespace_follows_paths_and_batch_edits_until_an_explicit_names
     i.replace_file("package.blood", package);
     assert_eq!(i.resolve("std.g").count(), 1);
     assert_eq!(i.resolve("std.item.new").count(), 1);
+    assert_eq!(
+        i.imports("caller.blood"),
+        [vec!["std/a.blood"], vec!["b.blood"]]
+    );
+    assert_eq!(i.imports("b.blood"), [vec!["std/a.blood"]]);
     i.replace_file("package.blood", &package.replace("std", "lib"));
     assert_eq!(i.resolve("std.g").count(), 0);
     assert_eq!(i.resolve("std.item.new").count(), 0);
     assert_eq!(i.resolve("std.f").count(), 1);
+    i.assert_external(i.file_imports("caller.blood").nth(1).unwrap(), "std.g");
     i.replace_file("package.blood", r#"Package { name: "std" }"#);
     assert_eq!(i.resolve("std.g").count(), 1);
+}
+
+#[test]
+fn standalone_package_paths_start_at_the_manifest_not_the_checkout() {
+    let i = REGISTRY.test_index(&[
+        (
+            "std/demo/package.blood",
+            "Package { // app\r name: \"demo\" }",
+        ),
+        (
+            "std/demo/api.blood",
+            "// exported\rpub fn answer() -> u64 { 42 }",
+        ),
+        (
+            "std/demo/use.blood",
+            "namespace client; fn run() -> u64 { answer() }",
+        ),
+    ]);
+    assert_eq!(i.resolve("std.answer").count(), 0);
+    assert_eq!(
+        i.imports("std/demo/use.blood"),
+        [vec!["std/demo/api.blood"]]
+    );
+}
+
+#[test]
+fn implicit_std_is_local_to_each_workspace_including_inferred_test_batches() {
+    let tests = "nested/std/value_tests.blood";
+    let workspace = r#"Workspace { members: ["std", "app"] }"#;
+    let package = r#"Package { name: "std" }"#;
+    let i = REGISTRY.test_index(&[
+        ("workspace.blood", workspace),
+        ("std/package.blood", package),
+        ("std/value.blood", "fn value() {}"),
+        ("nested/workspace.blood", workspace),
+        ("nested/std/package.blood", package),
+        ("nested/std/value.blood", "fn value() {}"),
+        (tests, r#"test "read" { value() }"#),
+        ("nested/app/package.blood", r#"Package { name: "app" }"#),
+        ("nested/app/main.blood", "fn main() { std.value() }"),
+    ]);
+    assert_eq!(
+        i.resolve_verification_target_in(Some(tests), "std.read")
+            .len(),
+        1
+    );
+    let call = &i.file_verification_imports(tests)[0];
+    assert_eq!(i.resolve_import_targets(call), ["nested/std/value.blood"]);
+    assert_eq!(
+        i.imports("nested/app/main.blood"),
+        [vec!["nested/std/value.blood"]]
+    );
+}
+
+#[test]
+fn standard_namespaces_and_nested_package_boundaries() {
+    let i = REGISTRY.test_index(&[
+        (
+            "package.blood",
+            r#"((Package { name: "app" deps: ([(Dep { name: (("ui")), source: (.Blood) }), Dep { name: "ui.tokens" }]) }))"#,
+        ),
+        (
+            "main.blood",
+            "struct ui {}
+             fn cli(theme: ui.tokens.Theme, window: ui.Window) { ui.draw(); cli.report(); bind.check(); ws.open() }
+             fn run() {
+                 std.os.filter { s, mut o => std.bytes.each_line(s, mut o) { ln, mut out => out.push_bytes(ln) } } ?
+                 std.os.filter{s, mut o => o.push_bytes(s)}?
+                 0
+             }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    let mut uses = i.file_imports("main.blood");
+    let theme = i.resolve_import(uses.next().unwrap());
+    let import = &theme.external[0].import;
+    assert!(import.matches_declared("ui.tokens"));
+    assert!(!import.matches_declared("ui"));
+    for expected in [
+        "ui.Window",
+        "ui.draw",
+        "cli.report",
+        "bind.check",
+        "ws.open",
+        "std.os.filter",
+        "std.bytes.each_line",
+        "std.os.filter",
+    ] {
+        i.assert_external(uses.next().unwrap(), expected);
+    }
+    assert!(uses.next().is_none());
+}
+
+#[test]
+fn generic_types_shadow_only_their_own_scope() {
+    let i = REGISTRY.test_index(&[
+        ("pose.blood", "namespace app; struct Pose {}"),
+        (
+            "api.blood",
+            "namespace api; fn pick<T>(_x: T) -> u64 { 7 } const COUNT: u64 = 7",
+        ),
+        (
+            "bound.blood",
+            "namespace app; trait Default { fn default() -> Self }",
+        ),
+        (
+            "scene.blood",
+            r#"
+            namespace app
+            fn keep<Pose>(p: Pose) -> Pose { p }
+            fn create<Pose: Default>() -> Pose { Pose.default() }
+            fn show(Pose: i32, other: Pose) {}
+            fn read<api>(_x: api) -> u64 { api.pick<u64>(7) + api.COUNT }
+            fn grouped<api>(_x: api) -> u64 { (api<u64>.pick)(7) }
+        "#,
+        ),
+    ]);
+    assert_eq!(
+        i.imports("scene.blood"),
+        [
+            vec!["bound.blood"],
+            vec!["pose.blood"],
+            vec!["api.blood"],
+            vec!["api.blood"],
+            vec!["api.blood"]
+        ]
+    );
+}
+
+#[test]
+fn forwarded_failure_markers_are_not_references_to_a_type_named_e() {
+    let i = REGISTRY.test_index(&[
+        ("error.blood", "namespace app; struct E {}"),
+        ("fault.blood", "namespace app; struct Fault {}"),
+        (
+            "run.blood",
+            r#"
+            namespace app
+            fn run(f: || -> bool fails E) -> bool fails E { f()? }
+            fn forward(f: (() -> bool fails E)) -> bool fails { E, Fault } { f()? }
+            fn plain() fails { E } { fail E {} }
+        "#,
+        ),
+    ]);
+    assert_eq!(
+        i.imports("run.blood"),
+        [
+            vec!["fault.blood"],
+            vec!["error.blood"],
+            vec!["error.blood"]
+        ]
+    );
+}
+
+#[test]
+fn positional_patterns_only_reference_an_explicit_owner() {
+    let i = REGISTRY.test_index(&[
+        (
+            "model.blood",
+            "enum Msg { Value(i32), Other(i32) } struct Value {} fn n() {}",
+        ),
+        (
+            "use.blood",
+            "fn read(msg: Msg) -> i32 { match msg { Value(n) => n, Msg.Other(n) => n } }",
+        ),
+    ]);
+    let uses: Vec<_> = i
+        .file_imports("use.blood")
+        .map(|s| s.qualified.as_str())
+        .collect();
+    assert_eq!(uses, ["Msg", "Msg.Other"]);
+}
+
+#[test]
+fn pattern_heads_and_interpolated_constants_are_uses_but_binders_are_not() {
+    let i = REGISTRY.test_index(&[
+        (
+            "model.blood",
+            r#"
+            namespace app
+            struct Fault { detail: i32 }
+            const LIMIT: i32 = 3
+            const X: i32 = 1
+            fn sec() -> i32 { 1 }
+            fn detail() {}
+        "#,
+        ),
+        (
+            "use.blood",
+            r#"
+            namespace app
+            fn run(x: i32) {
+                let X = 2
+                if x is .Some(sec) && sec > 0 { "$sec $X $LIMIT" } else { sec() }
+                let pass = !(x is .Some(sec)) || sec < 2 || sec == 3
+                match x { LIMIT => 1, _ => 0 }
+                try { 1 } catch { Fault { detail } => detail }
+                return (x is .Some(sec)) && sec > 0
+            }
+            fn ok(x: i32) -> bool { x is .Some(sec) && sec > 0 }
+            fn grouped(x: i32) -> bool { {{ x is .Some(sec); }} && sec > 0 }
+            fn fallback(x: i32) -> bool { x is .Some(sec) || sec() > 0 }
+            fn filtered(xs: [Option<i32>]) { [sec for x in xs if (x is .Some(sec)) && sec > 0] }
+            fn check(pair: (i32, i32)) -> i32 {
+                let (_, LIMIT) = pair else { return 0 }
+                LIMIT
+            }
+            fn matches(f: Fault) -> i32 {
+                let Fault { detail: LIMIT } = f else { return 0 }
+                LIMIT
+            }
+        "#,
+        ),
+        (
+            "assert.blood",
+            "namespace app\nfn require(n: i32) -> i32 {\n    let assert LIMIT = n\n    LIMIT\n}",
+        ),
+    ]);
+    let uses: Vec<_> = i
+        .file_imports("use.blood")
+        .map(|s| s.qualified.as_str())
+        .collect();
+    assert_eq!(
+        uses,
+        [
+            "LIMIT", "sec", "LIMIT", "Fault", "sec", "Option", "LIMIT", "LIMIT", "Fault", "Fault",
+            "LIMIT", "LIMIT"
+        ]
+    );
+    assert_eq!(i.resolve("app.require").count(), 1);
+    assert!(
+        i.parse_recovery_summaries()
+            .all(|(file, _)| file != "assert.blood")
+    );
+    assert_eq!(
+        i.imports("assert.blood"),
+        [vec!["model.blood"], vec!["model.blood"]]
+    );
+}
+
+#[test]
+fn block_strings_resolve_interpolations_at_the_original_locations() {
+    let code = r##"
+        namespace page
+        fn render(width: i32) -> str {
+            """
+            {"title":"$TITLE","width":$width,"escaped":"$$TITLE"}
+            <h1>${shop.render("}", width)}</h1>
+            "${shop.render(r"C:\", width)}"
+            ${{ let n = fail
+                n }}
+            """
+        }
+        test "title" {
+            let text = """
+            $TITLE ${1 + 2}
+            """
+        }
+    "##;
+    let mut i = REGISTRY.test_index(&[
+        ("page.blood", code),
+        (
+            "title.blood",
+            "namespace page; const TITLE: str = \"Store\"; const fail: u64 = 7; const n: u64 = 1",
+        ),
+        (
+            "shop.blood",
+            "namespace shop; fn render(text: str, width: i32) -> str { text }",
+        ),
+    ]);
+    let uses: Vec<_> = i
+        .file_imports("page.blood")
+        .map(|s| (s.start_line(), &code[s.bytes.start..s.bytes.end]))
+        .collect();
+    assert_eq!(
+        uses,
+        [
+            (5, "$TITLE"),
+            (6, "shop.render"),
+            (7, "shop.render"),
+            (8, "fail")
+        ]
+    );
+    assert_eq!(
+        i.imports("page.blood"),
+        [
+            vec!["title.blood"],
+            vec!["shop.blood"],
+            vec!["shop.blood"],
+            vec!["title.blood"]
+        ]
+    );
+    let hash = i.file_test_entries("page.blood")[0]
+        .body_hash()
+        .unwrap()
+        .to_owned();
+    i.replace_file(
+        "page.blood",
+        &format!("{}\nfn incomplete(", code.replace("1 + 2", "1+2")),
+    );
+    assert_eq!(
+        i.file_test_entries("page.blood")[0].body_hash(),
+        Some(hash.as_str())
+    );
+    assert_eq!(i.file_inline_test_imports("page.blood").count(), 1);
+}
+
+#[test]
+fn quotes_link_written_globals_and_splices_keep_local_scope() {
+    let i = REGISTRY.test_index(&[
+        ("helper.blood", "namespace demo; fn helper() {}"),
+        (
+            "args.blood",
+            "namespace demo; fn args() {} fn build() {} fn total() {} const LIMIT: u64 = 8",
+        ),
+        (
+            "gen.blood",
+            r#"
+            namespace demo
+            fn make(helper: Def, args: Args) {
+                quote { demo.helper(..$args) }
+                quote { helper(..$(build(args))) }
+                quote { let total: $helper = $args; total }
+                quote { let total: $helper = $args; $(total()) }
+                quote { match $args { total if total > $LIMIT => total, _ => $args } }
+                quote { match $args { $LIMIT: i32 => 1 } }
+                quote { $($LIMIT) }
+                $LIMIT
+            }
+            "#,
+        ),
+    ]);
+    let written: Vec<_> = i
+        .file_imports("gen.blood")
+        .map(|s| s.qualified.as_str())
+        .collect();
+    assert_eq!(
+        written,
+        [
+            "Def",
+            "Args",
+            "demo.helper",
+            "helper",
+            "build",
+            "total",
+            "LIMIT"
+        ]
+    );
+}
+
+#[test]
+fn qualified_declarations_see_siblings_and_variant_uses_name_the_enum() {
+    let file = "submit.blood";
+    let i = REGISTRY.test_index(&[
+        ("api.blood", "namespace api; fn validate() {}"),
+        ("root.blood", "fn validate() {}"),
+        ("publish.blood", "pub fn api.publish() { validate() }"),
+        (
+            "status.blood",
+            "namespace lib; enum Status { Open, Closed }",
+        ),
+        ("cart.blood", "namespace app; fn Cart.helper() {}"),
+        ("model.blood", "namespace app; struct Cart {}"),
+        (
+            file,
+            r#"
+            namespace app
+            pub fn api.submit() { validate(); lib.Status.Open }
+            pub fn Cart.total() { helper() }
+        "#,
+        ),
+    ]);
+    assert_eq!(
+        i.imports(file),
+        [
+            vec!["api.blood"],
+            vec!["status.blood"],
+            vec!["cart.blood", "model.blood"]
+        ]
+    );
+    assert_eq!(i.imports("publish.blood"), [vec!["root.blood"]]);
+    assert_eq!(
+        i.file_imports("publish.blood")
+            .next()
+            .unwrap()
+            .imported_module(),
+        "validate"
+    );
+    assert_eq!(
+        i.file_imports(file).next().unwrap().imported_module(),
+        "validate"
+    );
+    let names: Vec<_> = i
+        .file_named_imports(file)
+        .into_iter()
+        .map(|imp| imp.symbol)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "lib::Status",
+            "api::validate",
+            "app::Cart",
+            "app::Cart::helper"
+        ]
+    );
+}
+
+#[test]
+fn companion_identity_follows_the_declared_owner_across_files_and_edits() {
+    let file = "factory.blood";
+    let code = "namespace app; fn zero() -> u64 { 0 } fn app.Pair.zero() -> u64 { 1 }";
+    let mut i = REGISTRY.test_index(&[(file, code)]);
+    let owner = "namespace app; struct Pair {}";
+    i.insert("types.blood", owner);
+    assert_eq!(i.resolve("zero").count(), 1);
+    assert_eq!(i.resolve("app.Pair.zero").next().unwrap().kind(), Method);
+    i.remove_file("types.blood");
+    assert_eq!(i.resolve("app.Pair.zero").next().unwrap().kind(), Function);
+    i.replace_file(file, &format!("{code} {owner}"));
+    assert_eq!(i.resolve("zero").count(), 1);
+    assert_eq!(i.resolve("Pair.zero").next().unwrap().kind(), Method);
+}
+
+#[test]
+fn explicit_companions_keep_their_type_and_recursive_calls_keep_their_target() {
+    let i = REGISTRY.test_index(&[
+        ("model.blood", "namespace shop; struct cart {}"),
+        ("factory.blood", "pub fn shop.cart.open() {}"),
+        (
+            "caller.blood",
+            "namespace shop; fn run() { (cart).open(); cart.check() }",
+        ),
+        (
+            "other.blood",
+            "namespace shop.cart; fn check() {} namespace shop.api; fn f() {}",
+        ),
+        ("self.blood", "namespace shop; fn api.f() { api.f() }"),
+    ]);
+    assert_eq!(
+        i.imports("caller.blood"),
+        [vec!["factory.blood", "model.blood"], vec!["other.blood"]]
+    );
+    assert_eq!(i.imports("self.blood"), [vec!["self.blood"]]);
+    let owner = i.resolve_scoped(&Default::default(), "shop.cart");
+    assert_eq!(owner.len(), 1);
+    assert_eq!(owner[0].kind(), Struct);
+}
+
+#[test]
+fn git_subdirectories_do_not_select_local_packages_with_the_same_name() {
+    let app = r#"Package { name: "app" deps: [Dep { name: "lib" r#source: .Git { url: "https://example.org/lib" tag: "v1" path: "lib" } }] }"#;
+    let mut i = REGISTRY.test_index(&[
+        ("workspace.blood", r#"Workspace { members: [".", "lib"] }"#),
+        ("package.blood", app),
+        ("app.blood", "fn main() { lib.run() }"),
+        ("lib/package.blood", r#"Package { name: "lib" }"#),
+        ("lib/api.blood", "namespace lib; fn run() {}"),
+    ]);
+    i.assert_external(i.file_imports("app.blood").next().unwrap(), "lib.run");
+    i.replace_file("package.blood", r#"Package { name: "app" deps: [Dep { name: "lib" source: DepSource . Path { path: "lib" } }] }"#);
+    assert_eq!(i.imports("app.blood"), [vec!["lib/api.blood"]]);
 }
 
 #[test]
@@ -501,6 +1429,37 @@ fn workspace_batches_override_inferred_test_roles_on_manifest_edits() {
 }
 
 #[test]
+fn nested_workspaces_resolve_dependencies_and_batches_relative_to_their_root() {
+    let workspace = "tools/ws/workspace.blood";
+    let manifest =
+        "#!/usr/bin/env blood\n/// Tool\n(. \x0bWorkspace\x0c{ members: [\"app\", \"lib\"] })";
+    let main = "tools/ws/app/main.blood";
+    let mut i = REGISTRY.test_index(&[
+        ("workspace.blood", r#"Workspace { members: ["lib"] }"#),
+        ("lib/package.blood", r#"Package { name: "lib" }"#),
+        ("lib/api.blood", "namespace lib; fn run() {}"),
+        (workspace, manifest),
+        (
+            "tools/ws/app/package.blood",
+            r#"Package { name: "app" deps: [Dep { name: "lib" }] }"#,
+        ),
+        (main, "fn main() { lib.run() }"),
+        (
+            "tools/ws/lib/package.blood",
+            r#"Package { name: "lib" batches: [Batch { include: ["lib/api.blood"] }] }"#,
+        ),
+        ("tools/ws/lib/api.blood", "namespace lib; fn run() {}"),
+    ]);
+    assert_eq!(i.imports(main), [vec!["tools/ws/lib/api.blood"]]);
+    assert!(i.is_manifest(workspace));
+    i.replace_file(workspace, "fn other() {}");
+    assert!(!i.is_manifest(workspace));
+    i.assert_external(i.file_imports(main).next().unwrap(), "lib.run");
+    i.replace_file(workspace, manifest);
+    assert_eq!(i.imports(main), [vec!["tools/ws/lib/api.blood"]]);
+}
+
+#[test]
 fn standalone_selectors_strip_checkout_prefixes_once_and_omit_unloaded_parse_errors() {
     let manifest = r#"Package { name: "http"
         batches: [Batch { include: ["pkg/http/*.blood"] exclude: ["http/disabled.blood", "./http/inner.blood"] }]
@@ -532,4 +1491,31 @@ fn standalone_selectors_strip_checkout_prefixes_once_and_omit_unloaded_parse_err
         &manifest.replace("old.blood", "other.blood"),
     );
     assert_eq!(i.parse_recovery_summaries().count(), 1);
+}
+
+#[test]
+fn unloaded_paths_override_batches_and_leave_the_symbol_index() {
+    let package = r##"Package { name: r"app" src: r#"src"# batches: [Batch { name: "all" include: ["src/"] }] r#unloaded: ([(r"src/old/"), "src/\x76oid.\u{1FA78}"]) }"##;
+    let mut i = REGISTRY.test_index(&[
+        ("package.blood", package),
+        ("src/draw.blood", "namespace app; fn draw() {}"),
+        ("src/.draft.blood", "namespace app; fn draw() {}"),
+        ("src/.scratch/live.blood", "namespace app; fn draw() {}"),
+        ("src/old/draw.blood", "namespace app; fn draw() {}"),
+        ("src/void.🩸", "namespace app; fn draw() {}"),
+        ("extra.blood", "namespace app; fn draw() {}"),
+        ("src/main.blood", "namespace app; fn run() { draw() }"),
+    ]);
+    assert_eq!(i.role("src/old/draw.blood"), Some(Role::Irrelevant));
+    assert_eq!(i.role("src/void.🩸"), Some(Role::Irrelevant));
+    assert_eq!(i.role("extra.blood"), Some(Role::Irrelevant));
+    assert_eq!(i.resolve("app.draw").count(), 1);
+    assert_eq!(i.imports("src/main.blood"), [vec!["src/draw.blood"]]);
+    i.replace_file(
+        "package.blood",
+        &package.replace("src/old/", "src/draw.blood"),
+    );
+    assert_eq!(i.imports("src/main.blood"), [vec!["src/old/draw.blood"]]);
+    i.replace_file("package.blood", r#"Package { name: "app" src: "src" }"#);
+    assert_eq!(i.role("extra.blood"), Some(Role::Irrelevant));
 }
