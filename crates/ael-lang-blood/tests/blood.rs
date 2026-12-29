@@ -1018,8 +1018,10 @@ fn constant_fields_and_declared_variants_take_precedence_over_a_package_prefix()
              struct Outer {}
              struct Outer.Config { port: u64 } priv const cli: Outer.Config = Outer.Config { port: 7 }
              namespace modes; enum Mode { Off } priv const cli: Mode = Mode.Off
+             namespace opaque; priv const cli: std.Option<u64> = std.Option.None
              namespace refined; type Port = u64 where self > 0
-             priv const cli: Port = 1",
+             priv const cli: Port = 1
+             namespace app.http; pub struct engine {} pub enum Status { Ok }",
         ),
         (
             "use.blood",
@@ -1030,8 +1032,10 @@ fn constant_fields_and_declared_variants_take_precedence_over_a_package_prefix()
              namespace more; priv const cli: (u64, u64) = (0, 0)
              fn check_root() { let _ = cli.ROOT_CMD }
              namespace modes; fn check_root() { let _ = cli.ROOT_CMD }
+             namespace opaque; fn check_root() { let _ = cli.ROOT_CMD }
              namespace refined
-             fn check_root() { let _ = cli.ROOT_CMD }",
+             fn check_root() { let _ = cli.ROOT_CMD }
+             namespace app; fn nested() { http.engine.MAX_CLIPS; http.Status.Ok }",
         ),
     ]);
     let mut uses = i.file_imports("use.blood");
@@ -1047,9 +1051,83 @@ fn constant_fields_and_declared_variants_take_precedence_over_a_package_prefix()
         ["model.blood"]
     );
     i.assert_external(uses.next().unwrap(), "cli.Options");
-    for _ in 0..5 {
+    for _ in 0..6 {
         i.assert_external(uses.next().unwrap(), "cli.ROOT_CMD");
     }
+    i.assert_external(uses.next().unwrap(), "http.engine.MAX_CLIPS");
+    assert_eq!(
+        i.resolve_import_targets(uses.next().unwrap()),
+        ["model.blood"]
+    );
+}
+
+#[test]
+fn a_constant_must_supply_the_entire_path_to_shadow_an_external_package() {
+    let i = REGISTRY.test_index(&[
+        ("package.blood", r#"Package { name: "probe" deps: [Dep { name: "ui" }, Dep { name: "ui.layout" }] }"#),
+        ("config.blood", "namespace probe; pub struct Config { engine: u64, layout: Layout }"),
+        ("layout.blood", "namespace probe; pub struct Layout { width: u64 }"),
+        ("values.blood", "namespace probe; priv const ui: Config = Config { engine: 0, layout: Layout { width: 1 } }"),
+        ("read.blood", "namespace probe; fn read() { ui.engine.MAX_CLIPS; ui.layout.HEIGHT; ui.layout; ui.layout.width }"),
+    ]);
+    let mut sites = i.file_imports("read.blood");
+    i.assert_external(sites.next().unwrap(), "ui.engine.MAX_CLIPS");
+    i.assert_external(sites.next().unwrap(), "ui.layout.HEIGHT");
+    for _ in 0..2 {
+        assert_eq!(
+            i.resolve_import_targets(sites.next().unwrap()),
+            ["values.blood"]
+        );
+    }
+}
+
+#[test]
+fn array_and_string_lengths_resolve_to_constants_not_packages() {
+    let i = REGISTRY.test_index(&[
+        (
+            "values.blood",
+            r#"namespace p
+            pub const cli: [u64; 2] = [1, 2]
+            pub const ws: str = "hey"
+            pub struct Keys { keys: [u64; 2] }
+            pub const bind: Keys = Keys { keys: [1, 2] }"#,
+        ),
+        (
+            "read.blood",
+            "namespace p; fn sizes() { cli.len; ws.len; bind.keys.len; cli.ROOT_CMD }",
+        ),
+    ]);
+    let mut sites = i.file_imports("read.blood");
+    for _ in 0..3 {
+        assert_eq!(
+            i.resolve_import_targets(sites.next().unwrap()),
+            ["values.blood"]
+        );
+    }
+    i.assert_external(sites.next().unwrap(), "cli.ROOT_CMD");
+}
+
+#[test]
+fn generic_record_fields_follow_the_constants_type_arguments() {
+    let i = REGISTRY.test_index(&[
+        ("types.blood", "namespace probe
+            pub struct Port { port: u64 }
+            pub struct Wrap<str = Port> { inner: str }
+            pub struct Outer<T> { middle: Wrap<T> }"),
+        ("values.blood", "namespace probe
+            priv const cli: Wrap<Port> = Wrap<Port> { inner: Port { port: 7 } }
+            priv const bind: Outer<Port> = Outer<Port> { middle: cli }
+            priv const ws: Wrap = Wrap { inner: Port { port: 9 } }"),
+        ("read.blood", "namespace probe; fn read() { cli.inner.port; bind.middle.inner.port; ws.inner.port; cli.inner.NO_PORT }"),
+    ]);
+    let mut sites = i.file_imports("read.blood");
+    for _ in 0..3 {
+        assert_eq!(
+            i.resolve_import_targets(sites.next().unwrap()),
+            ["values.blood"]
+        );
+    }
+    i.assert_external(sites.next().unwrap(), "cli.inner.NO_PORT");
 }
 
 #[test]

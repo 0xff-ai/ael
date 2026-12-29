@@ -12,7 +12,7 @@ use ael_ast::{
 use tree_sitter::{Node, Tree};
 
 use super::manifest::{BloodModel, within};
-use super::{BloodLang, ID, grouping, identifier, identifiers, is_call, ungroup};
+use super::{BloodLang, ID, TypeLink, grouping, identifier, identifiers, is_call, ungroup};
 
 #[derive(Debug)]
 struct BindingNamespace(String);
@@ -563,47 +563,88 @@ pub(super) fn owner_of<'a>(
         .max_by_key(|s| (s.is_public(), s.file == decl.file))
 }
 
-// A constant may shadow a package only for a field its declared record can supply.
-fn constant_field(
+// A constant may shadow a package only for a path its declared type can supply.
+fn constant_fields(
     cx: &ResolveCx<'_, BloodLang>,
     decl: &SymbolSpan,
-    field: &str,
+    fields: &str,
     test: bool,
 ) -> bool {
-    let Some(start) = cx
-        .file_data(&decl.file)
-        .and_then(|data| data.constant_types.get(&decl.bytes.start))
-    else {
-        return false;
-    };
-    // Reuse the type's own lookup, including package visibility. Type lookups never
-    // strip fields, so resolving this site cannot recurse into constant_field.
-    if let Some(site) = cx
-        .files
-        .file_all_spans(&decl.file)
-        .iter()
-        .find(|s| s.bytes.start == *start && s.is_import())
-        && let Some(ty) = site.import_ref().filter(|ty| ty.mode == LookupMode::Type)
-    {
+    let mut file = &decl.file;
+    let mut next = cx
+        .file_data(file)
+        .and_then(|data| data.constant_types.get(&decl.bytes.start));
+    let mut applications: Vec<(&ael_ast::RepoPath, &[usize])> = Vec::new();
+    let mut fields = fields.split("::");
+    while let Some(field) = fields.next() {
+        let Some(mut start) = next.copied() else {
+            return false;
+        };
+        // In Outer<Port> -> Wrap<T> -> T, substitute once per enclosing application.
+        let args = loop {
+            match cx
+                .file_data(file)
+                .and_then(|data| data.type_links.get(&start))
+            {
+                Some(TypeLink::Sequence) => return field == "len" && fields.next().is_none(),
+                Some(TypeLink::Arguments(args)) => break args.as_slice(),
+                Some(TypeLink::Parameter { index, default }) => {
+                    if let Some((origin, args)) = applications.last()
+                        && let Some(arg) = args.get(*index)
+                    {
+                        file = origin;
+                        start = *arg;
+                        applications.pop();
+                    } else if let Some(default) = default {
+                        start = *default;
+                    } else {
+                        return false;
+                    }
+                }
+                None => break &[],
+            }
+        };
+        // Type lookups never strip fields, so resolving this site cannot recurse.
+        let Some(site) = cx
+            .files
+            .file_all_spans(file)
+            .iter()
+            .find(|s| s.bytes.start == start && s.is_import())
+        else {
+            return false;
+        };
+        let Some(ty) = site.import_ref().filter(|ty| ty.mode == LookupMode::Type) else {
+            return false;
+        };
         let resolved = resolve(cx, site, ty).resolution;
         // A companion's owner is also a reference, but only a prefix of the type itself.
-        if let Some(name) = resolved.names.values().flatten().max_by_key(|n| n.len())
-            && let Some(decl) = cx.files.declarations(name, test).find(|s| {
-                s.kind().is_type()
-                    && resolved
-                        .names
-                        .get(s.file.as_str())
-                        .is_some_and(|names| names.contains(name))
-            })
-        {
-            return decl.kind() == SymbolKind::Struct
-                && cx
-                    .file_data(&decl.file)
-                    .and_then(|data| data.members.get(&decl.bytes.start))
-                    .is_some_and(|fields| fields.contains(field));
+        let Some(name) = resolved.names.values().flatten().max_by_key(|n| n.len()) else {
+            // An unindexed type cannot establish a field that shadows a package.
+            return false;
+        };
+        let Some(record) = cx.files.declarations(name, test).find(|s| {
+            s.kind().is_type()
+                && resolved
+                    .names
+                    .get(s.file.as_str())
+                    .is_some_and(|names| names.contains(name))
+        }) else {
+            return false;
+        };
+        if record.kind() != SymbolKind::Struct {
+            return false;
         }
+        applications.push((file, args));
+        file = &record.file;
+        let Some(site) = cx
+            .file_data(file)
+            .and_then(|data| data.members.get(&record.bytes.start))
+            .and_then(|members| members.get(field))
+        else {
+            return false;
+        };
+        next = site.as_ref();
     }
-    // An opaque or external type may still supply the field.
     true
 }
 
@@ -630,7 +671,7 @@ pub(super) fn resolve(
     };
     // Try the longest head first, relative then absolute. Only then drop fields or variants.
     let mut head = path.as_str();
-    let mut variant = None;
+    let mut suffix = None;
     loop {
         let recursive = head.contains("::") && cx.files.declarations(head, test).any(own);
         let relative = !raw.starts_with("std.") && !recursive;
@@ -656,16 +697,16 @@ pub(super) fn resolve(
                     if cx
                         .file_data(&span.file)
                         .is_some_and(|data| data.item_paths.contains(&span.bytes.start))
-                        || variant.is_some_and(|field| !constant_field(cx, decl, field, test))
+                        || suffix.is_some_and(|fields| !constant_fields(cx, decl, fields, test))
                     {
                         continue;
                     }
-                } else if let Some(name) = variant
+                } else if let Some(name) = suffix
                     && (decl.kind() != SymbolKind::Enum
                         || !cx
                             .file_data(&decl.file)
                             .and_then(|data| data.members.get(&decl.bytes.start))
-                            .is_some_and(|names| names.contains(name)))
+                            .is_some_and(|names| names.contains_key(name)))
                 {
                     continue;
                 }
@@ -725,19 +766,14 @@ pub(super) fn resolve(
             }
         }
         // A type path has no trailing fields or variants. A shorter type isn't its provider.
-        if import.mode == LookupMode::Type || variant.is_some() {
+        if import.mode == LookupMode::Type {
             break;
         }
-        let Some((owner, member)) = head.rsplit_once("::") else {
+        let Some((owner, _)) = head.rsplit_once("::") else {
             break;
         };
-        if dependency == Some(raw) {
-            break;
-        }
-        // A constant's field or a declared variant can shadow a package prefix.
-        if dependency.is_some_and(|pkg| pkg.split('.').eq(owner.split("::"))) {
-            variant = Some(member);
-        }
+        // Every prefix within a dependency needs a real field or variant to shadow it.
+        suffix = dependency.map(|_| &path[owner.len() + 2..]);
         head = owner;
     }
     if let Some(package) = dependency {

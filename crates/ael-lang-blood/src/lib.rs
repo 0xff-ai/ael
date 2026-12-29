@@ -153,17 +153,80 @@ fn ends_specialization(op: Node<'_>, src: &str, grammar: &tree_sitter::Language)
     })
 }
 
+#[derive(PartialEq)]
+enum TypeLink {
+    Sequence,
+    Arguments(Vec<usize>),
+    Parameter {
+        index: usize,
+        default: Option<usize>,
+    },
+}
+
 #[derive(Default, PartialEq)]
 struct FileFacts {
     owners: BTreeSet<usize>,
-    members: BTreeMap<usize, BTreeSet<String>>,
+    // A record field can lead to another named type. Variants and scalar fields stop here.
+    members: BTreeMap<usize, BTreeMap<String, Option<usize>>>,
     constant_types: BTreeMap<usize, usize>,
+    type_links: BTreeMap<usize, TypeLink>,
     item_paths: BTreeSet<usize>,
     // Dotted declarations bind outside their lexical namespace.
     lexical: BTreeMap<usize, String>,
     explicit: BTreeMap<usize, String>,
     // Only files with an implicit opening namespace can change scope on a batch edit.
     implicit: Option<(&'static str, Box<str>)>,
+}
+
+impl FileFacts {
+    // Keep type argument sites, rather than names: each argument resolves in its own file.
+    fn type_site(
+        &mut self,
+        ty: Node<'_>,
+        source: &str,
+        params: &[(&str, Option<usize>)],
+    ) -> Option<usize> {
+        let ty = ungroup(ty);
+        ty.walk_preorder(|path| {
+            // Blood binds a bare type parameter even when it is spelled like a scalar.
+            let name = matches!(path.kind(), "scalar_type" | "type_path")
+                .then(|| path.text(source).trim_start_matches("r#"));
+            if let Some(index) = params.iter().position(|(p, _)| Some(*p) == name) {
+                self.type_links.insert(
+                    path.start_byte(),
+                    TypeLink::Parameter {
+                        index,
+                        default: params[index].1,
+                    },
+                );
+                return false;
+            }
+            if path.kind() == "array_type" || name == Some("str") {
+                self.type_links
+                    .insert(path.start_byte(), TypeLink::Sequence);
+                return false;
+            }
+            if path.kind() != "type_path" {
+                return true;
+            }
+            if let Some(args) = path
+                .named_child_iter()
+                .flat_map(NodeExt::named_child_iter)
+                .find(|n| n.kind() == "type_arguments")
+            {
+                let sites = args
+                    .named_child_iter()
+                    .filter(|n| !n.is_extra())
+                    .map(|arg| ungroup(arg).start_byte())
+                    .collect();
+                self.type_links
+                    .insert(path.start_byte(), TypeLink::Arguments(sites));
+            }
+            true
+        });
+        (ty.kind() == "type_path" || self.type_links.contains_key(&ty.start_byte()))
+            .then_some(ty.start_byte())
+    }
 }
 
 impl Language for BloodLang {
@@ -713,19 +776,36 @@ fn local_companions(
             facts.owners.insert(item.start_byte());
         }
         if item.kind() == "const_item"
-            && let Some(ty) = item.child_by_field_name("type").map(ungroup)
-            && ty.kind() == "type_path"
+            && let Some(ty) = item.child_by_field_name("type")
+            && let Some(start) = facts.type_site(ty, source, &[])
         {
-            facts
-                .constant_types
-                .insert(item.start_byte(), ty.start_byte());
+            facts.constant_types.insert(item.start_byte(), start);
         }
         if matches!(item.kind(), "enum_item" | "struct_item") {
+            let mut params = Vec::new();
+            for param in type_parameters(item) {
+                if let Some(name) = param
+                    .child_by_field_name("name")
+                    .and_then(|id| identifier(id, source))
+                {
+                    let default = param
+                        .child_iter()
+                        .skip_while(|t| t.text(source) != "=")
+                        .find(|t| t.is_named() && !t.is_extra())
+                        .and_then(|ty| facts.type_site(ty, source, &params));
+                    params.push((name, default));
+                }
+            }
             let members = item
                 .named_child_iter()
                 .filter(|n| matches!(n.kind(), "variant" | "field"))
-                .filter_map(|v| identifier(v.child_by_field_name("name")?, source))
-                .map(str::to_owned)
+                .filter_map(|v| {
+                    let name = identifier(v.child_by_field_name("name")?, source)?;
+                    let site = v
+                        .child_by_field_name("type")
+                        .and_then(|ty| facts.type_site(ty, source, &params));
+                    Some((name.to_owned(), site))
+                })
                 .collect();
             facts.members.insert(item.start_byte(), members);
         }
@@ -822,14 +902,19 @@ fn ungroup(mut node: Node<'_>) -> Node<'_> {
     node
 }
 
+fn type_parameters(item: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    item.named_child_iter()
+        .filter(|n| n.kind() == "type_parameters")
+        .flat_map(NodeExt::named_child_iter)
+        .filter(|n| n.kind() == "type_parameter")
+}
+
 // Use Blood's Trait_for_Type marker, including concrete type arguments.
 fn impl_slug(ty: Node<'_>, source: &str) -> String {
     let generics: Vec<_> = ty
         .parent()
         .into_iter()
-        .flat_map(NodeExt::named_child_iter)
-        .filter(|n| n.kind() == "type_parameters")
-        .flat_map(NodeExt::named_child_iter)
+        .flat_map(type_parameters)
         .filter_map(|p| identifier(p.child_by_field_name("name")?, source))
         .collect();
     let mut parts = Vec::new();
