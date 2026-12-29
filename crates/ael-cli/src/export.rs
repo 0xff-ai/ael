@@ -225,6 +225,13 @@ fn note_unignored_site(root: &Path, target: &Path, out: &mut impl Write) -> Resu
 fn ensure_replaceable(dir: &Path) -> Result<()> {
     let mut entries = match fs::read_dir(dir) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotADirectory => {
+            return Err(EngineError::InvalidInput(format!(
+                "{} is a file. Name a directory for the site",
+                dir.display()
+            ))
+            .into());
+        }
         entries => entries?,
     };
     let exported =

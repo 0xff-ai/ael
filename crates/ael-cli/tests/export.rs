@@ -176,6 +176,17 @@ fn refused_export_writes_nothing() {
 }
 
 #[test]
+fn export_onto_a_file_is_a_usage_error_and_keeps_the_file() {
+    let repo = fixture();
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("notes");
+    std::fs::write(&file, "keep").unwrap();
+    let refused = export(repo.root(), &[file.to_str().unwrap()]).exits(2);
+    assert!(refused.stderr().contains("is a file"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
+}
+
+#[test]
 fn export_without_a_workbench_is_a_usage_error() {
     let repo = fixture();
     let out = tempfile::tempdir().unwrap();
