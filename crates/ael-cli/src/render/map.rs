@@ -467,7 +467,7 @@ mod tests {
         assert_eq!(map.local_invariants, 1);
         let md = super::map(&map);
         assert!(md.contains("scope server,acl"), "{md}");
-        assert!(md.contains("+1 component-local invariants"));
+        assert!(md.contains("+1 component-local invariant\n"));
         assert!(!md.contains("acl_only_rule"));
     }
 }

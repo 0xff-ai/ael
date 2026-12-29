@@ -32,7 +32,7 @@ No indexed production file is under this path.
 {%- endfor %}
 {% endif %}
 {%- if let Some(co_file) = report.manifests.codeowners_file %}
-**CODEOWNERS** (`{{ co_file }}`, {{ report.manifests.codeowners.len() }} rules):{{ self::codeowners(report.manifests.codeowners) }}
+**CODEOWNERS** (`{{ co_file }}`, {{ report.manifests.codeowners.len() }} rule{% if report.manifests.codeowners.len() != 1 %}s{% endif %}):{{ self::codeowners(report.manifests.codeowners) }}
 {% endif %}
 {%- endif %}
 
@@ -51,7 +51,7 @@ None.
 {%- if report.selected_section.is_none() && !report.cycles.is_empty() %}
 ## Import cycles ({{ report.cycles.len() }})
 {% for cycle in report.cycles %}
-- {{ cycle.groups.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edges)
+- {{ cycle.groups.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edge{% if cycle.crossing_edges != 1 %}s{% endif %})
 {%- endfor %}
 {% endif %}
 
@@ -145,7 +145,7 @@ None.
 
 ### Syntax-recovered files
 {%- for s in fidelity.syntax_recovered_samples %}
-- `{{ s.file }}:{{ s.first_error_line }}` ({{ s.error_nodes }} error node(s), {{ s.retained_declarations }} declarations retained{% if s.missing_nodes > 0 %}, {{ s.missing_nodes }} missing node(s){% endif %}{% if s.intersects_declaration_header %}, intersects declaration header{% endif %})
+- `{{ s.file }}:{{ s.first_error_line }}` ({{ s.error_nodes }} error node(s), {{ s.retained_declarations }} declaration{% if s.retained_declarations != 1 %}s{% endif %} retained{% if s.missing_nodes > 0 %}, {{ s.missing_nodes }} missing node(s){% endif %}{% if s.intersects_declaration_header %}, intersects declaration header{% endif %})
 {%- endfor %}
 {%- endif %}
 {%- if !fidelity.lowering_issue_samples.is_empty() %}

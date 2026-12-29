@@ -178,7 +178,7 @@ List file pairs with `{{ self.section_command("cochange") }}`.
 
 ### Co-changed tests per component
 {%- for row in report.prod_test_cochange %}
-- `{{ row.component }}`: `{{ row.prod_file }}` ↔ `{{ row.test_file }}` ({{ row.shared_commits }} commits, Jaccard {{ row.jaccard }})
+- `{{ row.component }}`: `{{ row.prod_file }}` ↔ `{{ row.test_file }}` ({{ row.shared_commits }} commit{% if row.shared_commits != 1 %}s{% endif %}, Jaccard {{ row.jaccard }})
 {%- endfor %}
 {%- endif %}
 {%- endif %}
@@ -202,7 +202,7 @@ List metrics with `{{ self.section_command("cohesion") }}`.
 
 ### Declared-component import cycles
 {% for cycle in report.cycles %}
-- {{ cycle.components.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edges)
+- {{ cycle.components.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edge{% if cycle.crossing_edges != 1 %}s{% endif %})
 {%- endfor %}
 {%- endif %}
 {%- endif %}

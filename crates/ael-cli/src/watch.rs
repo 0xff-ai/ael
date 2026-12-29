@@ -333,8 +333,18 @@ impl Event<'_> {
             Status::Clean => "CLEAN",
             Status::Blocked => "BLOCKED",
         };
+        let error_noun = if self.error_count == 1 {
+            "error"
+        } else {
+            "errors"
+        };
+        let warning_noun = if self.warning_count == 1 {
+            "warning"
+        } else {
+            "warnings"
+        };
         let open = format!(
-            "{} errors, {} warnings",
+            "{} {error_noun}, {} {warning_noun}",
             self.error_count, self.warning_count
         );
         if self.event == EventKind::Initial {
@@ -342,12 +352,16 @@ impl Event<'_> {
                 Evaluation::Checked(report) => report.evaluated().map_or(0, |eval| eval.entities),
                 Evaluation::SpecFailed(_) => 0,
             };
+            let entity_noun = if entities == 1 { "entity" } else { "entities" };
             let detail = if self.status == Status::Blocked {
                 format!("{open}, {elapsed}")
             } else {
                 elapsed
             };
-            writeln!(out, "ael watch | {entities} entities | {status} ({detail})")?;
+            writeln!(
+                out,
+                "ael watch | {entities} {entity_noun} | {status} ({detail})"
+            )?;
             render_findings(out, self.diagnostics)?;
         } else {
             let seconds = SystemTime::now()

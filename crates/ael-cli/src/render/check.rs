@@ -20,11 +20,18 @@ pub fn check(report: &CheckReport) -> String {
         None => format!("{errors} {err_noun}, {warnings} {warn_noun}"),
     };
     let heading = match report.evaluated() {
-        Some(eval) => format!(
-            "{} entities | {} active changes | {counts}",
-            eval.entities,
-            eval.active_changes.len()
-        ),
+        Some(eval) => {
+            let entity_noun = if eval.entities == 1 {
+                "entity"
+            } else {
+                "entities"
+            };
+            format!(
+                "{} {entity_noun} | {} active changes | {counts}",
+                eval.entities,
+                eval.active_changes.len()
+            )
+        }
         None => format!("read-only spec blocked | {counts}"),
     };
     render_findings(
