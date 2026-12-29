@@ -66,14 +66,13 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const navigate = useNavigate();
   const layout = useShellLayout();
   const stacked = oneColumn(layout);
-  const level = levelOf(graph, search.scope);
+  const level = useMemo(() => levelOf(graph, search.scope), [graph, search.scope]);
   const component = level.kind === 'scope' ? level.component : undefined;
   const view = useMemo(
     () => systemView(graph, search.open, search.ports),
     [graph, search.open, search.ports],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the level is its component
-  const projection = useMemo(() => project(graph, level, view), [graph, component, view]);
+  const projection = useMemo(() => project(graph, level, view), [graph, level, view]);
   const drawing = useAtlasDrawing(projection, graph);
   // What is on screen: the last drawing's projection until the next one is laid out.
   const shown = drawing?.projection ?? projection;

@@ -121,6 +121,11 @@ function blockEnd(lines: readonly string[], startLine: number): number {
   return Math.min(lines.length, startLine + 24);
 }
 
+/** The declaration that starts at `line`, or that line alone until the source has loaded. */
+function declarationRange(line: number, source: readonly string[] | undefined): LineRange {
+  return { start: line, end: source === undefined ? line : blockEnd(source, line) };
+}
+
 export function SpecPane({
   ws,
   graph,
@@ -173,14 +178,10 @@ export function SpecPane({
     enabled: activeFile !== undefined,
   }).data;
 
-  const autoRange: LineRange | null = useMemo(() => {
-    if (!following || currentLoc === undefined || activeFile !== currentLoc.file) {
-      return null;
-    }
-    const end =
-      sourceData === undefined ? currentLoc.line : blockEnd(sourceData.lines, currentLoc.line);
-    return { start: currentLoc.line, end };
-  }, [following, currentLoc, activeFile, sourceData]);
+  const autoRange =
+    following && currentLoc !== undefined && activeFile === currentLoc.file
+      ? declarationRange(currentLoc.line, sourceData?.lines)
+      : null;
 
   const activeRange = manualRange ?? autoRange;
   const displayTitle = detail === undefined ? undefined : titleOf(detail.entity).text;

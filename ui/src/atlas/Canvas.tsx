@@ -95,12 +95,11 @@ const zoomAt = (view: View, k: number, at: Point, smooth: boolean): View => {
 
 export function Canvas(props: CanvasProps) {
   const { geometry: g, projection } = props.drawing;
+  const { onHover } = props;
   const inset = props.inset ?? NO_INSET;
   const viewport = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ w: number; h: number }>();
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1, smooth: false });
-  const viewRef = useRef(view);
-  viewRef.current = view;
 
   useLayoutEffect(() => {
     const el = viewport.current;
@@ -239,7 +238,7 @@ export function Canvas(props: CanvasProps) {
   const begin = (pointerType: string) => {
     const { at, span } = midpoint();
     gesture.current = {
-      from: viewRef.current,
+      from: view,
       start: at,
       span,
       moved: gesture.current?.moved ?? false,
@@ -394,9 +393,9 @@ export function Canvas(props: CanvasProps) {
   const handleHover = useCallback(
     (key: string | undefined) => {
       setHovered(key);
-      props.onHover(key);
+      onHover(key);
     },
-    [props.onHover],
+    [onHover],
   );
   const anchor = hovered ?? props.selected;
   const { forbidsByNode, litKeys } = useMemo(() => {

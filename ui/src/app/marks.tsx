@@ -55,7 +55,8 @@ function pinnedMarks(
 }
 
 export function useMarkData(ws: string, graph: Graph, search: ShellSearch): MarkData {
-  const on = marksOf(search);
+  const { marks } = search;
+  const on = useMemo(() => marksOf({ marks }), [marks]);
   const check = useCheckReport(ws);
   const diff = useQuery({ ...diffQuery(ws), enabled: !staticDemo && on.has('diff') }).data;
   const keys = useMemo(() => anchoredKeys(graph), [graph]);
@@ -66,8 +67,6 @@ export function useMarkData(ws: string, graph: Graph, search: ShellSearch): Mark
     () => (anchors === undefined ? undefined : pinnedMarks({ resolved_anchors: anchors.resolved })),
     [anchors],
   );
-  const marks = search.marks;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `on` is derived from `marks`
   return useMemo(
     () => ({
       on,
@@ -75,6 +74,6 @@ export function useMarkData(ws: string, graph: Graph, search: ShellSearch): Mark
       diff: on.has('diff') ? changed : undefined,
       pinned: on.has('pinned') ? pinned : undefined,
     }),
-    [marks, health, changed, pinned],
+    [on, health, changed, pinned],
   );
 }

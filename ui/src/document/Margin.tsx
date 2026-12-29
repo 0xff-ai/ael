@@ -219,24 +219,22 @@ export function GroundingCode({
 
   if (inlineSnippets !== undefined) {
     const symbols = code.filter((ref) => ref.kind === 'symbol');
-    let shown = 0;
+    const inline = new Set(
+      anchors
+        .filter((a) => a.state !== 'declared' && a.state !== 'unresolved')
+        .slice(0, inlineSnippets)
+        .map((a) => a.symbol),
+    );
     return (
       <div className="flex flex-col gap-3">
-        {anchors.map((a) => {
-          const resolved = a.state !== 'declared' && a.state !== 'unresolved';
-          const inline = resolved && shown < inlineSnippets;
-          if (inline) {
-            shown += 1;
-          }
-          return (
-            <CodeAnchorView
-              key={a.symbol}
-              anchor={a}
-              purpose={purposeOf(symbols.find((r) => refText(r) === a.symbol))}
-              inlineSnippet={inline}
-            />
-          );
-        })}
+        {anchors.map((a) => (
+          <CodeAnchorView
+            key={a.symbol}
+            anchor={a}
+            purpose={purposeOf(symbols.find((r) => refText(r) === a.symbol))}
+            inlineSnippet={inline.has(a.symbol)}
+          />
+        ))}
         {NON_SYMBOL_GROUPS.flatMap(([kind]) =>
           nonSymbols
             .filter((ref) => ref.kind === kind)

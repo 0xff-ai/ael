@@ -15,7 +15,7 @@ import {
   Phase,
   StateGuarantees,
   triggerSource,
-  useTarget,
+  usedTarget,
 } from '../ael/schema';
 import { Prose, Ref } from '../atoms';
 import { MonoList, NamedRows, PhaseList, RefList } from './layout';
@@ -31,12 +31,12 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
       return undefined;
     }
     if (uses.data.every((u) => u.purpose === undefined)) {
-      return <RefList keys={uses.data.map(useTarget)} />;
+      return <RefList keys={uses.data.map(usedTarget)} />;
     }
     return (
       <span className="flex flex-col gap-1.5">
         {uses.data.map((u) => {
-          const target = useTarget(u);
+          const target = usedTarget(u);
           return (
             <span key={keyOf(target)} className="flex flex-col gap-0.5">
               <Ref entityKey={target} />

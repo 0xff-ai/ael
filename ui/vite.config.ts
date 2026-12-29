@@ -1,9 +1,8 @@
 /// <reference types="vitest/config" />
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
-import react, { reactCompilerPreset } from '@vitejs/plugin-react';
+import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vite';
 import { LIVE_TESTS, UNIT_TEST_CONFIG, WASI_TESTS } from './scripts/vitestProjects.ts';
@@ -87,13 +86,25 @@ export default defineConfig({
     renderBuiltUrl: (_file, { hostType }) => (hostType === 'html' ? undefined : { relative: true }),
   },
   publicDir: staticDemo ? 'public' : false,
-  // React Compiler runs as a Babel preset ahead of plugin-react.
   plugins: [
-    babel({ presets: [reactCompilerPreset()] }),
-    react(),
+    react({ compiler: { reportDiagnostics: true } }),
     tailwindcss(),
     staticDemo && pagesFallback(),
   ],
+  build: {
+    rolldownOptions: {
+      // React Compiler leaves a component it cannot compile unmemoized and only warns, so the build
+      // fails instead. A component opts out with a `'use no memo'` directive. The compiler reports
+      // TanStack Virtual as incompatible even then, so that notice passes.
+      onwarn(warning, warn) {
+        if (warning.plugin !== 'vite:react-compiler') {
+          warn(warning);
+        } else if (!warning.message.includes('react-compiler(IncompatibleLibrary)')) {
+          throw new Error(warning.message);
+        }
+      },
+    },
+  },
   server: { allowedHosts, proxy: staticDemo ? undefined : proxy },
   preview: { allowedHosts, proxy: staticDemo ? undefined : proxy },
   test: {

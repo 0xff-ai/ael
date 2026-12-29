@@ -43,7 +43,7 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
   // Re-renders (and so redraws, below) when the theme flips; colours are read at draw time.
   const theme = useSyncExternalStore(subscribeTheme, () => document.documentElement.dataset.theme);
   const dpr = useSyncExternalStore(subscribeRatio, () => window.devicePixelRatio);
-  const [hover, setHover] = useState<{ key: string; y: number } | null>(null);
+  const [hover, setHover] = useState<{ key: string; left: number; y: number } | null>(null);
   const press = useRef<{ y: number; scrubbing: boolean; last?: string } | null>(null);
 
   useEffect(() => {
@@ -63,7 +63,12 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
   };
   const onPointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
     const row = rowFor(e);
-    setHover(row === undefined ? null : { key: row.key, y: e.clientY });
+    const right = box.current?.getBoundingClientRect().right;
+    setHover(
+      row === undefined || right === undefined
+        ? null
+        : { key: row.key, left: right + 6, y: e.clientY },
+    );
     const p = press.current;
     if (p === null) {
       return;
@@ -91,7 +96,6 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
 
   const hovered = hover === null ? undefined : details.get(hover.key);
   const title = hovered === undefined ? undefined : titleOf(hovered.entity);
-  const rect = box.current?.getBoundingClientRect();
   return (
     <div ref={box} className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
       <canvas
@@ -110,11 +114,11 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
         }}
         onPointerLeave={() => setHover(null)}
       />
-      {hover !== null && hovered !== undefined && title !== undefined && rect !== undefined && (
+      {hover !== null && hovered !== undefined && title !== undefined && (
         <div
           aria-hidden
           className="surface-popup pointer-events-none fixed z-30 flex items-center gap-1.5 px-2 py-0.5 whitespace-nowrap"
-          style={{ left: rect.right + 6, top: hover.y - 11 }}
+          style={{ left: hover.left, top: hover.y - 11 }}
         >
           <KindIcon kind={hovered.entity.key.kind} />
           <span className={`t-note ${layerText(hovered.entity.key.kind)}`}>
