@@ -11,7 +11,7 @@
     { "include": "#forbid" },
     { "include": "#relations" },
     { "include": "#refs" },
-    { "include": "#impl-helpers" },
+    { "include": "#impl-anchors" },
     { "include": "#fields" },
     { "include": "#strings" },
     { "include": "#constants" },
@@ -133,11 +133,11 @@
         }
       ]
     },
-    "impl-helpers": {
-      "match": "\\b(impl)\\.(glob|file|symbol|label)\\b",
+    "impl-anchors": {
+      "match": "\\b(impl)\\.(Symbol|Glob|File|Label|Package)\\b",
       "captures": {
         "1": { "name": "support.namespace.ael" },
-        "2": { "name": "support.function.impl.ael" }
+        "2": { "name": "entity.name.type.anchor.ael" }
       }
     },
     "fields": {

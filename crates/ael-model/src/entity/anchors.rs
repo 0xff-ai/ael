@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::vocab::VerifierKind;
 
-/// Repository-relative ownership glob pattern (`impl.glob("src/storage/**")`).
+/// Repository-relative ownership glob pattern (`impl.Glob("src/storage/**")`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
@@ -34,7 +34,7 @@ impl GlobRef {
 }
 
 /// Reference to an AST symbol by its name, or by a longer `::`-aligned suffix of its qualified
-/// name when the short one is ambiguous (`impl.symbol("append")`, `impl.symbol("wal::append")`).
+/// name when the short one is ambiguous (`impl.Symbol("append")`, `impl.Symbol("wal::append")`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
@@ -73,7 +73,7 @@ impl fmt::Display for SymbolRef {
     }
 }
 
-/// Reference to an inline `@ael-label <tag>` source marker (`impl.label("wal-fsync")`).
+/// Reference to an inline `@ael-label <tag>` source marker (`impl.Label("wal-fsync")`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
@@ -106,7 +106,7 @@ impl LabelRef {
     }
 }
 
-/// Reference to an exact repository-relative file (`impl.file("migrations/001.sql")`).
+/// Reference to an exact repository-relative file (`impl.File("migrations/001.sql")`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
@@ -134,7 +134,7 @@ impl FileRef {
 }
 
 /// Reference to an external package, crate, or module specifier
-/// (`impl.package("@tanstack/react-query")`).
+/// (`impl.Package("@tanstack/react-query")`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
@@ -162,7 +162,7 @@ impl PackageRef {
 }
 
 /// Typed verification anchor inside `impl.Bind.verifiers`
-/// (`impl.symbol(...) | impl.file(...) | impl.label(...)`).
+/// (`impl.Symbol(...) | impl.File(...) | impl.Label(...)`).
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display,
 )]
@@ -228,7 +228,7 @@ impl SourceAnchor {
 }
 
 /// Typed implementation entry inside `impl.Bind.code`
-/// (`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).
+/// (`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display,
 )]
@@ -271,7 +271,7 @@ impl CodeRef {
 }
 
 /// Typed verification target inside `impl.Bind.verifiers`
-/// (`impl.symbol(...) | impl.label(...) | impl.file(...)`).
+/// (`impl.Symbol(...) | impl.Label(...) | impl.File(...)`).
 pub type VerifierRef = SourceAnchor;
 
 /// Normalized summary record of a single verifier attached via `impl.Bind`.

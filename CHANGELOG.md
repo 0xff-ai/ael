@@ -59,6 +59,16 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** the anchors of `ael.impl` are written like every other declaration:
+  `impl.Symbol("wal::append")`, `impl.Glob`, `impl.File`, `impl.Label` and
+  `impl.Package`. The name, pattern, path or tag is the only argument, and a purpose
+  goes in the block: `impl.File("Cargo.toml") {purpose = "Pins the format version."}`.
+  The functions `impl.symbol`, `impl.glob`, `impl.file`, `impl.label` and
+  `impl.package` are gone, and `ael check` reports each leftover at its line. An
+  empty `purpose`, which used to be dropped, is now an error. `ael check` reports an
+  empty name at the line of the anchor instead of line 1. JSON reports do not
+  change, but `ael diff` cannot compare against a revision that still uses the
+  functions.
 - **Breaking:** the phases of an `ael.State` are declarations, and transitions refer
   to them: `phases = [ael.Phase("open"), ael.Phase("sealed")]` and
   `ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), ...}`. Plain
@@ -99,13 +109,13 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `external = True`.
 - A `forbids` entry can name a requirement as the reason for a boundary, besides
   an invariant or a decision.
-- An `impl.symbol` of an operation, state, interface or flow now also finds code
+- An `impl.Symbol` of an operation, state, interface or flow now also finds code
   in files that another component owns: `ael check` looks in the component's own
   files first, and in all production code when nothing matches there. Ownership
   and boundaries do not change, and `ael inspect` names the owner next to the
   location.
 - `ael check` and `ael scan --anchors` suggest the shortest name that is unique,
-  such as `impl.symbol("wal::init")`. This now works in C too. For an ambiguous
+  such as `impl.Symbol("wal::init")`. This now works in C too. For an ambiguous
   name, `ael check` lists each candidate with its longer name and location, and
   no longer presents the first one as the fix.
 - `ael diff` lists added verification gaps and waivers that need review, and no
@@ -134,11 +144,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   use it until you forbid that, in the component or in a parent it shares with
   others. Unlike `visibility`, `forbids` is also checked against imports:
   `forbids = [ref.component("etcd", reason = "Only the API server talks to etcd.")]`.
-- **Breaking:** `impl.symbol` no longer takes a `file`. Delete the argument, and
+- **Breaking:** a symbol anchor no longer takes a `file`. Delete the argument, and
   add the qualifiers that `ael check` lists if it then reports an ambiguity.
   `ael check` rejects a leftover `file` at its line. When no name is unique,
-  such as for the same function in `view.ts` and `view.tsx`, bind `impl.file` or
-  an `impl.label`. JSON reports name the symbol without `file#`. The Workbench
+  such as for the same function in `view.ts` and `view.tsx`, bind `impl.File` or
+  an `impl.Label`. JSON reports name the symbol without `file#`. The Workbench
   in the browser locates symbols from `.ael/ael.pins`, so it leaves out unpinned
   ones. `ael diff` cannot compare against a revision that still passes a `file`.
 - **Breaking:** `ael.Forbid` is gone. `forbids` is a list of references, and

@@ -40,9 +40,9 @@ ael.Component("core_sub") {
     parent = ref.component("core"), uses = [ref.component("axios")]
 }
 ael.Extern("axios") { title = "Axios", statement = "External HTTP client." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("core_sub")) { code = [impl.glob("src/core/sub/**")] }
-impl.Bind(ref.component("axios")) { code = [impl.package("axios")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/core/**")] }
+impl.Bind(ref.component("core_sub")) { code = [impl.Glob("src/core/sub/**")] }
+impl.Bind(ref.component("axios")) { code = [impl.Package("axios")] }
 "#),
     );
 
@@ -83,9 +83,9 @@ ael.Component("app") {
 }
 ael.Component("types") { title = "Types", statement = "Shared types." }
 ael.Component("private") { title = "Private", statement = "Implementation." }
-impl.Bind(ref.component("app")) { code = [impl.glob("app/**")] }
-impl.Bind(ref.component("types")) { code = [impl.glob("types/**")] }
-impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
+impl.Bind(ref.component("app")) { code = [impl.Glob("app/**")] }
+impl.Bind(ref.component("types")) { code = [impl.Glob("types/**")] }
+impl.Bind(ref.component("private")) { code = [impl.Glob("private/**")] }
 "#),
         )
         .write("types/api.ts", "export type Id = string;\n")
@@ -144,9 +144,9 @@ ael.Component("comp_a") {
 }
 ael.Component("comp_b") { title = "B", statement = "B header." }
 ael.Component("umbrella") { title = "Umbrella", statement = "Shared header." }
-impl.Bind(ref.component("comp_a")) { code = [impl.glob("src/a.c")] }
-impl.Bind(ref.component("comp_b")) { code = [impl.glob("src/b.h")] }
-impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/server.h")] }
+impl.Bind(ref.component("comp_a")) { code = [impl.Glob("src/a.c")] }
+impl.Bind(ref.component("comp_b")) { code = [impl.Glob("src/b.h")] }
+impl.Bind(ref.component("umbrella")) { code = [impl.Glob("src/server.h")] }
 "#),
         );
 
@@ -175,8 +175,8 @@ fn vet_ignores_an_interface_in_uses_that_shares_its_id_with_a_component() {
 ael.Interface("store") { title = "Store", statement = "Accepts jobs.", mechanism = "api" }
 ael.Component("store") { title = "Store", statement = "Stores jobs.", implements = [ref.interface("store")] }
 ael.Component("api") { title = "API", statement = "Submits jobs.", uses = [ref.interface("store")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api.ts")] }
-impl.Bind(ref.component("store")) { code = [impl.glob("src/store.ts")] }
+impl.Bind(ref.component("api")) { code = [impl.Glob("src/api.ts")] }
+impl.Bind(ref.component("store")) { code = [impl.Glob("src/store.ts")] }
 "#),
         );
     let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();

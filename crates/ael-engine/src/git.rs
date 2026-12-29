@@ -1572,7 +1572,7 @@ enum TreeLocalFile {
     Error(String),
 }
 
-/// Resolve a repo-relative `impl.file(...)` target against a Git tree with the same error messages
+/// Resolve a repo-relative `impl.File(...)` target against a Git tree with the same error messages
 /// as `SpecDir::resolve_local_file_with_canon` (regular file, directory, broken symlink, or escape).
 fn resolve_tree_local_file(
     tree: &gix::Tree<'_>,

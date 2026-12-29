@@ -4,5 +4,5 @@ import ael.ref
 
 ael.Component("a") { title = "A", statement = "Core component." }
 impl.Bind(ref.component("a")) {
-    code = [impl.glob("src/**"), impl.symbol("missing_fn")]
+    code = [impl.Glob("src/**"), impl.Symbol("missing_fn")]
 }

@@ -122,19 +122,19 @@ ael.Invariant("purposed_c") {
 }
 
 impl.Bind(ref.component("server")) {
-    code = [impl.glob("src/**")]
+    code = [impl.Glob("src/**")]
 }
 
 impl.Bind(ref.invariant("purposed_tcl")) {
-    verifiers = [impl.file("tests/unit/expire.tcl", purpose = "Asserts GET returns nil after PEXPIRE elapses.")]
+    verifiers = [impl.File("tests/unit/expire.tcl") {purpose = "Asserts GET returns nil after PEXPIRE elapses."}]
 }
 
 impl.Bind(ref.invariant("unpurposed_tcl")) {
-    verifiers = [impl.file("tests/unit/raw.tcl")]
+    verifiers = [impl.File("tests/unit/raw.tcl")]
 }
 
 impl.Bind(ref.invariant("purposed_c")) {
-    verifiers = [impl.file("tests/unit/ast_suite.c", purpose = "Runs all timer wheel assertions.")]
+    verifiers = [impl.File("tests/unit/ast_suite.c") {purpose = "Runs all timer wheel assertions."}]
 }
 "#,
         );

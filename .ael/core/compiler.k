@@ -11,17 +11,17 @@ ael.Interface("workspace_format") {
 
 impl.Bind(ref.interface("workspace_format")) {
     code = [
-        impl.file("schema/ael/base.k")
-        impl.file("schema/ael/intent.k")
-        impl.file("schema/ael/arch.k")
-        impl.file("schema/ael/behavior.k")
-        impl.file("schema/ael/reasoning.k")
-        impl.file("schema/ael/ref/ref.k")
-        impl.file("schema/ael/impl/bind.k")
-        impl.file("schema/ael/change/change.k")
-        impl.file("schema/packs/security/label.k")
+        impl.File("schema/ael/base.k")
+        impl.File("schema/ael/intent.k")
+        impl.File("schema/ael/arch.k")
+        impl.File("schema/ael/behavior.k")
+        impl.File("schema/ael/reasoning.k")
+        impl.File("schema/ael/ref/ref.k")
+        impl.File("schema/ael/impl/bind.k")
+        impl.File("schema/ael/change/change.k")
+        impl.File("schema/packs/security/label.k")
     ]
-    verifiers = [impl.symbol("multi_bind_security_pack_effects_and_init_workspace_e2e", purpose = "Exercises merging of bindings, verifier references, operation effects and security pack labels.")]
+    verifiers = [impl.Symbol("multi_bind_security_pack_effects_and_init_workspace_e2e") {purpose = "Exercises merging of bindings, verifier references, operation effects and security pack labels."}]
 }
 
 ael.Invariant("package_isolation") {
@@ -32,7 +32,7 @@ ael.Invariant("package_isolation") {
 }
 
 impl.Bind(ref.invariant("package_isolation")) {
-    verifiers = [impl.symbol("multilevel_extension_inheritance_and_root_import_isolation")]
+    verifiers = [impl.Symbol("multilevel_extension_inheritance_and_root_import_isolation")]
     gaps = [impl.Gap {reason = "The rejected root import leaves direct imports between two nested siblings untested by this fixture."}]
 }
 
@@ -52,10 +52,10 @@ ael.Operation(ref.component("ael_kcl"), "load_workspace") {
 }
 
 impl.Bind(ref.component("ael_kcl").operation("load_workspace")) {
-    code = [impl.symbol("load_workspace"), impl.symbol("WorkspaceLayout::compile"), impl.symbol("load_portable")]
+    code = [impl.Symbol("load_workspace"), impl.Symbol("WorkspaceLayout::compile"), impl.Symbol("load_portable")]
     verifiers = [
-        impl.symbol("kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade")
-        impl.symbol("cache_invalidates_on_sources_manifests_and_local_dependencies")
+        impl.Symbol("kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade")
+        impl.Symbol("cache_invalidates_on_sources_manifests_and_local_dependencies")
     ]
     gaps = [impl.Gap {reason = "Sequential edits cannot detect a cache entry compiled from different bytes during a concurrent save."}]
 }
@@ -77,10 +77,10 @@ ael.Operation(ref.component("ael_model"), "build_and_check_graph") {
 }
 
 impl.Bind(ref.component("ael_model").operation("build_and_check_graph")) {
-    code = [impl.symbol("Graph::build_with_overlays"), impl.symbol("RuleRunner::run_all")]
+    code = [impl.Symbol("Graph::build_with_overlays"), impl.Symbol("RuleRunner::run_all")]
     verifiers = [
-        impl.symbol("reverse_indices_and_exact_resolution")
-        impl.symbol("static_checks_and_agent_diagnostics_fire_accurately")
+        impl.Symbol("reverse_indices_and_exact_resolution")
+        impl.Symbol("static_checks_and_agent_diagnostics_fire_accurately")
     ]
     gaps = [impl.Gap {reason = "These fixtures would miss a duplicate key replacing the first entity or taint checks running with the pack disabled."}]
 }
@@ -93,7 +93,7 @@ ael.Invariant("language_pack_isolation") {
 }
 
 impl.Bind(ref.invariant("language_pack_isolation")) {
-    verifiers = [impl.symbol("language_boundaries_and_pack_crate_isolation")]
+    verifiers = [impl.Symbol("language_boundaries_and_pack_crate_isolation")]
     gaps = [impl.Gap {reason = "The source and Cargo manifest guard checks crate dependencies and production AST tokens, not runtime Any downcasts for per-file FileData, ProjectModel slots, or ImportRef::data."}]
 }
 
@@ -107,10 +107,10 @@ ael.Operation(ref.component("ael_ast"), "extract_and_index") {
 }
 
 impl.Bind(ref.component("ael_ast").operation("extract_and_index")) {
-    code = [impl.symbol("SymbolIndex::build_with_registry"), impl.symbol("SymbolIndex::build_from_source"), impl.symbol("SymbolIndex::resolve_import")]
+    code = [impl.Symbol("SymbolIndex::build_with_registry"), impl.Symbol("SymbolIndex::build_from_source"), impl.Symbol("SymbolIndex::resolve_import")]
     verifiers = [
-        impl.symbol("verification_index_and_scoped_labels_work_across_ignored_paths")
-        impl.symbol("language_import_resolution_precedence_and_disambiguation")
+        impl.Symbol("verification_index_and_scoped_labels_work_across_ignored_paths")
+        impl.Symbol("language_import_resolution_precedence_and_disambiguation")
     ]
     gaps = [impl.Gap {reason = "The import fixture does not establish Go module precedence. Finding an ignored test alone cannot rule out counting it as production."}]
 }

@@ -21,8 +21,8 @@ ael.Decision("auth_choice") {
     rationale = "Keep tokens isolated.",
     affects = [ref.component("auth")]
 }
-impl.Bind(ref.component("gateway")) { code = [impl.glob("src/server/**")] }
+impl.Bind(ref.component("gateway")) { code = [impl.Glob("src/server/**")] }
 impl.Bind(ref.component("auth")) {
-    code = [impl.symbol("verify_jwt", purpose = "Verifies bearer tokens.")]
+    code = [impl.Symbol("verify_jwt") {purpose = "Verifies bearer tokens."}]
 }
-impl.Bind(ref.component("secret")) { code = [impl.glob("src/secret/**")] }
+impl.Bind(ref.component("secret")) { code = [impl.Glob("src/secret/**")] }

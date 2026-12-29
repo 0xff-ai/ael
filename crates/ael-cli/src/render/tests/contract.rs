@@ -81,11 +81,11 @@ fn contract_of_a_non_code_check_file_lists_its_own_check() {
             "system.k",
             &kcl(r#"
 ael.Component("api") { title = "Fixture", statement = "API." }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("api")) { code = [impl.Glob("src/**")] }
 ael.Operation(ref.component("api"), "serve") { title = "Fixture", statement = "Serve." }
 impl.Bind(ref.component("api").operation("serve")) {
-    code = [impl.symbol("serve")]
-    verifiers = [impl.file("proofs/api.tla")]
+    code = [impl.Symbol("serve")]
+    verifiers = [impl.File("proofs/api.tla")]
 }
 "#),
         );

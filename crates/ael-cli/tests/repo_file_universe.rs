@@ -23,7 +23,7 @@ fn spec_with_glob(layout: Layout, spec_glob: &str) -> String {
     title = "Formal specification core"
     statement = "The specification core defines the contracts that guide changes to the runtime."
 }}
-impl.Bind(ref.component("spec_core")) {{ code = [impl.glob("{spec_glob}")] }}
+impl.Bind(ref.component("spec_core")) {{ code = [impl.Glob("{spec_glob}")] }}
 "#
     );
     let app_component = match layout {
@@ -33,7 +33,7 @@ ael.Component("app") {
     title = "Application code"
     statement = "The application component contains the Go entry point for the runtime."
 }
-impl.Bind(ref.component("app")) { code = [impl.glob("cmd/**")] }
+impl.Bind(ref.component("app")) { code = [impl.Glob("cmd/**")] }
 "#
         }
         Layout::LeanOnly => "",
@@ -133,7 +133,7 @@ fn python_conftest_at_repo_root_is_not_reported_as_unowned() {
             "system.k",
             "import ael\nimport ael.impl\nimport ael.ref\n\n\
              ael.Component(\"app\") {\n    title = \"App\"\n    statement = \"Python app.\"\n}\n\
-             impl.Bind(ref.component(\"app\")) { code = [impl.glob(\"src/app/**\")] }\n",
+             impl.Bind(ref.component(\"app\")) { code = [impl.Glob(\"src/app/**\")] }\n",
         )
         .write("src/app/__init__.py", "def run():\n    return 1\n")
         .write(

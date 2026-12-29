@@ -1438,9 +1438,9 @@ mod tests {
 ael.Component("core") { title = "Core", statement = "Core." }
 ael.Operation(ref.component("core"), "alpha") { title = "Alpha", statement = "Alpha." }
 ael.Operation(ref.component("core"), "beta") { title = "Beta", statement = "Beta." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("alpha")) { code = [impl.label("alpha")] }
-impl.Bind(ref.component("core").operation("beta")) { code = [impl.label("beta")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
+impl.Bind(ref.component("core").operation("alpha")) { code = [impl.Label("alpha")] }
+impl.Bind(ref.component("core").operation("beta")) { code = [impl.Label("beta")] }
 "#,
             ),
         );
@@ -1476,9 +1476,9 @@ impl.Bind(ref.component("core").operation("beta")) { code = [impl.label("beta")]
 ael.Component("caller") { title = "Caller", statement = "Caller.", uses = [ref.component("providers")] }
 ael.Component("providers") { title = "Providers", statement = "Providers." }
 ael.Component("special") { title = "Special", statement = "Symbol-claimed component." }
-impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller.rs")] }
-impl.Bind(ref.component("providers")) { code = [impl.glob("src/providers/**")] }
-impl.Bind(ref.component("special")) { code = [impl.symbol("special_hook")] }
+impl.Bind(ref.component("caller")) { code = [impl.Glob("src/caller.rs")] }
+impl.Bind(ref.component("providers")) { code = [impl.Glob("src/providers/**")] }
+impl.Bind(ref.component("special")) { code = [impl.Symbol("special_hook")] }
 "#,
             ),
         )

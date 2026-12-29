@@ -27,7 +27,7 @@ Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map`
 5. Check `ael vet --section cochange` and `ael vet --section cohesion` for files that move together or belong elsewhere. Recheck your sample after moving a boundary.
 6. Explain each intended prohibition on its reference in `forbids`: `per` when it follows from a recorded requirement, invariant or decision, `reason` for a local explanation. A one-way dependency alone tells you little about the cost of the reverse edge, while leaf foundation components (allocators, containers, codecs) often warrant upward `forbids` so umbrella headers or flat packages never pull runtime state into reusable primitives. Run `ael check` to exercise the rule.
 
-For a flat package, run `ael scan --group-by file` and partition ownership by responsibility. In a Go package at the repository root, consensus might own `[impl.glob("raft_*.go"), impl.glob("log.go")]` and transport might own `[impl.glob("rpc_*.go")]`. Give each new file a deliberate owner. Write globs relative to the repository root with `/` separators even on Windows, for example `src/raft_*.go`.
+For a flat package, run `ael scan --group-by file` and partition ownership by responsibility. In a Go package at the repository root, consensus might own `[impl.Glob("raft_*.go"), impl.Glob("log.go")]` and transport might own `[impl.Glob("rpc_*.go")]`. Give each new file a deliberate owner. Write globs relative to the repository root with `/` separators even on Windows, for example `src/raft_*.go`.
 
 ## Build references
 
@@ -72,8 +72,8 @@ import ael.ref
 
 ael.Component("accounts") { title = "Accounts", statement = "The accounts component maintains balances for every committed ledger entry." }
 ael.Component("api") { title = "HTTP server", statement = "The HTTP server accepts posting requests from external ledger clients." }
-impl.Bind(ref.component("accounts")) { code = [impl.glob("src/accounts/**")] }
-impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
+impl.Bind(ref.component("accounts")) { code = [impl.Glob("src/accounts/**")] }
+impl.Bind(ref.component("api")) { code = [impl.Glob("src/api/**")] }
 ```
 
 Add the three files from `ael doc authoring`. Trace the write through the ledger and compare its declared call with the imports the index found.

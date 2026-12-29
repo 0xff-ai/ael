@@ -318,11 +318,11 @@ fn anchors_report_ranks_callables_handles_visibility_aliases_and_batch_targets()
     );
     assert_eq!(
         batch.targets[4].file_recipe.as_deref(),
-        Some("impl.file(\"notes.txt\")")
+        Some("impl.File(\"notes.txt\")")
     );
     assert_eq!(
         batch.targets[5].declarations[0].recipe.as_deref(),
-        Some("impl.symbol(\"inline_ok\")")
+        Some("impl.Symbol(\"inline_ok\")")
     );
     for target in &batch.targets[6..=8] {
         assert_eq!(target.declarations[0].qualified, "Hono::#dispatch");
@@ -654,7 +654,7 @@ fn anchor_scan_offers_binary_main_and_file_only_facades() {
     assert!(main.recipe.is_some());
     assert_eq!(report.targets[1].status, AnchorTargetStatus::Hidden);
     for (file, target) in files.into_iter().zip(&report.targets[2..]) {
-        let recipe = format!("impl.file({file:?})");
+        let recipe = format!("impl.File({file:?})");
         assert_eq!(target.file_recipe.as_ref(), Some(&recipe));
         let scoped = engine
             .scan_anchors_report(&AnchorScanOptions {

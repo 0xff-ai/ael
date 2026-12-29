@@ -61,7 +61,7 @@ schema Extern[slug: str](Entity):
 
     Declare one when another entity refers to it, for example in `uses`, `forbids`, or `scope`: a database, an OS kernel, or a library behind a boundary.
     An `Extern` is an entity of kind `component`: refer to it with `ref.component("<slug>")`, and do not reuse the slug of a `Component`.
-    Bind its packages via `impl.package` entries in `impl.Bind.code`; it cannot claim repo files.
+    Bind its packages via `impl.Package` entries in `impl.Bind.code`; it cannot claim repo files.
 
     Examples
     --------

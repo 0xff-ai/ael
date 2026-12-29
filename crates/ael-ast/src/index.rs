@@ -1433,7 +1433,7 @@ impl SymbolIndex {
         self.labels.file(path)
     }
 
-    /// Resolve an `impl.label("<tag>")` target literally (never splitting on `#`), scoped to
+    /// Resolve an `impl.Label("<tag>")` target literally (never splitting on `#`), scoped to
     /// `scoped_files` when non-empty, else repo-wide.
     pub fn resolve_label(&self, scoped_files: &BTreeSet<String>, tag: &str) -> Vec<&LabelSpan> {
         if scoped_files.is_empty() {

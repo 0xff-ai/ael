@@ -154,25 +154,25 @@ ael.Assumption("everysec_fsync_within_2s") {
 
 impl.Bind(ref.component("command_table").operation("key_write_cmd")) {
     code = [
-        impl.symbol("server::call")
-        impl.symbol("server::processCommand")
+        impl.Symbol("server::call")
+        impl.Symbol("server::processCommand")
     ]
 }
 
 impl.Bind(ref.component("multi").operation("exec_cmd")) {
-    code = [impl.symbol("multi::execCommand")]
+    code = [impl.Symbol("multi::execCommand")]
 }
 
 impl.Bind(ref.component("rdb").operation("bgsave_cmd")) {
     code = [
-        impl.symbol("rdb::bgsaveCommand")
-        impl.symbol("rdb::rdbSaveBackground")
+        impl.Symbol("rdb::bgsaveCommand")
+        impl.Symbol("rdb::rdbSaveBackground")
     ]
 }
 
 impl.Bind(ref.component("replication").operation("psync_cmd")) {
     code = [
-        impl.symbol("replication::syncCommand")
-        impl.symbol("replication::masterTryPartialResynchronization")
+        impl.Symbol("replication::syncCommand")
+        impl.Symbol("replication::masterTryPartialResynchronization")
     ]
 }

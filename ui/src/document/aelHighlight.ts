@@ -78,9 +78,9 @@ const FORBIDS_FIELD = /^\s*forbids\s*\+?=/;
 // `ref.component("x", reason = "…")` keeps its link: only `)` or the comma before an argument ends an id.
 const REF_CHAIN = /ref(?:\.([a-z_]+)\("([^"]+)"(?:\)|(?=\s*,)))+/g;
 const REF_PART = /\.([a-z_]+)\("([^"]+)"(?:\)|$)/g;
-const IMPL_PATH = /\bimpl\.(?:file|glob)\(\s*"([^"]+)"/g;
+const IMPL_PATH = /\bimpl\.(?:File|Glob)\(\s*"([^"]+)"/g;
 
-/** Extracts clickable `ref.*("id")` and `impl.file`/`impl.glob` targets plus line metadata. */
+/** Extracts clickable `ref.*("id")` and `impl.File`/`impl.Glob` targets plus line metadata. */
 export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
   let inDocstring = false;
   let seenBlock = false;
@@ -324,7 +324,7 @@ function tokenizeCodeSlice(
         continue;
       }
 
-      // `impl.<Helper>` (`impl.Bind`, `impl.glob`, `impl.symbol`, `impl.file`, `impl.label`)
+      // `impl.<Schema>` (`impl.Bind`, `impl.Glob`, `impl.Symbol`, `impl.File`, `impl.Label`)
       const implMatch = /^(impl)(\.)([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
       if (implMatch !== null) {
         const ns = implMatch[1] as string;
@@ -442,6 +442,17 @@ export function leadingSpaces(text: string): number {
   return n;
 }
 
+/** Index of the `}` that closes the `{` at `open`, or `-1` if `open` is `-1` or nothing closes it. */
+function matchingBrace(tokens: readonly ThemedToken[], open: number): number {
+  let depth = 0;
+  for (let i = Math.max(open, 0); i < tokens.length; i++) {
+    const c = tokens[i]?.content;
+    if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return i;
+  }
+  return -1;
+}
+
 export function structuralBreaks(
   tokens: readonly ThemedToken[] | undefined,
   line: string,
@@ -456,9 +467,10 @@ export function structuralBreaks(
   const breaks = new Map<number, number>();
 
   // Case 1: Inline `{ ... }` struct on one line (`ael.Transition { ... }`, `ael.Step(...) { ... }`).
+  // The braces must be one pair: a list of anchors such as `impl.File("a") { ... }` has several.
   const openBrace = tokens.findIndex((t) => t.content === '{');
   const closeBrace = tokens.findLastIndex((t) => t.content === '}');
-  if (openBrace !== -1 && closeBrace > openBrace + 1) {
+  if (closeBrace > openBrace + 1 && matchingBrace(tokens, openBrace) === closeBrace) {
     const firstInner = nextNonSpace(openBrace + 1);
     if (firstInner < closeBrace) {
       const innerIndent = Math.min(24, baseIndent + 4);
@@ -481,21 +493,22 @@ export function structuralBreaks(
     }
   }
 
-  // Case 2: Long inline list of 2+ `ref.*` items (`satisfies = [ref..., ref..., ref...]`).
+  // Case 2: Long inline list of 2+ `ref.*` or `impl.*` items (`satisfies = [ref..., ref..., ref...]`).
   const openBracket = tokens.findIndex((t) => t.content === '[');
   const closeBracket = tokens.findLastIndex((t) => t.content === ']');
   if (openBracket !== -1 && closeBracket > openBracket + 1) {
     let depth = 0;
+    const isItem = (at: number) => ['ref', 'impl'].includes(tokens[at]?.content ?? '');
     const itemStarts: number[] = [];
     const first = nextNonSpace(openBracket + 1);
-    if (first < closeBracket && tokens[first]?.content === 'ref') itemStarts.push(first);
+    if (first < closeBracket && isItem(first)) itemStarts.push(first);
     for (let i = first; i < closeBracket; i++) {
       const c = tokens[i]?.content;
       if (c === '(' || c === '[' || c === '{') depth++;
       else if (c === ')' || c === ']' || c === '}') depth--;
       else if (c === ',' && depth === 0) {
         const after = nextNonSpace(i + 1);
-        if (after < closeBracket && tokens[after]?.content === 'ref') itemStarts.push(after);
+        if (after < closeBracket && isItem(after)) itemStarts.push(after);
       }
     }
     if (itemStarts.length >= 2) {

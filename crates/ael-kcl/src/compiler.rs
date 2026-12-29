@@ -27,18 +27,19 @@ use fs_err as fs;
 use kcl_ast::ast::{ExternalPkg, Stmt};
 use kcl_error::{Diagnostic as KclDiagnostic, Level as KclLevel, RenderedError};
 use kcl_parser::{ParseSession, load_program, parse_file_with_global_session};
-use kcl_runner::{ExecProgramArgs, exec_program, execute};
+use kcl_runner::{ExecProgramArgs, execute};
 use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::KclError;
+use crate::anchors::add_missing_blocks;
 use crate::cache::Snapshot;
 use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
 use crate::discovery::{
     ContextKind, DiscoveredContext, DiscoveredEntity, DiscoveredOverlays, RegimeField,
     SchemaHierarchy,
 };
-use crate::edge_args::{Declaration, EdgeArgumentIndex, symbol_file_arguments};
+use crate::edge_args::{Declaration, EdgeArgumentIndex};
 use crate::isolation::{KCL_STDLIB_PACKAGES, KclImportPath};
 use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
@@ -381,13 +382,6 @@ impl WorkspaceLayout {
         let edge_arguments =
             EdgeArgumentIndex::from_modules(live_and_ext.modules.iter().chain(&changes.modules));
         diagnostics.extend(edge_arguments.dropped_by_builders());
-        diagnostics.extend(
-            live_and_ext
-                .modules
-                .iter()
-                .chain(&changes.modules)
-                .flat_map(symbol_file_arguments),
-        );
         bundle.check_edge_arguments(
             &edge_arguments,
             &discovered,
@@ -700,18 +694,18 @@ impl PreparedWorkspace {
 
         #[expect(
             clippy::arc_with_non_send_sync,
-            reason = "kcl_runner::exec_program requires ParseSessionRef (Arc<ParseSession>)"
+            reason = "kcl_runner::execute requires ParseSessionRef (Arc<ParseSession>)"
         )]
         let sess = Arc::new(ParseSession::default());
-        let result = if self.portable {
-            let mut opts = args.get_load_program_options();
+        let mut opts = args.get_load_program_options();
+        if self.portable {
             opts.vendor_dirs.clear();
-            let paths = args.get_files();
-            load_program(sess.clone(), &paths, Some(opts), None)
-                .and_then(|loaded| execute(sess, loaded.program, &args))
-        } else {
-            exec_program(sess, &args)
-        };
+        }
+        let result =
+            load_program(sess.clone(), &args.get_files(), Some(opts), None).and_then(|loaded| {
+                add_missing_blocks(&loaded.program);
+                execute(sess, loaded.program, &args)
+            });
         match result {
             Ok(exec_res) => {
                 if exec_res.err_message.is_empty() {
@@ -1519,7 +1513,7 @@ mod tests {
             spec.push_str(
                 r#"
 ael.Component("core") { title = "Core", statement = "Runs jobs." }
-impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }
 "#,
             );
             if !packs.is_empty() {

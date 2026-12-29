@@ -159,16 +159,16 @@ ael.Invariant("guard") {{
     statement = "Requests must pass guard check."
     scope = [ref.component("api")]
 }}
-impl.Bind(ref.component("api")) {{ code = [impl.glob("crates/api/**")] }}
-impl.Bind(ref.component("public")) {{ code = [impl.glob("{public_glob}")] }}
-impl.Bind(ref.component("secret")) {{ code = [impl.glob("crates/secret/**")] }}
+impl.Bind(ref.component("api")) {{ code = [impl.Glob("crates/api/**")] }}
+impl.Bind(ref.component("public")) {{ code = [impl.Glob("{public_glob}")] }}
+impl.Bind(ref.component("secret")) {{ code = [impl.Glob("crates/secret/**")] }}
 impl.Bind(ref.component("api").operation("handle")) {{
-    code = [impl.symbol("handle")]
+    code = [impl.Symbol("handle")]
 }}
 impl.Bind(ref.invariant("guard")) {{
     verifiers = [
-        impl.label("guard_gate")
-        impl.symbol("verifies_guard")
+        impl.Label("guard_gate")
+        impl.Symbol("verifies_guard")
     ]
 }}"#
         ))

@@ -7,7 +7,7 @@ const CORE: &str = r#"ael.Component("core") { title = "Core", statement = "Core.
 const REQUIREMENT: &str =
     r#"ael.Requirement("safe") { title = "Durability", statement = "Keep records." }"#;
 const GAP: &str = r#"gaps = [impl.Gap { reason = "Recovery pending" }]"#;
-const FILE: &str = r#"verifiers = [impl.file("proof.txt")]"#;
+const FILE: &str = r#"verifiers = [impl.File("proof.txt")]"#;
 
 fn evidence(binding: &str) -> String {
     format!(
@@ -24,7 +24,7 @@ fn fixture(path: &str, spec: &str) -> TestRepo {
 
 #[test]
 fn routine_diff_is_silent() {
-    let owns = r#"impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }"#;
+    let owns = r#"impl.Bind(ref.component("core")) { code = [impl.Glob("src/**")] }"#;
     let mut repo = fixture("owner.k", &format!("{CORE}\n{owns}"));
     repo.write("src/lib.rs", "fn run() {}");
     repo.commit("baseline");
@@ -106,7 +106,7 @@ fn promise_and_proof_changes() {
     let spec = r#"ael.Component("core") { title = "Core", statement = "Core." }
 ael.Operation(ref.component("core"), "save") { title = "Save records", statement = "Save.", post = ["Persisted"] }
 ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
-impl.Bind(ref.requirement("safe")) { verifiers = [impl.symbol("check_records"), impl.symbol("check_backup")] }
+impl.Bind(ref.requirement("safe")) { verifiers = [impl.Symbol("check_records"), impl.Symbol("check_backup")] }
 "#;
     let mut repo = fixture("system.k", spec);
     let old = r#"ael.Requirement("old") { title = "Offline mode", statement = "Work offline." }"#;
@@ -120,7 +120,7 @@ impl.Bind(ref.requirement("safe")) { verifiers = [impl.symbol("check_records"), 
             &kcl(spec)
                 .replace("Persisted", "Queued")
                 .replace("Keep records.", "Retain records.")
-                .replace(r#", impl.symbol("check_backup")"#, ""),
+                .replace(r#", impl.Symbol("check_backup")"#, ""),
         )
         .write("tests/check.rs", "#[test]\nfn check_records() {}\n");
     engine(&repo).pin().unwrap();

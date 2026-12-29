@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 
 const API: &str = "src/api.rs";
 const SERVICE: &str = "pub trait Service {\n type Item: Send;\n const SIZE: usize = 1;\n fn handle(&self, x: u8) -> u32;\n fn count() -> u32 { 1 }\n}\n";
-const SYMBOL: &str = "impl.symbol('Service')";
-const MEMBER: &str = "impl.symbol('Service'),impl.symbol('Service::handle')";
-const SPLIT: &str = "ael.Operation(ref.component('api'),'call') { title='Call', statement='Handle a request.' }\nimpl.Bind(ref.component('api').operation('call')) { code=[impl.symbol('Service::handle')] }";
+const SYMBOL: &str = "impl.Symbol('Service')";
+const MEMBER: &str = "impl.Symbol('Service'),impl.Symbol('Service::handle')";
+const SPLIT: &str = "ael.Operation(ref.component('api'),'call') { title='Call', statement='Handle a request.' }\nimpl.Bind(ref.component('api').operation('call')) { code=[impl.Symbol('Service::handle')] }";
 fn bind(r: &TestRepo, code: &str, extra: &str) {
     let anchor = if code.trim().is_empty() {
         String::new()
@@ -28,7 +28,7 @@ impl.Bind(ref.component("api").operation("bind_target")) {{ code = [{code}] }}
     };
     let spec = format!(
         r#"ael.Component("api") {{ title="API", statement="Service API." }}
-impl.Bind(ref.component("api")) {{ code = [impl.glob("src/**")] }}
+impl.Bind(ref.component("api")) {{ code = [impl.Glob("src/**")] }}
 {anchor}
 {extra}"#
     );
@@ -101,12 +101,12 @@ const TS: &str =
     "export interface Service { get(id: number): string }\nexport type Code = \"a  b\" | \"c\";";
 #[rstest]
 #[case::trait_format(API,SYMBOL,"",SERVICE.into(),&[("{ 1 }","{ 2 }"),("x: u8)","\n x: u8, // comment\n )")],&[])]
-#[case::typescript_contracts("src/api.ts","impl.symbol('Service'),impl.symbol('Code')","",TS.into(),&[("number","string"),("a  b","a b")],&[1,2])]
-#[case::typescript_format("src/api.ts","impl.symbol('Service'),impl.symbol('Code')","",TS.into(),&[("number)","number, /* id */)"),(" | ","\n | ")],&[])]
+#[case::typescript_contracts("src/api.ts","impl.Symbol('Service'),impl.Symbol('Code')","",TS.into(),&[("number","string"),("a  b","a b")],&[1,2])]
+#[case::typescript_format("src/api.ts","impl.Symbol('Service'),impl.Symbol('Code')","",TS.into(),&[("number)","number, /* id */)"),(" | ","\n | ")],&[])]
 #[case::nested(API,MEMBER,"",SERVICE.into(),&[("u32;","u64;")],&[4])]
 #[case::header(API,MEMBER,"",SERVICE.into(),&[("u32;","u64;"),("Service","Service: Sync")],&[1,4])]
 #[case::split(API,SYMBOL,SPLIT,SERVICE.into(),&[("= 1","= 2"),("u8","u16")],&[1,4])]
-#[case::adjacent(API,"impl.symbol('Service'),impl.symbol('sibling')","",format!("{} pub fn sibling(x: u8) {{}}",SERVICE.trim_end()),
+#[case::adjacent(API,"impl.Symbol('Service'),impl.Symbol('sibling')","",format!("{} pub fn sibling(x: u8) {{}}",SERVICE.trim_end()),
     &[("= 1","= 2"),("sibling(x: u8","sibling(x: u16")],&[1,6])]
 fn member_span(
     #[case] file: &str,
@@ -191,7 +191,7 @@ fn historical_scheme(#[case] scheme: u32, #[case] payload: &str) {
 fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) {
     let (mut r, mut e) = fixture();
     r.spec("proof.k",&kcl(r#"ael.Invariant("safe") { category="safety", title="Safe", statement="Safe.", scope=[ref.component("api")] }
-impl.Bind(ref.invariant("safe")) { verifiers=[impl.symbol("tests::spec::safe"),impl.file("proof.txt"),impl.label("guard")] }"#));
+impl.Bind(ref.invariant("safe")) { verifiers=[impl.Symbol("tests::spec::safe"),impl.File("proof.txt"),impl.Label("guard")] }"#));
     r.write("tests/spec.rs", "#[test] fn safe() { assert!(true); }");
     r.write("proof.txt", "proof");
     let guard = "// @ael-label guard\nfn guard() { work(); }";
@@ -232,7 +232,7 @@ fn edit_scheme() {
     legacy(&mut r, false);
     assert_eq!(state(&mut e), SignatureChanged);
     changed(&mut e, &[1]);
-    bind(&r, "impl.symbol('crate::api')", "");
+    bind(&r, "impl.Symbol('crate::api')", "");
     e.pin().unwrap();
     assert_eq!(state(&mut e), Match);
 }
@@ -286,7 +286,7 @@ fn migration_changes(#[case] status: PinnedChangeStatus) {
 #[test]
 fn scheme_partial_label() {
     let (mut r, mut e) = fixture();
-    bind(&r, "impl.label('gate'),impl.symbol('Service')", "");
+    bind(&r, "impl.Label('gate'),impl.Symbol('Service')", "");
     let tag = "// @ael-label gate\n";
     let src = format!("{tag}{SERVICE}");
     r.write(API, &src);

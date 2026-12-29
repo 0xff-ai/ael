@@ -35,7 +35,7 @@ ael.State(ref.component("ael_engine"), "engine_session") {
 }
 
 impl.Bind(ref.component("ael_engine").state("engine_session")) {
-    code = [impl.symbol("Engine")]
+    code = [impl.Symbol("Engine")]
 }
 
 ael.Operation(ref.component("ael_engine"), "refresh_inputs") {
@@ -50,8 +50,8 @@ ael.Operation(ref.component("ael_engine"), "refresh_inputs") {
 }
 
 impl.Bind(ref.component("ael_engine").operation("refresh_inputs")) {
-    code = [impl.symbol("Engine::refresh_if_stale")]
-    verifiers = [impl.symbol("split_invalidation_reloads_only_stale_layers")]
+    code = [impl.Symbol("Engine::refresh_if_stale")]
+    verifiers = [impl.Symbol("split_invalidation_reloads_only_stale_layers")]
 }
 
 ael.Invariant("protected_spec") {
@@ -64,10 +64,10 @@ ael.Invariant("protected_spec") {
 
 impl.Bind(ref.invariant("protected_spec")) {
     verifiers = [
-        impl.symbol("spec_changes_against_a_base_with_ael_need_acceptance")
-        impl.symbol("accepting_a_spec_change_downgrades_nothing_else")
-        impl.symbol("spec_is_writable_when_the_base_has_no_ael")
-        impl.symbol("readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config")
+        impl.Symbol("spec_changes_against_a_base_with_ael_need_acceptance")
+        impl.Symbol("accepting_a_spec_change_downgrades_nothing_else")
+        impl.Symbol("spec_is_writable_when_the_base_has_no_ael")
+        impl.Symbol("readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config")
     ]
     gaps = [impl.Gap {reason = "A branch moving between the protection and drift stages is outside these single-revision cases."}]
 }
@@ -107,17 +107,17 @@ ael.Operation(ref.component("ael_engine"), "run_check") {
 
 impl.Bind(ref.component("ael_engine").operation("run_check")) {
     code = [
-        impl.symbol("Engine::check")
-        impl.symbol("Engine::evaluate_check_bound")
-        impl.symbol("GitRepo::check_readonly_spec_at")
-        impl.symbol("BoundWorkspace::verify_code_detailed")
-        impl.symbol("BoundWorkspace::verify_pins")
+        impl.Symbol("Engine::check")
+        impl.Symbol("Engine::evaluate_check_bound")
+        impl.Symbol("GitRepo::check_readonly_spec_at")
+        impl.Symbol("BoundWorkspace::verify_code_detailed")
+        impl.Symbol("BoundWorkspace::verify_pins")
     ]
     verifiers = [
-        impl.symbol("readonly_spec_base_catches_committed_signature_drift_as_error")
-        impl.symbol("incremental_check_counts_known_findings_without_failing")
-        impl.symbol("warm_baseline_check_invalidates_when_a_change_base_ref_moves")
-        impl.symbol("cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_detail")
+        impl.Symbol("readonly_spec_base_catches_committed_signature_drift_as_error")
+        impl.Symbol("incremental_check_counts_known_findings_without_failing")
+        impl.Symbol("warm_baseline_check_invalidates_when_a_change_base_ref_moves")
+        impl.Symbol("cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_detail")
     ]
     gaps = [impl.Gap {reason = "These fixtures do not compare all diagnostics for a cold and a reused session after concurrent source and spec edits."}]
 }
@@ -130,8 +130,8 @@ ael.Operation(ref.component("ael_engine"), "evaluate_changes") {
 }
 
 impl.Bind(ref.component("ael_engine").operation("evaluate_changes")) {
-    code = [impl.symbol("evaluate_changes_with_base_loader")]
-    verifiers = [impl.symbol("engine_check_evaluates_active_change_freeze_and_waivers_end_to_end")]
+    code = [impl.Symbol("evaluate_changes_with_base_loader")]
+    verifiers = [impl.Symbol("engine_check_evaluates_active_change_freeze_and_waivers_end_to_end")]
     gaps = [impl.Gap {reason = "Waiving one rule while retaining another does not exercise overlapping waivers on several migrations."}]
 }
 
@@ -157,7 +157,7 @@ ael.Invariant("pin_preflight") {
 }
 
 impl.Bind(ref.invariant("pin_preflight")) {
-    verifiers = [impl.symbol("refused_pin_exits_1_and_leaves_the_pin_alone")]
+    verifiers = [impl.Symbol("refused_pin_exits_1_and_leaves_the_pin_alone")]
     gaps = [impl.Gap {reason = "The fixture compares bytes after compiler and anchor failures but omits a missing verifier."}]
 }
 
@@ -180,14 +180,14 @@ ael.Operation(ref.component("ael_engine"), "record_pins") {
 
 impl.Bind(ref.component("ael_engine").operation("record_pins")) {
     code = [
-        impl.symbol("Engine::pin")
-        impl.symbol("BoundWorkspace::verify_anchors")
-        impl.symbol("BoundWorkspace::compute_pins")
-        impl.symbol("SpecDir::write_pins")
+        impl.Symbol("Engine::pin")
+        impl.Symbol("BoundWorkspace::verify_anchors")
+        impl.Symbol("BoundWorkspace::compute_pins")
+        impl.Symbol("SpecDir::write_pins")
     ]
     verifiers = [
-        impl.symbol("shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight")
-        impl.symbol("pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files")
+        impl.Symbol("shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight")
+        impl.Symbol("pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files")
     ]
     gaps = [impl.Gap {reason = "An interrupted replacement or two simultaneous writers could escape these sequential tests."}]
 }
