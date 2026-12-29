@@ -375,7 +375,7 @@ function SpecFilePicker({
           alignItemWithTrigger={false}
           className="z-50"
         >
-          <Select.Popup className="surface-popup motion-popup max-h-[320px] min-w-[220px] overflow-y-auto py-1">
+          <Select.Popup className="surface-popup motion-popup max-h-[320px] min-w-[220px] overflow-y-auto overscroll-contain py-1">
             <Glide source="highlighted" fill="bg-selection">
               <Select.List>
                 {files.map((file) => (

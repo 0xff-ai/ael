@@ -6,7 +6,7 @@ import { clsx } from 'clsx';
 import { Glide } from '../atoms';
 
 const POPUP =
-  'surface-popup motion-popup max-h-[min(440px,var(--available-height))] min-w-[var(--anchor-width)] overflow-y-auto py-1';
+  'surface-popup motion-popup max-h-[min(440px,var(--available-height))] min-w-[var(--anchor-width)] overflow-y-auto overscroll-contain py-1';
 const ITEM =
   'grid cursor-default grid-cols-[14px_1fr] items-center gap-2 px-3 py-1 pointer-coarse:py-2.5';
 
