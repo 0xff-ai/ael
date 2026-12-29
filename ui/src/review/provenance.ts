@@ -8,14 +8,24 @@ export interface ProvenanceRow {
   formerly?: string;
 }
 
-/** Commits newest first (ties keep the engine's order); `id` is the entity's current id. */
+/** The moment an ISO date names. Dates keep their commit's UTC offset, so their text does not sort. */
+function instantOf(date: string): number {
+  const ms = Date.parse(date);
+  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+}
+
+/**
+ * Commits newest first by instant; ties keep the engine's order, and dates that do not parse (the
+ * engine sends an empty one when Git has none) come last. `id` is the entity's current id.
+ */
 export function provenanceRows(
   git: Extract<HistoryGitProvenance, { status: 'history' }>,
   id: string,
 ): ProvenanceRow[] {
   return git.value
-    .toSorted((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-    .map((commit) => {
+    .map((commit) => ({ commit, at: instantOf(commit.date) }))
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+    .map(({ commit }) => {
       const other = (commit.matched_names ?? []).filter((n) => n !== id);
       return {
         commit,

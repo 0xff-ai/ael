@@ -45,6 +45,20 @@ describe('provenanceRows', () => {
     ]);
   });
 
+  it('orders by instant across UTC offsets, ties as the engine sent them, undated last', () => {
+    const git = history(runCheck);
+    const seed = git.value[0];
+    if (seed === undefined) throw new Error('expected at least one commit');
+    const value = [
+      commit(seed, 1, ''),
+      commit(seed, 2, '2026-12-01T10:00:00+09:00'),
+      commit(seed, 3, '2026-12-01T03:00:00+00:00'),
+      commit(seed, 4, '2026-11-30T22:00:00-05:00'),
+    ];
+    const rows = provenanceRows({ ...git, value }, 'run_check');
+    expect(rows.map((r) => r.commit.short_hash[0])).toEqual(['3', '4', '2', '1']);
+  });
+
   it('shows only the prior id on a rename', () => {
     const git = history(runCheck);
     const seed = git.value[0];
