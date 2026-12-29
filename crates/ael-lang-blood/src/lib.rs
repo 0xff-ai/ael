@@ -603,62 +603,73 @@ impl Language for BloodLang {
     }
 
     fn link_declarations(&self, cx: &ResolveCx<'_, Self>) -> Vec<(String, Vec<SymbolSpan>)> {
-        let mut changes = Vec::new();
+        let mut pending = Vec::new();
         for (file, role, facts) in cx.slot_files().filter(|(_, _, f)| !f.explicit.is_empty()) {
             let spans = cx.files.file_all_spans(file);
-            let mut updated = None;
             for (i, decl) in spans.iter().enumerate() {
-                if decl.as_decl().is_none() || !facts.explicit.contains_key(&decl.bytes.start) {
-                    continue;
-                }
-                // Follow a strictly shorter prefix at each step, never a previously folded split.
-                let mut current = decl;
-                let module = loop {
-                    let Some(written) = cx
-                        .file_data(&current.file)
-                        .and_then(|f| f.explicit.get(&current.bytes.start))
-                    else {
-                        break current.module_path.as_str();
-                    };
-                    let Some(owner) = references::owner_of(cx, current, role == Role::Test) else {
-                        break written.as_str();
-                    };
-                    current = owner;
-                };
-                if module == decl.module_path {
-                    continue;
-                }
-                let output = updated.get_or_insert_with(|| spans.to_vec());
-                for span in output[i..]
-                    .iter_mut()
-                    .take_while(|s| decl.bytes.contains(s.bytes))
+                if let Some(written) = facts.explicit.get(&decl.bytes.start)
+                    && decl.as_decl().is_some()
                 {
-                    let top_level = span.bytes == decl.bytes;
-                    let Some(meta) = span.as_decl_mut() else {
-                        continue;
-                    };
-                    let name = meta.canonical[module.len()..]
-                        .trim_start_matches("::")
-                        .to_owned();
-                    if top_level && !meta.is_public {
-                        meta.restricted_visibility = !name.contains("::");
-                    }
-                    if matches!(meta.kind, DeclKind::Function | DeclKind::Method) {
-                        meta.kind = if name.contains("::") {
-                            DeclKind::Method
-                        } else {
-                            DeclKind::Function
-                        };
-                    }
-                    module.clone_into(&mut span.module_path);
-                    span.qualified = name;
+                    pending.push((written.as_str(), spans, i, role == Role::Test));
                 }
             }
-            if let Some(updated) = updated {
-                changes.push((file.to_owned(), updated));
+        }
+        // Each owner is a shorter prefix. Finish its visibility before linking its children.
+        pending.sort_unstable_by_key(|(written, ..)| written.len());
+        let mut homes = BTreeMap::new();
+        let mut changes = BTreeMap::new();
+        for (written, spans, i, test) in pending {
+            let decl = &spans[i];
+            let mut module = written;
+            let mut limit = 0;
+            while module.len() > limit {
+                let Some((_, home)) = references::owner_at(cx, decl, module, test, |s| {
+                    homes
+                        .get(&(s.file.as_str(), s.bytes.start))
+                        .copied()
+                        .unwrap_or(&s.module_path)
+                }) else {
+                    break;
+                };
+                limit = limit.max(home.len());
+                module = module.rsplit_once("::").map_or("", |(ns, _)| ns);
+            }
+            homes.insert((decl.file.as_str(), decl.bytes.start), module);
+            if module == decl.module_path {
+                continue;
+            }
+            let output = changes
+                .entry(decl.file.as_str())
+                .or_insert_with(|| spans.to_vec());
+            for span in output[i..]
+                .iter_mut()
+                .take_while(|s| decl.bytes.contains(s.bytes))
+            {
+                let top_level = span.bytes == decl.bytes;
+                let Some(meta) = span.as_decl_mut() else {
+                    continue;
+                };
+                let name = meta.canonical[module.len()..]
+                    .trim_start_matches("::")
+                    .to_owned();
+                if top_level && !meta.is_public {
+                    meta.restricted_visibility = !name.contains("::");
+                }
+                if matches!(meta.kind, DeclKind::Function | DeclKind::Method) {
+                    meta.kind = if name.contains("::") {
+                        DeclKind::Method
+                    } else {
+                        DeclKind::Function
+                    };
+                }
+                module.clone_into(&mut span.module_path);
+                span.qualified = name;
             }
         }
         changes
+            .into_iter()
+            .map(|(file, spans)| (file.to_owned(), spans))
+            .collect()
     }
 
     fn resolve(
@@ -1077,18 +1088,18 @@ fn local_companions(
     }
     pending.sort_by(|a, b| (&a.namespace, &a.written).cmp(&(&b.namespace, &b.written)));
     while !pending.is_empty() {
-        let possible: BTreeSet<_> = pending
-            .iter()
-            .filter(|p| p.owner)
-            .flat_map(|p| [p.written.clone(), p.full.clone()])
-            .collect();
+        let mut possible = BTreeMap::<_, Vec<_>>::new();
+        for (i, p) in pending.iter().enumerate().filter(|(_, p)| p.owner) {
+            possible.entry(p.written.clone()).or_default().push(i);
+            possible.entry(p.full.clone()).or_default().push(i);
+        }
         let before = pending.len();
         pending.retain(|p| {
             let (key, _) = p.full.rsplit_once("::").unwrap();
             let relative = types.contains(key);
             if relative {
                 local.insert(p.id);
-            } else if possible.contains(key) {
+            } else if possible.contains_key(key) {
                 return true;
             }
             if p.owner {
@@ -1097,19 +1108,17 @@ fn local_companions(
             false
         });
         if before == pending.len() {
-            // Follow the owners to a cycle and release its lexical first, not a dependent.
-            let mut chain = Vec::new();
-            let mut i = 0;
-            while !chain.contains(&i) {
-                chain.push(i);
-                let (key, _) = pending[i].full.rsplit_once("::").unwrap();
-                i = pending
-                    .iter()
-                    .position(|p| p.owner && (p.full == key || p.written == key))
-                    .unwrap();
+            // Break the lexical first in a sink cycle, not an upstream dependent.
+            let mut deps = petgraph::graphmap::DiGraphMap::<usize, ()>::new();
+            for (i, p) in pending.iter().enumerate() {
+                let (key, _) = p.full.rsplit_once("::").unwrap();
+                for &owner in &possible[key] {
+                    deps.add_edge(i, owner, ());
+                }
             }
-            let cycle = chain.iter().skip_while(|&&j| j != i);
-            types.insert(pending.remove(*cycle.min().unwrap()).written);
+            let cycles = petgraph::algo::kosaraju_scc(&deps);
+            let first = *cycles[0].iter().min().unwrap();
+            types.insert(pending.remove(first).written);
         }
     }
     local

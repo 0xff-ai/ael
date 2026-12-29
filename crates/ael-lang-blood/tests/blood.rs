@@ -2361,6 +2361,40 @@ fn qualified_declarations_see_siblings_and_variant_uses_name_the_enum() {
 }
 
 #[test]
+fn lowercase_companion_cycles_resolve_their_dependencies_first() {
+    let mut items = [
+        "namespace a.z; pub struct a.z.a.z {}",
+        "namespace a.z.a; pub struct z.a {}",
+        "namespace z; pub struct a.z.a.z.a {}",
+        "namespace z.a; pub struct z.a.z.a.z {}",
+    ];
+    let forward = items.join("\n");
+    items.reverse();
+    for source in [forward, items.join("\n")] {
+        let i = REGISTRY.test_index(&[("cycle.blood", &source)]);
+        for name in ["a.z.a.z.a", "a.z.a.z.a.z", "z.a", "z.a.z.a.z"] {
+            assert_eq!(i.resolve(name).count(), 1, "{name}");
+        }
+    }
+}
+
+#[test]
+fn nested_companions_use_final_owner_visibility_and_their_own_lexical_boundary() {
+    let private = "namespace app; pub struct Wrap {} priv struct app.Wrap.Inner {}";
+    let child = "namespace app.Wrap; pub fn app.Wrap.Inner.ping() -> u64 { 1 }";
+    let mut i = REGISTRY.test_index(&[("owner.blood", private), ("child.blood", child)]);
+    assert_eq!(i.resolve("ping").next().unwrap().kind(), Function);
+    i.insert("unrelated.blood", "fn unrelated() {}");
+    assert_eq!(i.resolve("ping").next().unwrap().kind(), Function);
+    i.replace_file("owner.blood", &private.replace("priv", "pub"));
+    let ping = i.resolve("Inner.ping").next().unwrap();
+    assert_eq!(ping.kind(), Method);
+    assert_eq!(ping.qualified, "Inner::ping");
+    i.replace_file("owner.blood", private);
+    assert_eq!(i.resolve("ping").next().unwrap().kind(), Function);
+}
+
+#[test]
 fn companion_identity_follows_the_declared_owner_across_files_and_edits() {
     let file = "factory.blood";
     let code = "namespace app; fn zero() -> u64 { 0 } fn app.Pair.zero() -> u64 { 1 }";

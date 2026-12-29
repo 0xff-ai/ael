@@ -643,20 +643,23 @@ pub(super) fn collect(
 }
 
 // Only dotted items and nested members can have a type owner.
-pub(super) fn owner_of<'a>(
+pub(super) fn owner_at<'a>(
     cx: &ResolveCx<'a, BloodLang>,
     decl: &SymbolSpan,
+    name: &str,
     test: bool,
-) -> Option<&'a SymbolSpan> {
-    let (name, _) = decl.as_decl()?.canonical.rsplit_once("::")?;
+    home: impl Fn(&'a SymbolSpan) -> &'a str,
+) -> Option<(&'a SymbolSpan, &'a str)> {
     let lexical = cx.file_data(&decl.file)?.lexical.get(&decl.bytes.start);
     if lexical.is_none() && !decl.qualified.contains("::") {
         return None;
     }
     let packages = &cx.models.get::<BloodModel>().data.packages;
+    let parent = name.rsplit_once("::").map_or("", |(ns, _)| ns);
     cx.files
         .declarations(name, test)
-        .filter(|s| {
+        .map(|s| (s, home(s)))
+        .filter(|(s, module)| {
             if s.language() != Some(ID) || !s.is_production() || !s.kind().is_type() {
                 return false;
             }
@@ -665,16 +668,14 @@ pub(super) fn owner_of<'a>(
             }
             let Some(ns) = lexical else { return false };
             ns != name
-                && (s.is_public()
-                    || s.file == decl.file
-                    || (s.is_restricted() && &s.module_path == ns))
+                && (s.is_public() || s.file == decl.file || (parent == ns && *module == ns))
                 && cx
                     .file_data(&s.file)
                     .is_some_and(|f| f.owners.contains(&s.bytes.start))
                 && nearest_ancestor(packages, &s.file).map(|p| p.0)
                     == nearest_ancestor(packages, &decl.file).map(|p| p.0)
         })
-        .max_by_key(|s| (s.is_public(), s.file == decl.file))
+        .max_by_key(|(s, _)| (s.is_public(), s.file == decl.file))
 }
 
 // Complete functions outrank receiver calls, even when the standard library isn't indexed.
@@ -957,10 +958,10 @@ pub(super) fn resolve(
                 } else if preferred {
                     continue;
                 }
-                for provider in std::iter::once(decl)
-                    .chain(operation)
-                    .chain(owner_of(cx, decl, test))
-                {
+                let owner = candidate.rsplit_once("::").and_then(|(name, _)| {
+                    owner_at(cx, decl, name, test, |s| &s.module_path).map(|(s, _)| s)
+                });
+                for provider in std::iter::once(decl).chain(operation).chain(owner) {
                     let file = provider.file.to_string();
                     if !resolution.names.contains_key(&file) {
                         resolution.add(ImportDestination::File(file.clone()), None);
