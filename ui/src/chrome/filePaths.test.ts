@@ -43,7 +43,7 @@ describe('filePath', () => {
   it.each([
     ['src/pager.c', 'src/pager.c'],
     ['./src/pager.c', 'src/pager.c'],
-    ['src/**/*.c', null],
+    ['app/[id]/page.tsx', 'app/[id]/page.tsx'],
     ['src/', null],
     ['/etc/passwd', null],
     ['src/../x.c', null],
@@ -79,6 +79,35 @@ describe('workspaceFiles', () => {
       'src/bitvec.c',
       'src/pager.c',
       'test/pager1.test',
+    ]);
+  });
+
+  it('keeps exact paths with brackets or braces, and drops patterns that use them', () => {
+    const files = workspaceFiles(
+      [
+        detail('routes', {
+          impl_binding: {
+            code: [
+              { kind: 'file', path: 'app/[id]/page.tsx' },
+              { kind: 'glob', pattern: 'app/[ab]/*.tsx' },
+              { kind: 'glob', pattern: 'app/{a,b}.tsx' },
+              { kind: 'glob', pattern: 'app/layout.tsx' },
+            ],
+          },
+        }),
+      ],
+      {
+        ...emptyScan(),
+        hotspots: page([{ commits: 1, file: 'app/[...slug]/page.tsx', loc: 10, score: 10 }]),
+      },
+      ['templates/{{name}}.ts'],
+    );
+    expect(files).toEqual([
+      '.ael/pager/pager.k',
+      'app/[...slug]/page.tsx',
+      'app/[id]/page.tsx',
+      'app/layout.tsx',
+      'templates/{{name}}.ts',
     ]);
   });
 
