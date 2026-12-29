@@ -324,8 +324,6 @@ name = "ael-project-npm"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "blake3",
- "globset",
  "json-strip-comments",
  "serde",
  "serde-saphyr",
