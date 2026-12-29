@@ -149,7 +149,6 @@ name = "ael-lang-csharp"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "rstest",
  "tree-sitter",
  "tree-sitter-c-sharp",
 ]
@@ -181,7 +180,6 @@ dependencies = [
  "ael-ast",
  "ael-testkit",
  "gomod-parser",
- "rstest",
  "serde",
  "serde_json",
  "tree-sitter",
