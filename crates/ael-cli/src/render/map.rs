@@ -281,6 +281,38 @@ mod tests {
     }
 
     #[test]
+    fn map_lists_every_requirement_decision_and_flow_in_both_formats() {
+        let ids: Vec<String> = (0..30).map(|n| format!("entry_{n:02}")).collect();
+        let entities = ids
+            .iter()
+            .flat_map(|id| {
+                [
+                    json!({"kind": "requirement", "id": id}),
+                    json!({"kind": "decision", "id": id}),
+                    json!({"kind": "flow", "id": id, "mode": "pipeline"}),
+                ]
+            })
+            .map(entity)
+            .collect();
+        let ws = Workspace {
+            graph: Graph::build_with_overlays(entities, vec![], vec![], Default::default(), vec![]),
+            ..Workspace::default()
+        };
+        let map = MapReport::from_workspace(&ws, MapPinStatus::Present);
+        let markdown = super::map(&map);
+        let wire = serde_json::to_value(&map).unwrap();
+        for (field, label) in [
+            ("requirements", "Requirements"),
+            ("decisions", "Decisions"),
+            ("flows", "Flows"),
+        ] {
+            assert_eq!(wire["facets"][field], json!({"ids": ids}));
+            let line = format!("{label}: {}", ids.join(", "));
+            assert!(markdown.lines().any(|l| l == line), "{markdown}");
+        }
+    }
+
+    #[test]
     fn map_normalizes_statements_and_omits_empty_fields() {
         let mut ws = hono_workspace();
         for component in [
