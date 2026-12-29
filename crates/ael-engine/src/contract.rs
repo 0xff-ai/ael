@@ -913,11 +913,12 @@ fn collect_symbol_ownership<'a>(
     let mut unbound_spans: Vec<&SymbolSpan> = Vec::new();
     for &span in &declarations {
         let owners = bound.symbol_owners(span);
+        let symbol = span.reference_name().to_owned();
         let bindings = bound.concrete_bindings(span);
         let mut purposes = Vec::new();
         for &owner in &owners {
             let (symbols, owner_purposes) = by_owner.entry(owner).or_default();
-            symbols.push(span.qualified.clone());
+            symbols.push(symbol.clone());
             let purpose = bindings.and_then(|binding| binding.purpose_for(owner));
             if let Some(purpose) = purpose {
                 if !purposes.contains(&purpose) {
@@ -930,7 +931,7 @@ fn collect_symbol_ownership<'a>(
             unbound_spans.push(span);
         }
         entries.push(SymbolOwnerDto {
-            symbol: span.qualified.clone(),
+            symbol,
             lines: [span.start_line(), span.end_line()],
             owners: owners.iter().map(ToString::to_string).collect(),
             purpose: (!purposes.is_empty()).then(|| purposes.join("; ")),
@@ -944,7 +945,7 @@ fn collect_symbol_ownership<'a>(
                 .iter()
                 .any(|&outer| !std::ptr::eq(outer, span) && outer.contains_member(span))
         })
-        .map(|span| span.qualified.clone())
+        .map(|span| span.reference_name().to_owned())
         .collect();
     Some(SymbolOwnership {
         entries,

@@ -2218,6 +2218,13 @@ export const RefRouteKind = z.enum(['direct', 'reexport', 'transitive_include'])
 export type RefRouteKind = z.infer<typeof RefRouteKind>;
 
 export const RefSiteRow = z.strictObject({
+  column: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer')
+    .nullable()
+    .optional(),
   file: z.string(),
   file_scoped: z.boolean(),
   first_hop: z.union([RefFirstHop, z.null()]).optional(),

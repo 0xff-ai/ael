@@ -18,7 +18,7 @@ use crate::drift::git_drift::{
     PinnedChangeStatus, changed_signature_spans,
 };
 use crate::drift::pin::{LabelKey, SignaturePinDiff, diff_pinned_signature};
-use crate::drift::workspace::{ForbiddenBoundary, unavailable_probe};
+use crate::drift::workspace::{ForbiddenBoundary, MixedFileCache, unavailable_probe};
 use crate::git::{ChangedLines, DiffTarget, GitRepo, GitRev};
 use crate::spec_fs::PINS_REL_PATH;
 
@@ -364,6 +364,8 @@ impl<'a> BoundWorkspace<'a> {
     ) {
         let spans = self.index().file(file);
         let graph = self.graph();
+        let mixed = owners.len() > 1 && !self.file_all_symbol_owners(file).is_empty();
+        let mut cache = MixedFileCache::default();
         for &source in owners {
             let uses: BTreeSet<_> = graph
                 .outgoing(source)
@@ -379,6 +381,15 @@ impl<'a> BoundWorkspace<'a> {
             for span in spans.iter().filter(|span| {
                 span.is_import() && span.is_production() && span.span.intersects(lines)
             }) {
+                if mixed
+                    && span.uses_canonical_names()
+                    && !self
+                        .attribute_mixed_import(file, span, owners, &mut cache)
+                        .0
+                        .contains(source)
+                {
+                    continue;
+                }
                 for (target, precedence) in self.import_components(span) {
                     if target == source
                         || forbids.origin(target).is_some()

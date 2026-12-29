@@ -8452,6 +8452,13 @@
         "additionalProperties": false,
         "description": "One incoming or outgoing import site returned by `ael scan --refs`.",
         "properties": {
+          "column": {
+            "description": "One-based UTF-8 byte column for a precise use, not a line-level import.",
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
           "file": {
             "type": "string"
           },

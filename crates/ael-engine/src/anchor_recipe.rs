@@ -59,7 +59,8 @@ impl AnchorScope<'_> {
 
     fn file_scoped_recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
         let key = declaration_key(span);
-        for name in [&span.name, &span.qualified] {
+        let canonical = span.canonical_name();
+        for name in [span.name.as_str(), &span.qualified, canonical.as_ref()] {
             let scoped = SymbolRef::in_file(name, span.file.as_str());
             if let (AnchorResolution::Unique(found), _) = self.resolve(index, &scoped)
                 && declaration_key(found) == key
@@ -517,6 +518,9 @@ fn resolve_target<'a>(
         (None, Some(name)) => exact_symbol_matches(index, name).collect(),
         (None, None) => unreachable!(),
     };
+    if let Some(name) = name {
+        SymbolSpan::prefer_canonical(&mut decls, name);
+    }
     rank_declarations(&mut decls, name);
     if file.is_none() {
         decls.dedup_by_key(|s| declaration_key(s));

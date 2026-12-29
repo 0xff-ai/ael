@@ -490,14 +490,14 @@ impl<'a> ImpactSnapshot<'a> {
                 edges.push(ImpactEvidenceEdge::new(
                     ImpactEdgeOrigin::DeclaredCode,
                     entity,
-                    Some(format!("code anchor `{file}#{}`", span.qualified)),
+                    Some(format!("code anchor `{file}#{}`", span.reference_name())),
                 ));
             }
             if verifier {
                 edges.push(ImpactEvidenceEdge::new(
                     ImpactEdgeOrigin::DeclaredVerifier,
                     entity,
-                    Some(format!("verified by `{file}#{}`", span.qualified)),
+                    Some(format!("verified by `{file}#{}`", span.reference_name())),
                 ));
             }
             if file_verifiers.contains(entity) {
@@ -640,6 +640,9 @@ impl<'a> ImpactSnapshot<'a> {
                 let outcome = self.side.index.resolve_import_for_scan_outcome(imp);
                 for (dest, _route) in outcome.resolution.reachable_files(imp) {
                     let dest_file = normalize_repo_path(&dest.file).into_owned();
+                    if dest_file == file && imp.uses_canonical_names() {
+                        continue;
+                    }
                     edges
                         .entry((file.to_owned(), dest_file))
                         .or_default()

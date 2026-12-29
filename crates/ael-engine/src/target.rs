@@ -23,7 +23,7 @@ pub(crate) fn symbol_match_rank(
     name: &str,
     allow_substring: bool,
 ) -> Option<u8> {
-    if span.canonical_name_eq(name) || span.qualified == name {
+    if span.matches_canonical_anchor(name) || span.qualified == name {
         Some(0)
     } else if span.matches_anchor(name) || span.matches_package_anchor(name) {
         Some(1)
@@ -134,8 +134,8 @@ impl TargetSpec {
             && !raw.contains("::")
             && !raw.contains('#')
             && !index.is_some_and(|idx| {
-                idx.resolve(raw).next().is_some()
-                    || !idx.resolve_verification_target_in(None, raw).is_empty()
+                idx.exact_name_candidates(raw)
+                    .any(|s| s.matches_anchor(raw) || s.matches_package_anchor(raw))
             })
         {
             return Self::File(raw.to_owned());
@@ -189,6 +189,7 @@ impl TargetSpec {
         }
         matches.sort_by_key(|s| declaration_key(s));
         matches.dedup_by_key(|s| declaration_key(s));
+        SymbolSpan::prefer_canonical(&mut matches, name);
         let span = match matches.as_slice() {
             [] => {
                 let scope = file
@@ -205,7 +206,14 @@ impl TargetSpec {
             many => {
                 let candidates = many
                     .iter()
-                    .map(|s| format!("{}#{} (line {})", s.file, s.qualified, s.start_line()))
+                    .map(|s| {
+                        format!(
+                            "{}#{} (line {})",
+                            s.file,
+                            s.reference_name(),
+                            s.start_line()
+                        )
+                    })
                     .collect::<Vec<_>>();
                 return Err(ItemError::new(
                     ItemErrorCode::AmbiguousTarget,
@@ -217,8 +225,11 @@ impl TargetSpec {
             }
         };
         let resolution_note = (span.kind() == SymbolKind::Method).then(|| {
-            "Imports identify the enclosing type or file only. Method invocations are not indexed."
-                .to_owned()
+            if span.uses_canonical_names() {
+                "Static method references are indexed. Receiver dispatch is not inferred."
+            } else {
+                "Imports identify the enclosing type or file only. Method invocations are not indexed."
+            }.to_owned()
         });
         Ok(ResolvedTarget {
             canonical: format!("{}#{}", span.file, span.canonical_name()),

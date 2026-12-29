@@ -9,8 +9,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use ael_ast::{
-    IgnoreFilter, ImportMention, ImportRoute, Role, SymbolIndex, SymbolKind, SymbolSpan,
-    TypeOnlyOrigin, normalize_repo_path,
+    IgnoreFilter, ImportMention, ImportRoute, Role, SymbolDetails, SymbolIndex, SymbolKind,
+    SymbolSpan, TypeOnlyOrigin, normalize_repo_path,
 };
 use ael_model::ImportPrecisionKind;
 use ael_model::views::{ImportAvailability, ObservedImportersSummaryDto};
@@ -149,6 +149,9 @@ pub struct RefFirstHop {
 pub struct RefSiteRow {
     pub file: String,
     pub line: usize,
+    /// One-based UTF-8 byte column for a precise use, not a line-level import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
     pub is_test: bool,
     #[serde(default)]
     pub is_ignored_test: bool,
@@ -300,7 +303,11 @@ pub(crate) fn import_mentions_decl(
     names.map_or_else(
         || imp.import_mentions(&decl.name),
         |names| ImportMention {
-            matches: names.contains(&decl.qualified),
+            matches: if imp.uses_canonical_names() {
+                names.contains(decl.canonical_name().as_ref())
+            } else {
+                names.contains(&decl.qualified)
+            },
             precise: true,
         },
     )
@@ -310,13 +317,13 @@ pub(crate) fn import_mentions_decl(
 pub(crate) fn count_production_symbol_importers<'a>(
     index: &'a SymbolIndex,
     decls: &BTreeMap<&'a str, Vec<&'a SymbolSpan>>,
-) -> BTreeMap<(&'a str, &'a str), (usize, bool)> {
-    let mut importers: BTreeMap<(&'a str, &'a str), (BTreeSet<&'a str>, bool)> = BTreeMap::new();
+) -> BTreeMap<&'a SymbolSpan, (usize, bool)> {
+    let mut importers: BTreeMap<&SymbolSpan, (BTreeSet<&str>, bool)> = BTreeMap::new();
     for file in index.parsed_files() {
         for imp in index.file_imports(file) {
             let resolution = index.resolve_import(imp);
             for target in resolution.direct_files(imp) {
-                if target.file == file {
+                if target.file == file && !imp.uses_canonical_names() {
                     continue;
                 }
                 let names = resolution.names.get(&target.file);
@@ -326,7 +333,7 @@ pub(crate) fn count_production_symbol_importers<'a>(
                     let mention = import_mentions_decl(imp, names, decl);
                     if mention.matches {
                         let entry = importers
-                            .entry((decl.file.as_str(), decl.qualified.as_str()))
+                            .entry(decl)
                             .or_insert_with(|| (BTreeSet::new(), true));
                         entry.0.insert(file);
                         entry.1 &= mention.precise;
@@ -359,7 +366,8 @@ fn match_symbol_precision(
             RefPrecision::FileFallback
         });
     }
-    let (mention, precise) = if decl.kind() == SymbolKind::Method {
+    let by_owner = decl.kind() == SymbolKind::Method && !imp.uses_canonical_names();
+    let (mention, precise) = if by_owner {
         let (parent, _) = decl.qualified.rsplit_once("::")?;
         let leaf = parent.rsplit("::").next().unwrap();
         let mention = names.map_or_else(
@@ -600,12 +608,35 @@ fn unsupported_importers_summary(info: &TargetLangInfo) -> ObservedImportersSumm
     }
 }
 
+fn reference_column(imp: &SymbolSpan) -> Option<usize> {
+    match &imp.details {
+        SymbolDetails::Import(details) if imp.uses_canonical_names() => Some(details.column),
+        _ => None,
+    }
+}
+
+fn location(file: &str, line: usize, column: Option<usize>) -> String {
+    match column {
+        Some(column) => format!("{file}:{line}:{column}"),
+        None => format!("{file}:{line}"),
+    }
+}
+
+// Canonical uses within one file are symbol references, not file imports.
+fn include_same_file(imp: &SymbolSpan, is_test: bool, is_symbol: bool) -> bool {
+    if imp.uses_canonical_names() {
+        is_symbol
+    } else {
+        is_test
+    }
+}
+
 #[derive(Default)]
 struct ImporterSummaryAcc {
     production_count: usize,
     test_count: usize,
     samples: Vec<String>,
-    seen: BTreeSet<(String, usize, bool)>,
+    seen: BTreeSet<(String, usize, Option<usize>, bool)>,
 }
 
 impl ImporterSummaryAcc {
@@ -623,7 +654,7 @@ impl ImporterSummaryAcc {
         file_supports_symbol: bool,
         file_has_transitive_includes: bool,
     ) {
-        if source_file == target_file && !is_test {
+        if source_file == target_file && !include_same_file(imp, is_test, target_decl.is_some()) {
             return;
         }
         if let Some(decl) = target_decl
@@ -640,7 +671,11 @@ impl ImporterSummaryAcc {
             return;
         }
         let line = imp.start_line();
-        if !self.seen.insert((source_file.to_owned(), line, is_test)) {
+        let column = reference_column(imp);
+        if !self
+            .seen
+            .insert((source_file.to_owned(), line, column, is_test))
+        {
             return;
         }
         if is_test {
@@ -649,7 +684,7 @@ impl ImporterSummaryAcc {
             self.production_count += 1;
         }
         if self.samples.len() < 5 {
-            self.samples.push(format!("{source_file}:{line}"));
+            self.samples.push(location(source_file, line, column));
         }
     }
 
@@ -661,6 +696,9 @@ impl ImporterSummaryAcc {
         partial: bool,
     ) -> ObservedImportersSummaryDto {
         if index.contains_file(target_file)
+            && !info.meta.is_some_and(|m| {
+                m.capabilities.imports == ael_ast::ImportSupport::CanonicalReferences
+            })
             && let Some(first_test) = index.file_test_entries(target_file).first()
         {
             self.test_count += 1;
@@ -763,7 +801,9 @@ pub(crate) fn build_refs_report(
             if site.dest_file != target_file {
                 return;
             }
-            if site.source_file == target_file && !site.is_test {
+            if site.source_file == target_file
+                && !include_same_file(site.imp, site.is_test, is_symbol_target)
+            {
                 return;
             }
             let matched = match target_decl {
@@ -791,7 +831,9 @@ pub(crate) fn build_refs_report(
                         &mut incoming_prod
                     },
                 ),
-                None if is_method => (RefPrecision::FileFallback, &mut file_leads),
+                None if is_method && !site.imp.uses_canonical_names() => {
+                    (RefPrecision::FileFallback, &mut file_leads)
+                }
                 None => return,
             };
             let imported = imported_name(site.imp);
@@ -803,6 +845,7 @@ pub(crate) fn build_refs_report(
             rows.push(RefSiteRow {
                 file: site.source_file.to_owned(),
                 line: site.imp.start_line(),
+                column: reference_column(site.imp),
                 is_test: site.is_test,
                 is_ignored_test: site.standalone_test && ignore.is_ignored(site.source_file),
                 local_alias: alias_for_import(site.imp, &imported),
@@ -841,11 +884,15 @@ pub(crate) fn build_refs_report(
                 import_outcome(index, &mut counts, &mut counted_imports, &target_file, imp);
             let imported = imported_name(imp);
             for (dest, route) in outcome.resolution.reachable_files(imp) {
+                if dest.file == target_file && imp.uses_canonical_names() && !is_symbol_target {
+                    continue;
+                }
                 let precision =
                     file_precision(imp, &outcome.resolution, route, lang_info.has_transitive);
                 outgoing.push(RefSiteRow {
                     file: dest.file.clone(),
                     line: imp.start_line(),
+                    column: reference_column(imp),
                     is_test: is_test_import,
                     is_ignored_test: false,
                     local_alias: alias_for_import(imp, &imported),
@@ -863,13 +910,22 @@ pub(crate) fn build_refs_report(
 
     let sort_rows = |rows: &mut Vec<RefSiteRow>| {
         rows.sort_by(|a, b| {
-            (&a.file, a.line, &a.imported_name, a.route_kind, a.precision).cmp(&(
-                &b.file,
-                b.line,
-                &b.imported_name,
-                b.route_kind,
-                b.precision,
-            ))
+            (
+                &a.file,
+                a.line,
+                a.column,
+                &a.imported_name,
+                a.route_kind,
+                a.precision,
+            )
+                .cmp(&(
+                    &b.file,
+                    b.line,
+                    b.column,
+                    &b.imported_name,
+                    b.route_kind,
+                    b.precision,
+                ))
         });
         rows.dedup();
     };
@@ -977,9 +1033,8 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
                 .unwrap_or_default();
             let _ = writeln!(
                 out,
-                "- {}:{} import `{}`{alias}{hop} [{}]",
-                row.file,
-                row.line,
+                "- {} import `{}`{alias}{hop} [{}]",
+                location(&row.file, row.line, row.column),
                 row.imported_name,
                 tags.join(", ")
             );

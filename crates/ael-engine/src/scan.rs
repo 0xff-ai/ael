@@ -472,30 +472,15 @@ fn with_generated_note(summary: Option<String>, generated: usize) -> Option<Stri
     })
 }
 
-/// Discover verification-only test files that import a given production file (never self-pairing
-/// and never treating production files that happen to contain inline `#[cfg(test)]` as test files).
-/// Includes `Role::Test` files even when they contain zero indexed test entries (e.g. macro suites).
+/// Link standalone test files and exact references inside inline tests, never a file to itself.
 fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String, BTreeSet<String>> {
     let mut by_test: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let candidate_files: BTreeSet<&str> = index
-        .verification_files()
-        .chain(index.test_role_files())
-        .collect();
-    for test_file in candidate_files {
-        // Production files with inline `#[cfg(test)]` are NOT external verifiers for other files.
-        if index.contains_file(test_file) {
-            continue;
-        }
-        let is_test_role = index.role(test_file) == Some(ael_ast::Role::Test);
-        let has_test = is_test_role
-            || index
-                .file_verification_spans(test_file)
-                .iter()
-                .any(SymbolSpan::is_test);
-        if !has_test {
-            continue;
-        }
-        let imports = index.file_verification_imports(test_file);
+    for (test_file, _) in index.all_indexed_files() {
+        let imports = index.file_verification_imports(test_file).iter().chain(
+            index
+                .file_inline_test_imports(test_file)
+                .filter(|s| s.uses_canonical_names()),
+        );
         for import in imports {
             for target in index.resolve_import(import).direct_files(import) {
                 let prod_file = normalize_repo_path(&target.file);
@@ -934,7 +919,7 @@ impl RepoScan {
                     .is_some_and(|meta| meta.capabilities.symbol_level_imports());
                 for span in spans {
                     let (count, all_precise) = importers
-                        .get(&(file, span.qualified.as_str()))
+                        .get(span)
                         .copied()
                         .unwrap_or((0, supports_symbol_level));
                     let precision = if supports_symbol_level && all_precise {
@@ -946,7 +931,7 @@ impl RepoScan {
                     };
                     rows.push(ScanSymbolRow {
                         file: file.to_owned(),
-                        symbol: span.qualified.clone(),
+                        symbol: span.reference_name().to_owned(),
                         kind: span.kind().as_str().to_owned(),
                         line: span.start_line(),
                         internal: span.is_restricted(),
@@ -1237,7 +1222,7 @@ pub fn render_scan_jsonl(
     for span in scope.symbols(opts.internal) {
         emit(ScanJsonlRecord::Symbol {
             file: &span.file,
-            symbol: &span.qualified,
+            symbol: span.reference_name(),
             kind: span.kind().as_str(),
             line: span.start_line(),
             internal: span.is_restricted(),

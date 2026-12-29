@@ -1644,9 +1644,20 @@ impl<'a> BoundWorkspace<'a> {
             resolution.files.push(target);
         }
 
-        let named_symbols = self.import_named_symbols(span);
+        // Canonical uses can name a method and its type in different files.
+        let canonical = span.uses_canonical_names();
+        let fallback = if canonical {
+            BTreeSet::new()
+        } else {
+            self.import_named_symbols(span)
+        };
         let mut components = self.project_external_imports(&resolution.external);
         for target in resolution.files {
+            let named_symbols = resolution
+                .names
+                .get(&target.file)
+                .filter(|_| canonical)
+                .unwrap_or(&fallback);
             let norm = normalize_repo_path(&target.file);
             let route = target.via_reexport.map(|hop| ReexportRoute {
                 reexport_file: hop.file,
@@ -1659,13 +1670,19 @@ impl<'a> BoundWorkspace<'a> {
             if !symbol_owners.is_empty() && !named_symbols.is_empty() {
                 let mut unresolved = false;
                 let mut owner_hit = false;
-                for name in &named_symbols {
+                for name in named_symbols {
                     let matches: Vec<&SymbolSpan> = self
                         .index
                         .file(norm.as_ref())
                         .iter()
                         .filter(|decl| decl.as_decl().is_some())
-                        .filter(|decl| declaration_matches_symbol(decl, name))
+                        .filter(|decl| {
+                            if canonical {
+                                decl.canonical_name_eq(name)
+                            } else {
+                                declaration_matches_symbol(decl, name)
+                            }
+                        })
                         .collect();
                     if matches.is_empty() {
                         unresolved = true;
@@ -1725,9 +1742,9 @@ impl<'a> BoundWorkspace<'a> {
         self.index.import_names(span)
     }
 
-    pub(crate) fn import_named_symbols(&self, span: &SymbolSpan) -> Vec<String> {
+    pub(crate) fn import_named_symbols(&self, span: &SymbolSpan) -> BTreeSet<String> {
         let Some(import) = span.import_ref() else {
-            return Vec::new();
+            return BTreeSet::new();
         };
         if !import.named_symbols.is_empty() {
             return import
@@ -1739,9 +1756,9 @@ impl<'a> BoundWorkspace<'a> {
         if import.display_module.is_some()
             && let Some(names) = self.dynamic_import_names(span)
         {
-            return names.into_iter().collect();
+            return names;
         }
-        Vec::new()
+        BTreeSet::new()
     }
 
     fn add_import_owners(

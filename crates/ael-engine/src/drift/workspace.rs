@@ -581,19 +581,19 @@ impl<'a> BoundWorkspace<'a> {
         }
     }
 
-    fn import_local_names(&self, span: &SymbolSpan) -> Option<Vec<String>> {
+    fn import_local_names(&self, span: &SymbolSpan) -> Option<BTreeSet<String>> {
         if let Some(binding) = span.import_binding() {
             return binding
                 .local_name
                 .as_deref()
                 .filter(|name| *name != "*")
-                .map(|name| vec![name.to_owned()]);
+                .map(|name| BTreeSet::from([name.to_owned()]));
         }
         let named = self.import_named_symbols(span);
         if !named.is_empty() {
             return Some(named);
         }
-        let names: Vec<String> = self.dynamic_import_names(span)?.into_iter().collect();
+        let names = self.dynamic_import_names(span)?;
         (!names.is_empty()).then_some(names)
     }
 
