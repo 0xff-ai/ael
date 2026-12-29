@@ -1012,6 +1012,21 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     assert!(disabled.git.disabled, "git window 0 must disable Git");
     assert_md(&render::scan(&disabled), &["**Git:** disabled"], &[]);
 
+    // The CODEOWNERS line lists six rules and counts the rest.
+    for (count, present, absent) in [
+        (6, "`/dir5/` (@team)\n", " more"),
+        (8, "`/dir5/` (@team); +2 more\n", "/dir6/"),
+    ] {
+        let rules: String = (0..count).map(|n| format!("/dir{n}/ @team\n")).collect();
+        repo.write("CODEOWNERS", &rules);
+        let md = render::scan(&engine.scan().unwrap());
+        let line = md
+            .split_inclusive('\n')
+            .find(|line| line.starts_with("**CODEOWNERS**"))
+            .expect("CODEOWNERS line");
+        assert_md(line, &[present], &[absent]);
+    }
+
     // A broken `.ael/` must NOT fail `scan` — owners fall back cleanly to empty.
     repo.spec("system.k", "not valid kcl {{{");
     let broken = engine
