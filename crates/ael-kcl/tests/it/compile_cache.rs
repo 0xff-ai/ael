@@ -369,3 +369,24 @@ fn cache_bypasses_ambient_builtin_shadowed_by_subsystem_dir() {
         "ambient builtin `datetime` shadowed by local dir must bypass portable cache"
     );
 }
+
+#[test]
+fn no_cache_accepts_truthy_values_case_insensitively() {
+    for raw in ["1", " 1 ", "true", "TRUE", "True", "yes", " YES "] {
+        let repo = fixture();
+        let cache = TempDir::new().unwrap();
+        let _ = run_with_env(repo.path(), false, |command| {
+            command
+                .env("AEL_NO_CACHE", raw)
+                .env("XDG_CACHE_HOME", cache.path())
+                .env("KCL_PKG_PATH", cache.path().join("empty-vendor"));
+        });
+        let cache_dir = cache.path().join("ael/kcl");
+        let count = if cache_dir.exists() {
+            fs::read_dir(&cache_dir).unwrap().count()
+        } else {
+            0
+        };
+        assert_eq!(count, 0, "AEL_NO_CACHE={raw:?} must bypass cache");
+    }
+}

@@ -2134,3 +2134,456 @@ fn removed_operation_interface_is_reported_at_the_authored_line() {
         (Path::new(".ael/system.k"), 10)
     );
 }
+
+/// Assert that `declaration`, on line 6 of `.ael/system.k`, is rejected there by `spec/schema`.
+fn assert_rejected_on_line_6(name: &str, declaration: &str, expected: &str) {
+    let system = format!(
+        "import ael\nimport ael.ref\n\n\
+         ael.Component(\"api\") {{ title = \"Api\", statement = \"Serves.\" }}\n\
+         ael.Component(\"db\") {{ title = \"Db\", statement = \"Stores.\" }}\n\
+         {declaration}\n"
+    );
+    let repo = workspace(&[(".ael/system.k", &system)]);
+    let ws = load_workspace(repo.root()).unwrap_or_else(|err| panic!("`{name}`: {err:#}"));
+    assert!(
+        ws.graph.diagnostics.iter().any(|d| {
+            d.rule == Rule::SpecSchema
+                && d.message.contains(expected)
+                && d.loc
+                    .as_ref()
+                    .is_some_and(|loc| loc.file.ends_with("system.k") && loc.line == 6)
+        }),
+        "`{name}` must be rejected on line 6 with `{expected}`: {:?}",
+        ws.graph.diagnostics
+    );
+}
+
+#[test]
+fn entity_kind_cannot_be_overridden() {
+    for kind in EntityKind::ALL {
+        let (head, tail) = kind.as_str().split_at(1);
+        let schema = format!("{}{tail}", head.to_uppercase());
+        let other = if kind == EntityKind::Component {
+            EntityKind::Flow
+        } else {
+            EntityKind::Component
+        };
+        let extra = match kind {
+            EntityKind::Interface => ", mechanism = \"api\"",
+            EntityKind::State => {
+                ", owner = ref.Component(\"api\"), guarantees = { durability = \"None.\", isolation = \"None.\" }"
+            }
+            EntityKind::Operation => ", owner = ref.Component(\"api\")",
+            EntityKind::Flow => ", steps = [ael.Step { action = \"Runs.\" }]",
+            EntityKind::Invariant => ", scope = [ref.Component(\"api\")]",
+            EntityKind::Decision => ", rationale = \"R.\", affects = [ref.Component(\"api\")]",
+            EntityKind::Tradeoff => {
+                ", rationale = \"R.\", sides = [ael.TradeoffSide { item = ref.Requirement(\"r\"), direction = \"improves\", explanation = \"A.\" }, ael.TradeoffSide { item = ref.Invariant(\"i\"), direction = \"degrades\", explanation = \"B.\" }]"
+            }
+            EntityKind::Assumption => ", if_broken = \"Breaks.\"",
+            _ => "",
+        };
+        assert_rejected_on_line_6(
+            kind.as_str(),
+            &format!(
+                "ael.{schema}(\"x\") {{ kind = \"{other}\", title = \"X\", statement = \"X.\"{extra} }}"
+            ),
+            &format!("expected str({kind}), got str({other})"),
+        );
+    }
+    assert_rejected_on_line_6(
+        "extern",
+        "ael.Extern(\"ext_x\") { kind = \"flow\", title = \"X\", statement = \"X.\" }",
+        "expected str(component), got str(flow)",
+    );
+}
+
+#[test]
+fn ref_kind_cannot_be_overridden() {
+    for (ref_schema, expected_kind) in [
+        ("RequirementRef", "requirement"),
+        ("InvariantRef", "invariant"),
+        ("InterfaceRef", "interface"),
+        ("StateRef", "state"),
+        ("OperationRef", "operation"),
+        ("FlowRef", "flow"),
+        ("DecisionRef", "decision"),
+        ("TradeoffRef", "tradeoff"),
+        ("AssumptionRef", "assumption"),
+        ("ComponentRef", "component"),
+        ("ExternRef", "component"),
+    ] {
+        let other = if expected_kind == "component" {
+            "flow"
+        } else {
+            "component"
+        };
+        assert_rejected_on_line_6(
+            ref_schema,
+            &format!("_r = ael.{ref_schema} {{ id = \"db\", kind = \"{other}\" }}"),
+            &format!("expected str({expected_kind}), got str({other})"),
+        );
+    }
+}
+
+#[test]
+fn phase_and_change_id_cannot_be_overridden() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/system.k
+            ael.Component("api") { title = "Api", statement = "Serves." }
+            ael.State("s") {
+                owner = ref.Component("api")
+                title = "S", statement = "S."
+                guarantees = { durability = "None.", isolation = "None." }
+                phases = [ael.Phase("open") { name = "closed" }] # error: spec/schema Phase name must equal `open`, got `closed`
+            }
+
+            //- .ael/changes/c.k
+            change.Change("retire") { # error: spec/schema id must equal `change.retire`, got `change.other`
+                id = "change.other"
+                title = "Retire", statement = "Retires.", rationale = "R."
+            }
+        "#,
+    );
+    let ws = load_workspace(repo.root()).expect("load workspace");
+    assert!(
+        ws.graph
+            .diagnostics
+            .iter()
+            .any(|d| d.rule == Rule::SpecSchema
+                && d.message.contains("Phase name must equal `open`, got `closed`")),
+        "{:?}",
+        ws.graph.diagnostics
+    );
+    assert!(
+        ws.graph
+            .diagnostics
+            .iter()
+            .any(|d| d.rule == Rule::SpecSchema
+                && d.message
+                    .contains("id must equal `change.retire`, got `change.other`")),
+        "{:?}",
+        ws.graph.diagnostics
+    );
+}
+
+#[test]
+fn id_overrides_and_reserved_prefixes_are_rejected() {
+    // Direct id override in config block of core entity.
+    assert_rejected_on_line_6(
+        "direct_id",
+        "ael.Component(\"x\") { id = \"y\", title = \"X\", statement = \"X.\" }",
+        "cannot override `id` on `ael.Component`",
+    );
+
+    // Config-union `_base | { id = "y" }` override caught at runtime via `__ael_ctor_id`.
+    let repo = workspace(&[(
+        ".ael/system.k",
+        "import ael\n\n\
+         _base = ael.Component(\"x\") { title = \"X\", statement = \"X.\" }\n\
+         _spoof = _base | { id = \"y\" }\n",
+    )]);
+    let ws = load_workspace(repo.root()).expect("load workspace");
+    assert!(
+        ws.graph.diagnostics.iter().any(|d| {
+            d.rule == Rule::SpecSchema
+                && d.message.contains("`id` must equal constructor id `x`, got `y`")
+        }),
+        "config-union id spoof must be rejected: {:?}",
+        ws.graph.diagnostics
+    );
+
+    // Direct and config-union id overrides on ext subclasses.
+    const EXT_K: &str = "import ael\n\n\
+        schema Service[slug: str](ael.Component):\n    id = slug\n\n\
+        schema Command[slug: str, comp: ael.ComponentRef](ael.Operation):\n    \
+            id = \"${comp.id}::${slug}\"\n    owner = comp\n";
+    for (decl, expected) in [
+        (
+            "ext.Service(\"x\") { id = \"y\", title = \"X\", statement = \"X.\" }",
+            "cannot override `id` on `ext.Service`",
+        ),
+        (
+            "_b = ext.Service(\"x\") { title = \"X\", statement = \"X.\" }\n_s = _b | { id = \"y\" }",
+            "`id` must equal constructor id `x`, got `y`",
+        ),
+        (
+            "ext.Command(\"x\", ref.Component(\"api\")) { id = \"api::y\", title = \"X\", statement = \"X.\" }",
+            "cannot override `id` on `ext.Command`",
+        ),
+        (
+            "_c = ext.Command(\"x\", ref.Component(\"api\")) { title = \"X\", statement = \"X.\" }\n_s = _c | { id = \"api::y\" }",
+            "`id` must equal constructor id `api::x`, got `api::y`",
+        ),
+    ] {
+        let system = format!(
+            "import ael\nimport ael.ref\nimport ext\n\n\
+             ael.Component(\"api\") {{ title = \"Api\", statement = \"Serves.\" }}\n\
+             {decl}\n"
+        );
+        let repo = workspace(&[(".ael/ext/kinds.k", EXT_K), (".ael/system.k", &system)]);
+        let ws = load_workspace(repo.root()).expect("load workspace");
+        assert!(
+            ws.graph
+                .diagnostics
+                .iter()
+                .any(|d| d.rule == Rule::SpecSchema && d.message.contains(expected)),
+            "`{decl}`: {:?}",
+            ws.graph.diagnostics
+        );
+    }
+
+    // Attempts to spoof `__ael_ctor_id` or `__ael_loc` are rejected in Pass 1.
+    for (file, body, expected) in [
+        (
+            ".ael/system.k",
+            "import ael\nael.Component(\"x\") { __ael_loc = \"fake:1\", title = \"X\", statement = \"X.\" }\n",
+            "reserved `__ael_` prefix",
+        ),
+        (
+            ".ael/system.k",
+            "import ael\nael.Component(\"x\") { __ael_ctor_id = \"y\", title = \"X\", statement = \"X.\" }\n",
+            "reserved `__ael_` prefix",
+        ),
+        (
+            ".ael/ext/bad.k",
+            "import ael\nschema Bad(ael.Component):\n    __ael_ctor_id = \"y\"\n",
+            "reserved `__ael_` prefix",
+        ),
+        (
+            ".ael/changes/c.k",
+            "import ael.change\nchange.Change(\"c\") { __ael_loc = \"x:1\", title = \"C\", statement = \"C.\", rationale = \"R.\" }\n",
+            "reserved `__ael_` prefix",
+        ),
+    ] {
+        let repo = workspace(&[(file, body)]);
+        let ws = load_workspace(repo.root()).expect("load workspace");
+        assert!(
+            ws.graph
+                .diagnostics
+                .iter()
+                .any(|d| d.rule == Rule::SpecSchema && d.message.contains(expected)),
+            "`{file}` / `{body}`: {:?}",
+            ws.graph.diagnostics
+        );
+    }
+}
+
+#[test]
+fn extension_without_args_can_set_its_id() {
+    let repo = workspace(&[
+        (
+            ".ael/ext/service.k",
+            "import ael\n\nschema Service(ael.Component):\n    runtime = \"service\"\n",
+        ),
+        (
+            ".ael/system.k",
+            "import ext\n\next.Service { id = \"api\", title = \"Api\", statement = \"Serves.\" }\n",
+        ),
+    ]);
+    let ws = load_workspace(repo.root()).expect("compile extension without arguments");
+    assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
+    assert!(
+        ws.graph
+            .entities
+            .contains_key(&EntityKey::new(EntityKind::Component, "api"))
+    );
+}
+
+#[test]
+fn generated_entities_always_get_exact_file_and_line_provenance() {
+    let repo = workspace(&[
+        (
+            ".ael/system.k",
+            "import ael\nimport ael.ref\n\n\
+             ael.Component(\"api\") { title = \"Api\", statement = \"Serves.\" }\n\
+             _shards = [\n    \
+                 ael.Component(name) { title = \"Shard\", statement = \"Stores.\", uses = [ref.Component(\"missing\")] }\n    \
+                 for name in [\"a\", \"b\"]\n\
+             ]\n\
+             _more = [\n    \
+                 ael.Component(name) { title = \"More\", statement = \"Stores.\" }\n    \
+                 for name in [\"c\", \"d\"]\n\
+             ]\n\
+             _flag = lambda slug: str -> ael.Requirement {\n    \
+                 ael.Requirement(slug) { title = \"Flag\", statement = \"Toggles.\" }\n\
+             }\n\
+             _flags = [_flag(\"x\"), _flag(\"y\")]\n",
+        ),
+        (
+            ".ael/sibling.k",
+            "import ael\n\n\
+             _sib = [\n    \
+                 ael.Component(name) { title = \"Sib\", statement = \"Runs.\" }\n    \
+                 for name in [\"s1\", \"s2\"]\n\
+             ]\n",
+        ),
+        (
+            ".ael/ext/make.k",
+            "import ael\n\n\
+             requirement = lambda slug: str -> ael.Requirement {\n    \
+                 ael.Requirement(slug) { title = \"R\", statement = \"R.\" }\n\
+             }\n",
+        ),
+        (
+            ".ael/mixed/mixed.k",
+            "import ael\nimport ext\n\n\
+             _p = ext.requirement(\"p\")\n\
+             _q = [ael.Requirement(n) { title = \"Q\", statement = \"Q.\" } for n in [\"q\"]]\n",
+        ),
+    ]);
+    let ws = load_workspace(repo.root()).expect("compile generated entities");
+    let loc_of = |kind, id: &str| {
+        let loc = ws.graph.entities[&EntityKey::new(kind, id)]
+            .loc
+            .as_ref()
+            .expect("entity has exact runtime loc");
+        (loc.file.to_string_lossy().into_owned(), loc.line)
+    };
+    assert_eq!(loc_of(EntityKind::Component, "api"), (".ael/system.k".into(), 4));
+    assert_eq!(loc_of(EntityKind::Component, "a"), (".ael/system.k".into(), 6));
+    assert_eq!(loc_of(EntityKind::Component, "b"), (".ael/system.k".into(), 6));
+    assert_eq!(loc_of(EntityKind::Component, "c"), (".ael/system.k".into(), 10));
+    assert_eq!(loc_of(EntityKind::Component, "d"), (".ael/system.k".into(), 10));
+    assert_eq!(loc_of(EntityKind::Component, "s1"), (".ael/sibling.k".into(), 4));
+    assert_eq!(loc_of(EntityKind::Component, "s2"), (".ael/sibling.k".into(), 4));
+    assert_eq!(loc_of(EntityKind::Requirement, "x"), (".ael/system.k".into(), 14));
+    assert_eq!(loc_of(EntityKind::Requirement, "y"), (".ael/system.k".into(), 14));
+    assert_eq!(loc_of(EntityKind::Requirement, "p"), (".ael/ext/make.k".into(), 4));
+    assert_eq!(loc_of(EntityKind::Requirement, "q"), (".ael/mixed/mixed.k".into(), 5));
+
+    // Verify private `__ael_*` fields never leak into serialized entity JSON.
+    for entity in ws.graph.entities.values() {
+        let json = serde_json::to_string(entity).unwrap();
+        assert!(!json.contains("__ael_"), "leaked private field: {json}");
+    }
+
+    let unresolved: Vec<_> = ws
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::SpecUnresolvedRef)
+        .map(|d| d.loc.as_ref().map(|loc| loc.line))
+        .collect();
+    assert_eq!(unresolved, vec![Some(6), Some(6)]);
+}
+
+#[test]
+fn step_subclass_passes_while_aliased_exec_and_other_args_report_migration_hint() {
+    check(
+        r#"
+            //- .ael/ext/step.k
+            import ael
+            schema Step[_run: ael.OperationRef](ael.Step):
+                run = _run
+
+            //- .ael/ok/ok.k
+            import ael
+            import ael.ref
+            import ext
+            ael.Component("core") { title = "Core", statement = "Runs." }
+            ael.Operation("run") { owner = ref.Component("core"), title = "Run", statement = "Runs." }
+            ael.Flow("ok") { title = "Ok", statement = "Ok.", steps = [ext.Step(ref.Operation("run")) {}] }
+
+            //- .ael/system.k
+            import ael as core
+            import ael.ref
+            core.Flow("bad") {
+                title = "Bad", statement = "Bad."
+                steps = [
+                    core.Step(exec = ref.Operation("run")) {} # error: spec/schema `ael.Step` has no argument: write `ael.Step {run = ref.Operation("run")}`
+                    core.Step(exec = ref.Operation("run")) # error: spec/schema `ael.Step` has no argument: write `ael.Step {run = ref.Operation("run")}`
+                    core.Step(other = ref.Operation("run")) # error: spec/schema `ael.Step` has no argument: write `ael.Step {run = ref.Operation("run")}`
+                ]
+            }
+        "#,
+    );
+}
+
+#[test]
+fn unrelated_regime_schema_and_private_regime_attrs_are_ignored() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/ext/other.k
+            schema Regime:
+                unrelated?: [str]
+            schema Child(Regime):
+                child_unrelated?: [str]
+
+            //- .ael/ext/real.k
+            import ael as core
+            schema Base(core.Regime):
+                _private?: str
+                active?: [str]
+                unused_base?: [str]
+            schema Sub(Base):
+                _sub_private?: str
+                unused_sub?: [str]
+
+            //- .ael/system.k
+            import ael
+            import ael.ref
+            import ext
+            ael.Component("core") { title = "Core", statement = "Runs." }
+            ael.Invariant("safe") {
+                title = "Safe", statement = "Stays safe.", category = "safety"
+                scope = [ref.Component("core")]
+                holds_in = [ext.Sub { active = ["on"] }]
+            }
+        "#,
+    );
+    let ws = load_workspace(repo.root()).unwrap();
+    let unused: Vec<_> = ws
+        .graph
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == Rule::LintUnusedRegimeField)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        unused,
+        [
+            "regime field `unused_base` is not set by any `holds_in`",
+            "regime field `unused_sub` is not set by any `holds_in`",
+        ]
+    );
+}
+
+#[test]
+fn unrelated_live_dir_still_evaluates_when_ext_fails() {
+    let repo = TestRepo::from_fixture(
+        r#"
+            //- .ael/ext/broken.k
+            import packs.security
+
+            //- .ael/uses_ext/a.k
+            import ael
+            import ext
+            ael.Component("uses_ext") { title = "Uses", statement = "Uses ext." }
+
+            //- .ael/independent/b.k
+            import ael
+            ael.Component("independent") { title = "Independent", statement = "Stands alone." }
+        "#,
+    );
+    let ws = load_workspace(repo.root()).unwrap();
+    assert!(
+        ws.graph
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("the `security` pack is not enabled")),
+        "{:?}",
+        ws.graph.diagnostics
+    );
+    assert!(
+        ws.graph
+            .entities
+            .contains_key(&EntityKey::new(EntityKind::Component, "independent"))
+    );
+    assert!(
+        !ws.graph
+            .entities
+            .contains_key(&EntityKey::new(EntityKind::Component, "uses_ext"))
+    );
+}

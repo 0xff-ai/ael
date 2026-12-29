@@ -2,8 +2,9 @@
 //!
 //! Both declare entities of kind `component`, so the graph cannot tell the two references apart.
 //! `ExternRef` carries the field `external` for this check, which removes it before the values are
-//! decoded. A reference with a literal ID is checked in the parsed source, at its own line. The
-//! evaluated values cover the rest, such as an ID passed to a helper.
+//! decoded. Only evaluated values are checked, so dead code (`if False:`, unused lambdas, or
+//! unimported `.ael/ext/` files) never produces false diagnostics. [`ReferenceIndex`] is used
+//! strictly to locate each evaluated mismatch at its authored line.
 
 use std::collections::BTreeMap;
 
@@ -18,6 +19,9 @@ const MARKER: &str = "external";
 
 /// Entity fields that hold a `ComponentRef` and accept no `ExternRef`.
 const COMPONENT_FIELDS: [&str; 2] = ["parent", "owner"];
+
+/// Entity fields that accept an `ExternRef` and no `ComponentRef`.
+const EXTERN_FIELDS: [&str; 1] = ["triggered_by"];
 
 /// Schema that declares an entity of kind `component`, and the `ref` constructor of the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,19 +100,8 @@ impl<'a> ExternRefIndex<'a> {
             .filter_map(|site| Some((DependencySchema::from_constructor(&site.constructor)?, site)))
     }
 
-    /// Report every reference with a literal ID whose constructor differs from the declaration.
-    pub(crate) fn literal_mismatches(&self) -> impl Iterator<Item = Diagnostic> {
-        self.sites().filter_map(|(schema, site)| {
-            let target = site.target.as_deref()?;
-            let declared = self.mismatch(target, schema)?;
-            let message = mismatch_message(target, declared, site.field.as_deref());
-            Some(Diagnostic::new(Rule::SpecSchema, message).with_loc(Some(site.loc.clone())))
-        })
-    }
-
     /// Report references in one evaluated declaration that differ from the declaration of their
-    /// target and that [`Self::literal_mismatches`] does not cover. Removes the marker of every
-    /// `ExternRef`, so the declaration decodes.
+    /// target. Removes the marker of every `ExternRef`, so the declaration decodes.
     pub(crate) fn check(
         &self,
         value: &mut Value,
@@ -137,10 +130,9 @@ impl<'a> ExternRefIndex<'a> {
                     map.remove(MARKER);
                     if let Some(target) = map.get("id").and_then(Value::as_str)
                         && let Some(declared) = self.mismatch(target, schema)
-                        && !self.has_literal_site(target, schema)
                     {
                         let loc = self
-                            .locate_computed(schema, field, declaration.loc)
+                            .locate_mismatch(target, schema, field, declaration.loc)
                             .unwrap_or(declaration.loc);
                         let message = mismatch_message(target, declared, Some(field));
                         let mut diagnostic =
@@ -173,13 +165,42 @@ impl<'a> ExternRefIndex<'a> {
             .filter(|declared| *declared != reference)
     }
 
-    fn has_literal_site(&self, target: &str, schema: DependencySchema) -> bool {
-        self.sites()
-            .any(|(called, site)| called == schema && site.target.as_deref() == Some(target))
+    /// Locate an evaluated mismatch strictly from [`ReferenceIndex`]: prefer a literal call inside
+    /// `declaration` or a reachable shared variable, otherwise a computed call inside
+    /// `declaration` or reachable outside any declaration (never jumping into arbitrary lambdas in
+    /// unrelated modules).
+    fn locate_mismatch(
+        &self,
+        target: &str,
+        schema: DependencySchema,
+        field: &str,
+        declared: &SourceLoc,
+    ) -> Option<&SourceLoc> {
+        let literal = self
+            .sites()
+            .filter(|(called, site)| {
+                *called == schema
+                    && site.target.as_deref() == Some(target)
+                    && ((site.is_inside(declared) && field_matches(site.field.as_deref(), field))
+                        || site.is_shared_for(declared))
+            })
+            .map(|(_, site)| site)
+            .min_by_key(|site| {
+                (
+                    !site.is_inside(declared),
+                    !field_matches(site.field.as_deref(), field),
+                    site.loc.file != declared.file,
+                    site.loc.line < declared.line,
+                    &site.loc,
+                )
+            })
+            .map(|site| &site.loc);
+        literal.or_else(|| self.locate_computed(schema, field, declared))
     }
 
-    /// Closest call with a computed ID: in the same field, then in the same file, then on the
-    /// nearest line after the declaration.
+    /// Closest call with a computed ID: inside the declaration first, then outside every
+    /// declaration in a reachable module, ranked by field, file, and nearest line after the
+    /// declaration.
     fn locate_computed(
         &self,
         schema: DependencySchema,
@@ -187,11 +208,16 @@ impl<'a> ExternRefIndex<'a> {
         declared: &SourceLoc,
     ) -> Option<&SourceLoc> {
         self.sites()
-            .filter(|(called, site)| *called == schema && site.target.is_none())
+            .filter(|(called, site)| {
+                *called == schema
+                    && site.target.is_none()
+                    && (site.is_inside(declared) || site.is_reachable_outside(declared))
+            })
             .map(|(_, site)| site)
             .min_by_key(|site| {
                 (
-                    site.field.as_deref() != Some(field),
+                    !site.is_inside(declared),
+                    !field_matches(site.field.as_deref(), field),
                     site.loc.file != declared.file,
                     site.loc.line < declared.line,
                     &site.loc,
@@ -201,8 +227,14 @@ impl<'a> ExternRefIndex<'a> {
     }
 }
 
+fn field_matches(site_field: Option<&str>, field: &str) -> bool {
+    site_field.is_none_or(|site_field| {
+        site_field == field || (field == "waivers" && site_field == "scope")
+    })
+}
+
 /// Names the schema that declares `target`, and the reference to write, unless the position accepts
-/// only a `Component`.
+/// only a `Component` or excludes a `Component`.
 fn mismatch_message(target: &str, declared: DependencySchema, field: Option<&str>) -> String {
     let name = declared.name();
     let cause = format!("`{target}` is declared with `ael.{name}`");
@@ -210,6 +242,13 @@ fn mismatch_message(target: &str, declared: DependencySchema, field: Option<&str
         && let Some(field) = field.filter(|field| COMPONENT_FIELDS.contains(field))
     {
         return format!("{cause}: `{field}` accepts only an `ael.Component`");
+    }
+    if declared == DependencySchema::Component
+        && let Some(field) = field.filter(|field| EXTERN_FIELDS.contains(field))
+    {
+        return format!(
+            "{cause}: `{field}` accepts only an `ael.Operation`, `ael.State`, or `ael.Extern`"
+        );
     }
     format!("{cause}: write `ref.{name}(\"{target}\")`")
 }

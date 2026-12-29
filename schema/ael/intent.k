@@ -49,7 +49,7 @@ schema Requirement[_id: str](Entity):
     ```
     """
     id = _id
-    kind = "requirement"
+    kind: "requirement" = "requirement"
 
 schema Invariant[_id: str](Entity):
     """Property that holds always, or in every regime listed in `holds_in`. A single state or step of the running system could break it. Must be preserved by an in-scope entity (`arch/invariant-coverage`).
@@ -66,7 +66,7 @@ schema Invariant[_id: str](Entity):
     ```
     """
     id = _id
-    kind = "invariant"
+    kind: "invariant" = "invariant"
     category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verifiers` or `gaps`).
     scope: [Ref] # Non-empty list of entities over which this invariant holds.
     holds_in?: [Regime] # Regimes in which this invariant holds; any one is enough. Omit it if the invariant always holds.

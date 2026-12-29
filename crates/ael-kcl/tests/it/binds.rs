@@ -490,3 +490,57 @@ ael.Extern("smtp") {
         );
     }
 }
+
+#[test]
+fn detached_binds_in_if_unbraced_calls_and_core_bind_are_reported() {
+    let workspace = compile(
+        "ael.Component(\"core\") { title = \"Core\", statement = \"Runs.\" }\n\
+         if True:\n    impl.Bind(ref.Component(\"core\"))\nelse:\n    security.Bind()\nael.Bind {}\n",
+    );
+    let found: Vec<_> = errors(&workspace)
+        .into_iter()
+        .map(|d| (d.rule, line(d), d.message.as_str()))
+        .collect();
+    assert_eq!(found.len(), 3, "{found:?}");
+    for ((rule, l, msg), (want, needle)) in found.iter().zip([
+        (7, "component.core"),
+        (9, "`security.Bind` stands outside"),
+        (10, "`ael.Bind` stands outside"),
+    ]) {
+        assert_eq!((*rule, *l), (Rule::SpecSchema, want), "{found:?}");
+        assert!(msg.contains(needle), "{found:?}");
+    }
+}
+
+#[test]
+fn duplicate_impl_bind_does_not_pollute_anchor_locs() {
+    let workspace = compile(
+        "ael.Component(\"core\") {\n    title = \"Core\", statement = \"Runs.\"\n    binds = [\n        \
+         impl.Bind {\n            code = [impl.Glob(\"src/**\")]\n        }\n        \
+         impl.Bind {\n            code = [impl.Glob(\"src/**\"), impl.Glob(\"lib/**\")]\n        }\n    ]\n}\n",
+    );
+    let loc = |g| {
+        workspace
+            .graph
+            .code_loc(&key("component.core"), &CodeRef::Glob(GlobRef::new(g)))
+            .unwrap()
+            .line
+    };
+    // `lib/**` came only from the discarded duplicate bind, so it falls back to the first bind.
+    assert_eq!((loc("src/**"), loc("lib/**")), (9, 8));
+}
+
+#[test]
+fn disabled_pack_import_in_ext_does_not_cascade_live_errors() {
+    crate::check(
+        r#"
+            //- .ael/ext/sec.k
+            import packs.security # error: spec/schema the `security` pack is not enabled
+
+            //- .ael/system.k
+            import ael
+            import ext
+            ael.Component("core") { title = "Core", statement = "Runs." }
+        "#,
+    );
+}
