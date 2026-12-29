@@ -247,14 +247,89 @@ fn grouped_constructor<'t>(root: Node<'t>, node: Node<'t>, text: &str) -> Option
     matches!(head.kind(), "path" | "implicit_variant" | "member_expr").then_some(head)
 }
 
-// The grammar reads `f<T>\narg` as two comparisons. Ask it to recognize the type list
-// in a call before splitting, so `a < b && c >\nd` remains a comparison.
+// In `f { x => x } + 1` the detached expression starts with a block but is not itself a block.
+fn starts_closure(expr: Node<'_>, src: &str) -> bool {
+    let start = expr.start_byte();
+    src.as_bytes().get(start) == Some(&b'{')
+        && expr
+            .descendant_for_byte_range(start, start + 1)
+            .and_then(|brace| brace.parent())
+            .is_some_and(|block| block.kind() == "block" && block.has_child_kind("=>"))
+}
+
+// A brace call without parentheses can split into two expressions or look like struct fields.
+fn detached_callee<'t>(brace: Node<'t>, src: &str) -> Option<Node<'t>> {
+    let parent = brace.parent()?;
+    let call = match parent.kind() {
+        "block" if parent.has_child_kind("=>") => {
+            let expr = parent
+                .ancestors()
+                .take_while(|p| p.start_byte() == brace.start_byte())
+                .last()
+                .unwrap_or(parent);
+            let call = expr.prev_named_sibling()?;
+            if !(call.is_error()
+                || (matches!(expr.kind(), "statement" | "argument") && expr.kind() == call.kind()))
+            {
+                return None;
+            }
+            // (f) is still a path, whereas f() already has an argument list.
+            if call.text(src).ends_with(';')
+                || (call.text(src).ends_with(')')
+                    && !call
+                        .descendant_for_byte_range(call.end_byte() - 1, call.end_byte())
+                        .and_then(|close| close.parent())
+                        .is_some_and(|group| ungroup(group).kind() == "path"))
+            {
+                return None;
+            }
+            call
+        }
+        "construct_expr" | "ERROR"
+            if parent.has_error()
+                && ((parent.is_error()
+                    && parent.next_sibling().is_some_and(|s| s.kind() == "=>"))
+                    || parent
+                        .child_iter()
+                        .any(|s| s.is_error() && s.has_child_kind("=>"))) =>
+        {
+            brace.prev_named_sibling().filter(|s| {
+                matches!(
+                    s.kind(),
+                    "path" | "member_expr" | "applied_member_expr" | "applied_head"
+                )
+            })?
+        }
+        _ => return None,
+    };
+    (call.end_position().row == brace.start_position().row
+        && src[call.end_byte()..brace.start_byte()].trim().is_empty())
+    .then_some(call)
+}
+
+// The grammar permits any postfix before '<'. Blood specializes only a same-line name.
+fn comparison_angle(expr: Node<'_>) -> Option<usize> {
+    let head = expr.first_named()?;
+    let args = expr.child_iter().find(|n| n.kind() == "type_arguments")?;
+    let named = matches!(head.kind(), "member_expr" | "applied_member_expr")
+        || (head.kind() == "primary"
+            && head
+                .first_named()
+                .is_some_and(|n| matches!(n.kind(), "path" | "dollar_hole")));
+    (!args.has_error()
+        && !expr.has_child_kind("::")
+        && (!named || args.start_position().row > head.end_position().row))
+        .then_some(args.start_byte())
+}
+
 fn ends_specialization(op: Node<'_>, src: &str, grammar: &tree_sitter::Language) -> bool {
-    if !op
-        .parent()
-        .and_then(|p| p.child_by_field_name("right"))
-        .is_some_and(|rhs| rhs.start_position().row > op.end_position().row)
-    {
+    let Some(parent) = op.parent() else {
+        return false;
+    };
+    // Validate the apparent comparisons in `f<T>\narg` and `f<T> { x => x }` as a call.
+    if !parent.child_by_field_name("right").is_some_and(|rhs| {
+        rhs.start_position().row > op.end_position().row || starts_closure(rhs, src)
+    }) {
         return false;
     }
     let Some(statement) = op.ancestors().find(|n| n.kind() == "statement") else {
@@ -270,7 +345,9 @@ fn ends_specialization(op: Node<'_>, src: &str, grammar: &tree_sitter::Language)
         tree.root_node()
             .descendant_for_byte_range(open, open + 1)
             .and_then(|n| n.parent())
-            .is_some_and(|p| p.kind() == "generic_call_expr" && !p.has_error())
+            .is_some_and(|p| {
+                p.kind() == "generic_call_expr" && !p.has_error() && comparison_angle(p).is_none()
+            })
     })
 }
 
@@ -377,19 +454,18 @@ impl Language for BloodLang {
             tree.root_node().walk_preorder(|node| {
                 // Grammar 0.1 requires an argument list for both `f { x => ... }` and `use(f<T>)`.
                 let range = node.byte_range();
-                if node.kind() == "block"
-                    && node.has_child_kind("=>")
-                    && let Some(part) = node
-                        .parent()
-                        .filter(|p| matches!(p.kind(), "statement" | "argument"))
-                    && let Some(call) = part
-                        .prev_named_sibling()
-                        .filter(|p| p.kind() == part.kind())
-                    && call.end_position().row == node.start_position().row
-                    && !call.text(&text).ends_with([')', ';'])
-                    && text[call.end_byte()..range.start].trim().is_empty()
+                if node.kind() == "{"
+                    && let Some(call) = detached_callee(node, &text)
                 {
                     insertions.push((call, "()"));
+                } else if matches!(
+                    node.kind(),
+                    "generic_call_expr" | "applied_head" | "applied_member_expr"
+                ) && let Some(open) = comparison_angle(node)
+                {
+                    // Force comparison precedence. Hash the original '<' and its leading newline.
+                    text.to_mut().replace_range(open..open + 1, ">");
+                    changed = true;
                 } else if matches!(node.kind(), "call_expr" | "generic_call_expr")
                     && trailing_pipe(&text[range.end..])
                 {
@@ -1532,6 +1608,10 @@ fn significant_gap(prev: Node<'_>, node: Node<'_>, source: &[u8]) -> Option<&'st
         || std::iter::successors(node.next_sibling(), Node::next_sibling).find(|n| !n.is_extra());
     // A newline before a tight minus starts another expression: [4 - 1] vs [4\n-1].
     let separates = match node.kind() {
+        ">" => {
+            &source[node.byte_range()] == b"<"
+                && matches!(prev.kind(), "identifier" | "raw_identifier" | "tuple_index")
+        }
         // An adjacent quote invokes the interpolator, but a newline starts another value.
         "\"" | "string" | "block_string" => matches!(prev.kind(), "identifier" | "raw_identifier"),
         "is" => is_call(node, source),
@@ -1550,7 +1630,8 @@ fn significant_gap(prev: Node<'_>, node: Node<'_>, source: &[u8]) -> Option<&'st
             node.parent().is_some_and(|p| {
                 (p.start_byte() == node.start_byte() && p.kind() != "block")
                     || (p.kind() == "block"
-                        && p.parent().is_some_and(|g| g.kind() == "call_block_expr"))
+                        && (p.has_child_kind("=>")
+                            || p.parent().is_some_and(|g| g.kind() == "call_block_expr")))
             }) && prev
                 .ancestors()
                 .take_while(|p| p.end_byte() == prev.end_byte())

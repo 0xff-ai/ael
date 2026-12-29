@@ -201,6 +201,34 @@ fn specialized_functions_as_values_keep_type_uses_and_source_offsets() {
 }
 
 #[test]
+fn a_generic_call_with_only_a_trailing_closure_keeps_type_and_value_scopes() {
+    for body in [
+        "measure<Metric> { n => n + Metric }",
+        "measure<Metric> { n => n + Metric } + 1",
+        "measure<Vec<Metric>> { n => n + Metric }",
+        "measure<Metric, bool> { n => n + Metric }",
+        "let x = measure<Metric, bool> { n => n + Metric }; x",
+    ] {
+        let source = format!("fn run(Metric: u64) -> u64 {{ {body} }}");
+        let i = REGISTRY.test_index(&[
+            ("model.blood", "pub struct Metric { n: u64 }"),
+            ("main.blood", &source),
+        ]);
+        assert_eq!(i.parse_recovery_summaries().count(), 0, "{body}");
+        let sites: Vec<_> = i
+            .file_imports("main.blood")
+            .filter(|s| i.resolve_import_targets(s) == ["model.blood"])
+            .map(|s| s.bytes.start)
+            .collect();
+        assert_eq!(
+            sites,
+            [source.match_indices("Metric").nth(1).unwrap().0],
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn specialization_before_a_newline_uses_type_scope_not_value_scope() {
     let file = "run.blood";
     let i = REGISTRY.test_index(&[
@@ -216,6 +244,16 @@ fn specialization_before_a_newline_uses_type_scope_not_value_scope() {
                 Metric)
             let ok = 0 < Metric && Metric >
                 0
+        }
+        fn compare(v: u64, Metric: u64) -> bool {
+            v
+              < Metric > (false)
+        }
+        fn compare_result(Metric: u64) -> bool {
+            value() < Metric > (false)
+        }
+        fn call(Metric: u64) {
+            value().accept<Metric>()
         }",
         ),
     ]);
@@ -225,7 +263,7 @@ fn specialization_before_a_newline_uses_type_scope_not_value_scope() {
         .filter(|s| s.import_ref().unwrap().specifier == "Metric")
         .map(ael_ast::SymbolSpan::start_line)
         .collect();
-    assert_eq!(lines, [2, 4, 6, 6]);
+    assert_eq!(lines, [2, 4, 6, 6, 19]);
 }
 
 #[test]
@@ -354,8 +392,13 @@ fn expression_separators_affect_test_and_label_pins() {
         }
         test "size" { let values: Vec<i32> = [4 - 1]; assert values.len() == 1; return }
     "#;
-    let original = REGISTRY.test_index(&[(file, code)]);
-    for (expr, changed) in [("4\n- 1", false), ("4\n-1", true), ("4 // split\n-1", true)] {
+    for (before, expr, changed) in [
+        ("4 - 1", "4\n- 1", false),
+        ("4 - 1", "4\n-1", true),
+        ("4 - 1", "4 // split\n-1", true),
+        ("pick(run { => 1 })", "pick(run\n { => 1 })", true),
+    ] {
+        let original = REGISTRY.test_index(&[(file, &code.replace("4 - 1", before))]);
         let next = REGISTRY.test_index(&[(
             file,
             &code.replace("4 - 1", expr).replace("return }", "return\n}"),
@@ -430,6 +473,12 @@ fn verifier_hashes_follow_blood_line_boundaries() {
             false,
         ),
         ("use_it(gw<u64>)", "use_it(gw<u64>())", true),
+        ("v<Metric>(false)", "v\n<Metric>(false)", true),
+        (
+            "value() < Metric > (false)",
+            "value()\n< Metric > (false)",
+            false,
+        ),
     ] {
         let hash = |body: &str| {
             let code = format!("test \"example\" {{\n {body}\n}}");
@@ -762,20 +811,52 @@ fn trailing_closures_belong_to_the_initializer_even_without_parentheses() {
             "values.blood",
             "const n: u64 = 7; fn apply(f: u64 -> u64) -> u64 { f(1) }",
         ),
-        (
-            file,
-            "fn read() -> u64 { let n = apply { x => x + n }\n n }",
-        ),
+        (file, ""),
     ]);
-    assert_eq!(
-        i.imports(file),
-        [vec!["values.blood"], vec!["values.blood"]]
-    );
+    for call in [
+        "apply { x => x + n }",
+        "apply { x => x + n } + 1",
+        "(apply) { x => x + n } + 1",
+    ] {
+        let source = format!("fn read() -> u64 {{ let n = {call}\n n }}");
+        i.replace_file(file, &source);
+        assert_eq!(
+            i.imports(file),
+            [vec!["values.blood"], vec!["values.blood"]]
+        );
+    }
     i.replace_file(
         file,
         "fn run() -> bool fails { Trouble } { load { => true }? }",
     );
     assert_eq!(i.parse_recovery_summaries().count(), 0);
+}
+
+#[test]
+fn field_values_accept_trailing_block_calls() {
+    for callee in ["g", "(g)", "api.g"] {
+        let file = "make.blood";
+        let source = format!("fn make() -> Thing {{ Thing {{ f: {callee} {{ x => x }} }} }}");
+        let i = REGISTRY.test_index(&[
+            ("values.blood", "struct Thing { f: u64 } const x: u64 = 456"),
+            (
+                "calls.blood",
+                "fn g(cb: u64 -> u64) -> u64 { cb(1) }
+                             namespace api; fn g(cb: u64 -> u64) -> u64 { cb(1) }",
+            ),
+            (file, &source),
+        ]);
+        assert_eq!(i.parse_recovery_summaries().count(), 0, "{callee}");
+        assert_eq!(
+            i.imports(file),
+            [
+                vec!["values.blood"],
+                vec!["values.blood"],
+                vec!["calls.blood"]
+            ],
+            "{callee}"
+        );
+    }
 }
 
 #[test]
