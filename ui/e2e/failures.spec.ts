@@ -1,5 +1,11 @@
 // What the Workbench shows when a report fails or carries errors.
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+
+/** Every request for `report` of the `self` workspace fails with `message`. */
+const failReport = (page: Page, report: string, message: string) =>
+  page.route(`**/api/w/self/${report}`, (route) =>
+    route.fulfill({ status: 500, json: { error: { code: 'internal_error', message } } }),
+  );
 
 test('compile errors that read the same are listed each, and leave when they are fixed', async ({
   page,
@@ -19,4 +25,12 @@ test('compile errors that read the same are listed each, and leave when they are
   await page.clock.fastForward(10_000);
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await expect(listed).toHaveText(errors);
+});
+
+test('a handoff check that failed says why', async ({ page }) => {
+  await failReport(page, 'check*', 'git is missing');
+  await page.goto('/w/self/change');
+  const handoff = page.getByRole('region', { name: 'Handoff' });
+  await expect(handoff).toContainText('Could not run the check.');
+  await expect(handoff).toContainText('git is missing');
 });
