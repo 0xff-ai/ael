@@ -10,7 +10,7 @@ type TradeoffDirection = "improves" | "degrades"
 schema Decision[_id: str](Entity):
     """Active architectural choice in force today. Surfaced automatically for every entity in `affects`."""
     id = _id
-    kind = "decision"
+    kind: "decision" = "decision"
     rejected_alternatives?: {str: str} # Options a future engineer might propose again, keyed by ID. Each value names the concrete cost or failure that ruled the option out.
     motivated_by?: [Ref] # `Requirement`, `Invariant`, or `Tradeoff` refs driving this choice.
     affects: [Ref] # Non-empty list of entities shaped or constrained by this decision.
@@ -46,7 +46,7 @@ schema Tradeoff[_id: str](Entity):
     ```
     """
     id = _id
-    kind = "tradeoff"
+    kind: "tradeoff" = "tradeoff"
     via?: [Ref] # Components, operations, or states mediating this tension.
     sides: [TradeoffSide] # At least two distinct commitments with at least one `improves` and one `degrades`.
     assumes?: [AssumptionRef] # Unverified `Assumption`s under which this tradeoff holds.
@@ -60,7 +60,7 @@ schema Tradeoff[_id: str](Entity):
 schema Assumption[_id: str](Entity):
     """Load-bearing unproven premise relied on by `Invariant`, `Decision`, or `Tradeoff` entities."""
     id = _id
-    kind = "assumption"
+    kind: "assumption" = "assumption"
     if_broken: str # What concretely fails or degrades if this premise is false, such as "acknowledged writes vanish after power loss".
 
     check:
