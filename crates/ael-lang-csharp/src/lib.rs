@@ -329,7 +329,13 @@ fn has_test_attribute(node: Node<'_>, source: &str) -> bool {
                     let leaf = name.text(source).rsplit('.').next().unwrap();
                     matches!(
                         leaf.strip_suffix("Attribute").unwrap_or(leaf),
-                        "Fact" | "Theory" | "Test" | "TestMethod" | "TestCase"
+                        "Fact"
+                            | "Theory"
+                            | "Test"
+                            | "TestCase"
+                            | "TestCaseSource"
+                            | "TestMethod"
+                            | "DataTestMethod"
                     )
                 })
         })

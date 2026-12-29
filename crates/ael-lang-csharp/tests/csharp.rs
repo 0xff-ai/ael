@@ -88,3 +88,26 @@ fn csharp_member_access() {
         assert_eq!(s.is_restricted(), name != "C::P");
     }
 }
+
+#[test]
+fn csharp_test_attributes_of_each_framework() {
+    let source = r#"
+public class Suite {
+    [Fact] public void XunitFact() {}
+    [Xunit.Theory] public void XunitTheory(int n) {}
+    [Test] public void NunitTest() {}
+    [TestCase(1)] public void NunitCase(int n) {}
+    [TestCaseSource(nameof(Rows))] public void NunitSource(int n) {}
+    [TestMethod] public void MsTest() {}
+    [DataTestMethod, DataRow(1)] public void MsTestData(int n) {}
+    [DataTestMethodAttribute] public void MsTestLongName(int n) {}
+    [Obsolete] public void Production() {}
+}"#;
+    let spans = REGISTRY.extract_symbols("Suite.cs".as_ref(), source);
+    let production: Vec<_> = spans
+        .iter()
+        .filter(|s| s.kind() == Method && !s.is_test())
+        .map(|s| s.qualified.as_str())
+        .collect();
+    assert_eq!(production, ["Suite::Production"]);
+}
