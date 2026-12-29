@@ -728,7 +728,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 local.entities.extend(bindings.owners());
                 let symbol = span.canonical_name();
                 Some(AnchoredSymbolDto {
-                    pin_state: pin_state(self.pin, bindings.owners(), span),
+                    pin_state: pin_state(self.bound, self.pin, bindings.owners(), span),
                     lines: [span.start_line(), span.end_line()],
                     signature: span.signature().map(str::to_owned),
                     ..bindings.anchor(symbol.into_owned())
@@ -1051,7 +1051,7 @@ fn verifier_pin_state(
             let Some(span) = span else {
                 return Some(PinState::Unpinned);
             };
-            crate::drift::pin::compare_verifier_symbol_pin(pin, owner, span)
+            crate::drift::pin::compare_verifier_symbol_pin(bound, pin, owner, span)
                 .map(crate::drift::pin::AnchorPinStatus::into_pin_state)
         }
         VerifierRef::File(file_ref) => {
@@ -1064,6 +1064,7 @@ fn verifier_pin_state(
 }
 
 fn pin_state<'a>(
+    bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
     owners: impl Iterator<Item = &'a EntityKey>,
     span: &SymbolSpan,
@@ -1072,7 +1073,7 @@ fn pin_state<'a>(
         return PinState::Unavailable;
     };
     owners
-        .filter_map(|key| crate::drift::pin::compare_code_symbol_pin(Some(pin), key, span))
+        .filter_map(|key| crate::drift::pin::compare_code_symbol_pin(bound, Some(pin), key, span))
         .map(crate::drift::pin::AnchorPinStatus::into_pin_state)
         .max()
         .unwrap_or(PinState::Unpinned)

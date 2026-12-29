@@ -224,16 +224,93 @@ impl PinnedInFile for PinnedSignature {
     }
 }
 
-/// Look up a pinned symbol by exact canonical name, falling back to a unique relocated entry
-/// matching `span.qualified` in a different file so cross-file moves are reported as moves
-/// rather than as missing pin entries.
-pub(crate) fn find_pinned_symbol<'a, V: PinnedInFile>(
+// Namespaces can repeat across independent packages, and test titles across files.
+pub(super) fn symbol_pin_key(span: &SymbolSpan) -> std::borrow::Cow<'_, str> {
+    if span.uses_canonical_names() {
+        format!("{}::{}", span.file, span.canonical_name()).into()
+    } else {
+        span.canonical_name()
+    }
+}
+
+impl BoundWorkspace<'_> {
+    pub(crate) fn pinned_signature<'p>(
+        &self,
+        entity: &EntityKey,
+        pins: &'p BTreeMap<String, PinnedSignature>,
+        span: &SymbolSpan,
+    ) -> Option<(&'p String, &'p PinnedSignature)> {
+        let live = self
+            .resolved_bindings()
+            .per_entity
+            .get(entity)?
+            .code
+            .iter()
+            .filter_map(|item| match item {
+                ResolvedCodeAnchor::Symbol {
+                    resolution: AnchorLoc::Unique(loc),
+                    ..
+                } => Some(self.span_at(loc)),
+                _ => None,
+            });
+        find_bound_pin(pins, span, live)
+    }
+
+    pub(crate) fn pinned_verifier<'p>(
+        &self,
+        entity: &EntityKey,
+        pins: &'p BTreeMap<String, PinnedSymbol>,
+        span: &SymbolSpan,
+    ) -> Option<(&'p String, &'p PinnedSymbol)> {
+        let live = self
+            .entity_resolved_verifiers(entity)
+            .iter()
+            .filter_map(|v| match v {
+                ResolvedVerifier::Symbol {
+                    resolution: AnchorLoc::Unique(loc),
+                    ..
+                } => Some(self.span_at(loc)),
+                _ => None,
+            });
+        find_bound_pin(pins, span, live)
+    }
+}
+
+/// Infer a file-local move only when one file on each side lacks an exact counterpart.
+pub(super) fn find_bound_pin<'p, 's, V: PinnedInFile>(
+    pins: &'p BTreeMap<String, V>,
+    span: &SymbolSpan,
+    live: impl Iterator<Item = &'s SymbolSpan>,
+) -> Option<(&'p String, &'p V)> {
+    let found = find_pinned_symbol(pins, span);
+    if found.is_some() || !span.uses_canonical_names() {
+        return found;
+    }
+    let canonical = span.canonical_name();
+    let live: BTreeSet<_> = live
+        .filter(|s| s.uses_canonical_names() && s.canonical_name_eq(&canonical))
+        .map(|s| s.file.as_str())
+        .collect();
+    let saved: BTreeSet<_> = pins
+        .iter()
+        .filter(|(key, pin)| **key == format!("{}::{canonical}", pin.pinned_file()))
+        .map(|(_, pin)| pin.pinned_file())
+        .collect();
+    if *live.difference(&saved).exactly_one().ok()? != span.file.as_str() {
+        return None;
+    }
+    let from = saved.difference(&live).exactly_one().ok()?;
+    pins.get_key_value(&format!("{from}::{canonical}"))
+}
+
+/// Prefer the exact pin, with a unique cross-file relocation fallback for ordinary names.
+fn find_pinned_symbol<'a, V: PinnedInFile>(
     pinned_map: &'a BTreeMap<String, V>,
-    canonical: &str,
     span: &SymbolSpan,
 ) -> Option<(&'a String, &'a V)> {
-    if let Some(exact) = pinned_map.get_key_value(canonical) {
-        return Some(exact);
+    let exact = pinned_map.get_key_value(symbol_pin_key(span).as_ref());
+    if exact.is_some() || span.uses_canonical_names() {
+        return exact;
     }
     pinned_map
         .iter()
@@ -244,31 +321,9 @@ pub(crate) fn find_pinned_symbol<'a, V: PinnedInFile>(
         .ok()
 }
 
-/// Inverse of [`find_pinned_symbol`]: match a saved `(canonical_name, file)` pin entry against
-/// candidate live spans by exact canonical name first, then by unique cross-file relocation.
-pub(crate) fn matched_live_symbol<'a>(
-    spans: &[&'a SymbolSpan],
-    pinned_canonical: &str,
-    pinned_file: &str,
-) -> Option<&'a SymbolSpan> {
-    spans
-        .iter()
-        .copied()
-        .find(|span| span.canonical_name() == pinned_canonical)
-        .or_else(|| {
-            spans
-                .iter()
-                .copied()
-                .filter(|span| span.is_relocated_from(pinned_canonical, pinned_file))
-                .exactly_one()
-                .ok()
-        })
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SignaturePinDiff<'a> {
     Match,
-    HeaderMismatch,
     Moved { from_file: &'a str },
     Changed { unchanged_header: bool },
 }
@@ -289,8 +344,6 @@ pub(crate) fn diff_pinned_signature<'a>(
         SignaturePinDiff::Moved {
             from_file: &pinned.file,
         }
-    } else if live.header_hash != pinned.header_hash {
-        SignaturePinDiff::HeaderMismatch
     } else {
         SignaturePinDiff::Match
     }
@@ -369,10 +422,9 @@ pub(crate) fn diff_pinned_label<'a>(
     }
 }
 
-/// Shared pin-state comparison for a `code` symbol binding. Uses canonical names and the
-/// same relocation fallback as [`find_pinned_symbol`] so short-name bindings (`impl.symbol("reload")`)
-/// compare against the canonical pin entry rather than reporting a false `Unpinned`.
+/// Use the same canonical name and unique relocation rules as signature verification.
 pub(crate) fn compare_code_symbol_pin(
+    bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
     entity: &EntityKey,
     span: &SymbolSpan,
@@ -386,12 +438,11 @@ pub(crate) fn compare_code_symbol_pin(
     let Some(entry) = pin.entities.get(entity) else {
         return Some(AnchorPinStatus::Unpinned);
     };
-    let canonical = span.canonical_name();
-    let Some((_, pinned)) = find_pinned_symbol(&entry.signatures, canonical.as_ref(), span) else {
+    let Some((_, pinned)) = bound.pinned_signature(entity, &entry.signatures, span) else {
         return Some(AnchorPinStatus::Unpinned);
     };
     Some(match diff_pinned_signature(pin.scheme, pinned, span) {
-        SignaturePinDiff::Match | SignaturePinDiff::HeaderMismatch => AnchorPinStatus::Match,
+        SignaturePinDiff::Match => AnchorPinStatus::Match,
         SignaturePinDiff::Moved { .. } => AnchorPinStatus::Unpinned,
         SignaturePinDiff::Changed { .. } => AnchorPinStatus::Drifted,
     })
@@ -400,6 +451,7 @@ pub(crate) fn compare_code_symbol_pin(
 /// Shared pin-state comparison for a verifier symbol binding (canonical name, relocation,
 /// signature and AST body token hashes).
 pub(crate) fn compare_verifier_symbol_pin(
+    bound: &BoundWorkspace<'_>,
     pin: Option<&Pinfile>,
     entity: &EntityKey,
     span: &SymbolSpan,
@@ -410,9 +462,7 @@ pub(crate) fn compare_verifier_symbol_pin(
     let Some(entry) = pin.entities.get(entity) else {
         return Some(AnchorPinStatus::Unpinned);
     };
-    let canonical = span.canonical_name();
-    let Some((_, pinned)) = find_pinned_symbol(&entry.verifier_symbols, canonical.as_ref(), span)
-    else {
+    let Some((_, pinned)) = bound.pinned_verifier(entity, &entry.verifier_symbols, span) else {
         return Some(AnchorPinStatus::Unpinned);
     };
     Some(
@@ -473,11 +523,10 @@ pub(crate) fn compare_verifier_file_pin(
 }
 
 pub(crate) fn pin_symbol(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbol) {
-    let canonical = span.canonical_name().into_owned();
     let signature_hash = signature_hash(span, scheme);
     let body_hash = span.body_hash().map(str::to_owned);
     (
-        canonical,
+        symbol_pin_key(span).into_owned(),
         PinnedSymbol {
             file: span.file.as_str().to_string(),
             signature_hash,
@@ -487,7 +536,6 @@ pub(crate) fn pin_symbol(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbo
 }
 
 pub(crate) fn pin_signature(span: &SymbolSpan, scheme: u32) -> (String, PinnedSignature) {
-    let canonical = span.canonical_name().into_owned();
     let header_hash =
         if scheme == CURRENT_PIN_SCHEME && span.signature_mode() == Some(SignatureMode::Contract) {
             span.signature_hash_for_scheme(ael_ast::PinScheme::Legacy)
@@ -495,7 +543,7 @@ pub(crate) fn pin_signature(span: &SymbolSpan, scheme: u32) -> (String, PinnedSi
             None
         };
     (
-        canonical,
+        symbol_pin_key(span).into_owned(),
         PinnedSignature {
             header_hash,
             file: span.file.as_str().to_string(),
@@ -801,7 +849,7 @@ impl<'a> PinVerifier<'a> {
         let canonical = span.canonical_name().into_owned();
         let loc = Self::loc_for(span.file.as_str(), span.start_line() as u64);
         let Some((pinned_key, pinned)) =
-            pinned_signatures.and_then(|sigs| find_pinned_symbol(sigs, &canonical, span))
+            pinned_signatures.and_then(|sigs| self.bound.pinned_signature(entity_key, sigs, span))
         else {
             self.unpinned_signatures
                 .entry((span.file.as_str().to_string(), canonical))
@@ -816,7 +864,7 @@ impl<'a> PinVerifier<'a> {
         ));
 
         match diff_pinned_signature(self.scheme, pinned, span) {
-            SignaturePinDiff::Match | SignaturePinDiff::HeaderMismatch => {}
+            SignaturePinDiff::Match => {}
             SignaturePinDiff::Changed { unchanged_header } => {
                 let classification = pinned
                     .signature_text
@@ -855,9 +903,8 @@ impl<'a> PinVerifier<'a> {
         pinned_symbols: Option<&BTreeMap<String, PinnedSymbol>>,
     ) {
         let entity_key = &entity.key;
-        let canonical = span.canonical_name().into_owned();
-        let Some((pinned_key, pinned_sym)) =
-            pinned_symbols.and_then(|symbols| find_pinned_symbol(symbols, &canonical, span))
+        let Some((pinned_key, pinned_sym)) = pinned_symbols
+            .and_then(|symbols| self.bound.pinned_verifier(entity_key, symbols, span))
         else {
             self.needs_pin(
                 entity_key,

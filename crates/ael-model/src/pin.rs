@@ -149,7 +149,7 @@ pub struct PinnedFile {
 }
 
 /// Pinned BLAKE3 signature digest for an anchored `code` `impl.symbol(...)` entry, keyed by
-/// canonical AST symbol name.
+/// canonical AST symbol name (prefixed with `file::` for file-scoped names).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PinnedSignature {
     /// Scheme-1 header of a contract, for distinguishing member-only drift.
@@ -181,7 +181,7 @@ impl PartialEq for PinnedSignature {
 impl Eq for PinnedSignature {}
 
 /// Pinned BLAKE3 signature and AST body token digests for an `impl.symbol(...)` verifier,
-/// keyed by canonical AST symbol name.
+/// keyed by canonical AST symbol name (prefixed with `file::` for file-scoped names).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedSymbol {
     pub file: String,

@@ -1127,14 +1127,14 @@ impl<'a> BoundWorkspace<'a> {
             entries.insert(BoundByEntry {
                 entity: entity.clone(),
                 kind: AnchorBindingKind::Code,
-                pin_state: crate::drift::pin::compare_code_symbol_pin(pin, entity, span),
+                pin_state: crate::drift::pin::compare_code_symbol_pin(self, pin, entity, span),
             });
         }
         for entity in rb.verifier_by_span.get(&key).into_iter().flatten() {
             entries.insert(BoundByEntry {
                 entity: entity.clone(),
                 kind: AnchorBindingKind::Verifier,
-                pin_state: crate::drift::pin::compare_verifier_symbol_pin(pin, entity, span),
+                pin_state: crate::drift::pin::compare_verifier_symbol_pin(self, pin, entity, span),
             });
         }
         entries.into_iter().collect()

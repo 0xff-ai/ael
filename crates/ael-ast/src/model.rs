@@ -842,6 +842,8 @@ impl SymbolSpan {
     /// another file: its qualified name equals the pinned name or is a `::`-aligned suffix of it.
     pub fn is_relocated_from(&self, pinned_canonical: &str, pinned_file: &str) -> bool {
         pinned_file != self.file.as_str()
+            // File-qualified pins have their own move matching, never a callable suffix.
+            && !pinned_canonical.strip_prefix(pinned_file).is_some_and(|rest| rest.starts_with("::"))
             && (pinned_canonical == self.qualified
                 || pinned_canonical
                     .strip_suffix(self.qualified.as_str())

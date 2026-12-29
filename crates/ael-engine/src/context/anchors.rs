@@ -12,7 +12,6 @@ use crate::bound::{AnchorLoc, ResolvedCodeAnchor, ResolvedVerifier};
 use crate::context::{
     AnchorPinKind, CodeSnippet, ContextBuilder, ResolvedAnchor, SnippetOptions, UnresolvedAnchor,
 };
-use crate::drift::pin::find_pinned_symbol;
 use crate::session::MAX_SOURCE_BYTES;
 
 impl ContextBuilder<'_> {
@@ -43,15 +42,11 @@ impl ContextBuilder<'_> {
                             match resolution {
                                 AnchorLoc::Unique(loc) => {
                                     let span = self.bound.span_at(loc);
-                                    let canonical = span.canonical_name();
                                     let pinned = pinned_entity
                                         .is_some_and(|le| {
-                                            find_pinned_symbol(
-                                                &le.signatures,
-                                                canonical.as_ref(),
-                                                span,
-                                            )
-                                            .is_some()
+                                            self.bound
+                                                .pinned_signature(&entity.key, &le.signatures, span)
+                                                .is_some()
                                         })
                                         .then_some(AnchorPinKind::Signature);
                                     matched_spans.push((
@@ -103,15 +98,15 @@ impl ContextBuilder<'_> {
                         match resolution {
                             AnchorLoc::Unique(loc) => {
                                 let span = self.bound.span_at(loc);
-                                let canonical = span.canonical_name();
                                 let pinned = pinned_entity
                                     .is_some_and(|le| {
-                                        find_pinned_symbol(
-                                            &le.verifier_symbols,
-                                            canonical.as_ref(),
-                                            span,
-                                        )
-                                        .is_some()
+                                        self.bound
+                                            .pinned_verifier(
+                                                &entity.key,
+                                                &le.verifier_symbols,
+                                                span,
+                                            )
+                                            .is_some()
                                     })
                                     .then_some(AnchorPinKind::Verifier);
                                 matched_spans.push((

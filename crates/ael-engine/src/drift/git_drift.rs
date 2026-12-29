@@ -18,9 +18,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::pin::{
-    LabelKey, LabelPinDiff, SignaturePinDiff, VerifierFilePinDiff, VerifierSymbolPinDiff,
-    ast_pin_scheme, diff_pinned_file, diff_pinned_label, diff_pinned_signature,
-    diff_pinned_verifier_symbol, find_pinned_symbol, matched_live_symbol, pin_file, pin_targets,
+    LabelKey, LabelPinDiff, PinnedInFile, SignaturePinDiff, VerifierFilePinDiff,
+    VerifierSymbolPinDiff, ast_pin_scheme, diff_pinned_file, diff_pinned_label,
+    diff_pinned_signature, diff_pinned_verifier_symbol, find_bound_pin, pin_file, pin_targets,
+    symbol_pin_key,
 };
 use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
@@ -282,7 +283,7 @@ fn resolve_base_to_head_entities(
     map
 }
 
-fn symbol_ref_matches_canonical(sym: &SymbolRef, canonical: &str, pinned_file: &str) -> bool {
+fn matches_spelling(sym: &SymbolRef, canonical: &str, pinned_file: &str) -> bool {
     if let Some(file) = sym.file.as_deref()
         && file != pinned_file
     {
@@ -295,8 +296,107 @@ fn symbol_ref_matches_canonical(sym: &SymbolRef, canonical: &str, pinned_file: &
             .is_some_and(|prefix| prefix.ends_with("::"))
 }
 
+enum PinBinding<'a> {
+    Live {
+        span: &'a SymbolSpan,
+        replaced: bool,
+    },
+    Missing,
+    Removed,
+}
+
+// Match both code and verifiers by identity before considering a retained short
+// binding. A rename needs a fresh pin, not one borrowed from a surviving declaration.
+fn match_bindings<'a, 'p, V: PinnedInFile>(
+    base: &'p BTreeMap<String, V>,
+    head: Option<&BTreeMap<String, V>>,
+    bindings: impl Iterator<Item = (&'a SymbolRef, AnchorResolution<'a>)>,
+    before: impl Fn(&SymbolRef) -> AnchorResolution<'a>,
+    original_pin: impl Fn(&SymbolSpan) -> Option<&'p String>,
+) -> impl Iterator<Item = (&'p String, &'p V, PinBinding<'a>)> {
+    let bindings: Vec<_> = bindings.collect();
+    let live: BTreeMap<_, _> = bindings
+        .iter()
+        .filter_map(|(_, resolution)| match resolution {
+            AnchorResolution::Unique(span) => Some((symbol_pin_key(span), *span)),
+            _ => None,
+        })
+        .collect();
+    let mut replacements = BTreeSet::new();
+    base.iter().map(move |(key, saved)| {
+        let bound_pin = |span| find_bound_pin(base, span, live.values().copied());
+        let matched = live.get(key.as_str()).copied().or_else(|| {
+            live.values()
+                .copied()
+                .filter(|span| bound_pin(span).is_some_and(|(name, _)| name == key))
+                .exactly_one()
+                .ok()
+        });
+        if let Some(span) = matched {
+            return (
+                key,
+                saved,
+                PinBinding::Live {
+                    span,
+                    replaced: false,
+                },
+            );
+        }
+        let mut retained = false;
+        let replacement = bindings
+            .iter()
+            .filter_map(|(sym, resolution)| {
+                // Even the base declaration can have moved or changed modules since its last pin.
+                let previous = match before(sym) {
+                    AnchorResolution::Unique(span) => original_pin(span),
+                    _ => None,
+                };
+                if let Some(previous) = previous {
+                    if previous != key {
+                        return None;
+                    }
+                } else {
+                    // Multiple stale suffixes must not hide a retained binding. Once its
+                    // fresh pin has been reviewed, any other unmatched suffix was removed.
+                    if !matches_spelling(sym, key, saved.pinned_file())
+                        || matches!(resolution, AnchorResolution::Unique(span)
+                            if replacements.contains(&symbol_pin_key(span)))
+                    {
+                        return None;
+                    }
+                }
+                retained = true;
+                match resolution {
+                    AnchorResolution::Unique(span) => Some(*span),
+                    _ => None,
+                }
+            })
+            .unique_by(|span| symbol_pin_key(span))
+            .exactly_one()
+            .ok();
+        let binding = if !retained {
+            PinBinding::Removed
+        } else if let Some(span) = replacement
+            && let Some(head) = head
+            && !head.contains_key(key)
+            && head.contains_key(symbol_pin_key(span).as_ref())
+            && bound_pin(span).is_none()
+            && replacements.insert(symbol_pin_key(span))
+        {
+            PinBinding::Live {
+                span,
+                replaced: true,
+            }
+        } else {
+            PinBinding::Missing
+        };
+        (key, saved, binding)
+    })
+}
+
 struct BaseEntityReview<'a> {
     comparer: &'a CodeDriftComparer<'a>,
+    before: &'a BoundWorkspace<'a>,
     head: &'a DiffTarget,
     git: GitRepo<'a>,
     base_key: &'a EntityKey,
@@ -358,7 +458,7 @@ impl<'a> BaseEntityReview<'a> {
             .before_index()
             .file(file)
             .iter()
-            .filter(|span| span.kind() == after.kind() && span.canonical_name() == name)
+            .filter(|span| span.kind() == after.kind() && symbol_pin_key(span) == name)
             .exactly_one()
             .ok()
     }
@@ -366,23 +466,28 @@ impl<'a> BaseEntityReview<'a> {
     fn check_signatures(&self, out: &mut DiffDriftResult) {
         let after_bound = self.comparer.after;
         let after_graph = after_bound.graph();
-        let anchors: Vec<_> = after_graph
+        let bindings = after_graph
             .symbol_refs(&self.display_key)
             .into_iter()
-            .filter_map(
-                |sym| match after_bound.resolve_symbol_for(&self.display_key, sym).0 {
-                    AnchorResolution::Unique(span) => Some(span),
-                    _ => None,
-                },
-            )
-            .collect();
-        for (name, saved) in &self.base_entry.signatures {
-            let Some(span) = matched_live_symbol(&anchors, name, &saved.file) else {
-                if after_graph
-                    .symbol_refs(&self.display_key)
-                    .into_iter()
-                    .any(|sym| symbol_ref_matches_canonical(sym, name, &saved.file))
-                {
+            .map(|sym| {
+                (
+                    sym,
+                    after_bound.resolve_symbol_for(&self.display_key, sym).0,
+                )
+            });
+        for (name, saved, binding) in match_bindings(
+            &self.base_entry.signatures,
+            self.head_pinned_entry.map(|e| &e.signatures),
+            bindings,
+            |sym| self.before.resolve_symbol_for(self.base_key, sym).0,
+            |span| {
+                self.before
+                    .pinned_signature(self.base_key, &self.base_entry.signatures, span)
+                    .map(|(key, _)| key)
+            },
+        ) {
+            let PinBinding::Live { span, replaced } = binding else {
+                if matches!(binding, PinBinding::Missing) {
                     out.groups.signatures.record(
                         (
                             Diagnostic::new(
@@ -410,10 +515,12 @@ impl<'a> BaseEntityReview<'a> {
                 }
                 continue;
             };
-            if !matches!(
-                diff_pinned_signature(self.base_scheme, saved, span),
-                SignaturePinDiff::Match
-            ) {
+            if replaced
+                || !matches!(
+                    diff_pinned_signature(self.base_scheme, saved, span),
+                    SignaturePinDiff::Match
+                )
+            {
                 let before = saved.signature_text.as_deref().or_else(|| {
                     self.base_span(name, &saved.file, span)
                         .and_then(SymbolSpan::signature)
@@ -427,7 +534,7 @@ impl<'a> BaseEntityReview<'a> {
                 ));
                 SemanticChanges::single(change).apply_diff_policy(
                     self.comparer.base,
-                    after_graph,
+                    after_bound,
                     self.head_pin,
                     out,
                 );
@@ -437,32 +544,35 @@ impl<'a> BaseEntityReview<'a> {
 
     fn check_verifier_symbols(&self, out: &mut DiffDriftResult) {
         let after_bound = self.comparer.after;
-        let resolved: Vec<_> = self
-            .head_check_refs
-            .iter()
-            .filter_map(|c| match c {
-                VerifierRef::Symbol(sym) => match after_bound.resolve_verification_symbol(sym).0 {
-                    AnchorResolution::Unique(span) => Some(span),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
-        for (base_canonical, base_sym) in &self.base_entry.verifier_symbols {
-            if let Some(span) = matched_live_symbol(&resolved, base_canonical, &base_sym.file) {
-                if matches!(
-                    diff_pinned_verifier_symbol(self.base_scheme, base_sym, span),
-                    VerifierSymbolPinDiff::Match | VerifierSymbolPinDiff::UnverifiableBody
-                ) {
+        let bindings = self.head_check_refs.iter().filter_map(|c| match c {
+            VerifierRef::Symbol(sym) => Some((sym, after_bound.resolve_verification_symbol(sym).0)),
+            _ => None,
+        });
+        for (base_canonical, base_sym, binding) in match_bindings(
+            &self.base_entry.verifier_symbols,
+            self.head_pinned_entry.map(|e| &e.verifier_symbols),
+            bindings,
+            |sym| self.before.resolve_verification_symbol(sym).0,
+            |span| {
+                self.before
+                    .pinned_verifier(self.base_key, &self.base_entry.verifier_symbols, span)
+                    .map(|(key, _)| key)
+            },
+        ) {
+            if let PinBinding::Live { span, replaced } = binding {
+                if !replaced
+                    && matches!(
+                        diff_pinned_verifier_symbol(self.base_scheme, base_sym, span),
+                        VerifierSymbolPinDiff::Match | VerifierSymbolPinDiff::UnverifiableBody
+                    )
+                {
                     // Unchanged or clean restoration to the base pin fingerprint.
                     continue;
                 }
                 let live_canonical = span.canonical_name();
-                let head_pinned_sym = self.head_pinned_entry.and_then(|e| {
-                    find_pinned_symbol(&e.verifier_symbols, live_canonical.as_ref(), span)
-                        .map(|(_, sym)| sym)
-                        .or_else(|| e.verifier_symbols.get(base_canonical))
-                });
+                let head_pinned_sym = self
+                    .head_pinned_entry
+                    .and_then(|e| e.verifier_symbols.get(symbol_pin_key(span).as_ref()));
                 let verified_repin =
                     self.head_pin
                         .zip(head_pinned_sym)
@@ -502,14 +612,7 @@ impl<'a> BaseEntityReview<'a> {
                 continue;
             }
 
-            let still_bound = self.head_check_refs.iter().any(|c| {
-                matches!(
-                    c,
-                    VerifierRef::Symbol(sym)
-                        if symbol_ref_matches_canonical(sym, base_canonical, &base_sym.file)
-                )
-            });
-            if still_bound {
+            if matches!(binding, PinBinding::Missing) {
                 self.push_error(
                     out,
                     Rule::DriftVerifierModified,
@@ -669,14 +772,14 @@ impl CodeDriftComparer<'_> {
     fn evaluate_base_pinned_items(
         &self,
         head: &DiffTarget,
-        before_graph: &Graph,
+        before: &BoundWorkspace<'_>,
         base_pin: &Pinfile,
         head_pin: Option<&Pinfile>,
         out: &mut DiffDriftResult,
     ) -> Result<BTreeSet<LabelKey>> {
         let after_graph = self.after.graph();
         let git = GitRepo::new(self.repo_root);
-        let base_to_head = resolve_base_to_head_entities(before_graph, after_graph);
+        let base_to_head = resolve_base_to_head_entities(before.graph(), after_graph);
         let mut covered_head_labels = BTreeSet::new();
 
         for (base_key, base_entry) in &base_pin.entities {
@@ -688,6 +791,7 @@ impl CodeDriftComparer<'_> {
             });
             let review = BaseEntityReview {
                 comparer: self,
+                before,
                 head,
                 git,
                 base_key,
@@ -856,7 +960,7 @@ impl CodeDriftComparer<'_> {
         };
         let base_pin = projection.as_ref().or(pins.base.as_ref());
         let covered_head_labels = if let Some(base_pin) = base_pin {
-            self.evaluate_base_pinned_items(head, before_graph, base_pin, head_pin, &mut result)?
+            self.evaluate_base_pinned_items(head, before_bound, base_pin, head_pin, &mut result)?
         } else {
             BTreeSet::new()
         };
@@ -865,12 +969,16 @@ impl CodeDriftComparer<'_> {
             ChangeEvidence::for_revisions(git, self.base, before_bound, self.after, ignore, head)?;
         evidence
             .semantic_changes(&covered_head_labels)
-            .apply_diff_policy(evidence.base, self.after.graph(), head_pin, &mut result);
+            .apply_diff_policy(evidence.base, self.after, head_pin, &mut result);
         // The base projection and changed lines can identify the same signature.
         let mut signatures = BTreeSet::new();
         result.pinned_changes.retain(|change| {
             change.kind != PinnedChangeKind::Signature
-                || signatures.insert((change.entity.clone(), change.target.clone()))
+                || signatures.insert((
+                    change.entity.clone(),
+                    change.target.clone(),
+                    change.file.clone(),
+                ))
         });
         result.changed_files = evidence.changed_files.raw;
         Ok(result)

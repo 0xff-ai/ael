@@ -2395,6 +2395,92 @@ fn relocated_or_redeclared_symbol_requires_repin_and_review(
 }
 
 #[test]
+fn a_stale_verifier_pin_still_protects_the_test_after_a_move() {
+    let test = "#[test]\nfn test_durable() { assert!(true); }";
+    let mut fixture = DriftFixture::pinned(
+        r#"
+ael.Component("core") { title = "Core", statement = "Store data." }
+ael.Invariant("safe") { category = "safety", title = "Safe", statement = "Keep data.", scope = [ref.component("core")] }
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("test_durable")] }
+"#,
+        &[("tests/one.rs", test)],
+    );
+    fixture
+        .repo
+        .remove("tests/one.rs")
+        .write("tests/two.rs", test);
+    let base = fixture.commit("move the verifier without repinning");
+    fixture.repo.remove("tests/two.rs");
+    only_owned(
+        &fixture.diff(&base).drift_findings,
+        Rule::DriftVerifierModified,
+    );
+}
+
+#[test]
+fn a_retained_short_verifier_binding_cannot_silently_change_modules() {
+    let file = "tests/durable.rs";
+    let mut fixture = DriftFixture::new(
+        r#"
+ael.Component("core") { title = "Core", statement = "Store data." }
+ael.Invariant("safe") { category = "safety", title = "Safe", statement = "Keep data.", scope = [ref.component("core")] }
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("test_durable", file = "tests/durable.rs")] }
+"#,
+        &[(
+            file,
+            "mod a { #[test] fn test_durable() { assert!(true); } }",
+        )],
+    );
+    fixture.pin();
+    let base = fixture.commit("pin");
+    let renamed = "mod b { #[test] fn test_durable() {} }";
+    fixture.write(file, renamed);
+    only_owned(
+        &fixture.diff(&base).drift_findings,
+        Rule::DriftVerifierModified,
+    );
+    let stale = fixture.commit("rename the module without repinning");
+    fixture.write(file, "mod b {}");
+    only_owned(
+        &fixture.diff(&stale).drift_findings,
+        Rule::DriftVerifierModified,
+    );
+    fixture.write(file, renamed);
+    fixture.pin();
+    let diff = fixture.diff(&base);
+    assert!(!diff.has_breaking_changes(), "{diff:?}");
+    assert_eq!(diff.pinned_changes[0].status, PinnedChangeStatus::Repinned);
+}
+
+#[test]
+fn a_stale_short_verifier_is_protected_when_a_second_pin_has_the_same_suffix() {
+    let file = "tests/durable.rs";
+    let spec = r#"
+ael.Component("core") { title = "Core", statement = "Store data." }
+ael.Invariant("safe") { category = "safety", title = "Safe", statement = "Keep data.", scope = [ref.component("core")] }
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.symbol("check"), impl.symbol("Guard::check")] }
+"#;
+    let source = "mod a { #[test] fn check() { assert!(true); } } struct Guard; impl Guard { fn check() {} }";
+    let mut fixture = DriftFixture::pinned(spec, &[(file, source)]);
+    let renamed = source.replace("mod a", "mod b");
+    fixture.spec(&spec.replace(r#", impl.symbol("Guard::check")"#, ""));
+    fixture.write(file, &renamed);
+    let stale = fixture.commit("move the free function and unbind the method without repinning");
+    fixture.write(file, &renamed.replace("true", "false"));
+    let diff = fixture.diff(&stale);
+    assert!(
+        !hits_owned(&diff.drift_findings, Rule::DriftVerifierModified).is_empty(),
+        "{diff:?}"
+    );
+    fixture.pin();
+    let repinned = fixture.diff(&stale);
+    assert!(
+        !repinned.has_breaking_changes() && repinned.has_review_required(),
+        "{repinned:?}"
+    );
+}
+
+#[test]
 fn malformed_pin_evidence_is_visible_to_queries_and_drift_checks() {
     let mut fixture = pin_fixture();
     fixture.write(PINS_REL_PATH, "{");
