@@ -1,0 +1,949 @@
+//! Blood declarations and test blocks across namespace sections.
+
+mod references;
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, hash_token, qualify, strip_quotes};
+use ael_ast::{
+    DeclKind, Extracted, ImportSupport, Language, LanguageCapabilities, LanguageId,
+    LanguageMaturity, LanguageMeta, NormalizedSignature, RegistryBuilder, RepoPath, SignatureMode,
+    SyntaxRules, TestDetection, parse_tree,
+};
+use tree_sitter::{Node, Tree};
+
+pub const ID: LanguageId = LanguageId::new("blood");
+pub static META: LanguageMeta = LanguageMeta {
+    id: ID,
+    display_name: "Blood",
+    code_fence_tag: "blood",
+    extensions: &["blood", "🩸"],
+    exact_filenames: &[],
+    dir_entry_suffixes: &[],
+    models: &[],
+    suggests_ignores: false,
+    watches_all_files: false,
+    accepts_dot_anchor_separator: true,
+    accepts_source_roots: false,
+    collapse_build_variants: false,
+    label_comment_forms: &["// @ael-label <tag>", "/// @ael-label <tag>"],
+    notes: &[
+        "Experimental. Add `experimental = [\"lang:blood\"]` under `[ael]` in `.ael/kcl.mod`.",
+        "Use the active namespace and owner: `shop.cart.Line.total` or `shop::cart::Line::total`. Bind `test \"empty cart\"` as `shop.cart.empty_cart`, or `shop.cart.test.empty_cart` if the file already declares that name.",
+        "Trait implementations have their own owner: `impl Show<u64> for Line` exposes `Show_u64_for_Line.show`.",
+        "Colliding test names use the `test.` prefix and then `_2`, `_3`, etc. Titles without words use `test`.",
+    ],
+    capabilities: LanguageCapabilities {
+        imports: ImportSupport::None,
+        test_detection: TestDetection::BlockOrNaming,
+        known_limits: &[
+            "receiver and trait dispatch",
+            "generated declarations and implicit prelude names",
+        ],
+        flat_namespace: false,
+        precedent_requires_all_names: false,
+        recheck_direct_callers_on_provider_edit: false,
+    },
+    maturity: LanguageMaturity::Experimental,
+};
+
+pub fn register(b: &mut RegistryBuilder) {
+    b.language(BloodLang);
+}
+
+#[derive(Clone, Copy)]
+struct BloodLang;
+
+// The grammar misses CR line endings and treats escaped triple quotes as block closers.
+// Keep the source byte offsets for extraction and hashing.
+fn parse_input<'s>(
+    grammar: &tree_sitter::Language,
+    source: &'s str,
+) -> Option<(Tree, Cow<'s, str>)> {
+    let mut text = Cow::Borrowed(source);
+    for (i, _) in source.match_indices('\r') {
+        if source.as_bytes().get(i + 1) != Some(&b'\n') {
+            text.to_mut().replace_range(i..i + 1, "\n");
+        }
+    }
+    loop {
+        let tree = parse_tree(grammar, &text)?;
+        let mut changed = false;
+        if text.contains("\\\"\"\"") {
+            tree.root_node().walk_preorder(|node| {
+                // Past a premature closer the tree can mistake a raw string for another block.
+                if changed {
+                    return false;
+                }
+                if node.kind() == "block_string" && node.text(&text).ends_with("\\\"\"\"") {
+                    let end = node.end_byte();
+                    text.to_mut().replace_range(end - 2..end, "  ");
+                    changed = true;
+                }
+                true
+            });
+        }
+        if !changed && (text.contains("fail") || text.contains("try") || text.contains("defer")) {
+            tree.root_node().walk_preorder(|node| {
+                // Only a layer member can put a cleanup action on the following line.
+                let cleanup = matches!(node.kind(), "defer" | "errdefer");
+                if cleanup
+                    && node
+                        .parent()
+                        .and_then(|p| p.parent())
+                        .is_some_and(|p| p.kind() == "layer_item")
+                {
+                    return false;
+                }
+                if (cleanup || matches!(node.kind(), "fail" | "try"))
+                    && !node.is_missing()
+                    && (text[node.end_byte()..].starts_with('.')
+                        || node
+                            .parent()
+                            .and_then(NodeExt::first_named)
+                            .is_some_and(|arg| {
+                                arg.start_position().row > node.end_position().row
+                                    || (cleanup && text[arg.start_byte()..].starts_with('.'))
+                            }))
+                {
+                    let start = node.start_byte();
+                    text.to_mut().replace_range(start..start + 1, "_");
+                    changed = true;
+                }
+                true
+            });
+        }
+        if !changed {
+            return Some((tree, text));
+        }
+    }
+}
+
+impl Language for BloodLang {
+    type FileData = ();
+    type State = ();
+
+    fn meta(&self) -> &'static LanguageMeta {
+        &META
+    }
+
+    fn grammar(&self, _: &Path) -> tree_sitter::Language {
+        tree_sitter_blood::LANGUAGE.into()
+    }
+
+    fn parse_source(&self, path: &Path, source: &str) -> Option<Tree> {
+        let grammar = self.grammar(path);
+        let (mut tree, mut text) = parse_input(&grammar, source)?;
+        // One malformed title can swallow later tests. Reparse only while making progress.
+        while tree.root_node().has_error() {
+            let mut changed = false;
+            let mut after_let = false;
+            let mut type_header = false;
+            tree.root_node().walk_preorder(|node| {
+                // Grammar 0.1 splits `filter { x => ... }?`. Keep token positions for pins.
+                let range = node.byte_range();
+                if node.kind() == "block"
+                    && node.has_child_kind("block_params")
+                    && let Some(stmt) = node.parent().filter(|p| p.kind() == "statement")
+                    && let Some(call) = stmt.prev_named_sibling()
+                    && call.end_position().row == node.start_position().row
+                    && let Some(tail) = text[range.end..].trim_start().strip_prefix('?')
+                {
+                    let end = text.len() - tail.len();
+                    if text[..range.start].ends_with([' ', '\t']) {
+                        text.to_mut()
+                            .replace_range(range.start - 1..range.start, "(");
+                        text.to_mut().replace_range(end - 1..end, ")");
+                    } else {
+                        // No space for an opening paren: terminate the standalone block.
+                        let separator = if tail.trim_start().starts_with(';') {
+                            " "
+                        } else {
+                            ";"
+                        };
+                        text.to_mut().replace_range(end - 1..end, separator);
+                    }
+                    changed = true;
+                }
+                if node.child_count() == 0 && !node.is_extra() && !node.is_missing() {
+                    match node.kind() {
+                        "struct" | "enum" | "trait" => type_header = true,
+                        "{" | "where" => type_header = false,
+                        _ => {}
+                    }
+                    if type_header
+                        && node.kind() == "="
+                        && let Some(error) = node.parent().filter(Node::is_error)
+                        && let Some(param) = error
+                            .parent()
+                            .filter(|n| n.kind() == "type_parameter")
+                            .or_else(|| {
+                                error
+                                    .prev_named_sibling()
+                                    .filter(|n| n.kind() == "type_parameter")
+                            })
+                    {
+                        // Parse a generic default as one more type bound; hash the original '='.
+                        let sep = if param.has_child_kind(":") { "+" } else { ":" };
+                        text.to_mut().replace_range(range, sep);
+                        changed = true;
+                    } else if after_let && node.kind() == "assert" {
+                        // Keep the pattern distinct from a plain let without shifting offsets.
+                        text.to_mut().replace_range(node.byte_range(), "!     ");
+                        changed = true;
+                    } else if matches!(node.kind(), "test" | "prop")
+                        && node.parent().is_some_and(|p| p.has_error())
+                    {
+                        let rest = skip_trivia(&text[node.end_byte()..]);
+                        if let Some(title) = padded_title(rest) {
+                            let start = text.len() - rest.len();
+                            text.to_mut()
+                                .replace_range(start..start + title.len(), &title);
+                            changed = true;
+                        }
+                    }
+                    after_let = node.kind() == "let";
+                }
+                true
+            });
+            if !changed {
+                break;
+            }
+            tree = parse_input(&grammar, &text)?.0;
+        }
+        // Use the same interpolation tree for references, verifier bodies and labels.
+        if let Some(expanded) = references::expose_interpolations(&tree, &text)
+            && let Some((parsed, _)) = parse_input(&grammar, &expanded)
+            && (tree.root_node().has_error() || !parsed.root_node().has_error())
+        {
+            return Some(parsed);
+        }
+        Some(tree)
+    }
+
+    fn syntax(&self) -> &'static SyntaxRules {
+        &SyntaxRules {
+            comment_kinds: &["line_comment", "doc_comment"],
+            label_scope_kinds: &["fn_item", "test_item"],
+            anonymous_scope_kinds: &["closure"],
+            hidden_literal_kinds: &[
+                "string_content",
+                "escape_sequence",
+                "raw_string",
+                "block_string",
+                "bytes_string",
+                "c_string",
+                "char",
+            ],
+            signature_mode: |kind| match kind {
+                DeclKind::TypeAlias => SignatureMode::TypeExpr,
+                _ => SignatureMode::Contract,
+            },
+            hash_contract: Some(|node, source| hash_tokens(node, source, true)),
+            hash_body: Some(|node, source| hash_tokens(node, source, false)),
+        }
+    }
+
+    fn extract(&self, file: &RepoPath, source: &str, tree: &Tree) -> Extracted<()> {
+        let default = if file.starts_with("std/") { "std" } else { "" };
+        self.extract_in(file, source, tree, default)
+    }
+}
+
+impl BloodLang {
+    fn extract_in(
+        self,
+        file: &RepoPath,
+        source: &str,
+        tree: &Tree,
+        default: &'static str,
+    ) -> Extracted<()> {
+        let path = Path::new(file.as_str());
+        let mut out = SpanBuilder::new(self.syntax(), path, String::new(), source);
+        let root = tree.root_node();
+        let mut namespace = default.to_owned();
+        let local = local_companions(root, source, default);
+        let mut tests = Vec::new();
+        for item in root.named_child_iter().filter(|n| !n.is_extra()) {
+            if item.kind() == "namespace_item" {
+                // A namespace scopes declarations, but isn't a definition of a same-named type.
+                namespace = identifiers(item, source).join("::");
+                continue;
+            }
+            let (module, name) =
+                declaration_name(item, source, &namespace, local.contains(&item.id()));
+            if item.kind() == "test_item" {
+                tests.push((item, module, name));
+                continue;
+            }
+            push_declaration(&mut out, item, &module, &name, true);
+            if matches!(
+                item.kind(),
+                "service_item" | "layer_item" | "trait_item" | "impl_item"
+            ) {
+                let public = !item.has_child_eq(source, "visibility", "priv");
+                for member in item
+                    .named_child_iter()
+                    .filter(|n| matches!(n.kind(), "fn_item" | "const_item"))
+                {
+                    let member_name = identifiers(member, source).join("::");
+                    push_declaration(
+                        &mut out,
+                        member,
+                        &module,
+                        &qualify(&name, &member_name),
+                        public,
+                    );
+                }
+            }
+        }
+        // A title can have the same slug as the function it verifies, in either order.
+        if tests.is_empty() {
+            return Extracted::new(out.finish(), ());
+        }
+        let mut names: BTreeSet<_> = out
+            .spans_mut()
+            .iter()
+            .filter(|s| !s.is_import())
+            .map(|s| s.canonical_name().into_owned())
+            .collect();
+        for (test, module, slug) in tests {
+            let mut name = slug.clone();
+            let mut n = 1;
+            while !names.insert(qualify(&module, &name)) {
+                name = if n == 1 {
+                    qualify("test", &slug)
+                } else {
+                    format!("test::{slug}_{n}")
+                };
+                n += 1;
+            }
+            push_declaration(&mut out, test, &module, &name, true);
+        }
+        Extracted::new(out.finish(), ())
+    }
+}
+
+fn identifier<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+    if node.is_missing() || !matches!(node.kind(), "identifier" | "raw_identifier") {
+        return None;
+    }
+    Some(node.text(source).trim_start_matches("r#"))
+}
+
+fn skip_trivia(mut src: &str) -> &str {
+    src = src.trim_start();
+    while src.starts_with("//") {
+        src = src
+            .split_once(['\r', '\n'])
+            .map_or("", |(_, rest)| rest.trim_start());
+    }
+    src
+}
+
+fn raw_string_len(text: &str) -> Option<usize> {
+    let rest = text.strip_prefix('r')?;
+    let hashes = &rest[..rest.bytes().take_while(|&b| b == b'#').count()];
+    let inner = rest[hashes.len()..].strip_prefix('"')?;
+    Some(3 + 2 * hashes.len() + inner.find(&format!("\"{hashes}"))?)
+}
+
+// Grammar 0.1 requires an ordinary string. Mask delimiters, not newlines or source positions.
+fn padded_title(text: &str) -> Option<String> {
+    if let Some(len) = raw_string_len(text) {
+        let inner = text[1..len - 1].replace(['"', '\\', '$'], " ");
+        return Some(format!("\"{inner}\""));
+    }
+    let (rest, block) = match text.strip_prefix("\"\"\"") {
+        Some(rest) => (rest, true),
+        None => (text.strip_prefix('"')?, false),
+    };
+    let mut chars = rest.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '"' if block && rest[i..].starts_with("\"\"\"") => {
+                let inner = rest[..i].replace(['"', '\\', '$'], " ");
+                return Some(format!("\"  {inner}  \""));
+            }
+            '"' if !block => {
+                let title = &text[..i + 2];
+                return title.contains('$').then(|| title.replace('$', " "));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+// Manifests and test titles are data. Decode escapes, but never evaluate interpolation.
+fn literal(node: Node<'_>, src: &str) -> Option<String> {
+    if !matches!(node.kind(), "raw_string" | "string" | "block_string") {
+        return None;
+    }
+    let text = node.text(src);
+    if let Some(raw) = text.strip_prefix('r') {
+        return Some(strip_quotes(raw.trim_matches('#')).to_owned());
+    }
+    let content = if let Some(block) = text.strip_prefix("\"\"\"") {
+        // The closing line defines the margin, not the least-indented content line.
+        let block = block
+            .strip_suffix("\"\"\"")?
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        let mut lines = block.split('\n');
+        lines.next()?;
+        let margin = lines.next_back()?;
+        let lines = lines
+            .map(|line| {
+                line.strip_prefix(margin)
+                    .or_else(|| margin.starts_with(line).then_some(""))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Cow::Owned(lines.join("\n"))
+    } else {
+        Cow::Borrowed(strip_quotes(text))
+    };
+    let mut value = String::new();
+    let mut chars = content.chars().peekable();
+    while let Some(ch) = chars.next() {
+        value.push(match ch {
+            '$' if chars.next_if_eq(&'$').is_some() => '$',
+            '\\' => match chars.next()? {
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                '0' => '\0',
+                'x' => char::from(
+                    (chars.next()?.to_digit(16)? * 16 + chars.next()?.to_digit(16)?) as u8,
+                ),
+                'u' if chars.next_if_eq(&'{').is_some() => {
+                    let digits: String = chars.by_ref().take_while(|&c| c != '}').collect();
+                    char::from_u32(u32::from_str_radix(&digits, 16).ok()?)?
+                }
+                c => c,
+            },
+            c => c,
+        });
+    }
+    Some(value)
+}
+
+fn identifiers<'a>(node: Node<'_>, source: &'a str) -> Vec<&'a str> {
+    node.named_child_iter()
+        .filter_map(|child| {
+            let id = match child.kind() {
+                "path_segment" | "type_segment" => child.first_named()?,
+                _ => child,
+            };
+            identifier(id, source)
+        })
+        .collect()
+}
+
+// A lowercase owner can itself be a forward-declared companion. Don't publish an
+// absolute name while the declaration could still bind to its lexical namespace.
+fn local_companions(root: Node<'_>, source: &str, default: &str) -> BTreeSet<usize> {
+    struct Candidate {
+        namespace: String,
+        written: String,
+        full: String,
+        owner: bool,
+        id: usize,
+    }
+
+    let mut namespace = default.to_owned();
+    let mut types = BTreeSet::new();
+    let mut local = BTreeSet::new();
+    let mut pending = Vec::new();
+    for item in root.named_child_iter().filter(|n| !n.is_extra()) {
+        if item.kind() == "namespace_item" {
+            namespace = identifiers(item, source).join("::");
+            continue;
+        }
+        let owner = matches!(
+            item.kind(),
+            "struct_item" | "enum_item" | "trait_item" | "service_item"
+        ) || (item.kind() == "type_item" && item.has_child_kind("where"));
+        let parts = identifiers(item, source);
+        if parts.len() > 1
+            && !namespace.is_empty()
+            && !parts[0].starts_with(|c: char| c.is_ascii_uppercase())
+        {
+            let written = parts.join("::");
+            pending.push(Candidate {
+                namespace: namespace.clone(),
+                full: qualify(&namespace, &written),
+                written,
+                owner,
+                id: item.id(),
+            });
+        } else if owner {
+            types.insert(qualify(&namespace, &parts.join("::")));
+        }
+    }
+    pending.sort_by(|a, b| (&a.namespace, &a.written).cmp(&(&b.namespace, &b.written)));
+    while !pending.is_empty() {
+        let possible: BTreeSet<_> = pending
+            .iter()
+            .filter(|p| p.owner)
+            .flat_map(|p| [p.written.clone(), p.full.clone()])
+            .collect();
+        let before = pending.len();
+        pending.retain(|p| {
+            let (key, _) = p.full.rsplit_once("::").unwrap();
+            let relative = types.contains(key);
+            if relative {
+                local.insert(p.id);
+            } else if possible.contains(key) {
+                return true;
+            }
+            if p.owner {
+                types.insert(if relative { &p.full } else { &p.written }.clone());
+            }
+            false
+        });
+        if before == pending.len() {
+            // Follow the owners to a cycle and release its lexical first, not a dependent.
+            let mut chain = Vec::new();
+            let mut i = 0;
+            while !chain.contains(&i) {
+                chain.push(i);
+                let (key, _) = pending[i].full.rsplit_once("::").unwrap();
+                i = pending
+                    .iter()
+                    .position(|p| p.owner && (p.full == key || p.written == key))
+                    .unwrap();
+            }
+            let cycle = chain.iter().skip_while(|&&j| j != i);
+            types.insert(pending.remove(*cycle.min().unwrap()).written);
+        }
+    }
+    local
+}
+
+fn array_length(literal: &str) -> String {
+    let raw = literal
+        .split('u')
+        .next()
+        .unwrap()
+        .replace('_', "")
+        .to_ascii_lowercase();
+    let (digits, radix) = match raw.get(..2) {
+        Some("0x") => (&raw[2..], 16),
+        Some("0b") => (&raw[2..], 2),
+        Some("0o") => (&raw[2..], 8),
+        _ => (raw.as_str(), 10),
+    };
+    u32::from_str_radix(digits, radix).map_or(raw, |n| n.to_string())
+}
+
+fn grouping(node: Node<'_>) -> bool {
+    node.kind() == "primary"
+        || (matches!(node.kind(), "tuple_type" | "tuple_expr")
+            && !node.has_child_kind(",")
+            && node.named_child_iter().filter(|n| !n.is_extra()).count() == 1)
+}
+
+fn ungroup(mut node: Node<'_>) -> Node<'_> {
+    while grouping(node) {
+        let Some(inner) = node.first_named() else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
+// Use Blood's Trait_for_Type marker, including concrete type arguments.
+fn impl_slug(ty: Node<'_>, source: &str) -> String {
+    let generics: Vec<_> = ty
+        .parent()
+        .into_iter()
+        .flat_map(NodeExt::named_child_iter)
+        .filter(|n| n.kind() == "type_parameters")
+        .flat_map(NodeExt::named_child_iter)
+        .filter_map(|p| identifier(p.child_by_field_name("name")?, source))
+        .collect();
+    let mut parts = Vec::new();
+    let mut fallback = false;
+    ty.walk_preorder(|n| {
+        if n.is_extra() {
+            return false;
+        }
+        match n.kind() {
+            "view_type"
+            | "fn_type"
+            | "closure_type"
+            | "single_closure_type"
+            | "pipe_closure_type"
+            | "dyn_type"
+            | "dollar_hole" => {
+                fallback = true;
+                return false;
+            }
+            "type_segment"
+                if n.prev_named_sibling().is_none()
+                    && n.has_child_kind("type_arguments")
+                    && n.first_named().is_some_and(|id| id.text(source) == "simd") =>
+            {
+                fallback = true;
+                return false;
+            }
+            "type_arguments"
+                if n.parent()
+                    .and_then(NodeExt::first_named)
+                    .and_then(|id| identifier(id, source))
+                    != Some("buf")
+                    && n.named_child_iter().filter(|t| !t.is_extra()).all(|t| {
+                        generics.contains(&ungroup(t).text(source).trim_start_matches("r#"))
+                    }) =>
+            {
+                return false;
+            }
+            "type_segment"
+                if n.text(source).trim_start_matches("r#") == "std"
+                    && n.prev_named_sibling().is_none()
+                    && n.next_named_sibling().is_some() =>
+            {
+                return false;
+            }
+            "tuple_type" => match n.named_child_iter().filter(|n| !n.is_extra()).count() {
+                0 => parts.push("unit".into()),
+                1 if !n.has_child_kind(",") => {}
+                count => parts.push(format!("tuple{count}")),
+            },
+            "slice_type" => parts.push("slice".into()),
+            "array_type" => {
+                parts.push("array".into());
+                if let Some(len) = n.named_child_iter().filter(|t| !t.is_extra()).nth(1) {
+                    parts.push(array_length(len.text(source)));
+                }
+            }
+            "primary" if n.parent().is_some_and(|p| p.kind() == "array_type") => return false,
+            "scalar_type" | "number" | "self_type" => parts.push(n.text(source).to_owned()),
+            _ => {
+                if let Some(id) = identifier(n, source) {
+                    parts.push(id.to_owned());
+                }
+            }
+        }
+        true
+    });
+    if fallback && ty.parent().and_then(|p| p.child_by_field_name("trait")) == Some(ty) {
+        // The compiler drops all arguments if any can't be represented in a marker.
+        let path = identifiers(ungroup(ty), source);
+        return path.strip_prefix(&["std"]).unwrap_or(&path).join("_");
+    }
+    parts.join("_")
+}
+
+fn declaration_name(
+    item: Node<'_>,
+    source: &str,
+    namespace: &str,
+    local: bool,
+) -> (String, String) {
+    if item.kind() == "test_item" {
+        let title = item
+            .child_by_field_name("name")
+            .and_then(|n| literal(n, source))
+            .unwrap_or_default();
+        let mut slug = title
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("_")
+            .to_lowercase();
+        if slug.is_empty() {
+            slug.push_str("test");
+        }
+        return (namespace.to_owned(), slug);
+    }
+    if item.kind() == "impl_item"
+        && let (Some(tr), Some(ty)) = (
+            item.child_by_field_name("trait"),
+            item.child_by_field_name("type"),
+        )
+    {
+        let tr = impl_slug(tr, source);
+        let ty = impl_slug(ty, source);
+        return (namespace.to_owned(), format!("{tr}_for_{ty}"));
+    }
+    let parts = identifiers(item, source);
+    // Pair.new is relative to the namespace; api.Pair.new and api.fetch are absolute.
+    let last = parts.len().saturating_sub(1);
+    let split = if local
+        || (!namespace.is_empty()
+            && parts
+                .first()
+                .is_some_and(|p| p.starts_with(|c: char| c.is_ascii_uppercase())))
+    {
+        0
+    } else {
+        // Only a real companion owner can shorten an explicit namespace.
+        last
+    };
+    let module = if split == 0 {
+        namespace.to_owned()
+    } else {
+        parts[..split].join("::")
+    };
+    (module, parts[split..].join("::"))
+}
+
+fn push_declaration(
+    out: &mut SpanBuilder<'_>,
+    node: Node<'_>,
+    module: &str,
+    qualified: &str,
+    owner_public: bool,
+) {
+    let test = node.kind() == "test_item";
+    let kind = match node.kind() {
+        "fn_item" if qualified.contains("::") => DeclKind::Method,
+        "fn_item" | "test_item" => DeclKind::Function,
+        "struct_item" => DeclKind::Struct,
+        "enum_item" => DeclKind::Enum,
+        "trait_item" => DeclKind::Trait,
+        "service_item" => DeclKind::Interface,
+        "layer_item" if node.child_by_field_name("bundle").is_none() => DeclKind::Class,
+        "type_item" | "bundle_item" | "layer_item" => DeclKind::TypeAlias,
+        "const_item" => DeclKind::Const,
+        _ => return,
+    };
+    let name = qualified.rsplit("::").next().unwrap();
+    if name.is_empty() {
+        return;
+    }
+    let source = out.source();
+    let body = implementation(node);
+    let boundary = body.or_else(|| node.child_iter().find(|c| c.kind() == "{"));
+    let public = owner_public && !test && !node.has_child_eq(source, "visibility", "priv");
+    // Bare private items and service/trait operations are visible to namespace siblings.
+    let sibling = !public
+        && !test
+        && node.parent().is_some_and(|parent| match parent.kind() {
+            "source_file" => identifiers(node, source).len() == 1,
+            "service_item" | "trait_item" => true,
+            _ => false,
+        });
+    let mut spec = DeclSpec::new(node, kind, name)
+        .body(body)
+        .qualified(qualified.to_owned())
+        .module_path(module.to_owned())
+        .public(public)
+        .restricted(sibling)
+        .test(test)
+        .test_entry(test);
+    let end = boundary.map_or(node.end_byte(), |n| n.start_byte());
+    let mut header = String::new();
+    let mut header_hash = blake3::Hasher::new();
+    let mut last: Option<Node<'_>> = None;
+    // Normalize gaps between tokens only. Blood strings can contain literal newlines.
+    node.walk_preorder(|n| {
+        if n.start_byte() >= end || n.is_extra() {
+            return false;
+        }
+        if n.child_count() > 0 && n.kind() != "string" {
+            return true;
+        }
+        if let Some(prev) = last
+            && prev.end_byte() < n.start_byte()
+        {
+            if let Some(gap) = significant_gap(prev, n, source.as_bytes()) {
+                hash_token(&mut header_hash, gap.as_bytes());
+                header.push_str(gap);
+            } else {
+                header.push(' ');
+            }
+        }
+        if n.kind() == "string" && !test && n.has_child_kind("interpolation_expression") {
+            hash_token(
+                &mut header_hash,
+                hash_tokens(n, source.as_bytes(), false).as_bytes(),
+            );
+        } else {
+            hash_token(&mut header_hash, token_bytes(n, source.as_bytes()));
+        }
+        header.push_str(n.text(source));
+        last = Some(n);
+        false
+    });
+    header.truncate(header.trim_end_matches([';', '=']).trim_end().len());
+    if body.is_some() && default_operation(node) {
+        header.push_str(" { … }");
+        hash_token(&mut header_hash, b"{}");
+    }
+    spec.header_hash = Some(header_hash.finalize());
+    spec.signature = Some(NormalizedSignature::from_normalized(header));
+    out.push_decl(spec);
+}
+
+// The grammar also labels foreign and intrinsic bindings as bodies. Both are contracts.
+fn implementation(node: Node<'_>) -> Option<Node<'_>> {
+    node.body().filter(|body| body.kind() == "block")
+}
+
+fn default_operation(node: Node<'_>) -> bool {
+    node.parent()
+        .is_some_and(|p| matches!(p.kind(), "service_item" | "trait_item"))
+}
+
+// Only bare parameter lists can also parse as bitwise ORs. A single untyped
+// parameter needs a same-line closing bar: a\n|b\n|c remains a chain of ORs.
+fn pipe_parameters(mut token: Node<'_>) -> bool {
+    let mut count = 0;
+    loop {
+        let Some(mut next) = std::iter::once(token)
+            .chain(token.ancestors())
+            .find_map(|n| n.next_sibling())
+        else {
+            return false;
+        };
+        while let Some(child) = next.child(0) {
+            next = child;
+        }
+        let newline = next.start_position().row != token.end_position().row;
+        match next.kind() {
+            "identifier" | "raw_identifier" if count == 0 || token.kind() == "," || newline => {
+                count += 1
+            }
+            "," if count != 0 => {}
+            "|" => return count > 1 || (count == 1 && !newline),
+            _ if next.is_extra() => {}
+            _ => return false,
+        }
+        token = next;
+    }
+}
+
+// The grammar parses both a pattern test and a line-leading is(x) call as binary_expr.
+fn is_call(op: Node<'_>, source: &[u8]) -> bool {
+    source.get(op.end_byte()) == Some(&b'(')
+        && op
+            .parent()
+            .and_then(|p| p.child_by_field_name("left"))
+            .is_some_and(|left| left.end_position().row != op.start_position().row)
+}
+
+// Spell contextual names as raw identifiers so they never hash like prefix operators.
+fn token_bytes<'s>(node: Node<'_>, source: &'s [u8]) -> &'s [u8] {
+    match (node.kind(), &source[node.byte_range()]) {
+        ("identifier", b"fail") => b"r#fail",
+        ("identifier", b"try") => b"r#try",
+        ("identifier", b"defer") => b"r#defer",
+        ("identifier", b"errdefer") => b"r#errdefer",
+        (_, text) => text,
+    }
+}
+
+fn significant_gap(prev: Node<'_>, node: Node<'_>, source: &[u8]) -> Option<&'static str> {
+    let gap = &source[prev.end_byte()..node.start_byte()];
+    if gap.is_empty() {
+        return None;
+    }
+    let newline = gap.contains(&b'\n') || gap.contains(&b'\r');
+    if node.kind() == "." && prev.kind() == "assert" {
+        return Some(if newline { "\n" } else { " " });
+    }
+    if !newline {
+        return None;
+    }
+    if matches!(prev.kind(), "break" | "return") {
+        return (!matches!(node.kind(), ")" | "]" | "}" | ";" | ",")).then_some("\n");
+    }
+    let next =
+        || std::iter::successors(node.next_sibling(), Node::next_sibling).find(|n| !n.is_extra());
+    // A newline before a tight minus starts another expression: [4 - 1] vs [4\n-1].
+    let separates = match node.kind() {
+        "is" => is_call(node, source),
+        "-" | "|" => {
+            node.parent().is_some_and(|p| p.kind() == "binary_expr")
+                && next().is_some_and(|n| n.start_byte() == node.end_byte())
+                && (node.kind() == "-" || pipe_parameters(node))
+        }
+        // Only an implicit variant or struct literal can begin with a new-line dot.
+        "." if !next()
+            .is_some_and(|n| matches!(source.get(n.start_byte()), Some(b'A'..=b'Z' | b'{'))) =>
+        {
+            false
+        }
+        "(" | "[" | "{" | "." => {
+            node.parent().is_some_and(|p| {
+                (p.start_byte() == node.start_byte() && p.kind() != "block")
+                    || p.kind() == "construct_expr"
+                    || (p.kind() == "block"
+                        && p.parent().is_some_and(|g| g.kind() == "call_block_expr"))
+            }) && prev
+                .ancestors()
+                .take_while(|p| p.end_byte() == prev.end_byte())
+                .any(|p| {
+                    matches!(
+                        p.kind(),
+                        "primary" | "path" | "applied_head" | "block" | "closure"
+                    ) || p.kind().ends_with("_expr")
+                })
+        }
+        _ => false,
+    };
+    separates.then_some("\n")
+}
+
+// Contracts include fields, variants, refinements and default availability, not implementations.
+fn hash_tokens<'tree>(root: Node<'tree>, source: &[u8], contract: bool) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new();
+    let mut previous = None;
+    // Test names are literal data, even when they look like interpolated strings.
+    let title = root
+        .child_by_field_name("name")
+        .filter(|_| root.kind() == "test_item");
+    let mut token = |node: Node<'tree>| {
+        if node.is_extra() || (contract && matches!(node.kind(), "let_member" | "defer_statement"))
+        {
+            return false;
+        }
+        if contract
+            && let Some(parent) = node.parent().filter(|p| {
+                matches!(p.kind(), "fn_item" | "test_item") && implementation(*p) == Some(node)
+            })
+        {
+            if default_operation(parent) {
+                hash_token(&mut hash, b"{}");
+            }
+            return false;
+        }
+        if node.child_count() == 0 || Some(node) == title {
+            // Recovery borrows the space before a trailing block as an opening parenthesis.
+            if node.kind() == "(" && source[node.byte_range()].trim_ascii().is_empty() {
+                return false;
+            }
+            if let Some(gap) = previous.and_then(|prev| significant_gap(prev, node, source)) {
+                hash_token(&mut hash, gap.as_bytes());
+            }
+            previous = Some(node);
+            hash_token(&mut hash, token_bytes(node, source));
+            return false;
+        }
+        true
+    };
+    // Members inherit their owner's bounds and target restrictions.
+    if contract
+        && let Some(owner) = root.parent().filter(|p| {
+            matches!(
+                p.kind(),
+                "impl_item" | "service_item" | "trait_item" | "layer_item"
+            )
+        })
+    {
+        for part in owner.child_iter().take_while(|n| n.kind() != "{") {
+            part.walk_preorder(&mut token);
+        }
+    }
+    root.walk_preorder(token);
+    hash.finalize()
+}

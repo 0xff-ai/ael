@@ -57,6 +57,7 @@ ael.Component("ael_langs") {
     preserves = [ref.invariant("language_pack_isolation")]
     uses = [
         ref.component("ael_ast")
+        ref.component("ael_lang_blood")
         ref.component("ael_lang_c")
         ref.component("ael_lang_csharp")
         ref.component("ael_lang_gdscript")
@@ -84,6 +85,7 @@ impl.Bind(ref.component("ael_langs")) {
 }
 
 _lang_packs = [
+    "ael_lang_blood"
     "ael_lang_c", "ael_lang_cuda", "ael_lang_csharp", "ael_lang_gdscript", "ael_lang_go", "ael_lang_java", "ael_lang_luau", "ael_lang_python", "ael_lang_rust"
     "ael_lang_solidity"
     "ael_lang_typescript"
@@ -111,6 +113,17 @@ ael.Component("ael_project_npm") {
 impl.Bind(ref.component("ael_project_npm")) {
     code = [impl.glob("crates/ael-project-npm/**")]
 }
+
+ael.Component("ael_lang_blood") {
+    title = "Blood language pack"
+    statement = "Indexes Blood declarations and named tests by namespace and resolves qualified references to code and package dependencies."
+    parent = ref.component("ael_langs")
+    visibility = "internal"
+    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
+    forbids = _forbid_others("ael_lang_blood", ["ael_project_npm"])
+}
+
+impl.Bind(ref.component("ael_lang_blood")) {code = [impl.glob("crates/ael-lang-blood/**")]}
 
 ael.Component("ael_lang_c") {
     title = "C language pack"
@@ -511,7 +524,7 @@ ael.Component("tree_sitter") {
 }
 
 impl.Bind(ref.component("tree_sitter")) {
-    code = [impl.package("tree-sitter"), impl.package("tree-sitter-c"), impl.package("tree-sitter-cuda"), impl.package("tree-sitter-c-sharp"), impl.package("tree-sitter-gdscript"), impl.package("tree-sitter-go"), impl.package("tree-sitter-java"), impl.package("tree-sitter-luau"), impl.package("tree-sitter-python"), impl.package("tree-sitter-rust"), impl.package("tree-sitter-solidity"), impl.package("tree-sitter-typescript")]
+    code = [impl.package("tree-sitter"), impl.package("fcg-tree-sitter-blood"), impl.package("tree-sitter-c"), impl.package("tree-sitter-cuda"), impl.package("tree-sitter-c-sharp"), impl.package("tree-sitter-gdscript"), impl.package("tree-sitter-go"), impl.package("tree-sitter-java"), impl.package("tree-sitter-luau"), impl.package("tree-sitter-python"), impl.package("tree-sitter-rust"), impl.package("tree-sitter-solidity"), impl.package("tree-sitter-typescript")]
 }
 
 ael.Component("kcl_runner") {
