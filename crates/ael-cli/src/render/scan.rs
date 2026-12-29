@@ -24,6 +24,11 @@ impl ScanTemplate<'_> {
             && (!matches!(section, "hotspots" | "cochange") || self.report.git.has_usable_history())
     }
 
+    /// The path may still exist: tests and unindexed files are not counted.
+    fn path_has_no_files(&self) -> bool {
+        self.report.path_prefix.is_some() && self.report.file_count == 0
+    }
+
     fn omitted_units(&self) -> usize {
         self.report.manifests.units.len() - self.report.build_units.total
     }

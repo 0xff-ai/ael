@@ -920,6 +920,17 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
         &["2 units omitted"],
         &["crates/billing"],
     );
+    let no_files = "No indexed production file is under this path.";
+    assert_md(&render::scan(&scoped), &[], &[no_files]);
+    for path in ["missing", "tests"] {
+        let empty = engine
+            .scan_report(&ScanOptions {
+                path: Some(path.to_owned()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_md(&render::scan(&empty), &[no_files], &[]);
+    }
     let file_scan = engine
         .scan_jsonl(&ScanOptions {
             path: Some("crates/journal/src/manager.rs".into()),

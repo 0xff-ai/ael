@@ -1,5 +1,8 @@
 # AEL scan ({{ report.file_count }} files, {{ report.total_lines }} LOC, grouped by `{{ report.group_by }}`{% if let Some(p) = report.path_prefix %}, path `{{ p }}`{% endif %})
-{% if let Some(fidelity) = report.fidelity %}{% if let Some(banner) = fidelity.warning_banner() %}
+{% if self.path_has_no_files() %}
+No indexed production file is under this path.
+{% endif %}
+{%- if let Some(fidelity) = report.fidelity %}{% if let Some(banner) = fidelity.warning_banner() %}
 {{ banner }}
 {% endif %}{% endif %}
 **Languages:** {% if report.languages.is_empty() %}none{% else %}{{ report.languages.join(", ") }}{% endif %} {% if self.show("groups") %}| **Public:** {{ report.public_type_count }} types, {{ report.public_fn_count }} fns{% endif %}{% if report.uses_history() || !report.git.disabled %} | **Git:** {% if report.uses_history() %}{{ super::git_status(report.git) }}{% else %}history skipped{% endif %}{% endif %}
