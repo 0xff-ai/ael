@@ -792,10 +792,7 @@ fn local_companions(
                     .child_by_field_name("name")
                     .and_then(|id| identifier(id, source))
                 {
-                    let default = param
-                        .child_iter()
-                        .skip_while(|t| t.text(source) != "=")
-                        .find(|t| t.is_named() && !t.is_extra())
+                    let default = type_default(param, source)
                         .and_then(|ty| facts.type_site(ty, source, &params));
                     params.push((name, default));
                 }
@@ -904,6 +901,13 @@ fn ungroup(mut node: Node<'_>) -> Node<'_> {
         node = inner;
     }
     node
+}
+
+fn type_default<'t>(param: Node<'t>, source: &str) -> Option<Node<'t>> {
+    param
+        .child_iter()
+        .skip_while(|t| t.text(source) != "=")
+        .find(|t| t.is_named() && !t.is_extra())
 }
 
 fn type_parameters(item: Node<'_>) -> impl Iterator<Item = Node<'_>> {

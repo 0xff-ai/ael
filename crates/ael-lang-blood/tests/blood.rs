@@ -121,6 +121,8 @@ fn generic_defaults_reference_types_without_creating_new_parameters() {
         trait Echo<T: Key = Id> { fn echo(x: T) -> T }
         struct Pair<T = app.Cell<Id>, U = Id> { left: T, right: U }
         struct Data<T = [u8; 4]> { value: T }
+        struct Ordered<T = Id, Id = u64, Other = Id> { first: T, next: Id, last: Other }
+        fn keep<Key: Key>(move x: Key) -> Key { x }
     "#;
     let i = REGISTRY.test_index(&[
         (
@@ -134,7 +136,10 @@ fn generic_defaults_reference_types_without_creating_new_parameters() {
         .file_imports("cell.blood")
         .map(|s| s.import_ref().unwrap().specifier.as_str())
         .collect();
-    assert_eq!(names, ["Id", "Key", "Id", "app.Cell", "Id", "Id"]);
+    assert_eq!(
+        names,
+        ["Id", "Key", "Id", "app.Cell", "Id", "Id", "Id", "Key"]
+    );
     assert_eq!(i.imports("cell.blood")[0], ["types.blood"]);
 }
 
@@ -1344,6 +1349,53 @@ fn escaped_primitives_only_select_a_declaration_when_qualified() {
 }
 
 #[test]
+fn trait_heads_use_item_lookup_even_when_the_name_is_generic_or_primitive() {
+    let file = "impl.blood";
+    let i = REGISTRY.test_index(&[
+        (
+            "traits.blood",
+            "namespace p; pub trait T {} pub trait str {}",
+        ),
+        (
+            file,
+            "namespace p
+            impl<T> T for [T] {}
+            impl str for u64 {}
+            fn keep<S: str>(move x: S) -> S { x }
+            fn keep2<S: r#str>(move x: S) -> S { x }
+            fn ordinary(x: str) {}",
+        ),
+    ]);
+    let sites: Vec<_> = i
+        .file_imports(file)
+        .map(ael_ast::SymbolSpan::start_line)
+        .collect();
+    assert_eq!(sites, [2, 3, 4, 5]);
+    assert_eq!(i.imports(file), vec![vec!["traits.blood"]; 4]);
+}
+
+#[test]
+fn layer_services_and_service_defaults_use_item_lookup() {
+    let i = REGISTRY.test_index(&[
+        (
+            "services.blood",
+            "namespace p
+            pub service r#str { fn now() -> u64 }
+            pub service Counter default r#u64 { fn get() -> u64 }",
+        ),
+        (
+            "layers.blood",
+            "namespace p; pub layer r#u64: Counter, r#str {
+            fn get() -> u64 { 2 }
+            fn now() -> u64 { 1 }
+        }",
+        ),
+    ]);
+    assert_eq!(i.imports("services.blood"), [vec!["layers.blood"]]);
+    assert_eq!(i.imports("layers.blood"), vec![vec!["services.blood"]; 2]);
+}
+
+#[test]
 fn generic_types_shadow_only_their_own_scope() {
     let i = REGISTRY.test_index(&[
         ("pose.blood", "namespace app; struct Pose {}"),
@@ -1391,6 +1443,7 @@ fn forwarded_failure_markers_are_not_references_to_a_type_named_e() {
             fn run(f: || -> bool fails E) -> bool fails E { f()? }
             fn forward(f: (() -> bool fails E)) -> bool fails { E, Fault } { f()? }
             fn plain() fails { E } { fail E {} }
+            service Runner { fn apply(f: () -> bool fails E) fails { E } }
         "#,
         ),
     ]);
@@ -1398,6 +1451,7 @@ fn forwarded_failure_markers_are_not_references_to_a_type_named_e() {
         i.imports("run.blood"),
         [
             vec!["fault.blood"],
+            vec!["error.blood"],
             vec!["error.blood"],
             vec!["error.blood"]
         ]

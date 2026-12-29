@@ -207,7 +207,14 @@ fn forwarded_failure(node: Node<'_>) -> bool {
         && parent
             .parent()
             .filter(|n| n.kind() == "fails_clause")
-            .and_then(|clause| clause.parent()?.child_by_field_name("parameters"))
+            .and_then(|clause| clause.parent())
+            .filter(|owner| {
+                owner.kind() == "fn_item"
+                    && !owner
+                        .parent()
+                        .is_some_and(|p| matches!(p.kind(), "service_item" | "trait_item"))
+            })
+            .and_then(|owner| owner.child_by_field_name("parameters"))
             .is_some_and(|params| {
                 params
                     .named_child_iter()
@@ -261,7 +268,9 @@ pub(super) fn collect(
             .with_flags(ImportFlags::INLINE)
             .with_flags(ImportFlags::DYNAMIC_NAMES);
         // Effect rows and bundles name whole items, never fields of a constant.
-        if node.kind() == "type_path" || node.parent().is_some_and(|p| p.kind() == "brace_list") {
+        if matches!(node.kind(), "type_path" | "scalar_type")
+            || node.parent().is_some_and(|p| p.kind() == "brace_list")
+        {
             import.mode = LookupMode::Type;
         }
         import.member_scope = impl_body.filter(|body| node.end_byte() <= body.start);
@@ -312,7 +321,7 @@ pub(super) fn collect(
                         .child_by_field_name("name")
                         .and_then(|n| identifier(n, src))
                     {
-                        type_params.push((name, scope.clone()));
+                        type_params.push((name, param.start_byte(), scope.clone()));
                     }
                 }
             }
@@ -376,9 +385,18 @@ pub(super) fn collect(
             })
         };
         let generic = |name: &str| {
-            type_params
-                .iter()
-                .any(|(p, scope)| name == *p && scope.contains(&node.start_byte()))
+            type_params.iter().any(|(p, declared, scope)| {
+                if name != *p || !scope.contains(&node.start_byte()) {
+                    return false;
+                }
+                let Some(param) = node.ancestors().find(|n| n.kind() == "type_parameter") else {
+                    return true;
+                };
+                // A default sees preceding parameters only.
+                *declared < param.start_byte()
+                    || super::type_default(param, src)
+                        .is_none_or(|d| node.start_byte() < d.start_byte())
+            })
         };
         match node.kind() {
             "dollar_hole" => {
@@ -481,6 +499,24 @@ pub(super) fn collect(
                         ["derive" | "deriver" | "attrs" | "uses"]
                     )
                 });
+            }
+            // Service, default layer and trait heads name items, unlike their type arguments.
+            "type_path" | "scalar_type"
+                if item.child_by_field_name("trait") == Some(node)
+                    || node
+                        .parent()
+                        .is_some_and(|p| matches!(p.kind(), "layer_item" | "service_item"))
+                    || node.ancestors().find(|p| !grouping(*p)).is_some_and(|p| {
+                        p.kind() == "type_parameter"
+                            && super::type_default(p, src)
+                                .is_none_or(|d| node.start_byte() < d.start_byte())
+                    }) =>
+            {
+                if node.kind() == "scalar_type" {
+                    record(node, &[node.text(src)]);
+                } else {
+                    record(node, &identifiers(node, src));
+                }
             }
             "type_path" => {
                 let parts = identifiers(node, src);
