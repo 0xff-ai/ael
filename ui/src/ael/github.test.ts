@@ -248,4 +248,31 @@ describe('GitHub spec files', () => {
       message: 'Could not reach GitHub: Failed to fetch',
     });
   });
+
+  it('refuses a specification over the size limit before downloading any file', async () => {
+    const mebibyte = 1024 * 1024;
+    const requested = stubSpec(
+      [
+        { path: '.ael/kcl.mod', size: 3 * mebibyte },
+        { path: '.ael/system.k', size: 2 * mebibyte + 1 },
+      ],
+      async () => new Response(''),
+    );
+
+    const error = await captureError(() => fetchGithubSpecFiles(COMMIT));
+
+    expect(error).toMatchObject({ status: 413, code: 'spec_too_large' });
+    expect(requested).toEqual([]);
+  });
+
+  it('counts the downloaded bytes of files listed without a size', async () => {
+    stubSpec(
+      [{ path: '.ael/kcl.mod', size: 0 }, { path: '.ael/system.k' }],
+      async () => new Response(new Uint8Array(3 * 1024 * 1024)),
+    );
+
+    const error = await captureError(() => fetchGithubSpecFiles(COMMIT));
+
+    expect(error).toMatchObject({ status: 413, code: 'spec_too_large' });
+  });
 });

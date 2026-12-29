@@ -160,6 +160,16 @@ function isSpecInputPath(path: string): boolean {
   return leaf === 'kcl.mod' || leaf === 'kcl.mod.lock';
 }
 
+function checkTotalBytes(totalBytes: number): void {
+  if (totalBytes > MAX_TOTAL_BYTES) {
+    throw new GithubFetchError(
+      413,
+      'spec_too_large',
+      'Specification files exceed the 5 MiB browser compilation limit.',
+    );
+  }
+}
+
 /**
  * Fetch every `.ael/` specification file for a pinned public GitHub commit.
  * Returns a map from repo-relative path (e.g. `.ael/kcl.mod`, `.ael/system.k`) to UTF-8 bytes.
@@ -207,6 +217,9 @@ export async function fetchGithubSpecFiles(
     );
   }
 
+  // A listing may omit sizes, so the downloaded bytes are counted as well.
+  checkTotalBytes(entries.reduce((total, entry) => total + (entry.size ?? 0), 0));
+
   let totalBytes = 0;
   const files: Record<string, Uint8Array> = {};
   await Promise.all(
@@ -223,13 +236,7 @@ export async function fetchGithubSpecFiles(
       }
       const bytes = new Uint8Array(await res.arrayBuffer().catch(unreachable));
       totalBytes += bytes.byteLength;
-      if (totalBytes > MAX_TOTAL_BYTES) {
-        throw new GithubFetchError(
-          413,
-          'spec_too_large',
-          'Specification files exceed the 5 MiB browser compilation limit.',
-        );
-      }
+      checkTotalBytes(totalBytes);
       files[entry.path] = bytes;
     }),
   );
