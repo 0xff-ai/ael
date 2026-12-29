@@ -87,19 +87,16 @@ fn parse_input(grammar: &tree_sitter::Language, source: &str) -> Option<Tree> {
                 true
             });
         }
+        if !changed && tree.root_node().has_error() {
+            changed = ungroup_item_heads(&tree, &mut text, grammar);
+        }
         if !changed {
             tree.root_node().walk_preorder(|node| {
                 if node.kind() == "tuple_expr"
                     && let Some(head) = grouped_constructor(tree.root_node(), node, &text)
                 {
                     // Blank the grouping only. The constructor starts at the real identifier.
-                    for range in [
-                        node.start_byte()..head.start_byte(),
-                        head.end_byte()..node.end_byte(),
-                    ] {
-                        let bare = text[range.clone()].replace(['(', ')'], " ");
-                        text.to_mut().replace_range(range, &bare);
-                    }
+                    blank_group(&mut text, node.byte_range(), head.byte_range());
                     changed = true;
                 }
                 // Only a layer member can put a cleanup action on the following line.
@@ -134,6 +131,86 @@ fn parse_input(grammar: &tree_sitter::Language, source: &str) -> Option<Tree> {
             return Some(tree);
         }
     }
+}
+
+fn blank_group(
+    text: &mut Cow<'_, str>,
+    group: std::ops::Range<usize>,
+    head: std::ops::Range<usize>,
+) {
+    for range in [group.start..head.start, head.end..group.end] {
+        let bare = text[range.clone()].replace(['(', ')'], " ");
+        text.to_mut().replace_range(range, &bare);
+    }
+}
+
+// Grouping a service can put the entire layer inside ERROR. Locate the head by
+// its tokens, then parse it as a type so we never strip a tuple or type argument.
+fn ungroup_item_heads(
+    tree: &Tree,
+    text: &mut Cow<'_, str>,
+    grammar: &tree_sitter::Language,
+) -> bool {
+    let mut layer = false;
+    let mut expect_path = false;
+    let mut depth = 0;
+    let mut group = None;
+    let mut changed = false;
+    tree.root_node().walk_preorder(|node| {
+        if expect_path && node.kind() == "type_parameters" {
+            return false;
+        }
+        if node.child_count() != 0 || node.is_extra() || node.is_missing() {
+            return true;
+        }
+        let kind = node.kind();
+        if depth == 0 {
+            if kind == "("
+                && (expect_path
+                    || node.ancestors().any(|list| {
+                        list.kind() == "brace_list"
+                            && list
+                                .parent()
+                                .is_some_and(|p| matches!(p.kind(), "bundle_item" | "layer_item"))
+                    }))
+            {
+                group = Some(node.start_byte());
+            }
+            match kind {
+                "layer" => layer = true,
+                "{" | "=" => layer = false,
+                _ => {}
+            }
+            expect_path = matches!(kind, "impl" | "default") || layer && matches!(kind, ":" | ",");
+        }
+        if kind == "(" {
+            depth += 1;
+        } else if kind == ")" && depth > 0 {
+            depth -= 1;
+            if depth == 0
+                && let Some(start) = group.take()
+            {
+                let range = start..node.end_byte();
+                let prefix = "type T = ";
+                let probe = format!("{prefix}{}", &text[range.clone()]);
+                if let Some(parsed) = parse_tree(grammar, &probe)
+                    && !parsed.root_node().has_error()
+                    && let Some(ty) = parsed
+                        .root_node()
+                        .first_named()
+                        .and_then(|n| n.child_by_field_name("value"))
+                    && let head = ungroup(ty)
+                    && matches!(head.kind(), "type_path" | "scalar_type")
+                {
+                    let at = |pos| start + pos - prefix.len();
+                    blank_group(text, range, at(head.start_byte())..at(head.end_byte()));
+                    changed = true;
+                }
+            }
+        }
+        true
+    });
+    changed
 }
 
 // A same-line brace can construct (Packet) { value } or (Package) { ... }.

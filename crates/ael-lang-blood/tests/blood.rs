@@ -1440,6 +1440,57 @@ fn layer_services_and_service_defaults_use_item_lookup() {
 }
 
 #[test]
+fn grouped_bundle_entries_keep_their_reference_positions() {
+    let i = REGISTRY.test_index(&[
+        (
+            "providers.blood",
+            "namespace p
+            pub layer Wall: Clock { fn now() -> u64 { 123 } }
+            pub layer Timer: Ticker { fn tick() -> u64 { 321 } }",
+        ),
+        (
+            "host.blood",
+            "namespace p
+            pub layer Clocks = {
+                (Wall)
+                ((p.Timer))
+            }
+            pub bundle Modern = { ((Wall)), (Timer) }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    assert_eq!(i.imports("host.blood"), vec![vec!["providers.blood"]; 4]);
+    assert_eq!(i.file_imports("host.blood").nth(1).unwrap().start_line(), 4);
+}
+
+#[test]
+fn grouped_trait_service_and_default_heads_preserve_arguments_and_member_anchors() {
+    let file = "impl.blood";
+    let i = REGISTRY.test_index(&[
+        (
+            "api.blood",
+            "namespace p; pub trait Draw<T> { fn draw(x: Self) -> u64 }
+            pub service Clock { fn now() -> u64 }
+            pub service Extra default ((Live)) { fn score() -> u64 }",
+        ),
+        (
+            file,
+            "namespace p
+            layer Live: (Clock), ((Extra)) {
+                fn now() -> u64 { 1 }
+                fn score() -> u64 { 2 }
+            }
+            impl<T> ((Draw<T>)) for (T, u32) { fn draw(x: Self) -> u64 { 3 } }",
+        ),
+    ]);
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    assert_eq!(i.resolve("p.Live.score").count(), 1);
+    assert_eq!(i.resolve("p.Draw_for_tuple2_T_u32.draw").count(), 1);
+    assert_eq!(i.imports(file), vec![vec!["api.blood"]; 3]);
+    assert_eq!(i.imports("api.blood"), [vec![file]]);
+}
+
+#[test]
 fn generic_types_shadow_only_their_own_scope() {
     let i = REGISTRY.test_index(&[
         ("pose.blood", "namespace app; struct Pose {}"),
