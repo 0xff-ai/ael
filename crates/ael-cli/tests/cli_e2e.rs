@@ -257,6 +257,14 @@ fn diff_pr_comment_preserves_the_breaking_gate() {
     .exits(1);
     assert!(out.stdout().starts_with(marker));
     ael!(root, "diff", "--base", "HEAD", "--pr-comment", "--json").exits(2);
+
+    let target = "missing-dir/review.md";
+    let unwritable = ael!(root, "diff", "--base", "HEAD", "--pr-comment-out", target).run();
+    assert_ne!(unwritable.code(), 0, "{unwritable}");
+    assert!(
+        unwritable.stderr().contains("missing-dir/review.md"),
+        "{unwritable}"
+    );
 }
 
 #[test]

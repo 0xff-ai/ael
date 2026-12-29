@@ -1083,7 +1083,8 @@ fn dispatch(
             }
             let report = call_or_local(root, use_daemon, &CliDiffRequest { base, head })?;
             if let Some(path) = pr_comment_out {
-                std::fs::write(path, render::pr_comment(&report))?;
+                std::fs::write(&path, render::pr_comment(&report))
+                    .with_context(|| format!("writing {}", path.display()))?;
             }
             write_report(out, json, true, &report, || {
                 if pr_comment {
