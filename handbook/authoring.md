@@ -69,6 +69,8 @@ An external fact often has a consequence for your code. Record that separately: 
 
 Give a `Component` a distinct responsibility or dependency boundary. A logical parent can leave ownership to its children. They inherit its `forbids` and can use `visibility = "internal"` to stay private to that parent. A broad glob like `src/plugins/**` suits a subsystem that grows by adding siblings. A catch-all owner for leftover files hides missing boundaries.
 
+Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.component("etcd")`, and bind its packages with `impl.package`.
+
 Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, lifecycle, derivation or consistency affects a correct edit.
 
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.

@@ -25,8 +25,8 @@ fn vault(#[case] gap: &str) -> anyhow::Result<()> {
     let spec = kcl(r#"
 ael.Component("core") { title="Vault", statement="Vault", forbids=[ref.component("app"),ref.component("forge")] }
 ael.Component("app") { title="App", statement="App", forbids=[ref.component("oz")] }
-ael.Component("oz") { title="Oz", statement="Contracts", external=True }
-ael.Component("forge") { title="Forge", statement="Test", external=True }
+ael.Extern("oz") { title="Oz", statement="Contracts" }
+ael.Extern("forge") { title="Forge", statement="Test" }
 ael.Operation(ref.component("core"),"deposit") { title="Deposit", statement="Deposit", preserves=[ref.invariant("owner")] }
 ael.Invariant("owner") { title="Owner", category="safety", statement="Owner only", scope=[ref.component("core").operation("deposit")] }
 impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
@@ -230,7 +230,7 @@ impl.Bind(ref.component("app")) { code = [impl.glob("packages/app/contracts/**")
             _ => format!("impl.package('{pkg}')"),
         };
         spec += &format!(
-            "\nael.Component('{id}') {{ title='{id}', statement='External', external=True }}\nimpl.Bind(ref.component('{id}')) {{ code=[{names}] }}\n"
+            "\nael.Extern('{id}') {{ title='{id}', statement='External' }}\nimpl.Bind(ref.component('{id}')) {{ code=[{names}] }}\n"
         );
     }
 

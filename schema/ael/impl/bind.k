@@ -51,7 +51,7 @@ schema File:
         len(purpose) > 0 if purpose, "File purpose must be non-empty when specified"
 
 schema Package:
-    """External package, crate, or module specifier (`impl.package(...)`) for an external `Component`."""
+    """External package, crate, or module specifier (`impl.package(...)`) for an `Extern`."""
     kind: "package" = "package"
     name: str # Package, crate, or module specifier (e.g. `"@tanstack/react-query"`).
     purpose?: str # What this external dependency provides. Write it here, not in the entity `description`, so the note stays tied to its anchor.
@@ -98,7 +98,7 @@ label = lambda tag: str, purpose: str = "" -> Label {
     }
 }
 
-# Construct an external `Package` specifier for an external `Component`'s `impl.Bind.code` (e.g. `impl.package("@tanstack/react-query")`).
+# Construct an external `Package` specifier for an `Extern`'s `impl.Bind.code` (e.g. `impl.package("@tanstack/react-query")`).
 package = lambda name: str, purpose: str = "" -> Package {
     Package {
         name = name
@@ -130,7 +130,7 @@ schema Bind[ref: ael.Ref]:
     ```
     """
     target: ael.Ref = ref
-    code?: [Symbol | Label | File | Glob | Package] # What in the codebase realizes this entity. Internal `Component`s accept `impl.glob`, `impl.file`, and `impl.symbol`; external `Component`s accept `impl.package`; `Interface`, `State`, `Operation`, and `Flow` accept `impl.symbol`, `impl.file`, and `impl.label`. Component code globs claim repo files; unclaimed files fail `bind/unbound-file`.
+    code?: [Symbol | Label | File | Glob | Package] # What in the codebase realizes this entity. A `Component` accepts `impl.glob`, `impl.file`, and `impl.symbol`; an `Extern` accepts `impl.package`; `Interface`, `State`, `Operation`, and `Flow` accept `impl.symbol`, `impl.file`, and `impl.label`. Component code globs claim repo files; unclaimed files fail `bind/unbound-file`.
     verifiers?: [Symbol | Label | File] # Tests, property tests, benchmarks, or proofs that verify this entity. A symbol resolves in any indexed file, ignored test files included, and a file anchor may name any file in the repository. A label is looked up only in files that are not ignored, and only in those claimed by the components tied to this entity when there are any.
     gaps?: [Gap] # May coexist with `verifiers` to describe partial coverage.
 

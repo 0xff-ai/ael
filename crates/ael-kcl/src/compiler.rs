@@ -18,8 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ael_model::{
-    Change, Diagnostic, Entity, EntityKey, Graph, ImplBinding, PackId, Rule, SecurityBinding,
-    Severity, SourceLoc, SystemContext, Term, Workspace, WorkspaceContext, normalize_context_key,
+    Change, Diagnostic, Entity, EntityKey, EntityKind, Graph, ImplBinding, PackId, Rule,
+    SecurityBinding, Severity, SourceLoc, SystemContext, Term, Workspace, WorkspaceContext,
+    normalize_context_key,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
@@ -576,6 +577,8 @@ const ENTITIES: Collection = Collection {
     schema: "ael.Entity",
     output: "entities",
 };
+/// Ids of every `ael.Extern` in [`ENTITIES`], including instances of repo-local subclasses.
+const EXTERN_IDS: &str = "extern_ids";
 const IMPL_BINDS: Collection = Collection {
     module: "ael.impl",
     schema: "impl.Bind",
@@ -608,6 +611,10 @@ fn live_collector(packs: &BTreeSet<PackId>) -> String {
         }
         let _ = writeln!(bundle, "    {output} = {schema}.instances(True)");
     }
+    let _ = writeln!(
+        bundle,
+        "    {EXTERN_IDS} = [e.id for e in ael.Extern.instances(True)]"
+    );
     bundle.push_str("}\n");
     imports + &bundle
 }
@@ -780,7 +787,14 @@ impl PreparedWorkspace {
                     .terms
                     .extend(arr.into_iter().map(|v| (v, dir.clone(), dir_loc.clone())));
             }
-            if let Some(Value::Array(arr)) = obj.remove(ENTITIES.output) {
+            if let Some(Value::Array(mut arr)) = obj.remove(ENTITIES.output) {
+                let extern_ids: BTreeSet<String> = obj
+                    .remove(EXTERN_IDS)
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .context("decoding `ael.Extern` ids from KCL output")?
+                    .unwrap_or_default();
+                mark_externs(&mut arr, &extern_ids, entity_by_loc, &dir_loc, diagnostics);
                 combined.entities.extend(arr);
             }
             if let Some(Value::Array(arr)) = obj.remove(IMPL_BINDS.output) {
@@ -1016,6 +1030,47 @@ impl LiveEvalBundle {
             impl_binds,
             security_binds,
         })
+    }
+}
+
+/// Set `external` on every raw component, `true` iff its id is in `extern_ids`.
+///
+/// No built-in schema has a field named `external`. A repo-local subclass that declares one would
+/// have its value overwritten, so that is reported as [`Rule::SpecSchema`].
+fn mark_externs(
+    entities: &mut [Value],
+    extern_ids: &BTreeSet<String>,
+    entity_by_loc: &BTreeMap<SourceLoc, EntityKey>,
+    fallback_loc: &SourceLoc,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for raw in entities.iter_mut().filter_map(Value::as_object_mut) {
+        if raw.get("kind").and_then(Value::as_str) != Some(EntityKind::Component.as_str()) {
+            continue;
+        }
+        let Some(id) = raw.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let external = extern_ids.contains(id);
+        let id = id.to_owned();
+        if raw.insert("external".to_owned(), external.into()).is_some() {
+            let declared = entity_by_loc
+                .iter()
+                .find(|(_, key)| key.kind == EntityKind::Component && key.id.as_str() == id);
+            let mut diag = Diagnostic::new(
+                Rule::SpecSchema,
+                format!(
+                    "`component.{id}` sets the reserved field `external`. Declare a dependency outside this repository with `ael.Extern`."
+                ),
+            )
+            .with_loc(Some(
+                declared.map_or_else(|| fallback_loc.clone(), |(loc, _)| loc.clone()),
+            ));
+            if let Some((_, key)) = declared {
+                diag = diag.with_entity(key.clone());
+            }
+            diagnostics.push(diag);
+        }
     }
 }
 

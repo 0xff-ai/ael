@@ -478,7 +478,7 @@
         "crates::ael-engine::tests::it::session_and_security::warm_baseline_check_invalidates_when_a_change_base_ref_moves": {
           "file": "crates/ael-engine/tests/it/session_and_security.rs",
           "signature_hash": "81509c2e140465065def459353def9e0a3921f20518169cca0da4761cdd785cf",
-          "body_hash": "a22de283807a1cd1687a5f873b6aeabcd4dfd30480c98b0da35004b3231f30e7"
+          "body_hash": "2059c65d343622c85ba3650cf57bc1f7a2dc6009f86ad24824743132fd51c50f"
         }
       }
     },

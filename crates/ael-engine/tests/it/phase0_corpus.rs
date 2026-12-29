@@ -221,7 +221,7 @@ fn corpus(
     let public = file != RS && !file.ends_with(".py");
     let mut r = setup("**/secret/**", if public { ALLOWED } else { "" }, files);
     if file.ends_with(".c") {
-        let io = "ael.Component('stdio.h') { title='IO',statement='Standard IO.',external=True }";
+        let io = "ael.Extern('stdio.h') { title='IO',statement='Standard IO.' }";
         r.spec("io.k", &kcl(io));
     }
     r.write(file, initial);

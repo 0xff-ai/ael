@@ -360,9 +360,9 @@ fn root_shadow() {
     let r = boundary(
         "app/**",
         "code = [impl.glob('local/**')]",
-        r#"ael.Component("outside") {title="Outside",statement="External package.",external=True}
+        r#"ael.Extern("outside") {title="Outside",statement="External package."}
 impl.Bind(ref.component("outside")) {code = [impl.package("pkg")]}
-ael.Component("vendor.h") {title="Header",statement="External header.",external=True}"#,
+ael.Extern("vendor.h") {title="Header",statement="External header."}"#,
     );
     fixture!(r,
         "app/main.py" => "import pkg",

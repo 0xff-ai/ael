@@ -42,7 +42,7 @@
           }
         },
         {
-          "match": "\\b(ael)\\.(Component|Interface|State)\\b",
+          "match": "\\b(ael)\\.(Component|Extern|Interface|State)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
             "2": { "name": "entity.name.type.architecture.ael" }

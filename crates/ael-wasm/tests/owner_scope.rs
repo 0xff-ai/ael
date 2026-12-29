@@ -313,7 +313,7 @@ ael.Component("vault") {
     title = "Vault", statement = "Holds credentials."
     parent = ref.component("modules")
 }
-ael.Component("external") { title = "External", statement = "External dependency.", external = True }
+ael.Extern("external") { title = "External", statement = "External dependency." }
 impl.Bind(ref.component("modules")) { code = [impl.glob("src/modules/**")] }
 impl.Bind(ref.component("vault")) { code = [impl.glob("src/modules/vault/**")] }
 ael.Operation(ref.component("vault"), "read") { title = "Read", statement = "Read key." }

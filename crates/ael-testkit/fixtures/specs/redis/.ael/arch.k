@@ -2,8 +2,7 @@
 import ael
 import ael.ref
 
-ael.Component("os_kernel") {
-    external = True
+ael.Extern("os_kernel") {
     runtime = "linux_posix"
     title = "OS kernel"
     statement = "OS kernel providing epoll/kqueue, copy-on-write fork(), and fsync()."
