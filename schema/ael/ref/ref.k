@@ -10,13 +10,13 @@ requirement = lambda slug: str -> ael.RequirementRef { ael.RequirementRef { id =
 # Build a typed `InvariantRef` for `ael.Invariant("<slug>")`.
 invariant = lambda slug: str -> ael.InvariantRef { ael.InvariantRef { id = slug } }
 
-# Build a typed `ComponentRef` for `ael.Component("<slug>")` or `ael.Extern("<slug>")` (exposes `.operation()`, `.state()`). In `Component.forbids` only, say why the dependency is prohibited: `per` when it follows from a recorded `Requirement`, `Invariant` or `Decision`, `reason` for a local explanation, or both.
-component = lambda slug: str, reason: str = Undefined, per: ael.RequirementRef | ael.InvariantRef | ael.DecisionRef = Undefined -> ael.ComponentRef {
-    ael.ComponentRef { id = slug, reason = reason, per = per }
+# Build a typed `ComponentRef` for `ael.Component("<slug>")` or `ael.Extern("<slug>")` (exposes `.operation()`, `.state()`). In `Component.forbids` only, say why the dependency is prohibited: `per` when it follows from a recorded `Requirement`, `Invariant` or `Decision`, `reason` for a local explanation, or both. In `Component.uses` only, say why the component depends on this one with `purpose`.
+component = lambda slug: str, reason: str = Undefined, per: ael.RequirementRef | ael.InvariantRef | ael.DecisionRef = Undefined, purpose: str = Undefined -> ael.ComponentRef {
+    ael.ComponentRef { id = slug, reason = reason, per = per, purpose = purpose }
 }
 
-# Build a typed `InterfaceRef` for `ael.Interface("<slug>")`.
-interface = lambda slug: str -> ael.InterfaceRef { ael.InterfaceRef { id = slug } }
+# Build a typed `InterfaceRef` for `ael.Interface("<slug>")`. In `Component.uses` only, say why the component depends on it with `purpose`.
+interface = lambda slug: str, purpose: str = Undefined -> ael.InterfaceRef { ael.InterfaceRef { id = slug, purpose = purpose } }
 
 # Build a typed `FlowRef` for `ael.Flow("<slug>")`.
 flow = lambda slug: str -> ael.FlowRef { ael.FlowRef { id = slug } }

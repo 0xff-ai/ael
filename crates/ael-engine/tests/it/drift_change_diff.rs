@@ -2742,3 +2742,43 @@ fn pins_without_signature_text_still_verify_and_stay_unexplained() {
     let message = signature_drift_message(&mut fixture);
     assert_eq!(message.lines().count(), 1, "{message}");
 }
+
+/// A component that uses only interfaces declares no component dependency, so a new import gets no
+/// `arch/undeclared-call` warning. With a component in `uses` the warning fires, and an interface
+/// in `uses` does not cover the component that implements it.
+#[test]
+fn an_interface_in_uses_neither_enables_nor_satisfies_the_undeclared_import_warning() {
+    for (uses, warned) in [
+        (r#"ref.interface("jobs")"#, false),
+        (r#"ref.interface("jobs"), ref.component("clock")"#, true),
+        (r#"ref.interface("jobs"), ref.component("store")"#, false),
+    ] {
+        let mut fixture = DriftFixture::new(
+            &format!(
+                r#"
+ael.Interface("jobs") {{ title = "Jobs", statement = "Accepts jobs.", mechanism = "api" }}
+ael.Component("clock") {{ title = "Clock", statement = "Tells the time." }}
+ael.Component("store") {{ title = "Store", statement = "Stores jobs.", implements = [ref.interface("jobs")] }}
+ael.Component("api") {{ title = "API", statement = "Submits jobs.", uses = [{uses}] }}
+impl.Bind(ref.component("store")) {{ code = [impl.glob("src/store.rs")] }}
+impl.Bind(ref.component("api")) {{ code = [impl.glob("src/api.rs")] }}
+"#
+            ),
+            &[
+                ("src/lib.rs", "pub mod api;\npub mod store;\n"),
+                ("src/store.rs", "pub fn put() {}\n"),
+                ("src/api.rs", "pub fn submit() {}\n"),
+            ],
+        );
+        fixture.repo.write(
+            "src/api.rs",
+            "use crate::store::put;\npub fn submit() { put() }\n",
+        );
+        let report = fixture.diff(&GitRev::head());
+        let found = report
+            .drift_findings
+            .iter()
+            .any(|finding| finding.rule == Rule::ArchUndeclaredCall);
+        assert_eq!(found, warned, "{uses}: {:?}", report.drift_findings);
+    }
+}

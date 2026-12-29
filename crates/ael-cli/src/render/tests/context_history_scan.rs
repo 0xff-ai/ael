@@ -106,9 +106,7 @@ ael.Component("keyspace") { title = "Fixture", statement = "Keyspace." }
 ael.Component("rdb") {
     title = "Fixture", statement = "Snapshot writer."
     implements = [ref.interface("rdb_format")]
-    uses = [ael.Use(ref.component("keyspace")) {
-        purpose = "Peer-only purpose should stay compact when rdb is not root."
-    }]
+    uses = [ref.component("keyspace", purpose = "Peer-only purpose should stay compact when rdb is not root.")]
 }
 
 ael.Operation(ref.component("rdb"), "bgsave") {
@@ -131,11 +129,8 @@ ael.Component("replication") {
     title = "Fixture", statement = "Primary-to-replica streaming."
     uses = [
         ref.component("keyspace"),
-        ael.Use(ref.component("rdb")) {
-            purpose = "Streams full RDB snapshots on PSYNC2 fallback."
-            via = [ref.interface("rdb_format")]
-            parts = [ref.component("rdb").operation("bgsave")]
-        }
+        ref.component("rdb", purpose = "Streams full RDB snapshots on PSYNC2 fallback."),
+        ref.interface("rdb_format", purpose = "Encodes the snapshot sent to a replica.")
     ]
 }
 
@@ -172,38 +167,40 @@ ael.Flow("charge_flow") {
         &[("src/api.rs", "pub fn handle() -> usize { 1 }\n")],
     );
 
-    // `Use.via`/`Use.parts` pull the referenced part and interface, never their own hops.
+    // `uses` pulls the interface, and never the operations or invariants of a used component.
     let env = inspect(
         &mut engine,
         &["component.replication"],
         ContextOptions::default(),
     );
     let pulled = present(&env);
-    assert!(pulled.contains(&key(EntityKind::Operation, "rdb::bgsave")));
     assert!(pulled.contains(&key(EntityKind::Interface, "rdb_format")));
+    assert!(!pulled.contains(&key(EntityKind::Operation, "rdb::bgsave")));
     assert!(!pulled.contains(&key(EntityKind::Operation, "rdb::internal_flush")));
     assert!(!pulled.contains(&key(EntityKind::Invariant, "rdb_internal_inv")));
-    let rdb_use = env.component_deps[&key(EntityKind::Component, "replication")]
+    let targets: Vec<_> = env.component_deps[&key(EntityKind::Component, "replication")]
         .uses
         .iter()
-        .find(|u| u.target.key() == key(EntityKind::Component, "rdb"))
-        .expect("declared use edge");
-    assert_eq!((rdb_use.via.len(), rdb_use.parts.len()), (1, 1));
+        .map(|entry| entry.key().to_string())
+        .collect();
     assert_eq!(
-        rdb_use.via[0].key(),
-        key(EntityKind::Interface, "rdb_format")
-    );
-    assert_eq!(
-        rdb_use.parts[0].key(),
-        key(EntityKind::Operation, "rdb::bgsave")
+        targets,
+        [
+            "component.keyspace",
+            "component.rdb",
+            "interface.rdb_format"
+        ]
     );
     let md = render::context(&env);
-    assert_md(&md, &["via: `interface.rdb_format`"], &[]);
-    assert_md(&md, &["parts: `operation.rdb::bgsave`"], &[]);
+    let purposes = [
+        "component.rdb — Streams full RDB snapshots on PSYNC2 fallback.",
+        "interface.rdb_format — Encodes the snapshot sent to a replica.",
+    ];
+    assert_md(&md.replace('`', ""), &purposes, &[]);
     assert_md(&md, &[], &["Peer-only purpose"]);
     let graph = engine.cached_workspace().expect("workspace").graph.clone();
     let show = render_show_query(&graph, "replication");
-    assert_md(&show, &["parts: operation.rdb::bgsave]"], &[]);
+    assert_md(&show, &purposes, &[]);
 
     // `per` never widens the first hop, and both `context` and `show` annotate it.
     let billing = inspect(

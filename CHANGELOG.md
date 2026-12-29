@@ -104,6 +104,17 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Breaking:** `ael.Use` and `consumes` on `ael.Component` are gone, and `uses`
+  takes over both. It lists components and interfaces, each with an optional
+  `purpose`: `ref.component("etcd", purpose = "Stores cluster objects.")` or
+  `ref.interface("cni", purpose = "Configures pod networking.")`. Move the
+  entries of `consumes` and `via` to `uses`, and drop `parts`. `ael check`
+  rejects leftovers at their line and `purpose` outside `uses`, but no longer
+  checks that the used component implements the interface. An interface in `uses`
+  does not permit an import of the component that implements it. In JSON reports,
+  an entry is the reference itself with `purpose` beside its `id`, and the
+  `consumes` and `uses_part` relations are gone. `ael diff` cannot compare
+  against a revision that still declares either.
 - **Breaking:** `visibility` on `ael.Component`, with the `arch/visibility` rule.
   AEL checked it only between declarations in the spec, never against imports.
   Delete the field and any waiver of the rule. `ael check` rejects a leftover

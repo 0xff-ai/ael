@@ -4,7 +4,7 @@ use std::str::FromStr;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use crate::entity::{ModelParseError, UsePart};
+use crate::entity::ModelParseError;
 use crate::rules::RuleRunner;
 use crate::rules::taint::{FlowState, Taint, TaintSolver};
 use crate::*;
@@ -390,8 +390,8 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         })),
         (K::Component, "storage", json!({
             "parent": null, "external": false, "runtime": "tokio",
-            "uses": [rc("fs")], "forbids": [rc("net")], "implements": [ri("kv_api")],
-            "consumes": [ri("disk_io")], "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
+            "uses": [rc("fs"), ri("disk_io")], "forbids": [rc("net")], "implements": [ri("kv_api")],
+            "satisfies": [rreq("req_durability")], "preserves": [rinv("inv_wal")]
         })),
         (K::Interface, "kv_api", json!({ "mechanism": "api", "compatibility": "semver", "delivery": "at_least_once", "preserves": [rinv("inv_wal")] })),
         (K::State, "wal_log", json!({
@@ -576,23 +576,22 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
         assert_eq!(round_trip::<ComponentForbid>(forbid.clone()), forbid);
     }
 
-    let rich_use = json!({
-        "target": rc("storage"),
-        "purpose": "Persist data",
-        "via": [ri("kv_api")],
-        "parts": [ro("write"), rs("data")]
-    });
-    assert_eq!(round_trip::<ComponentUse>(rich_use.clone()), rich_use);
-    assert!(
-        serde_json::from_value::<ComponentUse>(rich_use)
-            .unwrap()
-            .has_context()
-    );
-    assert!(
-        !serde_json::from_value::<ComponentUse>(rc("storage"))
-            .unwrap()
-            .has_context()
-    );
+    // `purpose` is an optional field of a component or interface reference.
+    for (kind, bare) in [("component", rc("storage")), ("interface", ri("storage"))] {
+        assert_eq!(round_trip::<ComponentUse>(bare.clone()), bare);
+        assert!(
+            !serde_json::from_value::<ComponentUse>(bare)
+                .unwrap()
+                .has_context()
+        );
+        let explained = json!({ "kind": kind, "id": "storage", "purpose": "Persist data" });
+        assert_eq!(round_trip::<ComponentUse>(explained.clone()), explained);
+        assert!(
+            serde_json::from_value::<ComponentUse>(explained)
+                .unwrap()
+                .has_context()
+        );
+    }
 
     // Untagged decoding must surface the inner validation error, not a blanket variant mismatch.
     for (needle, err) in [
@@ -609,20 +608,15 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
             ),
         ),
         (
-            "Use.parts",
+            "Component.uses must reference a component or interface",
+            decode_error::<ComponentUse>(ro("rdb::bgsave")),
+        ),
+        (
+            "`purpose` must be non-empty",
             decode_error::<ComponentUse>(
-                json!({ "target": rc("rdb"), "parts": [ri("rdb_format")] }),
+                json!({ "kind": "component", "id": "rdb", "purpose": "   " }),
             ),
         ),
-        (
-            "Use must declare",
-            decode_error::<ComponentUse>(json!({ "target": rc("rdb") })),
-        ),
-        (
-            "Use purpose must be non-empty",
-            decode_error::<ComponentUse>(json!({ "target": rc("rdb"), "purpose": "   " })),
-        ),
-        ("Use.parts", decode_error::<UsePart>(ri("rdb_format"))),
         (
             "Step must declare",
             decode_error::<Step>(json!({ "target": rc("card_vault") })),
@@ -2208,224 +2202,121 @@ fn challenged_assumptions_and_apply_waivers() {
     assert_eq!(invalid_waivers.len(), 1, "{invalid_waivers:#?}");
 }
 
-#[test]
-fn component_use_rules_and_target_keyed_diff() {
-    // A bare ref stays a bare ref.
-    let bare: ComponentUse = serde_json::from_value(rc("rdb")).unwrap();
-    assert!(bare.is_bare());
-    assert_eq!(wire(&bare), rc("rdb"));
-
-    // A valid Use referencing a child-subtree interface and owned parts passes with zero errors.
+/// `api` and `store` components, the `jobs` interface that `store` implements, and `caller` with
+/// the given `uses`. An operation of `caller` calls one of `store`.
+fn uses_graph(uses: &serde_json::Value) -> Graph {
     let ent = make_entity;
-    let cmp_persistence = ent(K::Component, "persistence", json!({}));
-    let cmp_rdb = ent(
-        K::Component,
-        "rdb",
-        json!({ "parent": rc("persistence"), "implements": [ri("rdb_format")] }),
-    );
-    let cmp_secret_internal = ent(
-        K::Component,
-        "rdb_internal",
-        json!({ "parent": rc("persistence") }),
-    );
-    let cmp_other = ent(
-        K::Component,
-        "other",
-        json!({ "implements": [ri("other_api")] }),
-    );
-    let iface_rdb = ent(K::Interface, "rdb_format", json!({ "mechanism": "format" }));
-    let iface_other = ent(K::Interface, "other_api", json!({ "mechanism": "api" }));
-    let op_bgsave = ent(
-        K::Operation,
-        "rdb::bgsave",
-        json!({ "component": rc("rdb") }),
-    );
-    let op_internal = ent(
-        K::Operation,
-        "rdb_internal::raw_fd",
-        json!({ "component": rc("rdb_internal") }),
-    );
-    let op_other = ent(
-        K::Operation,
-        "other::ping",
-        json!({ "component": rc("other") }),
-    );
-    let st_shared = ent(
-        K::State,
-        "rdb::snapshot_buf",
-        json!({ "component": rc("rdb"), "guarantees": guarantees(), "access": "shared_read" }),
-    );
-    let st_private = ent(
-        K::State,
-        "rdb::private_lock",
-        json!({ "component": rc("rdb"), "guarantees": guarantees(), "access": "owner_only" }),
-    );
-    let okay_use = json!({
-        "target": rc("persistence"),
-        "purpose": "Streams RDB snapshots from the persistence subtree.",
-        "via": [ri("rdb_format")],
-        "parts": [ro("rdb::bgsave"), rs("rdb::snapshot_buf")],
-    });
-    let cmp_repl_ok = ent(
-        K::Component,
-        "replication",
-        json!({ "uses": [okay_use.clone()] }),
-    );
-
-    let base = vec![
-        cmp_persistence.clone(),
-        cmp_rdb.clone(),
-        cmp_secret_internal.clone(),
-        cmp_other.clone(),
-        iface_rdb.clone(),
-        iface_other.clone(),
-        op_bgsave.clone(),
-        op_internal.clone(),
-        op_other.clone(),
-        st_shared.clone(),
-        st_private.clone(),
-    ];
-    let repl_key = EntityKey::new(K::Component, "replication");
-    let g_ok = Graph::build(
-        [base.clone(), vec![cmp_repl_ok.clone()]].concat(),
+    Graph::build(
+        vec![
+            ent(K::Interface, "jobs", json!({ "mechanism": "api" })),
+            ent(K::Component, "store", json!({ "implements": [ri("jobs")] })),
+            ent(
+                K::Operation,
+                "store::put",
+                json!({ "component": rc("store") }),
+            ),
+            ent(K::Component, "caller", json!({ "uses": uses })),
+            ent(
+                K::Operation,
+                "caller::submit",
+                json!({ "component": rc("caller"), "calls": [ro("store::put")] }),
+            ),
+        ],
         Vec::new(),
-    );
-    assert!(
-        !g_ok.has_errors(),
-        "valid subtree Use should pass without errors: {:#?}",
-        g_ok.diagnostics
-    );
-    let out_rels: BTreeSet<(EdgeRel, EntityKey)> = g_ok
-        .outgoing(&repl_key)
-        .iter()
-        .map(|edge| (edge.rel.clone(), edge.dst.clone()))
-        .collect();
-    for expected in [
-        (EdgeRel::Uses, EntityKey::new(K::Component, "persistence")),
-        (
-            EdgeRel::Consumes,
-            EntityKey::new(K::Interface, "rdb_format"),
-        ),
-        (
-            EdgeRel::UsesPart,
-            EntityKey::new(K::Operation, "rdb::bgsave"),
-        ),
-        (
-            EdgeRel::UsesPart,
-            EntityKey::new(K::State, "rdb::snapshot_buf"),
-        ),
-    ] {
-        assert!(out_rels.contains(&expected), "{expected:?} missing");
-    }
+    )
+}
 
-    // Duplicate target, wrong via, wrong parts, hidden internal part, forbidden descendant part,
-    // and owner_only state part each fire their own rule.
-    let cmp_repl_bad = ent(
-        K::Component,
-        "replication",
-        json!({
-            "uses": [
-                rc("persistence"),
-                {
-                    "target": rc("persistence"),
-                    "purpose": "Duplicate target + invalid via/parts.",
-                    "via": [ri("other_api")],
-                    "parts": [ro("other::ping"), ro("rdb_internal::raw_fd"), rs("rdb::private_lock")]
-                }
-            ],
-            "forbids": [rc("rdb_internal")]
-        }),
-    );
-    let g_bad = Graph::build([base, vec![cmp_repl_bad]].concat(), Vec::new());
-    for (rule, needle) in [
-        (Rule::SpecInvalidDependency, "duplicate `uses`"),
-        (Rule::SpecInvalidDependency, "not implemented"),
-        (Rule::SpecInvalidDependency, "not owned"),
-        (Rule::ArchForbiddenDep, "rdb_internal::raw_fd"),
-        (Rule::ArchStateAccess, "rdb::private_lock"),
+#[test]
+fn an_interface_in_uses_is_an_edge_that_permits_no_call_into_its_implementer() {
+    let caller = key(K::Component, "caller");
+    let undeclared = |graph: &Graph| {
+        graph
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule == Rule::ArchUndeclaredCall)
+            .count()
+    };
+
+    let interface_only = uses_graph(&json!([ri("jobs")]));
+    assert!(interface_only.outgoing(&caller).contains(&Edge {
+        src: caller.clone(),
+        rel: EdgeRel::Uses,
+        dst: key(K::Interface, "jobs"),
+    }));
+    assert_eq!(undeclared(&interface_only), 1);
+
+    let both = uses_graph(&json!([rc("store"), ri("jobs")]));
+    assert_eq!(undeclared(&both), 0);
+    assert!(!both.has_errors(), "{:#?}", both.diagnostics);
+}
+
+#[test]
+fn a_target_listed_twice_in_uses_is_invalid_for_components_and_interfaces() {
+    for (target, constructor) in [
+        (rc("store"), "ref.component(...)"),
+        (ri("jobs"), "ref.interface(...)"),
     ] {
+        let graph = uses_graph(&json!([rc("store"), ri("jobs"), target]));
+        let invalid: Vec<_> = graph
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule == Rule::SpecInvalidDependency)
+            .collect();
+        assert_eq!(invalid.len(), 1, "{invalid:#?}");
         assert!(
-            g_bad
-                .diagnostics
-                .iter()
-                .any(|d| d.rule == rule && d.message.contains(needle)),
-            "expected `{rule}` mentioning `{needle}`: {:#?}",
-            g_bad.diagnostics
+            invalid[0].message.contains("duplicate `uses`")
+                && invalid[0].message.contains(constructor),
+            "{invalid:#?}"
         );
     }
     assert!(!Rule::SpecInvalidDependency.is_waivable());
+}
 
-    // Target-keyed diffing: upgrading a bare ref to an annotated Use, and rewording its purpose,
-    // are both non-breaking, and only the touched field is reported.
-    let amended_fields = |diff: &GraphDiff| -> Vec<String> {
-        diff.changes
+#[test]
+fn uses_diff_reports_each_target_and_is_never_breaking() {
+    let caller = key(K::Component, "caller");
+    let purpose = |text: &str| json!({ "kind": "interface", "id": "jobs", "purpose": text });
+    for (before, after, fields) in [
+        (
+            json!([rc("store")]),
+            json!([rc("store"), ri("jobs")]),
+            vec!["uses[interface.jobs]"],
+        ),
+        (
+            json!([rc("store"), ri("jobs")]),
+            json!([]),
+            vec!["uses[component.store]", "uses[interface.jobs]"],
+        ),
+        (
+            json!([ri("jobs")]),
+            json!([purpose("Submits jobs.")]),
+            vec!["uses[interface.jobs].purpose"],
+        ),
+        (
+            json!([purpose("Submits jobs.")]),
+            json!([purpose("Queues jobs.")]),
+            vec!["uses[interface.jobs].purpose"],
+        ),
+        (
+            json!([rc("store"), ri("jobs")]),
+            json!([ri("jobs"), rc("store")]),
+            vec![],
+        ),
+    ] {
+        let diff = uses_graph(&before).diff(&uses_graph(&after), &[]);
+        assert!(diff.breaking_changes.is_empty(), "{diff:#?}");
+        assert!(diff.contract_text_changes.is_empty(), "{diff:#?}");
+        let amended: Vec<_> = diff
+            .changes
             .iter()
-            .filter_map(|change| match change {
-                EntityChange::Amended { key, fields, .. } if key == &repl_key => Some(
-                    fields
-                        .iter()
-                        .map(|field| field.field.clone())
-                        .collect::<Vec<_>>(),
-                ),
-                _ => None,
+            .flat_map(|change| match change {
+                EntityChange::Amended { key, fields, .. } if *key == caller => fields.as_slice(),
+                other => panic!("{other:?}"),
             })
-            .flatten()
-            .collect()
-    };
-    let small = vec![
-        cmp_persistence.clone(),
-        cmp_rdb.clone(),
-        iface_rdb.clone(),
-        op_bgsave.clone(),
-        st_shared.clone(),
-    ];
-    let g_bare = Graph::build(
-        [
-            small.clone(),
-            vec![ent(
-                K::Component,
-                "replication",
-                json!({ "uses": [rc("persistence")] }),
-            )],
-        ]
-        .concat(),
-        Vec::new(),
-    );
-    let g_rich_small = Graph::build([small.clone(), vec![cmp_repl_ok]].concat(), Vec::new());
-    let diff_upgrade = g_bare.diff(&g_rich_small, &[]);
-    assert!(
-        diff_upgrade.breaking_changes.is_empty(),
-        "upgrading bare ref to ael.Use must be non-breaking: {:#?}",
-        diff_upgrade.breaking_changes
-    );
-    let upgraded = amended_fields(&diff_upgrade);
-    for field in ["purpose", "via", "parts"] {
-        assert!(
-            upgraded.contains(&format!("uses[component.persistence].{field}")),
-            "{upgraded:?}"
-        );
+            .map(|field| field.field.as_str())
+            .collect();
+        assert_eq!(amended, fields, "{before} -> {after}");
     }
-
-    let mut reworded = okay_use;
-    reworded["purpose"] = json!("Updated purpose wording.");
-    let g_edited = Graph::build(
-        [
-            small,
-            vec![ent(
-                K::Component,
-                "replication",
-                json!({ "uses": [reworded] }),
-            )],
-        ]
-        .concat(),
-        Vec::new(),
-    );
-    let diff_edit = g_rich_small.diff(&g_edited, &[]);
-    assert!(diff_edit.breaking_changes.is_empty());
-    assert_eq!(
-        amended_fields(&diff_edit),
-        vec!["uses[component.persistence].purpose"]
-    );
 }
 
 #[test]
@@ -2498,7 +2389,7 @@ fn inherited_forbid_provenance_and_renamed_target_diff() {
         K::Component,
         "net",
         json!({
-            "uses": [{ "target": rc("rdb"), "purpose": "Reads snapshots." }],
+            "uses": [{ "kind": "component", "id": "rdb", "purpose": "Reads snapshots." }],
             "forbids": [rc("rdb")]
         }),
     );
@@ -2518,7 +2409,7 @@ fn inherited_forbid_provenance_and_renamed_target_diff() {
         K::Component,
         "net",
         json!({
-            "uses": [{ "target": rc("snapshotter"), "purpose": "Reads snapshots." }],
+            "uses": [{ "kind": "component", "id": "snapshotter", "purpose": "Reads snapshots." }],
             "forbids": [{ "kind": "component", "id": "snapshotter", "reason": "Documented why forbidden." }]
         }),
     );
@@ -2551,7 +2442,7 @@ fn inherited_forbid_provenance_and_renamed_target_diff() {
         K::Component,
         "net",
         json!({
-            "uses": [{ "target": rc("snapshotter"), "purpose": "Reads snapshots." }]
+            "uses": [{ "kind": "component", "id": "snapshotter", "purpose": "Reads snapshots." }]
         }),
     );
     let diff_removed = g_after_rename.diff(

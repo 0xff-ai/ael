@@ -106,7 +106,7 @@ pub fn show(report: &ShowReport) -> String {
                         let suffix = match e.rel {
                             EdgeRel::Uses => uses_by_target
                                 .get(&e.dst)
-                                .map(|u| format_component_use_context(u, false))
+                                .map(|u| format_component_use_context(u))
                                 .unwrap_or_default(),
                             EdgeRel::Forbids => forbids_by_target
                                 .get(&e.dst)

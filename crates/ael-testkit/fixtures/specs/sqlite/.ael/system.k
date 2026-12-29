@@ -111,8 +111,7 @@ ael.Component("pager") {
     title = "Pager"
     statement = "Page cache, rollback journal, crash recovery, and multi-process OS file locking."
     runtime = "caller_thread"
-    uses = [ref.component("wal"), ref.component("os_vfs")]
-    consumes = [ref.interface("vfs_abi")]
+    uses = [ref.component("wal"), ref.component("os_vfs"), ref.interface("vfs_abi")]
     satisfies = [ref.requirement("acid_transactions"), ref.requirement("zero_config_embedded")]
     preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("no_daemon_process"), ref.invariant("single_writer_serialization")]
 }
@@ -122,9 +121,8 @@ ael.Component("wal") {
     title = "WAL"
     statement = "Write-Ahead Log append path, shared-memory wal-index (-shm), snapshot read marks, and checkpointing."
     runtime = "caller_thread"
-    uses = [ref.component("os_vfs")]
+    uses = [ref.component("os_vfs"), ref.interface("vfs_abi")]
     implements = [ref.interface("wal_file_v1")]
-    consumes = [ref.interface("vfs_abi")]
     satisfies = [ref.requirement("concurrent_readers_in_wal")]
     preserves = [ref.invariant("atomic_commit_on_power_loss"), ref.invariant("no_daemon_process"), ref.invariant("wal_commit_durable"), ref.invariant("wal_snapshot_isolation")]
 }

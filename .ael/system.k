@@ -260,7 +260,7 @@ ael.Component("ael_engine") {
         ref.component("ael_ast")
         ref.component("ael_langs")
         ref.component("gix")
-        ael.Use(ref.component("ael_testkit")) {purpose = "Builds isolated middleware repositories in contract tests only."}
+        ref.component("ael_testkit", purpose = "Builds isolated middleware repositories in contract tests only.")
     ]
     forbids = [
         ref.component("ael_cli", per = ref.decision("layered_workspace"))
@@ -285,10 +285,10 @@ ael.Component("ael_cli") {
     statement = "Runs commands and hooks, installs integrations and serves worktree sessions over local control and Workbench transports."
     parent = ref.component("cli_and_dist")
     implements = [ref.interface("command_line"), ref.interface("local_control"), ref.interface("workbench_reports")]
-    consumes = [ref.interface("engine_api")]
     uses = [
         ref.component("ael_engine")
         ref.component("ael_model")
+        ref.interface("engine_api")
     ]
     forbids = [
         ref.component("ael_ast", per = ref.decision("layered_workspace"))
@@ -372,9 +372,9 @@ ael.Component("workspace_data") {
     title = "Workbench data access"
     statement = "Translates live responses, static snapshots and browser compilation into a common graph and query model."
     parent = ref.component("workbench")
-    consumes = [ref.interface("workbench_reports")]
     uses = [
         ref.component("theme")
+        ref.interface("workbench_reports")
     ]
 }
 
@@ -420,7 +420,7 @@ ael.Component("diagrams") {
     uses = [
         ref.component("workspace_data")
         ref.component("presentation")
-        ael.Use(ref.component("ui_tooling")) {purpose = "Enumerates captured workspace graphs in layout tests."}
+        ref.component("ui_tooling", purpose = "Enumerates captured workspace graphs in layout tests.")
     ]
 }
 
@@ -473,8 +473,7 @@ ael.Component("npm_launcher") {
     title = "Platform launcher"
     statement = "Locates the packaged executable for the current platform and passes through command arguments."
     parent = ref.component("cli_and_dist")
-    uses = [ref.component("node_processes")]
-    consumes = [ref.interface("command_line")]
+    uses = [ref.component("node_processes"), ref.interface("command_line")]
 }
 
 impl.Bind(ref.component("npm_launcher")) {
@@ -485,7 +484,7 @@ ael.Component("pi_extension") {
     title = "Pi integration"
     statement = "Connects Pi session events to the AEL command line for repository guidance and verification."
     parent = ref.component("cli_and_dist")
-    consumes = [ref.interface("command_line")]
+    uses = [ref.interface("command_line")]
 }
 
 impl.Bind(ref.component("pi_extension")) {

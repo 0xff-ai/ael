@@ -1,9 +1,10 @@
-//! Placement of the `ref.component(...)` arguments that describe an edge, and positional arguments
-//! of `impl.symbol(...)`.
+//! Placement of the `ref.component(...)` and `ref.interface(...)` arguments that describe an edge,
+//! and positional arguments of `impl.symbol(...)`.
 //!
-//! `per` and `reason` belong to a `Component.forbids` entry, but the schema records them on
-//! `ComponentRef`, which many fields accept. KCL cannot restrict an argument to one field, and it
-//! locates a `check` inside `ref.component` in the generated schema instead of the caller. So the
+//! `per` and `reason` belong to a `Component.forbids` entry and `purpose` to a `Component.uses`
+//! entry, but the schema records them on `ComponentRef` and `InterfaceRef`, which many fields accept.
+//! KCL cannot restrict an argument to one field, and it locates a `check` inside a reference
+//! constructor in the generated schema instead of the caller. So the
 //! compiler checks the evaluated values, which see through helpers and variables, and takes the
 //! line from the parsed source.
 
@@ -16,34 +17,49 @@ use serde_json::{Map, Value};
 
 use crate::layout::ParsedModule;
 
-/// Argument of `ref.component` that is valid only on the references of one `Component` field.
+/// Argument of a reference constructor that is valid only on the references of one `Component` field.
 #[derive(Debug)]
 struct EdgeArgument {
     name: &'static str,
-    /// Zero-based position in the `ref.component` signature (`schema/ael/ref/ref.k`).
-    position: usize,
+    /// Each `ref.<kind>` constructor that takes the argument, with its zero-based position in that
+    /// signature (`schema/ael/ref/ref.k`).
+    positions: &'static [(EntityKind, usize)],
     /// `Component` field whose references accept the argument.
     field: &'static str,
 }
 
-static EDGE_ARGUMENTS: [EdgeArgument; 2] = [
+static EDGE_ARGUMENTS: [EdgeArgument; 3] = [
     EdgeArgument {
         name: "reason",
-        position: 1,
+        positions: &[(EntityKind::Component, 1)],
         field: "forbids",
     },
     EdgeArgument {
         name: "per",
-        position: 2,
+        positions: &[(EntityKind::Component, 2)],
         field: "forbids",
+    },
+    EdgeArgument {
+        name: "purpose",
+        positions: &[(EntityKind::Component, 3), (EntityKind::Interface, 1)],
+        field: "uses",
     },
 ];
 
-/// One edge argument passed to a `ref.component(...)` call in authored source.
+/// Kind that a `ref` constructor taking edge arguments builds. `None` for any other name.
+fn constructed_kind(constructor: &str) -> Option<EntityKind> {
+    [EntityKind::Component, EntityKind::Interface]
+        .into_iter()
+        .find(|kind| kind.as_str() == constructor)
+}
+
+/// One edge argument passed to a reference constructor in authored source.
 #[derive(Debug)]
 struct ArgumentSite {
     argument: &'static EdgeArgument,
-    /// Component id and argument value, when written as string literals.
+    /// Kind of the reference that the constructor builds.
+    kind: EntityKind,
+    /// Target id and argument value, when written as string literals.
     target: Option<String>,
     text: Option<String>,
     /// Innermost config key around the call, such as `uses`.
@@ -53,13 +69,13 @@ struct ArgumentSite {
     loc: SourceLoc,
 }
 
-/// Edge arguments passed to `ref.component(...)` across the authored modules.
+/// Edge arguments passed to reference constructors across the authored modules.
 #[derive(Debug, Default)]
 pub(crate) struct EdgeArgumentIndex {
     sites: Vec<ArgumentSite>,
 }
 
-/// Evaluated declaration that holds component references.
+/// Evaluated declaration that holds references.
 pub(crate) struct Declaration<'a> {
     /// Name shown in diagnostics, such as `component.core` or `impl.Bind`.
     pub(crate) label: String,
@@ -125,8 +141,12 @@ impl EdgeArgumentIndex {
     ) {
         match value {
             Value::Object(map) => {
-                if map.get("kind").and_then(Value::as_str) == Some("component") {
-                    self.check_reference(map, field, declaration, diagnostics);
+                let kind = map
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .and_then(constructed_kind);
+                if let Some(kind) = kind {
+                    self.check_reference(map, kind, field, declaration, diagnostics);
                 }
                 for nested in map.values_mut() {
                     self.check_field(nested, field, declaration, diagnostics);
@@ -144,6 +164,7 @@ impl EdgeArgumentIndex {
     fn check_reference(
         &self,
         reference: &mut Map<String, Value>,
+        kind: EntityKind,
         field: &str,
         declaration: &Declaration<'_>,
         diagnostics: &mut Vec<Diagnostic>,
@@ -166,19 +187,19 @@ impl EdgeArgumentIndex {
                     .is_some_and(|key| key.kind == EntityKind::Component);
             let message = if !accepted {
                 format!(
-                    "`{}` on `ref.component(\"{target}\")` is valid only in `Component.{}`, not in `{field}` of {}",
+                    "`{}` on `ref.{kind}(\"{target}\")` is valid only in `Component.{}`, not in `{field}` of {}",
                     argument.name, argument.field, declaration.label
                 )
             } else if text.is_some_and(|text| text.trim().is_empty()) {
                 format!(
-                    "`{}` on `ref.component(\"{target}\")` must be non-empty when set",
+                    "`{}` on `ref.{kind}(\"{target}\")` must be non-empty when set",
                     argument.name
                 )
             } else {
                 continue;
             };
             let loc = self
-                .locate(argument.name, &target, text, field, declaration.loc)
+                .locate(argument.name, kind, &target, text, field, declaration.loc)
                 .unwrap_or(declaration.loc);
             let mut diagnostic =
                 Diagnostic::new(Rule::SpecSchema, message).with_loc(Some(loc.clone()));
@@ -195,6 +216,7 @@ impl EdgeArgumentIndex {
     fn locate(
         &self,
         argument: &str,
+        kind: EntityKind,
         target: &str,
         text: Option<&str>,
         field: &str,
@@ -204,6 +226,7 @@ impl EdgeArgumentIndex {
             .iter()
             .filter(|site| {
                 site.argument.name == argument
+                    && site.kind == kind
                     && site.builder.is_none()
                     && site.target.as_deref().is_none_or(|id| id == target)
                     && (site.text.is_none() || site.text.as_deref() == text)
@@ -295,20 +318,23 @@ struct SiteWalker<'a> {
 }
 
 impl SiteWalker<'_> {
-    fn record(&mut self, call: &CallExpr, builder: Option<&str>) {
+    fn record(&mut self, call: &CallExpr, kind: EntityKind, builder: Option<&str>) {
         let target = call
             .args
             .first()
             .or_else(|| keyword(call, "slug"))
             .and_then(|expr| string_literal(&expr.node));
         for argument in &EDGE_ARGUMENTS {
-            let Some(value) =
-                keyword(call, argument.name).or_else(|| call.args.get(argument.position))
+            let Some(&(_, position)) = argument.positions.iter().find(|(of, _)| *of == kind) else {
+                continue;
+            };
+            let Some(value) = keyword(call, argument.name).or_else(|| call.args.get(position))
             else {
                 continue;
             };
             self.sites.push(ArgumentSite {
                 argument,
+                kind,
                 target: target.clone(),
                 text: string_literal(&value.node),
                 field: self.field.clone(),
@@ -354,8 +380,8 @@ impl MutSelfWalker for SiteWalker<'_> {
     fn walk_call_expr(&mut self, call: &CallExpr) {
         let builder = self.builder.take();
         let callee = callee_name(call);
-        if callee.as_deref() == Some("component") {
-            self.record(call, builder.as_deref());
+        if let Some(kind) = callee.as_deref().and_then(constructed_kind) {
+            self.record(call, kind, builder.as_deref());
         }
         if matches!(&call.func.node, Expr::Selector(_)) {
             self.builder = callee.filter(|name| matches!(name.as_str(), "operation" | "state"));

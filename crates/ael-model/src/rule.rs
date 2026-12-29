@@ -197,9 +197,9 @@ define_rules! {
     SpecInvalidDependency => {
         slug: "spec/invalid-dependency",
         category: Spec,
-        statement: "Fires when a component names one target twice in `uses` or `forbids`, uses a target `via` an interface that the target's subtree does not implement, or lists `parts` that the target's subtree does not own.",
-        fix: "Remove duplicate targets in `Component.uses` or `Component.forbids`, ensure every `Use.via` interface is implemented by the target component's subtree, and ensure every `Use.parts` entity is owned by the target component's subtree.",
-        escalate: "Ask the owner for review if the target component's `implements` interfaces or ownership boundaries need to change.",
+        statement: "Fires when a component names one target twice in `uses` or `forbids`.",
+        fix: "Remove duplicate targets in `Component.uses` or `Component.forbids`.",
+        escalate: "Ask the owner which explanation to keep if the duplicate entries disagree.",
     },
     SpecReadonly => {
         slug: "spec/readonly",

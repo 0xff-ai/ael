@@ -611,24 +611,14 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "Tradeoff sides must reference distinct items",
         ),
         (
-            "use_empty_context",
-            "import ael\nimport ael.ref\n\
-             ael.Component(\"rdb\") { title = \"Fixture\", statement = \"Snapshot writer.\" }\n\
-             ael.Component(\"replication\") {\n\
-                 title = \"Fixture\", statement = \"Primary-to-replica streaming.\"\n\
-                 uses = [ael.Use(ref.component(\"rdb\")) {}]\n\
-             }\n",
-            "Use must declare at least one of purpose, via, or parts",
-        ),
-        (
             "use_blank_purpose",
             "import ael\nimport ael.ref\n\
              ael.Component(\"rdb\") { title = \"Fixture\", statement = \"Snapshot writer.\" }\n\
              ael.Component(\"replication\") {\n\
                  title = \"Fixture\", statement = \"Primary-to-replica streaming.\"\n\
-                 uses = [ael.Use(ref.component(\"rdb\")) { purpose = \"   \" }]\n\
+                 uses = [ref.component(\"rdb\", purpose = \"   \")]\n\
              }\n",
-            "Use purpose must be non-empty when set",
+            "`purpose` on `ref.component(\"rdb\")` must be non-empty when set",
         ),
         (
             "forbid_blank_reason",
@@ -1397,7 +1387,7 @@ fn main_k_and_target_dir_are_compiled_and_slug_kwarg_component_ref_discovered() 
 }
 
 #[test]
-fn component_use_compiles_with_bare_refs_and_enforces_dependency_checks() {
+fn component_uses_accepts_components_and_interfaces_with_an_optional_purpose() {
     let repo = workspace(&[(
         ".ael/system.k",
         r#"import ael
@@ -1417,93 +1407,43 @@ ael.Component("rdb") {
     implements = [ref.interface("rdb_format")]
 }
 
-ael.Operation(ref.component("rdb"), "bgsave") {
-    title = "Fixture", statement = "Fork and persist an RDB snapshot."
-}
-
 ael.Component("replication") {
     title = "Fixture", statement = "Primary-to-replica streaming."
     uses = [
         ref.component("keyspace")
-        ael.Use(ref.component("rdb")) {
-            purpose = "Streams full RDB snapshots on PSYNC2 fallback."
-            via = [ref.interface("rdb_format")]
-            parts = [ref.component("rdb").operation("bgsave")]
-        }
+        ref.component("rdb", purpose = "Streams full RDB snapshots on PSYNC2 fallback.")
+        ref.interface("rdb_format", purpose = "Sends snapshots to replicas.")
     ]
 }
 "#,
     )]);
 
-    let ws = load_workspace(repo.root()).expect("compile workspace with ael.Use");
+    let ws = load_workspace(repo.root()).expect("compile workspace");
     assert!(!ws.graph.has_errors(), "{:#?}", ws.graph.diagnostics);
 
-    let repl = ws
+    let uses: Vec<_> = ws
         .graph
         .entities
         .get(&EntityKey::new(EntityKind::Component, "replication"))
         .and_then(ael_model::Entity::as_component)
-        .expect("replication component");
-    assert_eq!(repl.uses.len(), 2);
-    assert!(repl.uses[0].is_bare());
-    assert_eq!(repl.uses[0].target.key().id.as_str(), "keyspace");
-    assert_eq!(repl.uses[1].target.key().id.as_str(), "rdb");
-    assert_eq!(
-        repl.uses[1].purpose.as_deref(),
-        Some("Streams full RDB snapshots on PSYNC2 fallback.")
-    );
-    assert_eq!(repl.uses[1].via.len(), 1);
-    assert_eq!(repl.uses[1].parts.len(), 1);
-
-    // Cross-entity `Use` violations emit `spec/invalid-dependency`:
-    // duplicate target, `via` interface not implemented by target, and `parts` not owned by target.
-    let bad = workspace(&[(
-        ".ael/system.k",
-        r#"import ael
-import ael.ref
-
-ael.Interface("other_iface") {
-    mechanism = "api"
-    title = "Fixture", statement = "Unimplemented interface."
-}
-
-ael.Component("keyspace") {
-    title = "Fixture", statement = "In-memory keyspace store."
-}
-
-ael.Operation(ref.component("keyspace"), "lookup") {
-    title = "Fixture", statement = "Lookup key."
-}
-
-ael.Component("rdb") {
-    title = "Fixture", statement = "Snapshot writer."
-}
-
-ael.Component("replication") {
-    title = "Fixture", statement = "Primary-to-replica streaming."
-    uses = [
-        ref.component("rdb")
-        ael.Use(ref.component("rdb")) {
-            via = [ref.interface("other_iface")]
-            parts = [ref.component("keyspace").operation("lookup")]
-        }
-    ]
-}
-"#,
-    )]);
-
-    let ws_bad = load_workspace(bad.root()).expect("compile workspace with invalid Use");
-    let invalid_dep_diags: Vec<_> = ws_bad
-        .graph
-        .diagnostics
+        .expect("replication component")
+        .uses
         .iter()
-        .filter(|d| d.rule == Rule::SpecInvalidDependency && d.severity == Severity::Error)
+        .map(|entry| (entry.key().to_string(), entry.purpose.as_deref()))
         .collect();
     assert_eq!(
-        invalid_dep_diags.len(),
-        3,
-        "expected 3 spec/invalid-dependency diagnostics (dup target, via, parts), got: {:#?}",
-        ws_bad.graph.diagnostics
+        uses,
+        [
+            ("component.keyspace".into(), None),
+            (
+                "component.rdb".into(),
+                Some("Streams full RDB snapshots on PSYNC2 fallback.")
+            ),
+            (
+                "interface.rdb_format".into(),
+                Some("Sends snapshots to replicas.")
+            ),
+        ]
     );
 }
 

@@ -11,7 +11,7 @@ use std::path::Path;
 use ael_ast::model::ImportRoute;
 use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, SymbolIndex, normalize_repo_path};
-use ael_model::{EntityKey, EntityKind, Graph, Workspace};
+use ael_model::{EntityKey, EntityKind, Graph, UseTarget, Workspace};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
@@ -676,8 +676,11 @@ impl VetReport {
         for (id, key) in &component_keys {
             if let Some(cmp) = graph.entities.get(key).and_then(|e| e.as_component()) {
                 for use_spec in &cmp.uses {
+                    let UseTarget::Component(target) = &use_spec.target else {
+                        continue;
+                    };
                     declared_uses.insert(
-                        (id.clone(), use_spec.target.key().id.as_str().to_owned()),
+                        (id.clone(), target.key().id.as_str().to_owned()),
                         use_spec.purpose.clone(),
                     );
                 }

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use ael_ast::signature_compat::SignatureCompat;
 use ael_ast::{IgnoreFilter, LabelSpan, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
-    CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedSignature, Rule,
-    Severity, SourceLoc,
+    CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, EntityKind, Graph, Pinfile,
+    PinnedSignature, Rule, Severity, SourceLoc,
 };
 use anyhow::{Context, Result};
 
@@ -367,7 +367,7 @@ impl<'a> BoundWorkspace<'a> {
             let uses: BTreeSet<_> = graph
                 .outgoing(source)
                 .iter()
-                .filter(|edge| edge.rel == EdgeRel::Uses)
+                .filter(|edge| edge.rel == EdgeRel::Uses && edge.dst.kind == EntityKind::Component)
                 .map(|edge| &edge.dst)
                 .collect();
             if uses.is_empty() {

@@ -140,7 +140,7 @@ fn vet_notes_umbrella_header_mediated_c_absences() {
             &kcl(r#"
 ael.Component("comp_a") {
     title = "A", statement = "Calls B through umbrella header."
-    uses = [ael.Use(ref.component("comp_b")) { purpose = "Runtime call via server.h." }]
+    uses = [ref.component("comp_b", purpose = "Runtime call via server.h.")]
 }
 ael.Component("comp_b") { title = "B", statement = "B header." }
 ael.Component("umbrella") { title = "Umbrella", statement = "Shared header." }
@@ -158,4 +158,34 @@ impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/server.h")] }
         .find(|row| row.from == "comp_a" && row.to == "comp_b")
         .unwrap();
     assert_eq!(absence.transitive, 1);
+}
+
+#[test]
+fn vet_ignores_an_interface_in_uses_that_shares_its_id_with_a_component() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("shared_id", &[])
+        .write(
+            "src/api.ts",
+            "import { put } from './store';\nexport const api = put;\n",
+        )
+        .write("src/store.ts", "export const put = 1;\n")
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Interface("store") { title = "Store", statement = "Accepts jobs.", mechanism = "api" }
+ael.Component("store") { title = "Store", statement = "Stores jobs.", implements = [ref.interface("store")] }
+ael.Component("api") { title = "API", statement = "Submits jobs.", uses = [ref.interface("store")] }
+impl.Bind(ref.component("api")) { code = [impl.glob("src/api.ts")] }
+impl.Bind(ref.component("store")) { code = [impl.glob("src/store.ts")] }
+"#),
+        );
+    let report = open_engine(&repo).vet(&VetOptions::default()).unwrap();
+    assert!(report.agreements.items.is_empty());
+    let undeclared: Vec<_> = report
+        .divergences
+        .items
+        .iter()
+        .map(|row| (row.from.as_str(), row.to.as_str()))
+        .collect();
+    assert_eq!(undeclared, [("api", "store")]);
 }

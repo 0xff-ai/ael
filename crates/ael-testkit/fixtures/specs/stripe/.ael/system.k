@@ -89,9 +89,8 @@ ael.Component("card_vault") {
     title = "Card vault"
     statement = "Isolated PCI-DSS tokenization vault encrypting raw PANs and signing outbound acquirer messages."
     runtime = "pci_isolated_enclave"
-    uses = [ref.component("card_network")]
+    uses = [ref.component("card_network"), ref.interface("iso8583_acquirer")]
     forbids = [ref.component("api_gateway"), ref.component("ledger")]
-    consumes = [ref.interface("iso8583_acquirer")]
     satisfies = [ref.requirement("pci_isolation")]
     preserves = [ref.invariant("no_raw_pan_outside_vault"), ref.invariant("pan_never_leaves_pci_zone")]
 }

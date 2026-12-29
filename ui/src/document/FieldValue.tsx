@@ -3,6 +3,7 @@
 // KCL data) use the same table. Values are parsed, never cast.
 import type { ReactNode } from 'react';
 import { z } from 'zod';
+import { keyOf } from '../ael/keys';
 import {
   ComponentForbid,
   ComponentUse,
@@ -25,30 +26,17 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
   uses: (value) => {
     const uses = z.array(ComponentUse).safeParse(value);
     if (!uses.success) return undefined;
-    if (uses.data.every((u) => !('target' in u))) {
+    if (uses.data.every((u) => u.purpose === undefined)) {
       return <RefList keys={uses.data.map(useTarget)} />;
     }
     return (
       <span className="flex flex-col gap-1.5">
         {uses.data.map((u) => {
           const target = useTarget(u);
-          if (!('target' in u)) return <Ref key={target.id} entityKey={target} />;
           return (
-            <span key={target.id} className="flex flex-col gap-0.5">
+            <span key={keyOf(target)} className="flex flex-col gap-0.5">
               <Ref entityKey={target} />
               {u.purpose !== undefined && <Prose text={u.purpose} className="t-note" />}
-              {u.via !== undefined && u.via.length > 0 && (
-                <span className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="t-label">via</span>
-                  <RefList keys={u.via} />
-                </span>
-              )}
-              {u.parts !== undefined && u.parts.length > 0 && (
-                <span className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="t-label">parts</span>
-                  <RefList keys={u.parts} />
-                </span>
-              )}
             </span>
           );
         })}

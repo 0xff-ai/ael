@@ -32,7 +32,7 @@ pub use entity::{
     InvariantRef, LabelRef, Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef,
     PackId, PackageRef, Privilege, Regime, SecurityBinding, SourceAnchor, StateAccess,
     StateGuarantees, Step, StepTarget, SymbolRef, TradeoffDirection, TradeoffSide, Transition,
-    VerifierAnchor, VerifierKind, VerifierRef, entity_key_map,
+    UseTarget, VerifierAnchor, VerifierKind, VerifierRef, entity_key_map,
 };
 pub use graph::{
     Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedTradeoff, ResolveEntityError,
