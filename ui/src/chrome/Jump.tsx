@@ -145,6 +145,15 @@ function JumpPanel({
             )}
           </Autocomplete.List>
         </Glide>
+        {/* A live region, so it stays mounted and only its text comes and goes. */}
+        <Autocomplete.Empty>
+          {/* A lone `/` has not named a file yet. */}
+          {query.trim() !== '/' && (
+            <p className="t-note mb-1 flex items-center px-3" style={{ height: row }}>
+              No matches
+            </p>
+          )}
+        </Autocomplete.Empty>
       </Autocomplete.Root>
     </div>
   );

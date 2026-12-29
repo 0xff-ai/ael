@@ -110,3 +110,16 @@ test('a state says what its phases mean, under the rail and on each station', as
   await expect(page.getByRole('button', { name: 'canceled', exact: true })).toHaveCount(0);
   assertNoErrors();
 });
+
+test('Jump says so when nothing matches', async ({ page }) => {
+  await page.goto('/w/redis?view=overview');
+  await page.getByRole('button', { name: 'Jump', exact: true }).click();
+  const field = page.getByRole('combobox', { name: 'Jump' });
+  const status = page.getByRole('dialog', { name: 'Jump' }).getByRole('status');
+  await expect(status).toBeEmpty();
+  await field.fill('no such entity');
+  await expect(status).toHaveText('No matches');
+  await field.fill('persistence');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await expect(status).toBeEmpty();
+});
