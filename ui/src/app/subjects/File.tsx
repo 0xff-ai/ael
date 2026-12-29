@@ -7,14 +7,14 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { contractQuery } from '../../ael/api';
 import type { ShellSearch } from '../../ael/search';
-import { Path } from '../../atoms';
+import { ErrorMessage, Path } from '../../atoms';
 import { SEGMENT, SEGMENTS } from '../../chrome/controls';
 import { SourceViewer } from '../../document/SourceViewer';
 import { type LineRange, lineHash, parseLineHash } from '../../document/sourceModel';
 import { EditContractView } from '../../review/EditContractView';
 import { Document, DocumentRow, SubjectHeader, useShellLayout } from '../document';
 import { oneColumn } from '../frame';
-import { DelayedReading, DocumentMessage, ErrorMessage } from '../states';
+import { DelayedReading, DocumentMessage } from '../states';
 
 type Tab = 'contract' | 'source';
 

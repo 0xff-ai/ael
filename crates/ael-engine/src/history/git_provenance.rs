@@ -20,7 +20,7 @@ const MAX_WALK_COMMITS: usize = 20_000;
 const OWNER_CONSTRUCTORS: [&str; 2] = ["Component(", "component("];
 
 struct CandidateCommit {
-    timestamp: i64,
+    timestamp: Option<i64>,
     commit: ProvenanceCommit,
 }
 
@@ -290,14 +290,14 @@ impl<'a> EntityProvenanceTracer<'a> {
                     let author_name = sig.name.to_str_lossy().into_owned();
                     match sig.time() {
                         Ok(time) => (
-                            time.seconds,
+                            Some(time.seconds),
                             time.format_or_unix(gix::date::time::format::ISO8601_STRICT),
                             author_name,
                         ),
-                        Err(_) => (0, String::new(), author_name),
+                        Err(_) => (None, String::new(), author_name),
                     }
                 }
-                Err(_) => (0, String::new(), String::new()),
+                Err(_) => (None, String::new(), String::new()),
             };
 
             let (subject, body) = match commit.message() {
@@ -326,7 +326,8 @@ impl<'a> EntityProvenanceTracer<'a> {
             });
         }
 
-        // Sort newest first by Git numeric author Unix timestamp (descending), then hash for determinism.
+        // Sort newest first by Git numeric author Unix timestamp (descending), with undated
+        // commits strictly last, then hash for determinism.
         candidates.sort_by(|a, b| {
             b.timestamp
                 .cmp(&a.timestamp)

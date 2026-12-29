@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { globPrefix, isGlobPattern } from '../ael/paths';
 import type { RepoScan, ShowEntityDetail } from '../ael/schema';
 import { ancestorsOf, filePath, fileStatuses, findingsByFile, workspaceFiles } from './filePaths';
 
@@ -43,7 +44,7 @@ describe('filePath', () => {
   it.each([
     ['src/pager.c', 'src/pager.c'],
     ['./src/pager.c', 'src/pager.c'],
-    ['src/**/*.c', null],
+    ['app/[id]/page.tsx', 'app/[id]/page.tsx'],
     ['src/', null],
     ['/etc/passwd', null],
     ['src/../x.c', null],
@@ -54,7 +55,46 @@ describe('filePath', () => {
   });
 });
 
+describe('isGlobPattern and globPrefix', () => {
+  it('detects glob metacharacters and extracts the static prefix', () => {
+    expect(isGlobPattern('app/layout.tsx')).toBe(false);
+    expect(isGlobPattern('app/[id]/page.tsx')).toBe(true);
+    expect(isGlobPattern('src/**/*.ts')).toBe(true);
+    expect(globPrefix('src/pager/*.c')).toBe('src/pager');
+    expect(globPrefix('app/[ab]/*.tsx')).toBe('app');
+    expect(globPrefix('app/layout.tsx')).toBe('app/layout.tsx');
+  });
+});
+
 describe('workspaceFiles', () => {
+  it('keeps exact paths with brackets or braces, and drops patterns that use them', () => {
+    const files = workspaceFiles(
+      [
+        detail('routes', {
+          impl_binding: {
+            code: [
+              { kind: 'file', path: 'app/[id]/page.tsx' },
+              { kind: 'glob', pattern: 'app/[ab]/*.tsx' },
+              { kind: 'glob', pattern: 'app/{a,b}.tsx' },
+              { kind: 'glob', pattern: 'app/layout.tsx' },
+            ],
+          },
+        }),
+      ],
+      {
+        ...emptyScan(),
+        hotspots: page([{ commits: 1, file: 'app/[...slug]/page.tsx', loc: 10, score: 10 }]),
+      },
+      ['templates/{{name}}.ts'],
+    );
+    expect(files).toEqual([
+      '.ael/pager/pager.k',
+      'app/[...slug]/page.tsx',
+      'app/[id]/page.tsx',
+      'app/layout.tsx',
+      'templates/{{name}}.ts',
+    ]);
+  });
   it('gathers declarations, bound code and verifiers once, sorted, without globs or packages', () => {
     const files = workspaceFiles(
       [

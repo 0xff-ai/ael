@@ -40,7 +40,7 @@ import {
   shellSearch,
   withMark,
 } from '../ael/search';
-import { WorkspaceScope } from '../atoms';
+import { ErrorMessage, WorkspaceScope } from '../atoms';
 import { CompileErrorsBanner } from '../chrome/CompileErrorsBanner';
 import { Explorer, type Subject } from '../chrome/Explorer';
 import { Jump } from '../chrome/Jump';
@@ -301,7 +301,10 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [ready, ws]);
-  const check = useQuery({ ...checkQuery(ws), enabled: ready && paintedWorkspace === ws }).data;
+  const { data: check, error: checkError } = useQuery({
+    ...checkQuery(ws),
+    enabled: ready && paintedWorkspace === ws,
+  });
   const findings = check?.diagnostics.length;
 
   const keep = (prev: unknown) => carried(shellSearch.parse(prev));
@@ -374,6 +377,16 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
         className="relative h-full min-w-0 flex-1 overflow-y-auto outline-none [--page-top:0px]"
       >
         <CompileErrorsBanner errors={graph.compileErrors} />
+        {check === undefined &&
+          checkError !== null &&
+          !overview &&
+          subject.kind !== 'check' &&
+          subject.kind !== 'change' && (
+            <div role="alert" className="border-b border-resting bg-panel px-4 py-2">
+              <p className="t-strong">Could not run the check.</p>
+              <ErrorMessage error={checkError} />
+            </div>
+          )}
         <Outlet />
       </div>
     </SectionsProvider>
@@ -508,7 +521,6 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
         </MarksProvider>
       </SectionsProvider>
       <Jump
-        graph={graph}
         open={jump.open}
         initialQuery={jump.open ? jump.query : undefined}
         onOpenChange={(open) =>

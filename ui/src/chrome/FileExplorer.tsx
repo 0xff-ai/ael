@@ -4,21 +4,16 @@
 // reader is on is the selected row. Facet and Component keep the entity tree.
 import type { FileTree as FileTreeModel, GitStatusEntry } from '@pierre/trees';
 import { FileTree, useFileTree } from '@pierre/trees/react';
-import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import {
-  anchorsQuery,
-  scanQuery,
-  snapshotFilesQuery,
-  staticDemo,
-  useCheckReport,
-} from '../ael/api';
-import { anchoredKeys, type Graph } from '../ael/graph';
+import { useCheckReport } from '../ael/api';
+import type { Graph } from '../ael/graph';
 import type { MarkData } from '../ael/marks';
 import { carried, shellSearch } from '../ael/search';
+import { ErrorMessage } from '../atoms';
 import { useCoarse } from '../theme/media';
-import { ancestorsOf, fileStatuses, findingsByFile, workspaceFiles } from './filePaths';
+import { ancestorsOf, fileStatuses, findingsByFile } from './filePaths';
+import { useWorkspaceFiles } from './useWorkspaceFiles';
 
 /** The hazard mark, as a sprite the tree's decoration lane can draw (theme `HazardSwatch`). */
 const SPRITES = `<svg xmlns="http://www.w3.org/2000/svg" style="display:none"><symbol id="ael-hazard" viewBox="0 0 12 12"><defs><clipPath id="ael-hazard-box"><rect width="12" height="12"/></clipPath></defs><g clip-path="url(#ael-hazard-box)" stroke="currentColor" stroke-width="2.83"><path d="M-2 2 2 -2M-2 10 10 -2M2 14 14 2M10 14 14 10"/></g></symbol></svg>`;
@@ -45,25 +40,10 @@ interface FileExplorerProps {
 }
 
 export function FileExplorer({ ws, graph, current, marks, onFollow }: FileExplorerProps) {
-  const snapshot = useQuery(snapshotFilesQuery(ws)).data;
-  const scan = useQuery({ ...scanQuery(ws), enabled: !staticDemo }).data;
-  const keys = useMemo(() => anchoredKeys(graph), [graph]);
-  const anchors = useQuery({ ...anchorsQuery(ws, keys), enabled: keys.length > 0 }).data;
+  const { files: paths, anchors, errors } = useWorkspaceFiles(ws, graph);
   const check = useCheckReport(ws);
-  // A snapshot lists only the files it exported, so every row opens.
-  const paths = useMemo(
-    () =>
-      staticDemo
-        ? snapshot
-        : workspaceFiles(
-            graph.all,
-            scan,
-            anchors?.resolved.map((a) => a.file),
-          ),
-    [snapshot, graph, scan, anchors],
-  );
   const statuses = useMemo(
-    () => fileStatuses(paths ?? [], anchors?.resolved ?? [], graph.all, marks.diff),
+    () => fileStatuses(paths ?? [], anchors ?? [], graph.all, marks.diff),
     [paths, anchors, graph, marks.diff],
   );
   const findings = useMemo(
@@ -79,6 +59,15 @@ export function FileExplorer({ ws, graph, current, marks, onFollow }: FileExplor
       className="flex min-h-0 flex-1 flex-col border-resting border-t pt-1.5"
       data-testid="file-explorer"
     >
+      {errors.length > 0 && (
+        <div role="alert" className="flex flex-col gap-1 border-resting border-b px-3 pb-2">
+          <p className="t-note">Could not load some workspace files.</p>
+          {errors.map((err, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: parallel query errors have no stable id
+            <ErrorMessage key={i} error={err} />
+          ))}
+        </div>
+      )}
       {paths !== undefined && (
         <Tree
           key={ws}

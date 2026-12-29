@@ -24,7 +24,9 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
   const fact = (field: string, value: Value, mono = false): PeekFact[] => {
     if (value === undefined || value === '') return [];
     if (typeof value === 'string') return [{ field, value, mono }];
-    const keys = Array.isArray(value) ? value : [value];
+    const keys = [
+      ...new Map((Array.isArray(value) ? value : [value]).map((k) => [keyOf(k), k])).values(),
+    ];
     return keys.length === 0 ? [] : [{ field, value: keys.map(name).join(', '), mono: false }];
   };
   const body = bodyOf(detail.entity.body);

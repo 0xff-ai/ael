@@ -1,4 +1,5 @@
 export { Anchor } from './Anchor';
+export { ErrorMessage } from './ErrorMessage';
 export { FileLink } from './FileLink';
 export { ForbidIcon, isForbidRel } from './Forbid';
 export { Glide } from './Glide';

@@ -23,26 +23,19 @@ const commit = (
 });
 
 describe('provenanceRows', () => {
-  it('lists commits newest first, whatever the engine order', () => {
+  it('preserves the engine commit order without re-sorting on the client', () => {
     const git = history(runCheck);
     const seed = git.value[0];
     if (seed === undefined) throw new Error('expected at least one commit');
     const value = [
-      commit(seed, 1, '2026-12-01T10:00:00Z'),
-      commit(seed, 2, '2026-12-03T10:00:00Z'),
-      commit(seed, 3, '2026-12-02T10:00:00Z'),
-      commit(seed, 4, '2026-12-04T10:00:00Z'),
+      commit(seed, 3, '2026-12-01T03:00:00+00:00'),
+      commit(seed, 4, '2026-11-30T22:00:00-05:00'),
+      commit(seed, 2, '2026-12-01T10:00:00+09:00'),
+      commit(seed, 1, ''),
     ];
-    const rows = provenanceRows({ ...git, value: [...value].reverse() }, 'run_check');
-    expect(rows.map((r) => r.commit.hash)).toEqual(
-      provenanceRows({ ...git, value }, 'run_check').map((r) => r.commit.hash),
-    );
-    expect(rows.map((r) => r.date)).toEqual([
-      '2026-12-04',
-      '2026-12-03',
-      '2026-12-02',
-      '2026-12-01',
-    ]);
+    const rows = provenanceRows({ ...git, value }, 'run_check');
+    expect(rows.map((r) => r.commit.short_hash[0])).toEqual(['3', '4', '2', '1']);
+    expect(rows.map((r) => r.date)).toEqual(['2026-12-01', '2026-11-30', '2026-12-01', '']);
   });
 
   it('shows only the prior id on a rename', () => {
@@ -83,6 +76,17 @@ describe('shortDate and historySummary', () => {
         rows.some((r) => r.commit.event === e),
       ),
     );
+  });
+
+  it('omits the date slot when the newest commit is undated', () => {
+    const git = history(runCheck);
+    const seed = git.value[0];
+    if (seed === undefined) throw new Error('expected at least one commit');
+    const rows = provenanceRows(
+      { ...git, value: [{ ...commit(seed, 1, ''), author: 'alice' }] },
+      'run_check',
+    );
+    expect(historySummary(rows, 2026).latest).toBe('latest by alice');
   });
 
   it('says one change in the singular, and nothing latest without commits', () => {
