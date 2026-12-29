@@ -58,7 +58,7 @@ describe('jumpResults', () => {
     const results = labels(self, 'forbidden');
     expect(results).toContain('rule:arch/forbidden-dep');
     const firstRule = results.findIndex((r) => r.startsWith('rule:'));
-    expect(results.slice(firstRule).every((r) => r.startsWith('rule:'))).toBe(true);
+    expect(results.slice(firstRule).filter((r) => !r.startsWith('rule:'))).toEqual([]);
   });
 
   it('switches to files on a leading slash: the typed path first, then known spec and source files', () => {

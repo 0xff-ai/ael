@@ -29,27 +29,23 @@ describe('atlas projection', () => {
     });
 
     it(`${ws}: every system entity stands for a drawn node or a rail entry`, () => {
-      const drawn = new Set(flat(system.nodes).map((n) => n.key));
-      const rail = new Set(system.rail.flatMap((g) => g.keys));
-      for (const [entity, node] of system.standsFor) {
-        expect(drawn.has(node) || rail.has(node), `${entity} -> ${node}`).toBe(true);
-      }
+      const shown = new Set([
+        ...flat(system.nodes).map((n) => n.key),
+        ...system.rail.flatMap((g) => g.keys),
+      ]);
+      expect([...system.standsFor].filter(([, node]) => !shown.has(node))).toEqual([]);
     });
 
     it(`${ws}: system edges join drawn nodes, uses and forbids between components`, () => {
       const drawn = new Set(flat(system.nodes).map((n) => n.key));
-      for (const edge of system.edges) {
-        expect(drawn.has(edge.src) && drawn.has(edge.dst), edge.id).toBe(true);
-        if (edge.rel === 'uses' || edge.rel === 'forbids') {
-          expect(
-            edge.src.startsWith('component.') && edge.dst.startsWith('component.'),
-            edge.id,
-          ).toBe(true);
-        }
-        if (edge.rel === 'forbids') {
-          expect(edge.upper, edge.id).toBeUndefined();
-        }
-      }
+      const ends = new Set(system.edges.flatMap((edge) => [edge.src, edge.dst]));
+      expect(ends.difference(drawn)).toEqual(new Set());
+
+      const forbids = system.edges.filter((edge) => edge.rel === 'forbids');
+      const uses = system.edges.filter((edge) => edge.rel === 'uses');
+      const boundaryEnds = [...uses, ...forbids].flatMap((edge) => [edge.src, edge.dst]);
+      expect(boundaryEnds.filter((key) => !key.startsWith('component.'))).toEqual([]);
+      expect(forbids.filter((edge) => edge.upper !== undefined)).toEqual([]);
     });
 
     it(`${ws}: a scope draws its interior, and every edge leaving it ends at a stub`, () => {
@@ -81,7 +77,7 @@ describe('atlas projection', () => {
       'component.aof',
       'component.rdb',
     ]);
-    expect(system.nodes.some((n) => n.key === 'component.aof')).toBe(false);
+    expect(system.nodes.map((n) => n.key)).not.toContain('component.aof');
   });
 
   it('rolls an operation up to its component at the system level', () => {

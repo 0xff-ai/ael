@@ -19,7 +19,7 @@ describe('orderDocument', () => {
       for (const layer of orderDocument(graph, 'layer')) {
         expect(layer.items).toEqual([]);
         for (const kind of layer.sections) {
-          expect(kind.items.every((d) => d.entity.key.kind === kind.kind)).toBe(true);
+          expect(kind.items.filter((d) => d.entity.key.kind !== kind.kind)).toEqual([]);
         }
       }
     });

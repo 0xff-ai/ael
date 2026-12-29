@@ -357,11 +357,11 @@ describe('Hegel properties: shellSearch', () => {
       const base = tc.draw(validShellSearchGen, 'base');
       const mark = tc.draw(gs.sampledFrom([...MARKS]), 'mark');
       const enabled = withMark(base, mark, true);
-      expect(marksOf(enabled).has(mark)).toBe(true);
+      expect(marksOf(enabled)).toContain(mark);
       expect(withMark(enabled, mark, true)).toEqual(enabled);
       expect([...marksOf(enabled)]).toEqual(MARKS.filter((m) => marksOf(enabled).has(m)));
       const disabled = withMark(enabled, mark, false);
-      expect(marksOf(disabled).has(mark)).toBe(false);
+      expect(marksOf(disabled)).not.toContain(mark);
       expect(withMark(disabled, mark, false)).toEqual(disabled);
     }, HEGEL_SETTINGS));
 
@@ -370,9 +370,9 @@ describe('Hegel properties: shellSearch', () => {
       const base = tc.draw(validShellSearchGen, 'base');
       const overlay = tc.draw(gs.sampledFrom([...OVERLAYS]), 'overlay');
       const enabled = withOverlay(base, overlay, true);
-      expect(overlaysOf(enabled).has(overlay)).toBe(true);
+      expect(overlaysOf(enabled)).toContain(overlay);
       const disabled = withOverlay(enabled, overlay, false);
-      expect(overlaysOf(disabled).has(overlay)).toBe(false);
+      expect(overlaysOf(disabled)).not.toContain(overlay);
       let empty = disabled;
       for (const knownOverlay of OVERLAYS) {
         empty = withOverlay(empty, knownOverlay, false);
@@ -504,7 +504,7 @@ describe('Hegel properties: orderDocument', () => {
           expect(last?.items.map((d) => keyOf(d.entity.key))).toContain(keyOf(entity.key));
         } else {
           // No known home: the loose facet, whose sections have no lead.
-          expect(path.every((s) => s.lead === undefined)).toBe(true);
+          expect(path.filter((s) => s.lead !== undefined)).toEqual([]);
         }
       }
     }, HEGEL_SETTINGS));

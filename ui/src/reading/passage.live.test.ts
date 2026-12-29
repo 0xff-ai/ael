@@ -26,9 +26,7 @@ describe('passage', () => {
     for (const [, detail] of all) {
       const present = new Set(presentFields(detail));
       const listed = new Set(kindFields(detail.entity.key.kind).map((f) => f.id));
-      for (const field of present) {
-        expect(listed.has(field)).toBe(true);
-      }
+      expect(present.difference(listed)).toEqual(new Set());
       const sheet = classifyFields(detail.entity);
       const body = [
         ...sheet.heading,
@@ -36,11 +34,10 @@ describe('passage', () => {
         ...sheet.table.map((r) => r.field),
         ...sheet.section,
       ];
-      for (const bodyField of body) {
-        expect(present.has(bodyFieldId(detail.entity.key.kind, bodyField))).toBe(true);
-      }
+      const bodyIds = new Set(body.map((field) => bodyFieldId(detail.entity.key.kind, field)));
+      expect(bodyIds.difference(present)).toEqual(new Set());
       if (sheet.extra.length > 0) {
-        expect(present.has('extra')).toBe(true);
+        expect(present).toContain('extra');
       }
     }
   });
@@ -70,9 +67,7 @@ describe('passage', () => {
 
   it('prose inlines statement, description and rationale in that order, ahead of the body', () => {
     const decision = fixtureGraph('redis').get('decision.fork_cow_snapshots');
-    if (decision === undefined) {
-      throw new Error('fork_cow_snapshots');
-    }
+    expect.assert(decision !== undefined, 'redis has decision.fork_cow_snapshots');
     const described = ShowEntityDetail.parse({
       ...decision,
       entity: {
