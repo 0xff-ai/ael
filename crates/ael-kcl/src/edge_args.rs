@@ -398,7 +398,7 @@ impl MutSelfWalker for SiteWalker<'_> {
 }
 
 /// Last segment of the called name: `component` for `ref.component(...)`.
-fn callee_name(call: &CallExpr) -> Option<String> {
+pub(crate) fn callee_name(call: &CallExpr) -> Option<String> {
     let names = match &call.func.node {
         Expr::Identifier(ident) => &ident.names,
         Expr::Selector(selector) => &selector.attr.node.names,
@@ -407,14 +407,14 @@ fn callee_name(call: &CallExpr) -> Option<String> {
     names.last().map(|name| name.node.clone())
 }
 
-fn keyword<'a>(call: &'a CallExpr, name: &str) -> Option<&'a NodeRef<Expr>> {
+pub(crate) fn keyword<'a>(call: &'a CallExpr, name: &str) -> Option<&'a NodeRef<Expr>> {
     call.keywords
         .iter()
         .find(|keyword| keyword.node.arg.node.get_name() == name)
         .and_then(|keyword| keyword.node.value.as_ref())
 }
 
-fn string_literal(expr: &Expr) -> Option<String> {
+pub(crate) fn string_literal(expr: &Expr) -> Option<String> {
     match expr {
         Expr::StringLit(lit) => Some(lit.value.clone()),
         _ => None,

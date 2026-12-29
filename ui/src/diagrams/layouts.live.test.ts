@@ -102,7 +102,7 @@ describe('layoutStateRail', () => {
       expect(tally(notes)).toEqual(tally(conditions(c.spec)));
       // Every declared state once, on the line or off it.
       expect(tally([...g.stations, ...g.offLine].map((s) => s.state))).toEqual(
-        tally(c.spec.phases ?? []),
+        tally((c.spec.phases ?? []).map((p) => p.name)),
       );
       expect(g.width).toBeGreaterThanOrEqual(RAIL_WIDTH);
     },

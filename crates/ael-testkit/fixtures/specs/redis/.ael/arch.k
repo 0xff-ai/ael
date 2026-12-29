@@ -157,10 +157,16 @@ ael.State(ref.component("networking"), "client_conn") {
         durability = "None. Lost when the client disconnects or the process exits, along with queued commands and WATCHed keys."
         isolation = "The main thread and the I/O threads never see each other's partly written buffers."
     }
-    phases = ["Connected", "InMulti", "Blocked", "PubSub", "Closing"]
+    phases = [
+        ael.Phase("Connected")
+        ael.Phase("InMulti") {statement = "Commands are queued until EXEC."}
+        ael.Phase("Blocked")
+        ael.Phase("PubSub")
+        ael.Phase("Closing")
+    ]
     transitions = [
-        ael.Transition { from = "Connected", to = "InMulti", via = [ref.component("command_table").operation("key_write_cmd")], condition = "MULTI" }
-        ael.Transition { from = "InMulti", to = "Connected", via = [ref.component("multi").operation("exec_cmd")], condition = "EXEC | DISCARD" }
+        ael.Transition { from = ref.phase("Connected"), to = ref.phase("InMulti"), via = [ref.component("command_table").operation("key_write_cmd")], condition = "MULTI" }
+        ael.Transition { from = ref.phase("InMulti"), to = ref.phase("Connected"), via = [ref.component("multi").operation("exec_cmd")], condition = "EXEC | DISCARD" }
     ]
 }
 
@@ -195,11 +201,16 @@ ael.State(ref.component("rdb"), "rdb_child") {
         durability = "None. Lost when the process exits. The previous RDB file stays in place if the snapshot had not finished."
         isolation = "Every command sees the current phase, so none starts a snapshot while another is running."
     }
-    phases = ["Idle", "Forked", "Writing", "Renaming"]
+    phases = [
+        ael.Phase("Idle")
+        ael.Phase("Forked")
+        ael.Phase("Writing")
+        ael.Phase("Renaming") {statement = "The temporary RDB file is fsynced, and the atomic rename has not finished."}
+    ]
     transitions = [
-        ael.Transition { from = "Idle", to = "Forked", via = [ref.component("rdb").operation("bgsave_cmd"), ref.component("replication").operation("psync_cmd")], condition = "no active child" }
-        ael.Transition { from = "Forked", to = "Writing", via = [ref.component("rdb").operation("bgsave_cmd")] }
-        ael.Transition { from = "Writing", to = "Renaming", via = [ref.component("rdb").operation("bgsave_cmd")], condition = "temp RDB fsynced" }
-        ael.Transition { from = "Renaming", to = "Idle", via = [ref.component("rdb").operation("bgsave_cmd")], condition = "atomic rename + SIGCHLD reaped" }
+        ael.Transition { from = ref.phase("Idle"), to = ref.phase("Forked"), via = [ref.component("rdb").operation("bgsave_cmd"), ref.component("replication").operation("psync_cmd")], condition = "no active child" }
+        ael.Transition { from = ref.phase("Forked"), to = ref.phase("Writing"), via = [ref.component("rdb").operation("bgsave_cmd")] }
+        ael.Transition { from = ref.phase("Writing"), to = ref.phase("Renaming"), via = [ref.component("rdb").operation("bgsave_cmd")], condition = "temp RDB fsynced" }
+        ael.Transition { from = ref.phase("Renaming"), to = ref.phase("Idle"), via = [ref.component("rdb").operation("bgsave_cmd")], condition = "atomic rename + SIGCHLD reaped" }
     ]
 }

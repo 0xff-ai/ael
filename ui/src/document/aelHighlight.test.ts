@@ -54,6 +54,16 @@ describe('analyzeAelLines', () => {
     expect([...(meta[5]?.links.values() ?? [])]).toEqual([{ kind: 'file', path: 'src/vdbe.c' }]);
   });
 
+  it('links the operation of a transition but not its phases', () => {
+    const [meta] = analyzeAelLines([
+      'ael.Transition {from = ref.phase("open"), to = ref.phase("sealed"), via = [ref.component("log").operation("seal")]}',
+    ]);
+    expect([...(meta?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.log' },
+      { kind: 'entity', key: 'operation.log::seal' },
+    ]);
+  });
+
   it('keeps links and forbid marks on references with arguments', () => {
     const meta = analyzeAelLines([
       '    uses = [ref.component("btree")]',
@@ -110,7 +120,7 @@ describe('leadingSpaces', () => {
 describe('structuralBreaks', () => {
   it('breaks long inline Transition structs at semantic field clauses', () => {
     const line =
-      '        ael.Transition { from = "VALID", to = "REQUIRESEEK", via = [ref.component("btree").operation("save_cursors")], condition = "another cursor modifies the tree" }';
+      '        ael.Transition { from = ref.phase("VALID"), to = ref.phase("REQUIRESEEK"), via = [ref.component("btree").operation("save_cursors")], condition = "another cursor modifies the tree" }';
     const [tokens] = tokenizeAel(line);
     const breaks = structuralBreaks(tokens ?? [], line);
     expect([...(breaks?.keys() ?? [])].map((idx) => tokens?.[idx]?.content)).toEqual([

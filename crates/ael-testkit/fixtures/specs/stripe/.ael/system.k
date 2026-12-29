@@ -163,11 +163,17 @@ ael.State(ref.component("payment_intents"), "payment_intent") {
         durability = "A committed status survives a service crash and the loss of a replica."
         isolation = "A reader sees the last committed status, which is `processing` while the acquirer has not answered."
     }
-    phases = ["requires_payment_method", "requires_confirmation", "processing", "succeeded", "canceled"]
+    phases = [
+        ael.Phase("requires_payment_method")
+        ael.Phase("requires_confirmation")
+        ael.Phase("processing") {statement = "The acquirer has not answered."}
+        ael.Phase("succeeded") {statement = "The acquirer approved the payment, the ledger posted it, and refunds are allowed."}
+        ael.Phase("canceled")
+    ]
     transitions = [
-        ael.Transition { from = "requires_confirmation", to = "processing", via = [ref.component("payment_intents").operation("confirm_payment_intent")] }
-        ael.Transition { from = "processing", to = "succeeded", via = [ref.component("payment_intents").operation("confirm_payment_intent")], condition = "acquirer approved & ledger posted" }
-        ael.Transition { from = "processing", to = "requires_payment_method", via = [ref.component("payment_intents").operation("confirm_payment_intent")], condition = "acquirer declined" }
+        ael.Transition { from = ref.phase("requires_confirmation"), to = ref.phase("processing"), via = [ref.component("payment_intents").operation("confirm_payment_intent")] }
+        ael.Transition { from = ref.phase("processing"), to = ref.phase("succeeded"), via = [ref.component("payment_intents").operation("confirm_payment_intent")], condition = "acquirer approved & ledger posted" }
+        ael.Transition { from = ref.phase("processing"), to = ref.phase("requires_payment_method"), via = [ref.component("payment_intents").operation("confirm_payment_intent")], condition = "acquirer declined" }
     ]
 }
 

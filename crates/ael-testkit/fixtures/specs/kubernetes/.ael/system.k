@@ -183,13 +183,19 @@ ext.K8sResource(ref.component("apiserver"), "pods") {
         durability = "An acknowledged write survives the loss of any minority of etcd members."
         isolation = "A reader sees complete objects, and a list shows all of them at one resourceVersion."
     }
-    phases = ["Pending", "Running", "Succeeded", "Failed", "Unknown"]
+    phases = [
+        ael.Phase("Pending")
+        ael.Phase("Running")
+        ael.Phase("Succeeded")
+        ael.Phase("Failed")
+        ael.Phase("Unknown") {statement = "The heartbeat of the node is lost."}
+    ]
     transitions = [
-        ael.Transition { from = "Pending", to = "Running", via = [ref.component("scheduler").operation("bind_pod"), ref.component("apiserver").operation("resource_crud")], condition = "scheduled and containers started" }
-        ael.Transition { from = "Pending", to = "Failed", via = [ref.component("apiserver").operation("resource_crud")] }
-        ael.Transition { from = "Running", to = "Succeeded", via = [ref.component("apiserver").operation("resource_crud")] }
-        ael.Transition { from = "Running", to = "Failed", via = [ref.component("apiserver").operation("resource_crud")] }
-        ael.Transition { from = "Running", to = "Unknown", via = [ref.component("apiserver").operation("resource_crud")], condition = "node heartbeat lost" }
+        ael.Transition { from = ref.phase("Pending"), to = ref.phase("Running"), via = [ref.component("scheduler").operation("bind_pod"), ref.component("apiserver").operation("resource_crud")], condition = "scheduled and containers started" }
+        ael.Transition { from = ref.phase("Pending"), to = ref.phase("Failed"), via = [ref.component("apiserver").operation("resource_crud")] }
+        ael.Transition { from = ref.phase("Running"), to = ref.phase("Succeeded"), via = [ref.component("apiserver").operation("resource_crud")] }
+        ael.Transition { from = ref.phase("Running"), to = ref.phase("Failed"), via = [ref.component("apiserver").operation("resource_crud")] }
+        ael.Transition { from = ref.phase("Running"), to = ref.phase("Unknown"), via = [ref.component("apiserver").operation("resource_crud")], condition = "node heartbeat lost" }
     ]
 }
 

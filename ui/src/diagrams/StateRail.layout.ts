@@ -3,8 +3,9 @@
 // stations) is a return path that drops below the names, runs along its own level and rises
 // into its destination.
 import type { Graph } from '../ael/graph';
-import type { StateSpec } from '../ael/schema';
+import type { StateSpec, Transition } from '../ael/schema';
 import {
+  type Box,
   chevron,
   type Drawing,
   extent,
@@ -58,6 +59,8 @@ const CHEVRON_CLEAR = 3;
 
 interface Station {
   state: string;
+  /** Where the station's name is drawn. */
+  name: Box;
   x: number;
   initial: boolean;
 }
@@ -102,8 +105,12 @@ export function layoutStateRail(
   { spec, graph }: StateRailInput,
   measure: Measure,
 ): StateRailGeometry {
-  const states = spec.phases ?? [];
-  const transitions = spec.transitions ?? [];
+  const states = (spec.phases ?? []).map((p) => p.name);
+  const transitions = (spec.transitions ?? []).map((t) => ({
+    ...t,
+    from: t.from.name,
+    to: t.to.name,
+  }));
   const touched = new Set(transitions.flatMap((t) => [t.from, t.to]));
   const line = [
     ...states.filter((s) => touched.has(s)),
@@ -120,7 +127,7 @@ export function layoutStateRail(
 
   const rowWidth = (widths: number[]) =>
     widths.reduce((a, b) => a + b, 0) + GAP * Math.max(0, widths.length - 1);
-  const returnLabelWidths = (t: NonNullable<StateSpec['transitions']>[number]) => [
+  const returnLabelWidths = (t: Pick<Transition, 'via' | 'condition'>) => [
     ...t.via.map((k) => refWidth(k, graph, measure)),
     ...(t.condition === undefined ? [] : [textWidth(t.condition, 'note', measure)]),
   ];
@@ -245,6 +252,7 @@ export function layoutStateRail(
     const runY = (r: ReturnPath) => T + RETURN_DY + RETURN_STEP * r.level;
 
     const labels: Label[] = [];
+    const stations: Station[] = [];
     const rects: Rect[] = [];
     const strokes: Stroke[] = [];
     const out: RailTransition[] = [];
@@ -267,7 +275,9 @@ export function layoutStateRail(
     for (const [i, s] of line.entries()) {
       const size = s === initial ? INITIAL : STATION;
       rects.push({ box: square({ x: xOf(i), y: T }, size), fill: 'ink' });
-      labels.push(textLabel(s, 'strong', xOf(i) - (nameW[i] ?? 0) / 2, T + NAMES_DY, measure));
+      const name = textLabel(s, 'strong', xOf(i) - (nameW[i] ?? 0) / 2, T + NAMES_DY, measure);
+      labels.push(name);
+      stations.push({ state: s, name: name.box, x: xOf(i), initial: s === initial });
     }
 
     for (const [seg, members] of forward.entries()) {
@@ -393,10 +403,11 @@ export function layoutStateRail(
         const w = textWidth(s, 'strong', measure);
         const cx = ox + Math.max(STATION, w) / 2;
         rects.push({ box: square({ x: cx, y: T }, STATION), fill: 'none', outline: 'rail' });
-        labels.push(
-          textLabel(s, 'strong', cx - w / 2, T + NAMES_DY, measure, { tone: 'secondary' }),
-        );
-        offLine.push({ state: s, x: cx, initial: s === initial });
+        const name = textLabel(s, 'strong', cx - w / 2, T + NAMES_DY, measure, {
+          tone: 'secondary',
+        });
+        labels.push(name);
+        offLine.push({ state: s, name: name.box, x: cx, initial: s === initial });
         ox += Math.max(STATION, w) + OFF_GAP;
       }
     }
@@ -409,7 +420,7 @@ export function layoutStateRail(
         rects,
         labels,
         track: T,
-        stations: line.map((state, i) => ({ state, x: xOf(i), initial: state === initial })),
+        stations,
         offLine,
         transitions: out,
       },

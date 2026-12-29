@@ -36,6 +36,7 @@ const KIND_COLOR: Record<string, string> = {
   State: C.architecture,
   Operation: C.behavior,
   Flow: C.behavior,
+  Phase: C.behavior,
   Transition: C.behavior,
   Step: C.behavior,
   Regime: C.intent,
@@ -53,6 +54,7 @@ const REF_KIND_COLOR: Record<string, string> = {
   state: C.architecture,
   operation: C.behavior,
   flow: C.behavior,
+  phase: C.behavior,
   decision: C.reasoning,
   tradeoff: C.reasoning,
   assumption: C.reasoning,
@@ -107,7 +109,8 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
       for (const part of parts) {
         const kind = part[1];
         const id = part[2];
-        if (kind === undefined || id === undefined) continue;
+        // A phase belongs to its state: it is not an entity and has no page.
+        if (kind === undefined || id === undefined || kind === 'phase') continue;
         ids.push(id);
         const key = `${kind}.${ids.join('::')}`;
         const idText = `"${id}"`;

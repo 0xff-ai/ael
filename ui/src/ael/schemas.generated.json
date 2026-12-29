@@ -2553,6 +2553,32 @@
         "required": ["key", "title", "statement"],
         "type": "object"
       },
+      "Phase": {
+        "additionalProperties": false,
+        "description": "Phase in the state machine of a `State`, declared in [`StateSpec::phases`].\n\nA phase is not an entity: it has no [`EntityKey`], and its name is unique only within its state.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "statement": {
+            "description": "What is allowed or guaranteed in this phase, when the name does not say so.",
+            "type": "string"
+          }
+        },
+        "required": ["name"],
+        "type": "object"
+      },
+      "PhaseRef": {
+        "additionalProperties": false,
+        "description": "Reference to a [`Phase`] of the enclosing `State`. It is not an entity reference, so it adds no\nedge to the graph.",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["name"],
+        "type": "object"
+      },
       "Regime": {
         "additionalProperties": {
           "items": {
@@ -2781,7 +2807,7 @@
           },
           "phases": {
             "items": {
-              "type": "string"
+              "$ref": "#/$defs/Phase"
             },
             "type": "array"
           },
@@ -2916,10 +2942,10 @@
             "type": "string"
           },
           "from": {
-            "type": "string"
+            "$ref": "#/$defs/PhaseRef"
           },
           "to": {
-            "type": "string"
+            "$ref": "#/$defs/PhaseRef"
           },
           "via": {
             "default": [],
@@ -9118,6 +9144,32 @@
         "required": ["key", "title", "statement"],
         "type": "object"
       },
+      "Phase": {
+        "additionalProperties": false,
+        "description": "Phase in the state machine of a `State`, declared in [`StateSpec::phases`].\n\nA phase is not an entity: it has no [`EntityKey`], and its name is unique only within its state.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "statement": {
+            "description": "What is allowed or guaranteed in this phase, when the name does not say so.",
+            "type": "string"
+          }
+        },
+        "required": ["name"],
+        "type": "object"
+      },
+      "PhaseRef": {
+        "additionalProperties": false,
+        "description": "Reference to a [`Phase`] of the enclosing `State`. It is not an entity reference, so it adds no\nedge to the graph.",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["name"],
+        "type": "object"
+      },
       "Regime": {
         "additionalProperties": {
           "items": {
@@ -9346,7 +9398,7 @@
           },
           "phases": {
             "items": {
-              "type": "string"
+              "$ref": "#/$defs/Phase"
             },
             "type": "array"
           },
@@ -9481,10 +9533,10 @@
             "type": "string"
           },
           "from": {
-            "type": "string"
+            "$ref": "#/$defs/PhaseRef"
           },
           "to": {
-            "type": "string"
+            "$ref": "#/$defs/PhaseRef"
           },
           "via": {
             "default": [],
@@ -12372,6 +12424,32 @@
         "required": ["key", "title", "statement"],
         "type": "object"
       },
+      "Phase": {
+        "additionalProperties": false,
+        "description": "Phase in the state machine of a `State`, declared in [`StateSpec::phases`].\n\nA phase is not an entity: it has no [`EntityKey`], and its name is unique only within its state.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "statement": {
+            "description": "What is allowed or guaranteed in this phase, when the name does not say so.",
+            "type": "string"
+          }
+        },
+        "required": ["name"],
+        "type": "object"
+      },
+      "PhaseRef": {
+        "additionalProperties": false,
+        "description": "Reference to a [`Phase`] of the enclosing `State`. It is not an entity reference, so it adds no\nedge to the graph.",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["name"],
+        "type": "object"
+      },
       "Regime": {
         "additionalProperties": {
           "items": {
@@ -12639,7 +12717,7 @@
           },
           "phases": {
             "items": {
-              "type": "string"
+              "$ref": "#/$defs/Phase"
             },
             "type": "array"
           },
@@ -12774,10 +12852,10 @@
             "type": "string"
           },
           "from": {
-            "type": "string"
+            "$ref": "#/$defs/PhaseRef"
           },
           "to": {
-            "type": "string"
+            "$ref": "#/$defs/PhaseRef"
           },
           "via": {
             "default": [],

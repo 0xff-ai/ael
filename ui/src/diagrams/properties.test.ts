@@ -111,8 +111,8 @@ function drawStateTransitions(
     const via = tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 2 }));
     const hasCond = tc.draw(gs.booleans());
     transitions.push({
-      from,
-      to,
+      from: { name: from },
+      to: { name: to },
       via,
       ...(hasCond ? { condition: tc.draw(shortTextGen) } : {}),
     });
@@ -130,7 +130,7 @@ describe('Hegel properties: diagram layouts', () => {
         access: 'owner_only',
         component: { kind: 'component', id: 'c0' },
         guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
-        phases: pool,
+        phases: pool.map((name) => ({ name })),
         transitions: drawStateTransitions(tc, pool, 6),
       };
       const drawing = layoutStateRail({ spec, graph: minimalGraph() }, charMeasure(scale));
@@ -146,7 +146,7 @@ describe('Hegel properties: diagram layouts', () => {
         access: 'owner_only',
         component: { kind: 'component', id: 'c0' },
         guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
-        phases,
+        phases: phases.map((name) => ({ name })),
         transitions: drawStateTransitions(tc, pool, 4),
       };
       const drawing = layoutStateRail({ spec, graph: minimalGraph() }, charMeasure(scale));
