@@ -884,12 +884,38 @@ fn test_titles_and_runner_attributes_are_data_not_expressions() {
 }
 
 #[test]
+fn compiler_metadata_and_structural_copy_are_not_imports() {
+    let i = REGISTRY.test_index(&[
+        (
+            "names.blood",
+            "namespace p; pub fn todo() {} pub struct Copy {} pub trait Eq {}",
+        ),
+        (
+            "model.blood",
+            r#"namespace p
+            @todo("b1234") pub fn run() {}
+            @derive(Copy, Eq) pub struct Point { x: u64 }
+            @derive(std.Copy) pub enum Stamp { Ready, Done }
+            pub fn use_copy(x: Copy) {}
+            namespace std
+            @prelude @interior_mut priv struct Cell { value: u64 }"#,
+        ),
+    ]);
+    let names: Vec<_> = i
+        .file_imports("model.blood")
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(names, ["Eq", "Copy"]);
+}
+
+#[test]
 fn private_service_operations_and_attribute_paths_remain_visible_to_siblings() {
     let i = REGISTRY.test_index(&[
         (
             "ops.blood",
             r#"namespace lib; priv extern service Host {
             fn read() -> u64 = "host_read"
+            fn write(fd: i32, @ptr bytes: [u8], count: u64) -> i64 = "write"
             @indirect fn call(fp: u64) -> u64;
         } priv fn Host.hidden() {}
         pub service fh.Sub.Ctl { priv fn read() -> u64; }
@@ -897,7 +923,7 @@ fn private_service_operations_and_attribute_paths_remain_visible_to_siblings() {
         ),
         (
             "attrs.blood",
-            "namespace lib; trait Api {} trait Extra {} fn flag() {} fn cb() {} fn indirect() {}",
+            "namespace lib; trait Api {} trait Extra {} fn flag() {} fn cb() {} fn indirect() {} fn ptr() {}",
         ),
         (
             "use.blood",
@@ -1446,6 +1472,23 @@ fn builtin_type_heads_are_not_packages_but_their_arguments_can_be() {
     i.assert_external(uses.next().unwrap(), "buf.Token");
     i.assert_external(uses.next().unwrap(), "simd.Pair");
     assert!(uses.next().is_none());
+}
+
+#[test]
+fn stored_function_binders_are_not_type_names() {
+    let i = REGISTRY.test_index(&[
+        ("model.blood", "pub struct r#mut {} pub struct r#move {}"),
+        (
+            "use.blood",
+            "fn pass(f: fn(mut u64, move u64) -> ()) {}
+                       fn names(f: fn(r#mut, r#move) -> ()) {}",
+        ),
+    ]);
+    assert_eq!(
+        i.imports("use.blood"),
+        [vec!["model.blood"], vec!["model.blood"]]
+    );
+    assert!(i.file_imports("use.blood").all(|s| s.start_line() == 2));
 }
 
 #[test]

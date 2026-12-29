@@ -482,6 +482,13 @@ pub(super) fn collect(
             "attribute" => {
                 let parts = identifiers(node, src);
                 match parts.as_slice() {
+                    ["ptr"]
+                        if item.kind() == "service_item"
+                            && item.has_child_kind("extern")
+                            && node.parent().is_some_and(|p| p.kind() == "parameter") =>
+                    {
+                        return false;
+                    }
                     [
                         "objc" | "objc_super" | "objc_class" | "objc_block" | "c_symbol"
                         | "indirect",
@@ -495,10 +502,14 @@ pub(super) fn collect(
                         return false;
                     }
                     ["derive" | "deriver" | "attrs" | "uses"] => return true,
+                    ["todo"] if node.parent().is_some_and(|p| p.kind() == "fn_item") => {
+                        return false;
+                    }
+                    ["interior_mut"] if item.kind() == "struct_item" => return false,
                     [
                         "inline" | "cold" | "budget" | "overflow" | "repr" | "align" | "export"
                         | "c_fn" | "target" | "target_feature" | "intrinsic" | "lang"
-                        | "interpolator",
+                        | "interpolator" | "prelude",
                     ] => return false,
                     ["caller"] if node.parent().is_some_and(|p| p.kind() == "parameter") => {
                         record(node, &["std", "caller"]);
@@ -508,12 +519,22 @@ pub(super) fn collect(
             }
             // @Api(flag) is short for flag: true, but @derive(Eq) names a trait.
             "attribute_argument" if node.child_by_field_name("key").is_none() => {
-                return node.parent().is_some_and(|p| {
-                    matches!(
-                        identifiers(p, src).as_slice(),
-                        ["derive" | "deriver" | "attrs" | "uses"]
-                    )
-                });
+                return node
+                    .parent()
+                    .is_some_and(|p| match identifiers(p, src).as_slice() {
+                        // On a nominal type Copy states ownership; it does not look up a trait.
+                        ["derive"] if matches!(item.kind(), "struct_item" | "enum_item") => {
+                            !node.first_named().map(ungroup).is_some_and(|arg| {
+                                arg.kind() == "path"
+                                    && matches!(
+                                        identifiers(arg, src).as_slice(),
+                                        ["Copy"] | ["std", "Copy"]
+                                    )
+                            })
+                        }
+                        ["derive" | "deriver" | "attrs" | "uses"] => true,
+                        _ => false,
+                    });
             }
             // Service, default layer and trait heads name items, unlike their type arguments.
             "type_path" | "scalar_type"
@@ -534,6 +555,12 @@ pub(super) fn collect(
                 }
             }
             "type_path" => {
+                // The grammar parses fn(mut T, move U) as four types.
+                if matches!(node.text(src), "mut" | "move")
+                    && node.parent().is_some_and(|p| p.kind() == "fn_type")
+                {
+                    return false;
+                }
                 let parts = identifiers(node, src);
                 // Escaping a scalar changes its token kind, not its meaning as a bare type.
                 if let [name] = parts.as_slice()
