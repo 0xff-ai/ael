@@ -476,8 +476,8 @@ enum Commands {
         #[arg(long)]
         tests: bool,
         /// Max recent first-parent commits for churn/co-change (`0` = off).
-        #[arg(long, value_name = "N")]
-        git_window: Option<usize>,
+        #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
+        git_window: usize,
         /// Print structured JSON report.
         #[arg(long, conflicts_with = "jsonl")]
         json: bool,
@@ -1269,7 +1269,7 @@ fn dispatch(
                 symbols,
                 internal,
                 tests,
-                git_window: git_window.unwrap_or(DEFAULT_GIT_WINDOW),
+                git_window,
             };
             if jsonl {
                 let request = CliScanJsonlRequest { options };
