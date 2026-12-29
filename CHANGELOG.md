@@ -78,6 +78,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ael.Step {action = "Adds the entry."}` replaces a text. A step that only has an
   `action` can now have `on_error`. `ael check` rejects each old step at its line and
   shows the new form. JSON reports write every step as an object with these fields.
+- **Breaking:** `ael check` reports an operation in `Transition.via` that does not list the
+  state in its `writes` (`arch/undeclared-write`). Until now such an operation could
+  change a state that belongs to another component without an error from
+  `arch/state-access`. Add the state to `writes`.
 - **Breaking:** AEL uses one word, ID, for what identifies an entity or a rule. The argument
   of a declaration is called `_id`, and that of a `ref` function `id` (`_name` and `name`
   for a phase). Positional arguments such as `ref.Component("wal")` work as before, and

@@ -114,7 +114,7 @@ schema Transition:
     """Typed state-machine edge between two declared `State.phases`, triggered by authorized `Operation`s."""
     from: PhaseRef # Origin phase (must be declared in `State.phases`).
     to: PhaseRef # Destination phase (must be declared in `State.phases`).
-    via: [OperationRef] # Non-empty list of `Operation`s authorized to perform this transition.
+    via: [OperationRef] # Non-empty list of `Operation`s that make this transition. Each lists the state in its `writes` (`arch/undeclared-write`).
     condition?: str # Guard predicate or precondition required for the transition.
 
     check:

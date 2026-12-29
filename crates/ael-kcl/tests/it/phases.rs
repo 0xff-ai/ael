@@ -8,7 +8,7 @@ const PREAMBLE: &str = r#"import ael
 import ael.ref
 
 ael.Component("store") { title = "Store", statement = "Stores entries." }
-ael.Operation("append") { owner = ref.Component("store"), title = "Append", statement = "Appends an entry." }
+ael.Operation("append") { owner = ref.Component("store"), title = "Append", statement = "Appends an entry.", writes = [WRITES] }
 "#;
 
 const KCL_MOD: &str =
@@ -34,11 +34,17 @@ fn transition(from: &str, to: &str) -> String {
     format!("ael.Transition {{ from = {from}, to = {to}, via = [ref.Operation(\"append\")] }}")
 }
 
-/// Compile `PREAMBLE` followed by `spec`. The first line of `spec` is `PREAMBLE` + 1.
-fn compile(spec: &str) -> Workspace {
+/// Compile `PREAMBLE`, whose operation writes `states`, followed by `spec`.
+/// The first line of `spec` is `PREAMBLE` + 1.
+fn compile(states: &[&str], spec: &str) -> Workspace {
+    let writes: Vec<_> = states
+        .iter()
+        .map(|state| format!("ref.State(\"{state}\")"))
+        .collect();
+    let preamble = PREAMBLE.replace("WRITES", &writes.join(", "));
     let repo = TestRepo::non_git();
     repo.spec("kcl.mod", KCL_MOD);
-    repo.write(".ael/system.k", &format!("{PREAMBLE}{spec}"));
+    repo.write(".ael/system.k", &format!("{preamble}{spec}"));
     load_workspace(repo.root()).expect("workspace loads with diagnostics")
 }
 
@@ -60,11 +66,14 @@ fn schema_errors(workspace: &Workspace) -> Vec<(u64, String)> {
 
 #[test]
 fn phases_are_typed_and_stay_out_of_the_entity_graph() {
-    let workspace = compile(&state(
-        r#"ael.Phase("open")
+    let workspace = compile(
+        &["log"],
+        &state(
+            r#"ael.Phase("open")
         ael.Phase("sealed") { statement = "Accepts no more entries." }"#,
-        &transition(r#"ref.Phase("open")"#, r#"ref.Phase("sealed")"#),
-    ));
+            &transition(r#"ref.Phase("open")"#, r#"ref.Phase("sealed")"#),
+        ),
+    );
     assert_eq!(schema_errors(&workspace), []);
     let key: EntityKey = "state.log".parse().unwrap();
     let spec = workspace.graph.entities[&key].as_state().unwrap();
@@ -153,7 +162,7 @@ fn invalid_phases_and_references_fail_at_the_authored_line() {
             "States declaring transitions must declare phases",
         ),
     ] {
-        let errors = schema_errors(&compile(&state(phases, &transitions)));
+        let errors = schema_errors(&compile(&["log"], &state(phases, &transitions)));
         let [(at, text)] = errors.as_slice() else {
             panic!("{phases} / {transitions}: {errors:?}")
         };
@@ -165,6 +174,7 @@ fn invalid_phases_and_references_fail_at_the_authored_line() {
 #[test]
 fn a_phase_reference_is_not_an_entity_reference() {
     let workspace = compile(
+        &[],
         r#"ael.Invariant("sealed_once") { title = "Sealed once", statement = "Logs stay sealed.", category = "safety", scope = [ref.Phase("sealed")] }
 "#,
     );
@@ -208,7 +218,7 @@ computed = [ael.State("shard_${n}") {
     ]
 } for n in ["a"]]
 "#;
-    let mut errors = schema_errors(&compile(spec));
+    let mut errors = schema_errors(&compile(&["other", "log", "shard_a"], spec));
     errors.sort();
     let lines: Vec<_> = errors.iter().map(|(line, _)| *line).collect();
     assert_eq!(lines, [3, 18, 27], "{errors:?}");
