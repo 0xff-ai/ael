@@ -35,6 +35,13 @@
     "declarations": {
       "patterns": [
         {
+          "match": "\\b(ael)\\.(System|Term)\\b",
+          "captures": {
+            "1": { "name": "support.namespace.ael" },
+            "2": { "name": "entity.name.type.context.ael" }
+          }
+        },
+        {
           "match": "\\b(ael)\\.(Requirement|Invariant)\\b",
           "captures": {
             "1": { "name": "support.namespace.ael" },
