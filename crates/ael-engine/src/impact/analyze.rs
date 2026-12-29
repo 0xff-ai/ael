@@ -926,24 +926,34 @@ fn declared_status(
 /// Include unchanged importers whose routing or ownership may have changed.
 fn import_pairs(
     changes: &[RawFileChange],
-    file_classes: &BTreeMap<String, ImpactFileClass>,
     before: &ImpactSide<'_, '_, '_>,
     after: &ImpactSide<'_, '_, '_>,
     raw_paths: &[String],
+    in_scope: impl Fn(&str) -> bool,
 ) -> BTreeSet<ImportPair> {
     let mut edge_pairs = BTreeSet::new();
     let mut changed_paths = BTreeSet::new();
     for change in changes {
-        if !matches!(
-            file_classes[&change.path],
-            ImpactFileClass::Owned | ImpactFileClass::Unmodeled
-        ) {
+        // A batch edit can move a changed file into or out of production.
+        let (old, new) = change.paths();
+        let old = old.filter(|path| before.index.contains_file(path));
+        let new = new.filter(|path| after.index.contains_file(path));
+        if old.is_none() && new.is_none() {
             continue;
         }
-        let (old, new) = change.paths();
         changed_paths.extend(old);
         changed_paths.extend(new);
         edge_pairs.insert((old.map(str::to_owned), new.map(str::to_owned)));
+    }
+    // The new index cannot nominate callers that a manifest removed from production.
+    for file in before.index.parsed_files() {
+        if !changed_paths.contains(file)
+            && (matches!(after.index.role(file), Some(Role::Test | Role::Irrelevant))
+                || after.index.is_manifest(file))
+            && in_scope(file)
+        {
+            edge_pairs.insert((Some(file.to_owned()), None));
+        }
     }
     for file in after.bound.routing_and_owner_affected_files(
         (before.has_spec && after.has_spec).then_some(before.bound),
@@ -951,7 +961,9 @@ fn import_pairs(
         raw_paths,
         &changed_paths,
     ) {
-        edge_pairs.insert((Some(file.to_owned()), Some(file.to_owned())));
+        if in_scope(file) {
+            edge_pairs.insert((Some(file.to_owned()), Some(file.to_owned())));
+        }
     }
     edge_pairs
 }
@@ -1038,9 +1050,20 @@ pub(crate) fn build_diff_impact_report(inputs: DiffImpactInputs<'_>) -> DiffImpa
         .iter()
         .flat_map(|change| std::iter::once(change.path.clone()).chain(change.old_path.clone()))
         .collect();
+    let filters: Vec<_> = paths
+        .iter()
+        .map(|path| normalize_repo_path(path.trim().trim_end_matches('/')))
+        .collect();
+    let in_scope = |file: &str| {
+        filters.is_empty()
+            || filters.iter().any(|prefix| {
+                matches!(prefix.as_ref(), "" | ".")
+                    || ael_ast::paths::slash_prefix_matches(file, prefix)
+            })
+    };
     let changes: Vec<RawFileChange> = raw_changes
         .into_iter()
-        .filter(|change| change.matches_path_filter(paths))
+        .filter(|change| in_scope(&change.path) || change.old_path.as_deref().is_some_and(in_scope))
         .collect();
     let mut file_rows = Vec::new();
     let mut file_classes = BTreeMap::new();
@@ -1063,7 +1086,7 @@ pub(crate) fn build_diff_impact_report(inputs: DiffImpactInputs<'_>) -> DiffImpa
         before_paths.extend(old.map(str::to_owned));
         after_paths.extend(new.map(str::to_owned));
     }
-    let pairs = import_pairs(&changes, &file_classes, before, after, &raw_paths);
+    let pairs = import_pairs(&changes, before, after, &raw_paths, in_scope);
     for (old, new) in &pairs {
         before_paths.extend(old.iter().cloned());
         after_paths.extend(new.iter().cloned());

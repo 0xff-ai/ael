@@ -16,6 +16,7 @@ use ael_ast::{
 use ael_model::EdgeRel;
 use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
 use ael_model::{CodeRef, Entity, EntityKey, EntityKind, Graph, Pinfile, SymbolRef, VerifierRef};
+use itertools::Itertools as _;
 
 use crate::anchor_recipe::{AnchorBindingKind, BoundByEntry};
 use crate::drift::CoverageSummary;
@@ -530,19 +531,31 @@ impl<'a> BoundWorkspace<'a> {
                 .parsed_files()
                 .filter(|file| {
                     before_bound.file_components(file) != self.file_components(file)
-                        || before_bound.primary_file_components(file)
-                            != self.primary_file_components(file)
+                        || before_bound.file_default_owners(file) != self.file_default_owners(file)
+                        || before_bound.symbol_claims.get(*file) != self.symbol_claims.get(*file)
                 })
                 .collect();
-            if !changed_owners.is_empty() {
+            // An external package has no target file whose ownership could change.
+            let old: BTreeSet<_> = before_bound.external_bindings().collect();
+            let new: BTreeSet<_> = self.external_bindings().collect();
+            let changed_packages: BTreeSet<_> = old
+                .symmetric_difference(&new)
+                .map(|(_, name)| *name)
+                .collect();
+            if !changed_owners.is_empty() || !changed_packages.is_empty() {
                 for file in self.index.parsed_files() {
                     if already_changed.contains(file) || affected.contains(file) {
                         continue;
                     }
                     if changed_owners.contains(file)
                         || self.index.file_imports(file).any(|imp| {
-                            self.index.resolve_import(imp).files.iter().any(|target| {
+                            let resolved = self.index.resolve_import(imp);
+                            resolved.files.iter().any(|target| {
                                 changed_owners.contains(normalize_repo_path(&target.file).as_ref())
+                            }) || resolved.external.iter().any(|target| {
+                                changed_packages
+                                    .iter()
+                                    .any(|name| target.import.matches_declared(name))
                             })
                         })
                     {
@@ -1786,25 +1799,36 @@ impl<'a> BoundWorkspace<'a> {
         added
     }
 
+    fn external_bindings(&self) -> impl Iterator<Item = (&'a EntityKey, &'a str)> {
+        self.graph
+            .entities
+            .values()
+            .filter(|entity| {
+                entity
+                    .as_component()
+                    .is_some_and(|component| component.external)
+            })
+            .flat_map(|entity| {
+                let packages = self
+                    .graph
+                    .impl_bindings
+                    .get(&entity.key)
+                    .into_iter()
+                    .flat_map(ael_model::MergedImplBinding::package_refs)
+                    .map(|package| package.name.as_str());
+                std::iter::once(entity.key.id.as_str())
+                    .chain(packages)
+                    .map(move |name| (&entity.key, name))
+            })
+    }
+
     pub(crate) fn external_components(
         &self,
         import: &ExternalImport,
     ) -> impl Iterator<Item = &'a EntityKey> {
-        self.graph
-            .entities
-            .values()
-            .filter(move |entity| {
-                entity
-                    .as_component()
-                    .is_some_and(|component| component.external)
-                    && (import.matches_declared(entity.key.id.as_str())
-                        || self
-                            .graph
-                            .packages(&entity.key)
-                            .iter()
-                            .any(|package| import.matches_declared(package.name.as_str())))
-            })
-            .map(|entity| &entity.key)
+        self.external_bindings()
+            .filter_map(move |(key, name)| import.matches_declared(name).then_some(key))
+            .dedup()
     }
 
     pub(crate) fn project_external_imports<'b>(

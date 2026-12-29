@@ -8,7 +8,7 @@ use ael_model::Rule;
 use ael_testkit::TestRepo;
 use rstest::rstest;
 
-use super::index_config::configure;
+use super::index_config::{configure, contracts};
 use crate::{fixture_non_git_repo, open_engine};
 
 fn check_forbidden(repo: &TestRepo) -> Vec<(String, u64, String)> {
@@ -487,6 +487,181 @@ impl.Bind(ref.component("app").operation("read")) {
     repo.write("a/main.blood", &host.replace("i32", "u64"));
     assert_eq!(open_engine(&repo).pin().unwrap().signatures, 2);
     assert_eq!(repinned(), ["a/main.blood", "b/main.blood"]);
+}
+
+#[test]
+fn blood_split_method_uses_only_the_explicit_caller_and_provider_owners() {
+    let mut repo = TestRepo::new();
+    configure(&repo, "experimental=['lang:blood']");
+    repo.spec("system.k", &ael_testkit::kcl(r#"
+ael.Component("studio") { title="Studio", statement="Make frames.", uses=[ref.component("ring")] }
+impl.Bind(ref.component("studio")) { code=[impl.glob("*.blood"), impl.symbol("app.Ring.other")] }
+ael.Component("ring") { title="Ring", statement="Store frames." }
+impl.Bind(ref.component("ring")) { code=[impl.symbol("app.Ring")] }
+ael.Component("factory") { title="Create", statement="Create a ring." }
+impl.Bind(ref.component("factory")) { code=[impl.symbol("app.Ring.new")] }
+ael.Component("eval") { title="Evaluate", statement="Evaluate frames.", uses=[ref.component("ring"), ref.component("factory")], forbids=[ref.component("studio")] }
+impl.Bind(ref.component("eval")) { code=[impl.symbol("app.run")] }
+"#)).write("type.blood", "namespace app; struct Ring {}")
+        .write("ctor.blood", "namespace app; fn Ring.new() {} fn Ring.other() {}")
+        .write("main.blood", "namespace app; fn run() {}");
+    repo.commit("before call");
+    repo.write("main.blood", "namespace app; fn run() { Ring.new() }");
+    let mut engine = open_engine(&repo);
+    let base = ael_engine::GitRev::head();
+    let target = ael_engine::DiffTarget::Worktree;
+    let diff = engine.diff(&base, &target).unwrap();
+    assert!(diff.drift_findings.is_empty(), "{:?}", diff.drift_findings);
+    let impact = engine.diff_impact(&base, &target, &[]).unwrap();
+    let edges: Vec<_> = impact
+        .added_import_edges
+        .iter()
+        .map(|e| (e.from.as_str(), e.to.as_str()))
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            ("component.eval", "component.factory"),
+            ("component.eval", "component.ring")
+        ]
+    );
+
+    // The file's component set is unchanged, but the constructor has a different owner.
+    repo.commit("allowed constructor");
+    let spec = std::fs::read_to_string(repo.path(".ael/system.k")).unwrap();
+    repo.spec(
+        "system.k",
+        &spec
+            .replace("Ring.new", "Ring.tmp")
+            .replace("Ring.other", "Ring.new")
+            .replace("Ring.tmp", "Ring.other"),
+    );
+    let impact = open_engine(&repo).diff_impact(&base, &target, &[]).unwrap();
+    assert_eq!(impact.added_import_edges.len(), 1);
+    assert_eq!(impact.added_import_edges[0].to, "component.studio");
+    assert_eq!(
+        impact.added_import_edges[0].declared_status,
+        ael_engine::ImportEdgeDeclaredStatus::Forbidden
+    );
+}
+
+#[test]
+fn blood_package_reassignment_rechecks_unchanged_callers() {
+    let mut repo = TestRepo::new();
+    configure(&repo, "experimental=['lang:blood']");
+    let spec = ael_testkit::kcl(
+        r#"
+ael.Component("scalar") { title="Scalar", statement="Remap values.", uses=[ref.component("helpers")], forbids=[ref.component("frontend")] }
+impl.Bind(ref.component("scalar")) { code=[impl.glob("*.blood")] }
+ael.Component("helpers") { title="Helpers", statement="Clamp values.", external=True }
+ael.Component("frontend") { title="Frontend", statement="Display values.", external=True }
+impl.Bind(ref.component("helpers")) { code=[impl.package("ui")] }
+"#,
+    );
+    repo.spec("system.k", &spec)
+        .write(
+            "package.blood",
+            r#"Package { name: "studio" deps: [Dep { name: "ui" }] }"#,
+        )
+        .write("other.blood", "fn other(x: f32) -> f32 { ui.clamp01(x) }")
+        .write(
+            "scalar.blood",
+            "fn normalize(x: f32) -> f32 { ui.clamp01(x) }",
+        );
+    repo.commit("allowed external package");
+    repo.spec(
+        "system.k",
+        &spec.replace(
+            "impl.Bind(ref.component(\"helpers\"))",
+            "impl.Bind(ref.component(\"frontend\"))",
+        ),
+    );
+    let base = ael_engine::GitRev::head();
+    let target = ael_engine::DiffTarget::Worktree;
+    let mut engine = open_engine(&repo);
+    let diff = engine.diff(&base, &target).unwrap();
+    assert!(
+        diff.drift_findings
+            .iter()
+            .any(|d| d.rule == Rule::ArchForbiddenDep),
+        "{diff:?}"
+    );
+    let impact = engine.diff_impact(&base, &target, &[]).unwrap();
+    assert_eq!(impact.removed_import_edges[0].to, "component.helpers");
+    assert_eq!(impact.added_import_edges[0].to, "component.frontend");
+    assert!(impact.has_forbidden_edge_additions);
+    assert_eq!(impact.added_import_edges[0].samples.len(), 2);
+    let scoped = engine
+        .diff_impact(&base, &target, &["scalar.blood".into()])
+        .unwrap();
+    assert_eq!(scoped.added_import_edges[0].samples, ["scalar.blood:1"]);
+}
+
+#[test]
+fn blood_manifest_edits_refresh_ownership_and_report_lost_edges_without_claiming_the_manifest() {
+    let mut repo = TestRepo::new();
+    configure(&repo, "experimental=['lang:blood']");
+    let active = r#"Package { name: "app" }"#;
+    let inactive = r#"Package { name: "app" unloaded: ["caller.blood"] }"#;
+    repo.spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("app") { title="App", statement="Read values.", forbids=[ref.component("data")] }
+impl.Bind(ref.component("app")) { code=[impl.glob("*.blood")] }
+ael.Operation(ref.component("app"), "read") { title="Read", statement="Read one value." }
+impl.Bind(ref.component("app").operation("read")) { code=[impl.symbol("app.read")] }
+ael.Component("data") { title="Data", statement="Store values." }
+impl.Bind(ref.component("data")) { code=[impl.symbol("app.get")] }
+"#,
+        ),
+    )
+    .write("package.blood", active)
+    .write("app.blood", "namespace app; fn main() {}")
+    .write("caller.blood", "namespace app; fn read() { get() }")
+    .write("data.blood", "namespace app; priv fn get() {}");
+    repo.commit("loaded");
+    repo.write("package.blood", inactive);
+    let mut engine = open_engine(&repo);
+    let [manifest] = contracts(&mut engine, ["package.blood"]);
+    assert_eq!(manifest.ownership, ael_model::OwnershipOutcome::NonSource);
+    let impact = engine
+        .diff_impact(
+            &ael_engine::GitRev::head(),
+            &ael_engine::DiffTarget::Worktree,
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        impact.files[0].class,
+        ael_engine::ImpactFileClass::NonSource
+    );
+    assert_eq!(impact.removed_import_edges.len(), 1);
+    assert_eq!(impact.removed_import_edges[0].to, "component.data");
+    repo.write("package.blood", active);
+    assert_eq!(engine.pin().unwrap().signatures, 1);
+
+    let suite = r#"Package { name: "app" batches: [
+        Batch { name: "suite" marks: [. Test] include: ["caller.blood"] }
+        Batch { name: "prod" include: ["*.blood"] }
+    ] }"#;
+    repo.write("package.blood", suite)
+        .write("caller.blood", "namespace app; fn read() {}");
+    repo.commit("test batch");
+    repo.write("package.blood", active)
+        .write("caller.blood", "namespace app; fn read() { get() }");
+    let impact = open_engine(&repo)
+        .diff_impact(
+            &ael_engine::GitRev::head(),
+            &ael_engine::DiffTarget::Worktree,
+            &[],
+        )
+        .unwrap();
+    assert_eq!(impact.added_import_edges.len(), 1);
+    assert_eq!(
+        impact.added_import_edges[0].declared_status,
+        ael_engine::ImportEdgeDeclaredStatus::Forbidden
+    );
 }
 
 #[test]
