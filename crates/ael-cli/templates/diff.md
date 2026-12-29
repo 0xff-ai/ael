@@ -35,7 +35,7 @@ Status: {{ status }}{% if let Some(verdict) = gate %} | **Gate:** {{ verdict }}{
 
 ## Active changes
 {% for chg in active_changes %}
-- `{{ chg.id }}` (base `{{ chg.base }}` | {{ chg.deprecates.len() }} deprecated | {{ chg.waivers.len() }} waiver(s)) — {{ chg.statement }}
+- `{{ chg.id }}` (base `{{ chg.base }}` | {{ chg.deprecates.len() }} deprecated | {{ chg.waivers.len() }} waiver{% if chg.waivers.len() != 1 %}s{% endif %}) — {{ chg.statement }}
 {%- endfor %}
 {%- endif %}
 {%- if semantic_entries.is_empty() %}

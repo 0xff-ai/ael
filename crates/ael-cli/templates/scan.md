@@ -131,7 +131,7 @@ None.
 
 ### Disabled compiled languages
 {%- for d in fidelity.disabled_languages %}
-- `{{ d.feature_gate }}` ({{ d.language }}): {{ d.file_count }} file(s)
+- `{{ d.feature_gate }}` ({{ d.language }}): {{ d.file_count }} file{% if d.file_count != 1 %}s{% endif %}
 {%- endfor %}
 {%- endif %}
 {%- if !fidelity.parse_failed_samples.is_empty() %}
@@ -145,7 +145,7 @@ None.
 
 ### Syntax-recovered files
 {%- for s in fidelity.syntax_recovered_samples %}
-- `{{ s.file }}:{{ s.first_error_line }}` ({{ s.error_nodes }} error node(s), {{ s.retained_declarations }} declaration{% if s.retained_declarations != 1 %}s{% endif %} retained{% if s.missing_nodes > 0 %}, {{ s.missing_nodes }} missing node(s){% endif %}{% if s.intersects_declaration_header %}, intersects declaration header{% endif %})
+- `{{ s.file }}:{{ s.first_error_line }}` ({{ s.error_nodes }} error node{% if s.error_nodes != 1 %}s{% endif %}, {{ s.retained_declarations }} declaration{% if s.retained_declarations != 1 %}s{% endif %} retained{% if s.missing_nodes > 0 %}, {{ s.missing_nodes }} missing node{% if s.missing_nodes != 1 %}s{% endif %}{% endif %}{% if s.intersects_declaration_header %}, intersects declaration header{% endif %})
 {%- endfor %}
 {%- endif %}
 {%- if !fidelity.lowering_issue_samples.is_empty() %}
