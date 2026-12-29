@@ -322,6 +322,40 @@ fn comparison_angle(expr: Node<'_>) -> Option<usize> {
         .then_some(args.start_byte())
 }
 
+// Before a newline-leading second block, `is .V { x }` binds x but `is .V\n{ x }` runs x.
+fn detached_body(control: Node<'_>) -> Option<Node<'_>> {
+    let body = control
+        .child_by_field_name("then")
+        .or_else(|| control.body())?;
+    let condition = control.child_by_field_name("condition")?;
+    if condition.end_position().row == body.start_position().row {
+        return None;
+    }
+    // The closing brace can belong to a pattern nested in a break or return operand.
+    let end = condition.end_byte();
+    let tail = condition
+        .descendant_for_byte_range(end.checked_sub(1)?, end)?
+        .parent()?;
+    if tail.kind() != "construct_expr" || !references::in_pattern(tail) || tail.has_child_kind(",")
+    {
+        return None;
+    }
+    let head = tail.first_named()?;
+    let brace = tail.child_iter().find(|n| n.kind() == "{")?;
+    for field in tail
+        .named_child_iter()
+        .filter(|n| n.kind() == "field_initializer")
+    {
+        if head.end_position().row == brace.start_position().row
+            || field.has_child_kind(":")
+            || field.has_child_kind("spread")
+        {
+            return None;
+        }
+    }
+    Some(tail)
+}
+
 fn ends_specialization(op: Node<'_>, src: &str, grammar: &tree_sitter::Language) -> bool {
     let Some(parent) = op.parent() else {
         return false;
@@ -501,6 +535,7 @@ impl Language for BloodLang {
                     // The borrow modifier cannot cross a line break: (view\nstr) is a tuple.
                     insertions.push((node, ","));
                 } else if let Some(left) = match node.kind() {
+                    "if_expr" | "while_expr" => detached_body(node),
                     // Postfix catch cannot cross a newline; explicit try/catch can.
                     "as" | "catch" => node
                         .parent()

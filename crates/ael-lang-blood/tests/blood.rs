@@ -467,6 +467,26 @@ fn verifier_hashes_follow_blood_line_boundaries() {
         ("calc(1 |MASK, add: 2)", "calc(1\n|MASK, add: 2)", false),
         ("a |b |c", "a\n|b\n|c", false),
         ("n is 1 |LIMIT|3", "n is 1\n|LIMIT|3", false),
+        (
+            "loop { if flag ?? break m is .None {} { assert false } }",
+            "loop { if flag ?? break m is .None {}\n{ assert false } }",
+            true,
+        ),
+        (
+            "if m is .Some { value }\n{ assert false }",
+            "if m is .Some\n{ value }\n{ assert false }",
+            true,
+        ),
+        (
+            "if m is .Some { value } { step() }",
+            "if m is .Some\n{ value } { step() }",
+            false,
+        ),
+        (
+            "if m is .Some { value: x }\n{ step() }",
+            "if m is .Some\n{ value: x }\n{ step() }",
+            false,
+        ),
         ("// note\r assert true", "// note\r assert false", true),
         (
             "std.os.filter { s, mut o => o.push_bytes(s) }?",
