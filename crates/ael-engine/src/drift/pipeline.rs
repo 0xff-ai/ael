@@ -75,6 +75,7 @@ impl<'a> ChangeEvidence<'a> {
         let after = after_bound.index();
         let in_scope = |file: &str| {
             after.is_enabled_source(file)
+                && (!before.is_manifest(file) || after.role(file).is_some())
                 && after.classify_path(file) == Role::Production
                 && !ignore.is_ignored(file)
         };

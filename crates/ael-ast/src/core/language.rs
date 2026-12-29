@@ -215,6 +215,23 @@ pub trait Language: Send + Sync + 'static {
         tree: &tree_sitter::Tree,
     ) -> Extracted<Self::FileData>;
 
+    /// Rebind declarations and references if a project model changed their namespace.
+    /// Runs on insertion and after manifest edits, never on the shared lowering cache.
+    fn rebind(
+        &self,
+        _file: &RepoPath,
+        _models: &ModelStore,
+        _data: &Self::FileData,
+    ) -> Option<Extracted<Self::FileData>> {
+        None
+    }
+
+    /// Project declarations whose owners can live in other files. Return only changed
+    /// file spans, after the entire batch has its current roles and canonical names.
+    fn link_declarations(&self, _cx: &ResolveCx<'_, Self>) -> Vec<(String, Vec<SymbolSpan>)> {
+        Vec::new()
+    }
+
     /// Clear or rebuild derived caches in [`Self::State`] after a model in
     /// [`LanguageMeta::models`] or a watched external production file changes.
     fn invalidate(&self, state: &mut Self::State) {

@@ -402,9 +402,10 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     // A language-recognized path carries its adapter role unless `[ael] ignore` excludes it.
     fn file_kind(&self, file: &str) -> FileKind {
         let index = self.bound.index();
-        if ael_langs::builtins()
-            .language_for_path(Path::new(file))
-            .is_none()
+        if index.is_manifest(file)
+            || ael_langs::builtins()
+                .language_for_path(Path::new(file))
+                .is_none()
         {
             return FileKind::Other;
         }

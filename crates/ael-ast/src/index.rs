@@ -166,11 +166,17 @@ impl<T: IndexedItem> FileItems<T> {
 }
 
 impl FileItems<SymbolSpan> {
-    fn resolve(&self, name: &str) -> Vec<&SymbolSpan> {
-        matching_anchor(
-            self.named(&canonicalize_dot_lookup_key(Cow::Borrowed(name))),
-            name,
-        )
+    fn resolve(
+        &self,
+        file: Option<&str>,
+        name: &str,
+        eligible: impl Fn(&SymbolSpan) -> bool,
+    ) -> Vec<&SymbolSpan> {
+        if let Some(path) = file {
+            return matching_anchor(self.file(path).iter().filter(|s| eligible(s)), name);
+        }
+        let key = canonicalize_dot_lookup_key(Cow::Borrowed(name));
+        matching_anchor(self.named(&key).filter(|s| eligible(s)), name)
     }
 }
 
@@ -202,7 +208,6 @@ pub struct SymbolIndex {
     raw: bool,
     source_roots: BTreeMap<LanguageId, Vec<RepoPath>>,
     missing_source_roots: BTreeMap<LanguageId, Vec<RepoPath>>,
-    pub(crate) workspace_root: Option<PathBuf>,
     indexed_languages: BTreeSet<LanguageId>,
     language_counts: BTreeMap<LanguageId, usize>,
     spans: FileItems<SymbolSpan>,
@@ -269,7 +274,6 @@ impl SymbolIndex {
             raw: true,
             source_roots: Default::default(),
             missing_source_roots: Default::default(),
-            workspace_root: Default::default(),
             indexed_languages: Default::default(),
             language_counts: Default::default(),
             sources: Default::default(),
@@ -293,6 +297,9 @@ impl SymbolIndex {
         let Some(lang_id) = self.resolver_for(&norm) else {
             return Role::Production;
         };
+        if self.is_manifest(&norm) {
+            return Role::Irrelevant;
+        }
         self.registry
             .classify_path(lang_id, &RepoPath::new(&norm), &self.models)
     }
@@ -542,7 +549,7 @@ impl SymbolIndex {
         })
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
-        self.insert_batch(prepared.into_iter().flatten().collect());
+        self.publish(prepared.into_iter().flatten());
         self.refresh_probes(source);
         Ok(())
     }
@@ -638,7 +645,7 @@ impl SymbolIndex {
         changed
     }
 
-    /// Prepare updates in parallel, then apply manifests before sources in stable input order.
+    /// Prepare updates in parallel, preserving input order for repeated paths.
     pub fn apply_batch(&mut self, updates: &[FileUpdate]) {
         self.apply_batch_with_cache(updates, None);
     }
@@ -665,7 +672,12 @@ impl SymbolIndex {
             if self.exclude.is_ignored(&update.path) {
                 return None;
             }
-            if bases.contains_key(update.path.as_str()) {
+            if bases.get(update.path.as_str()).is_some_and(|ids| {
+                ids.iter().any(|&id| {
+                    self.models
+                        .accepts_manifest(id, &update.path, &update.bytes)
+                })
+            }) {
                 return Some(PreparedInput::Manifest {
                     file: RepoPath::manifest_key(&update.path),
                     bytes: Arc::from(update.bytes.as_slice()),
@@ -673,17 +685,15 @@ impl SymbolIndex {
             }
             self.prepare_update(&update.path, &update.bytes, update.mode, cache)
         };
-        let prepared = maybe_par_map(updates, prepare)
+        let mut prepared: Vec<_> = maybe_par_map(updates, prepare)
             .into_iter()
             .flatten()
             .collect();
-        self.insert_batch(prepared);
-    }
-
-    // Stable ordering preserves repeated updates to one path while publishing each
-    // source against the complete manifest snapshot, regardless of discovery order.
-    fn insert_batch(&mut self, mut prepared: Vec<PreparedInput>) {
-        prepared.sort_by_key(|item| !matches!(item, PreparedInput::Manifest { .. }));
+        // Prefer complete models before classifying sources. A repeated path may
+        // switch between source and manifest, so let publish refresh those in order.
+        if inputs.len() == updates.len() {
+            prepared.sort_by_key(|item| !matches!(item, PreparedInput::Manifest { .. }));
+        }
         self.publish(prepared);
     }
 
@@ -700,13 +710,14 @@ impl SymbolIndex {
         config: &IndexConfig,
         registry: &'static Registry,
     ) -> Self {
-        Self {
+        let mut index = Self {
             exclude: config.exclude.clone(),
             raw: false,
             source_roots: config.source_roots().to_map(),
-            workspace_root,
             ..Self::empty(registry, config.languages().clone())
-        }
+        };
+        index.models.workspace_root = workspace_root;
+        index
     }
 
     /// Whether a path can be a source in this revision, even before the file exists.
@@ -740,7 +751,7 @@ impl SymbolIndex {
             .map(|e| (&e.path, e))
             .collect();
         let mut files = ManifestSet::new();
-        discover_model_closure(
+        let bases = discover_model_closure(
             self.enabled_models(),
             candidates.keys().copied(),
             |id, path| self.models.matches(id, path),
@@ -751,6 +762,11 @@ impl SymbolIndex {
                 Ok::<_, anyhow::Error>(bytes)
             },
         )?;
+        files.retain(|path, bytes| {
+            bases[path]
+                .iter()
+                .any(|&id| self.models.accepts_manifest(id, path, bytes))
+        });
         Ok(files)
     }
 
@@ -772,12 +788,17 @@ impl SymbolIndex {
             .collect())
     }
 
+    /// Whether this snapshot consumed the file as a manifest instead of a source module.
+    pub fn is_manifest(&self, file: &str) -> bool {
+        self.models.has_manifest(file)
+    }
+
     pub fn manifest_issues(&self) -> impl Iterator<Item = &ManifestIssue> {
         self.models.issues(self.enabled_models())
     }
 
     pub fn same_model_state(&self, other: &Self) -> bool {
-        self.workspace_root == other.workspace_root
+        self.models.checkout_root() == other.models.checkout_root()
             && self.enabled_models() == other.enabled_models()
             && self
                 .enabled_models()
@@ -833,7 +854,6 @@ impl SymbolIndex {
                     })
                 })
                 && self.probes == before.probes
-                && self.workspace_root == before.workspace_root
                 && self.spans.by_file == before.spans.by_file
                 && self.verification.by_file == before.verification.by_file
                 && self.slots.len() == before.slots.len()
@@ -940,7 +960,7 @@ impl SymbolIndex {
                 families.insert(id);
                 continue;
             }
-            delta.config_changed = self.workspace_root != before.workspace_root
+            delta.config_changed = self.models.checkout_root() != before.models.checkout_root()
                 || self.source_roots.get(&id) != before.source_roots.get(&id);
             delta.models = lang_models
                 .iter()
@@ -1006,7 +1026,9 @@ impl SymbolIndex {
             return None;
         }
         let insert_production = mode != FileUpdateMode::InsertTest;
-        if self.manifest_enabled(&path) {
+        if self.enabled_models().iter().any(|&id| {
+            self.models.matches(id, &path) && self.models.accepts_manifest(id, &path, bytes)
+        }) {
             return Some(PreparedInput::Manifest {
                 file: RepoPath::manifest_key(file),
                 bytes: Arc::from(bytes),
@@ -1032,12 +1054,6 @@ impl SymbolIndex {
             }
             None => None,
         }
-    }
-
-    fn manifest_enabled(&self, path: &str) -> bool {
-        self.enabled_models()
-            .iter()
-            .any(|id| self.models.matches(*id, path))
     }
 
     fn invalidate_models(&mut self, changed: BTreeSet<ProjectModelId>) {
@@ -1071,8 +1087,13 @@ impl SymbolIndex {
     }
 
     pub fn remove_file(&mut self, file: &str) {
+        self.remove_input(file);
+        self.link_declarations();
+    }
+
+    fn remove_input(&mut self, file: &str) {
         let normalized = normalize_repo_path(file);
-        if self.manifest_enabled(&normalized) {
+        if self.is_manifest(file) {
             self.input_digests.remove(file);
             let changed = self
                 .models
@@ -1131,6 +1152,9 @@ impl SymbolIndex {
                     self.production_files_changed();
                 }
                 PreparedInput::Manifest { file, bytes } => {
+                    if self.sources.contains_key(file.as_str()) {
+                        self.remove_input(&file);
+                    }
                     refresh |= !self.sources.is_empty();
 
                     self.input_digests
@@ -1159,6 +1183,7 @@ impl SymbolIndex {
         if refresh {
             self.refresh_roles();
         }
+        self.link_declarations();
         self.batching = false;
         if std::mem::take(&mut self.production_dirty) {
             self.production_files_changed();
@@ -1171,16 +1196,33 @@ impl SymbolIndex {
         {
             return;
         }
+        if self.is_manifest(&lowered.file) {
+            self.remove_input(&lowered.file);
+        }
         let role = self.effective_role(&lowered.file, base_role);
-        self.install(
-            IndexedSource {
-                lowered,
-                base_role,
-                role,
-                test_imports: OnceLock::new(),
-            },
-            role,
-        );
+        let lowered = self.rebind(&lowered).unwrap_or(lowered);
+        self.install(lowered, base_role, role);
+        if !self.batching {
+            self.link_declarations();
+        }
+    }
+
+    fn link_declarations(&mut self) {
+        let changes: Vec<_> = self
+            .slots
+            .values()
+            .flat_map(|slot| slot.link_declarations(self))
+            .collect();
+        for (file, spans) in changes {
+            let source = &self.sources[&file];
+            let mut lowered = source.lowered.clone();
+            lowered.spans = spans.into();
+            self.install(lowered, source.base_role, source.role);
+        }
+    }
+
+    fn rebind(&self, file: &ParsedFile) -> Option<ParsedFile> {
+        self.slots.get(&file.language)?.rebind(file, &self.models)
     }
 
     fn effective_role(&self, file: &str, base: Role) -> Role {
@@ -1197,22 +1239,29 @@ impl SymbolIndex {
             .iter()
             .filter_map(|(file, source)| {
                 let role = self.effective_role(file, source.base_role);
-                (source.role != role).then(|| (file.clone(), role))
+                let lowered = self
+                    .rebind(&source.lowered)
+                    .or_else(|| (source.role != role).then(|| source.lowered.clone()))?;
+                Some((lowered, source.base_role, role))
             })
             .collect();
-        for (file, role) in changes {
-            let source = self.sources.remove(&file).unwrap();
-            self.install(source, role);
+        for (lowered, base_role, role) in changes {
+            self.install(lowered, base_role, role);
         }
     }
 
-    fn install(&mut self, mut source: IndexedSource, role: Role) {
-        source.role = role;
+    fn install(&mut self, lowered: ParsedFile, base_role: Role, role: Role) {
+        let source = IndexedSource {
+            lowered,
+            base_role,
+            role,
+            test_imports: OnceLock::new(),
+        };
         let lowered = &source.lowered;
         let file = lowered.file.to_string();
         let language = lowered.language;
         let spans = &lowered.spans;
-        self.remove_file(&file);
+        self.remove_input(&file);
         self.input_digests.insert(file.clone(), lowered.digest);
         if role == Role::Irrelevant {
             self.sources.insert(file, source);
@@ -1223,19 +1272,25 @@ impl SymbolIndex {
         }
         self.indexed_languages.insert(language);
         *self.language_counts.entry(language).or_default() += 1;
-        let callables = spans
+        // Static references in tests can name helpers and types in standalone test files.
+        let verification = spans
             .iter()
-            .filter(|span| span.kind().is_callable())
+            .filter(|span| {
+                span.kind().is_callable()
+                    || (role == Role::Test
+                        && span.uses_canonical_names()
+                        && span.as_decl().is_some())
+            })
             .cloned()
             .collect();
-        self.verification.insert(&file, callables);
+        self.verification.insert(&file, verification);
         self.by_basename.take();
         if role != Role::Test {
             self.spans.insert(&file, spans.clone());
             let test_ranges: Vec<_> = spans
                 .iter()
                 .filter(|span| span.role() == Role::Test)
-                .map(|span| (span.start_line(), span.end_line()))
+                .map(|span| span.bytes)
                 .collect();
             let labels = if test_ranges.is_empty() {
                 lowered.labels.clone()
@@ -1243,11 +1298,7 @@ impl SymbolIndex {
                 lowered
                     .labels
                     .iter()
-                    .filter(|label| {
-                        !test_ranges
-                            .iter()
-                            .any(|&(start, end)| label.line >= start && label.line <= end)
-                    })
+                    .filter(|label| !test_ranges.iter().any(|range| range.contains(label.scope)))
                     .cloned()
                     .collect::<Vec<_>>()
                     .into()
@@ -1258,32 +1309,37 @@ impl SymbolIndex {
         self.sources.insert(file, source);
     }
 
-    /// Checkout failure or diagnostics from all lowered files, ordered by repository path.
-    pub fn lower_issues(&self) -> impl Iterator<Item = &LowerIssue> {
+    fn indexed_sources(&self) -> impl Iterator<Item = &IndexedSource> {
         self.sources
             .values()
+            .filter(|source| source.role != Role::Irrelevant)
+    }
+
+    /// Checkout failure or diagnostics from active sources, ordered by repository path.
+    pub fn lower_issues(&self) -> impl Iterator<Item = &LowerIssue> {
+        self.indexed_sources()
             .flat_map(|source| &source.lowered.issues)
             .chain(&self.source_issues)
     }
 
     /// Recovery evidence for every indexed file whose parse reported `has_error()`.
     pub fn parse_recovery_summaries(&self) -> impl Iterator<Item = (&str, ParseRecoverySummary)> {
-        self.sources.iter().filter_map(|(file, source)| {
+        self.indexed_sources().filter_map(|source| {
             source
                 .lowered
                 .parse_recovery
-                .map(|summary| (file.as_str(), summary))
+                .map(|summary| (source.lowered.file.as_str(), summary))
         })
     }
 
     /// Indexed files where tree-sitter returned no syntax tree at all.
     pub fn parse_failed_files(&self) -> impl Iterator<Item = &str> {
-        self.sources.iter().filter_map(|(file, source)| {
+        self.indexed_sources().filter_map(|source| {
             source
                 .lowered
                 .flags
                 .contains(FileFlags::PARSE_FAILED)
-                .then_some(file.as_str())
+                .then_some(source.lowered.file.as_str())
         })
     }
 
@@ -1447,7 +1503,7 @@ impl SymbolIndex {
     }
 
     pub fn resolve<'a>(&'a self, anchor: &str) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
-        self.spans.resolve(anchor).into_iter()
+        self.spans.resolve(None, anchor, |_| true).into_iter()
     }
 
     pub fn resolve_verification_target_in(
@@ -1455,10 +1511,8 @@ impl SymbolIndex {
         file: Option<&str>,
         name: &str,
     ) -> Vec<&SymbolSpan> {
-        match file {
-            Some(path) => matching_anchor(self.verification.file(path), name),
-            None => self.verification.resolve(name),
-        }
+        self.verification
+            .resolve(file, name, |span| span.kind().is_callable())
     }
 
     pub fn resolve_scoped(&self, owned_files: &BTreeSet<String>, anchor: &str) -> Vec<&SymbolSpan> {
@@ -1477,12 +1531,12 @@ impl SymbolIndex {
         file: Option<&str>,
         sym: &str,
     ) -> Vec<&SymbolSpan> {
-        if let Some(file) = file {
-            return matching_anchor(self.file(file).iter(), sym);
-        }
-        self.resolve(sym)
-            .filter(|span| owned_files.is_empty() || owned_files.contains(span.file.as_str()))
-            .collect()
+        self.spans.resolve(file, sym, |span| {
+            (!span.uses_canonical_names() || span.is_production())
+                && (file.is_some()
+                    || owned_files.is_empty()
+                    || owned_files.contains(span.file.as_str()))
+        })
     }
 
     pub fn import_type_only_origin(&self, span: &SymbolSpan) -> TypeOnlyOrigin {
@@ -1653,8 +1707,37 @@ impl<'a> FilesView<'a> {
         self.0.file(path)
     }
 
+    pub fn file_all_spans(&self, path: &str) -> &'a [SymbolSpan] {
+        self.0.file_all_spans(path)
+    }
+
     pub fn resolve(&self, name: &str) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
         self.0.resolve(name)
+    }
+
+    /// Exact lookup for static references. Test files are providers only in test contexts.
+    pub fn declarations<'b>(
+        &self,
+        name: &'b str,
+        include_tests: bool,
+    ) -> impl Iterator<Item = &'a SymbolSpan> + use<'a, 'b> {
+        self.0
+            .spans
+            .named(name)
+            .chain(
+                include_tests
+                    .then(|| {
+                        self.0
+                            .verification
+                            .named(name)
+                            .filter(|s| !self.0.spans.by_file.contains_key(s.file.as_str()))
+                    })
+                    .into_iter()
+                    .flatten(),
+            )
+            .filter(move |s| {
+                s.as_decl().is_some() && !s.is_test_entry() && s.canonical_name_eq(name)
+            })
     }
 }
 
@@ -1672,6 +1755,7 @@ fn matching_anchor<'a>(
             aliases.push(span);
         }
     }
+    SymbolSpan::prefer_canonical(&mut direct, anchor);
     if direct.is_empty() { aliases } else { direct }
 }
 

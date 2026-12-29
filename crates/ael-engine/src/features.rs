@@ -173,7 +173,9 @@ pub(crate) fn language_capabilities(
         import_precision: match caps.imports {
             ImportSupport::None => ImportPrecisionKind::None,
             ImportSupport::File => ImportPrecisionKind::File,
-            ImportSupport::Symbol => ImportPrecisionKind::Symbol,
+            ImportSupport::Symbol | ImportSupport::CanonicalReferences => {
+                ImportPrecisionKind::Symbol
+            }
             ImportSupport::SymbolReexport => ImportPrecisionKind::SymbolReexport,
             ImportSupport::TransitiveInclude => ImportPrecisionKind::TransitiveInclude,
         },

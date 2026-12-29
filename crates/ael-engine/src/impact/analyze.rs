@@ -279,6 +279,14 @@ impl RawFileChange {
         if self.is_spec() {
             return (ImpactFileClass::Spec, Vec::new(), Vec::new());
         }
+        let current = if self.status == ImpactChangeStatus::Deleted {
+            before
+        } else {
+            after
+        };
+        if current.index.is_manifest(primary) {
+            return (ImpactFileClass::NonSource, Vec::new(), Vec::new());
+        }
         if ael_langs::builtins()
             .language_for_path(Path::new(primary))
             .is_none()
@@ -288,18 +296,14 @@ impl RawFileChange {
         {
             return (ImpactFileClass::NonSource, Vec::new(), Vec::new());
         }
-        let ignored = after.config.exclude.is_ignored(primary)
-            || before.config.exclude.is_ignored(primary)
-            || after.index.role(primary) == Some(Role::Irrelevant)
-            || old_path.is_some_and(|path| before.index.role(path) == Some(Role::Irrelevant));
-        if ignored {
+        let role = current
+            .index
+            .role(primary)
+            .unwrap_or_else(|| current.index.classify_path(primary));
+        if current.config.exclude.is_ignored(primary) || role == Role::Irrelevant {
             return (ImpactFileClass::Ignored, Vec::new(), Vec::new());
         }
-        let test = after.index.role(primary) == Some(Role::Test)
-            || before.index.role(primary) == Some(Role::Test)
-            || old_path.is_some_and(|path| before.index.role(path) == Some(Role::Test))
-            || after.index.is_test_file(primary);
-        if test {
+        if role == Role::Test {
             return (ImpactFileClass::Test, Vec::new(), Vec::new());
         }
         let owners: Vec<String> = if after.has_spec {

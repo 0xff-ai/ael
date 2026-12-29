@@ -18,6 +18,8 @@ pub enum ImportSupport {
     None,
     File,
     Symbol,
+    /// Exact canonical references, including same-file uses and inline tests.
+    CanonicalReferences,
     SymbolReexport,
     TransitiveInclude,
 }
@@ -47,7 +49,9 @@ impl LanguageCapabilities {
     pub const fn symbol_level_imports(self) -> bool {
         matches!(
             self.imports,
-            ImportSupport::Symbol | ImportSupport::SymbolReexport
+            ImportSupport::Symbol
+                | ImportSupport::CanonicalReferences
+                | ImportSupport::SymbolReexport
         )
     }
 
@@ -667,7 +671,7 @@ pub struct ImportResolution {
     pub mappings: BTreeSet<MappingProvenance>,
     pub files: Vec<ResolvedImportTarget>,
     pub external: Vec<ResolvedExternalImport>,
-    /// Qualified declarations selected by the import in each file. A file missing
+    /// Qualified declarations (canonical for `CanonicalReferences`) selected in each file. A file missing
     /// here can supply any name: a star import, a dot import, a module object used whole, or a
     /// language that does not track names.
     pub names: BTreeMap<String, BTreeSet<String>>,
@@ -786,6 +790,7 @@ pub(crate) struct SpanLanguage {
     pub id: LanguageId,
     pub dot_anchors: bool,
     pub collapse_variants: bool,
+    pub canonical_references: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -1001,6 +1006,21 @@ impl SymbolSpan {
             .is_some_and(|c| c.flags.contains(crate::core::ImportFlags::INLINE))
     }
 
+    pub fn uses_canonical_names(&self) -> bool {
+        self.lang.is_some_and(|lang| lang.canonical_references)
+    }
+
+    /// Name for file-scoped reports. A single file may contain multiple namespaces.
+    pub fn reference_name(&self) -> &str {
+        if self.uses_canonical_names()
+            && let Some(decl) = self.as_decl()
+        {
+            &decl.canonical
+        } else {
+            &self.qualified
+        }
+    }
+
     pub fn is_verifier_eligible(&self) -> bool {
         self.as_decl().is_some_and(|decl| decl.verifier_eligible)
     }
@@ -1028,6 +1048,25 @@ impl SymbolSpan {
 
     pub fn canonical_name_eq(&self, candidate: &str) -> bool {
         self.canonical_name() == candidate
+    }
+
+    /// An exact anchor outranks a namespace suffix for packs with canonical references.
+    pub fn matches_canonical_anchor(&self, candidate: &str) -> bool {
+        self.canonical_name_eq(candidate)
+            || (self.uses_canonical_names()
+                && self.accepts_dot_anchor_separator()
+                && candidate.contains('.')
+                && eq_with_dot_alias(&self.canonical_name(), candidate))
+    }
+
+    /// Narrow suffix matches only after applying the requested file or ownership scope.
+    pub fn prefer_canonical(matches: &mut Vec<&Self>, name: &str) {
+        if matches.len() > 1
+            && matches.iter().all(|s| s.uses_canonical_names())
+            && matches.iter().any(|s| s.matches_canonical_anchor(name))
+        {
+            matches.retain(|s| s.matches_canonical_anchor(name));
+        }
     }
 
     /// All `::`-aligned suffixes of [`Self::canonical_name`] at least as specific as
