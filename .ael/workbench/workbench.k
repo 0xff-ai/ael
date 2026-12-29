@@ -65,7 +65,6 @@ ael.Operation("load_github_workspace") {
     statement = "Fetches a revision's specification, delegates compilation to a worker and validates the returned bundle before exposing it."
     reads = [ref.State("bundle_cache")]
     writes = [ref.State("bundle_cache")]
-    effects = ["io"]
     errors = {
         truncated_tree = "Refuse a truncated listing even if it includes the manifest. Compiling it could silently omit packages."
         worker_failure = "Reject pending requests, retire the failed worker and let a later request create a fresh worker."

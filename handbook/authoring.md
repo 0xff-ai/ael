@@ -44,9 +44,9 @@ Choose the depth of each component by the cost of a wrong edit. A small storage 
 | Risk | Examples | What to specify |
 | --- | --- | --- |
 | **R0** Thin utility | Stateless helpers | Ownership and a stable entry point. |
-| **R1** Pure library | Data structures, codecs | Dependencies and effects that would break purity. |
+| **R1** Pure library | Data structures, codecs | Dependencies that would break purity. |
 | **R2** Stateful subsystem | Cache, scheduler | State ownership and an operation for each distinct caller contract. |
-| **R3** Concurrency, durability or security | Replication, locks, authentication | Transitions, conditional invariants, assumptions, forbidden effects and recovery paths. |
+| **R3** Concurrency, durability or security | Replication, locks, authentication | Transitions, conditional invariants, assumptions and recovery paths. |
 | **R4** Lasting compatibility commitment | Disk format, wire protocol, plugin ABI | A named interface, compatibility rules and behavior on corruption or abort. |
 
 ## Requirement, invariant or external fact
@@ -73,14 +73,13 @@ A `parent` does not restrict who may use its children. A component may use any o
 
 Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.Extern("etcd")`, and bind its packages with `impl.Package`.
 
-Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, its lifecycle or what its readers can count on affects a correct edit. Both name the component they belong to in `owner`, which decides what they may call and access, whose waivers and `Change` scopes cover them, and which files their symbols are looked up in first. To move one to another component, change `owner`. Its ID stays the same, and `ael diff` lists the move as breaking.
+Group operations that share preconditions, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, its lifecycle or what its readers can count on affects a correct edit. Both name the component they belong to in `owner`, which decides what they may call and access, whose waivers and `Change` scopes cover them, and which files their symbols are looked up in first. To move one to another component, change `owner`. Its ID stays the same, and `ael diff` lists the move as breaking.
 
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
 - List in `uses` every component this one calls or imports, and every interface it depends on. Give the reason when the target's name does not: `ref.Extern("etcd", purpose = "Stores cluster objects.")` or `ref.Interface("cni", purpose = "Configures pod networking.")`. `purpose` is valid only in `uses`. An interface there does not permit a call or an import into the component that implements it, so list that component too when the code reaches it directly.
 - Explain a prohibition on its reference. Use `per` when the boundary follows from a recorded requirement, invariant or decision: `ref.Component("api", per = ref.Decision("log_first"))`. Use `reason` for a local explanation that no entity records: `ref.Component("ui", reason = "The store must work without the HTTP layer.")`. Both arguments are valid only in `forbids`. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
 - Read `forbids` as a rule about the running program. An import that is certain to be erased never counts, for files in the repository and for external packages alike: `import type`, `export type` and `import("x").T` in TypeScript, and an import under `if TYPE_CHECKING:` in Python. An inline `import { type T }` counts, because the compiler can keep it as `import {}` and still load the module. Write `import type { T }` if only the type is needed. A spec cannot forbid a type-only import. When a type dependency across a boundary matters, move the shared types to a component of their own that both sides use.
-- Declare `effects = { forbids = ["blocking", "io"] }` alongside positive `effects` when an event-loop, async or real-time hot-path operation must stay free of synchronous I/O or blocking calls.
 - Trace a `Flow` when ordering across operations matters. Point `Step.on_error` to the operation or flow that handles failure.
 
 ## What a state guarantees
@@ -336,7 +335,6 @@ ael.Operation("post_entry") {
     calls = [ref.Operation("apply_posting")]
     reads = [ref.State("journal")]
     writes = [ref.State("journal")]
-    effects = ["io"]
     pre = ["Entry contains at least two legs."]
     post = ["Successful confirmation follows publication of the updated balances."]
     errors = {
@@ -352,7 +350,6 @@ ael.Operation("read_balance") {
     title = "Read balance"
     statement = "Serves point-in-time account balances from memory without blocking or disk I/O."
     reads = [ref.State("balance_cache")]
-    effects = { forbids = ["blocking", "io"] }
     binds = [impl.Bind {code = [impl.Symbol("read_balance")]}]
 }
 

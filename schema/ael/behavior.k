@@ -1,23 +1,10 @@
-"""Behavior Facet — Operations and flows (`Operation`, `Flow`, `Step`, `EffectSpec`).
+"""Behavior Facet — Operations and flows (`Operation`, `Flow`, `Step`).
 
-Captures boundary entry points, transitive side effects, and multi-component workflows.
+Captures boundary entry points and multi-component workflows.
 """
-
-# Transitive runtime hazard tracked by `arch/forbidden-effect`.
-type Effect = "blocking" | "allocates" | "io" | "unsafe"
 
 # Execution topology of a `Flow` (`recovery` requires `recovers`).
 type FlowMode = "pipeline" | "reconcile" | "loop" | "recovery"
-
-schema EffectSpec:
-    """Runtime effect contract declaring direct `has` and forbidden `forbids` hazards."""
-    has?: [Effect] # Runtime hazards directly performed here (propagates upward to callers).
-    forbids?: [Effect] # Hazards prohibited anywhere in the transitive call graph (including `Step.on_error`).
-
-# Checked by the entities and not by `EffectSpec`: KCL gives no authored line for a failed check of a block written as `effects = {...}`.
-_effects_are_consistent = lambda effects: [str] | EffectSpec -> bool {
-    typeof(effects) == "list" or len([e for e in effects.has or [] if e in (effects.forbids or [])]) == 0
-}
 
 schema Operation[_id: str](Entity):
     """Coarse boundary entry point or operation family that a `Component` owns.
@@ -32,8 +19,7 @@ schema Operation[_id: str](Entity):
     kind = "operation"
     owner: ComponentRef # `Component` that performs this operation.
     exposed_on?: InterfaceRef # `Interface` through which callers reach this operation.
-    calls?: [OperationRef] # Downstream `Operation`s invoked here (checked for uses, forbids, effects, taint).
-    effects?: [Effect] | EffectSpec # Direct hazards list or `EffectSpec` with transitive `forbids`.
+    calls?: [OperationRef] # Downstream `Operation`s invoked here (checked for uses, forbids, taint).
     reads?: [StateRef] # `State` entities read here (checked against `State.access` and `Confidentiality`).
     writes?: [StateRef] # `State` entities mutated here (checked against `State.access` and `DataIntegrity`).
     pre?: [str] # Caller-side preconditions required before invocation.
@@ -41,9 +27,6 @@ schema Operation[_id: str](Entity):
     errors?: {str: str} # Map of error names/codes to failure conditions and caller semantics.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this operation.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this operation.
-
-    check:
-        _effects_are_consistent(effects) if effects, "EffectSpec cannot both declare and forbid the same effect"
 
 schema Step:
     """One entry of `Flow.steps`: something the flow runs, a description of what happens, or both.
@@ -75,11 +58,9 @@ schema Flow[_id: str](Entity):
     watches?: [StateRef] # `State` entities observed to trigger `reconcile` or `loop` iterations.
     recovers?: [Ref] # Entities restored to a safe state (required when `mode == "recovery"`).
     steps: [Step] # Non-empty ordered steps.
-    effects?: [Effect] | EffectSpec # Hazards declared or transitively forbidden across all steps and `on_error` handlers. A `ComponentRef` step is not looked inside, so its operations' effects are not checked. Neither is an `ExternRef` step.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this flow.
     preserves?: [InvariantRef] # `Invariant`s upheld by this flow's ordering or recovery semantics.
 
     check:
-        _effects_are_consistent(effects) if effects, "EffectSpec cannot both declare and forbid the same effect"
         len(steps) > 0, "Flows must declare at least one step"
         (recovers and len(recovers) > 0) if mode == "recovery", "Recovery flows must declare recovered targets"

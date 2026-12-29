@@ -1,9 +1,6 @@
 //! Closed domain vocabulary enums matching `schema/ael/*.k`.
 
-use std::collections::BTreeSet;
-
-use serde::{Deserialize, Deserializer, Serialize, de};
-use serde_with::{DefaultOnNull, serde_as};
+use serde::{Deserialize, Serialize};
 use strum::{AsRefStr, Display, EnumString, IntoStaticStr, VariantArray};
 
 /// Component execution privilege level matching `schema/packs/security/bind.k`.
@@ -174,86 +171,6 @@ pub enum StateAccess {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum PackId {
     Security,
-}
-
-/// Runtime hazard classification for `Operation.effects` and `Flow.effects`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Effect {
-    Blocking,
-    Allocates,
-    Io,
-    Unsafe,
-}
-
-/// Structured runtime effect declaration specifying asserted (`has`) and forbidden (`forbids`) hazards.
-///
-/// Deserializes from either a bare `[Effect]` list (interpreted as `has`) or `{ has?, forbids? }`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct EffectSpec {
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub has: BTreeSet<Effect>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub forbids: BTreeSet<Effect>,
-}
-
-impl EffectSpec {
-    /// True if neither `has` nor `forbids` declares any effects.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.has.is_empty() && self.forbids.is_empty()
-    }
-}
-
-impl<'de> Deserialize<'de> for EffectSpec {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[serde_as]
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum RawEffectSpec {
-            List(BTreeSet<Effect>),
-            Struct {
-                #[serde(default)]
-                #[serde_as(deserialize_as = "DefaultOnNull")]
-                has: BTreeSet<Effect>,
-                #[serde(default)]
-                #[serde_as(deserialize_as = "DefaultOnNull")]
-                forbids: BTreeSet<Effect>,
-            },
-        }
-        let spec = match RawEffectSpec::deserialize(deserializer)? {
-            RawEffectSpec::List(has) => Self {
-                has,
-                forbids: BTreeSet::new(),
-            },
-            RawEffectSpec::Struct { has, forbids } => Self { has, forbids },
-        };
-        if !spec.has.is_disjoint(&spec.forbids) {
-            return Err(de::Error::custom(
-                "EffectSpec cannot both declare and forbid the same effect",
-            ));
-        }
-        Ok(spec)
-    }
 }
 
 /// Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.

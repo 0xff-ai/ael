@@ -106,7 +106,6 @@ export const Rule = z.enum([
   'arch/state-access',
   'arch/undeclared-write',
   'security/taint',
-  'arch/forbidden-effect',
   'arch/invariant-coverage',
   'arch/deprecated-caller',
   'bind/unbound-file',
@@ -902,21 +901,11 @@ export const StateSpec = z.strictObject({
 });
 export type StateSpec = z.infer<typeof StateSpec>;
 
-export const Effect = z.enum(['blocking', 'allocates', 'io', 'unsafe']);
-export type Effect = z.infer<typeof Effect>;
-
-export const EffectSpec = z.strictObject({
-  forbids: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
-  has: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
-});
-export type EffectSpec = z.infer<typeof EffectSpec>;
-
 export const StateRef = z.strictObject({ id: EntityId, kind: z.literal('state') });
 export type StateRef = z.infer<typeof StateRef>;
 
 export const OperationSpec = z.strictObject({
   calls: z.array(OperationRef).optional(),
-  effects: EffectSpec.optional(),
   errors: safeRecord(z.string()).optional(),
   exposed_on: z.strictObject({ id: EntityId, kind: z.literal('interface') }).optional(),
   owner: ComponentRef,
@@ -943,7 +932,6 @@ export const Step = z.strictObject({
 export type Step = z.infer<typeof Step>;
 
 export const FlowSpec = z.strictObject({
-  effects: EffectSpec.optional(),
   mode: FlowMode,
   preserves: z.array(InvariantRef).optional(),
   recovers: z.array(EntityKey).optional(),
@@ -1050,12 +1038,10 @@ export type MergedImplBinding = z.infer<typeof MergedImplBinding>;
 
 export const OperationFootprint = z.strictObject({
   calls: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
-  direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
   direct_reads: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
   direct_writes: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
   operation: EntityKey,
   transitive_calls: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
-  transitive_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
   transitive_reads: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
   transitive_writes: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
 });
@@ -1726,13 +1712,6 @@ export const HistoryAssumption = z.strictObject({
 });
 export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
 
-export const EffectForbidDto = z.strictObject({
-  effects: z.array(Effect),
-  entity: z.string(),
-  title: z.string(),
-});
-export type EffectForbidDto = z.infer<typeof EffectForbidDto>;
-
 export const ForbidRuleDto = z.strictObject({
   declared_by: z.string(),
   per: z.string().nullable(),
@@ -1766,7 +1745,6 @@ export type FileKind = z.infer<typeof FileKind>;
 
 export const OperationContractDto = z.strictObject({
   description: z.string().nullable().optional(),
-  direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
   errors: safeRecord(z.string()),
   extra: safeRecord(jsonValue).optional(),
   owner: z.string(),
@@ -1867,7 +1845,6 @@ export const EditContract = z.strictObject({
   decisions: z.array(DecisionRefDto).optional(),
   dependencies: z.array(DependencyDto).optional(),
   exists: z.boolean(),
-  forbidden_effects: z.array(EffectForbidDto).optional(),
   forbids: z.array(ForbidRuleDto).optional(),
   invariants: z.array(ScopedRuleDto).optional(),
   kind: FileKind,
@@ -2332,9 +2309,6 @@ export const MapComponent = z.strictObject({
 });
 export type MapComponent = z.infer<typeof MapComponent>;
 
-export const MapEffectForbid = z.strictObject({ effects: z.array(Effect), entity: z.string() });
-export type MapEffectForbid = z.infer<typeof MapEffectForbid>;
-
 export const MapIds = z.strictObject({ ids: z.array(z.string()) });
 export type MapIds = z.infer<typeof MapIds>;
 
@@ -2418,7 +2392,6 @@ export const MapReport = z.strictObject({
   corpus_status: CorpusStatus,
   external_components: z.array(z.string()).optional(),
   facets: MapFacets,
-  forbidden_effects: z.array(MapEffectForbid).optional(),
   invariants: z.array(MapRule).optional(),
   local_invariants: z
     .number()

@@ -27,12 +27,12 @@ pub use diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, 
 pub use diff::{BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff};
 pub use entity::{
     AnchorLocs, AssumptionStatus, CodeRef, ComponentForbid, ComponentRef, ComponentSpec,
-    ComponentUse, Confidentiality, DataIntegrity, Effect, EffectSpec, Entity, EntityBody, EntityId,
-    EntityKey, EntityKind, FileRef, FlowMode, FlowRef, ForbidRule, GlobRef, ImplBinding,
-    InvariantCategory, InvariantRef, LabelRef, Mechanism, MergedImplBinding, MergedSecurityBinding,
-    OperationRef, PackId, PackageRef, Phase, PhaseRef, Privilege, Regime, SecurityBinding,
-    SourceAnchor, StateAccess, StateGuarantees, Step, StepTarget, SymbolRef, TradeoffDirection,
-    TradeoffSide, Transition, UseTarget, VerifierAnchor, VerifierKind, VerifierRef, entity_key_map,
+    ComponentUse, Confidentiality, DataIntegrity, Entity, EntityBody, EntityId, EntityKey,
+    EntityKind, FileRef, FlowMode, FlowRef, ForbidRule, GlobRef, ImplBinding, InvariantCategory,
+    InvariantRef, LabelRef, Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef,
+    PackId, PackageRef, Phase, PhaseRef, Privilege, Regime, SecurityBinding, SourceAnchor,
+    StateAccess, StateGuarantees, Step, StepTarget, SymbolRef, TradeoffDirection, TradeoffSide,
+    Transition, UseTarget, VerifierAnchor, VerifierKind, VerifierRef, entity_key_map,
 };
 pub use graph::{
     AuthoredLocs, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedTradeoff,
@@ -43,20 +43,19 @@ pub use pin::{
     PinnedLabel, PinnedSignature, PinnedSymbol,
 };
 pub use rule::{Rule, RuleCategory};
-pub use rules::FlowTraversal;
 pub use strum::VariantArray;
 pub use views::{
     AlsoInScopeDto, AnchorPinKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
     CheckPhases, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, ContractNoteCode,
     ContractNoteDto, CorpusStatus, CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DecisionRefDto,
-    EditContract, EditContractBatch, EditContractItem, EffectForbidDto, EffectiveForbid, FileKind,
-    ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions, GitState,
-    HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange, HistoryGitProvenance,
-    HistoryReport, ImportAvailability, ItemError, ItemErrorCode, MIN_SHALLOW_COMMITS, MapComponent,
-    MapEffectForbid, MapMatchedEntity, MapPinStatus, MapReport, MapRule,
-    ObservedImportersSummaryDto, OperationContractDto, OperationFootprint, OwnerClaim, OwnerRef,
-    OwnershipOutcome, PhaseState, PinState, ProvenanceCommit, ProvenanceEvent, RenderedContext,
-    ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail, SymbolContractFocusDto,
-    SymbolOwnerDto, TestFileProtectionDto, TestFileProtectionKind, UnresolvedAnchor,
+    EditContract, EditContractBatch, EditContractItem, EffectiveForbid, FileKind, ForbidRuleDto,
+    GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions, GitState, HistoryAssumption,
+    HistoryBatch, HistoryBatchItem, HistoryChange, HistoryGitProvenance, HistoryReport,
+    ImportAvailability, ItemError, ItemErrorCode, MIN_SHALLOW_COMMITS, MapComponent,
+    MapMatchedEntity, MapPinStatus, MapReport, MapRule, ObservedImportersSummaryDto,
+    OperationContractDto, OperationFootprint, OwnerClaim, OwnerRef, OwnershipOutcome, PhaseState,
+    PinState, ProvenanceCommit, ProvenanceEvent, RenderedContext, ResolvedAnchor, ScopeLevel,
+    ScopedRuleDto, ShowEntityDetail, SymbolContractFocusDto, SymbolOwnerDto, TestFileProtectionDto,
+    TestFileProtectionKind, UnresolvedAnchor,
 };
 pub use workspace::{Change, ChangeLocs, IndexSettings, Waiver, WaiverLocs, WaiverRule, Workspace};

@@ -1,7 +1,6 @@
 //! Static model, architecture, and lint rules evaluated over a compiled semantic graph.
 
 mod call;
-mod effect;
 mod forbidden;
 mod invariant;
 mod lint;
@@ -19,16 +18,15 @@ use crate::rule::Rule;
 
 /// Depth-first expansion of flow steps and their recovery handlers.
 #[derive(Debug, Default)]
-pub struct FlowTraversal {
+struct FlowTraversal {
     /// Each referenced flow is visited once, including the root and unresolved flows.
-    pub visited_flows: BTreeSet<EntityKey>,
+    visited_flows: BTreeSet<EntityKey>,
     /// Operation and component references in declaration order, including repeats and unresolved targets.
-    pub targets: Vec<EntityKey>,
+    targets: Vec<EntityKey>,
 }
 
 impl FlowTraversal {
-    #[must_use]
-    pub fn from_flow(graph: &Graph, root: &EntityKey) -> Self {
+    fn from_flow(graph: &Graph, root: &EntityKey) -> Self {
         let mut traversal = Self::default();
         traversal.visit(graph, root);
         traversal
@@ -84,7 +82,6 @@ impl<'a> RuleRunner<'a> {
         if self.graph.enabled_packs.contains(&PackId::Security) {
             self.check_taint();
         }
-        self.check_forbidden_effects();
         self.check_invariant_coverage();
         self.check_lint();
     }

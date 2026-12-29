@@ -84,9 +84,5 @@ External components: {{ map.external_components.join(", ") }}
 
 +{{ map.local_invariants }} component-local invariants
 {%- endif %}
-{%- if !map.forbidden_effects.is_empty() %}
-
-Forbidden effects on {{ map.forbidden_effects.len() }} operations or flows. See `ael inspect --kind operation`.
-{%- endif %}
 
 Before you edit a file, run `ael contract <file>`. List a kind with `ael inspect --kind <kind>`. Expand an ID with `ael inspect <id>`. Before you finish, run `ael check`.

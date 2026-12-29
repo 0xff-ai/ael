@@ -263,11 +263,6 @@ impl EditContract {
                 .map(|decision| decision.entity.as_str()),
         );
         listed.extend(
-            self.forbidden_effects
-                .iter()
-                .map(|rule| rule.entity.as_str()),
-        );
-        listed.extend(
             self.verifiers
                 .iter()
                 .chain(&self.component_verifiers)

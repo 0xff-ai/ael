@@ -13,8 +13,8 @@ use ael_kcl::{
     load_workspace_with_timeout,
 };
 use ael_model::{
-    Confidentiality, DataIntegrity, Effect, EntityKey, EntityKind, FileRef, LabelRef, PackId,
-    Privilege, Rule, Severity, SymbolRef, VerifierAnchor, VerifierKind, WaiverRule,
+    Confidentiality, DataIntegrity, EntityKey, EntityKind, FileRef, LabelRef, PackId, Privilege,
+    Rule, Severity, SymbolRef, VerifierAnchor, VerifierKind, WaiverRule,
 };
 use ael_testkit::TestRepo;
 use rstest::rstest;
@@ -495,29 +495,6 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
         ael.State("copy") { owner = ref.Component("c"), **_doc, guarantees = "Lost." } # error: spec/schema expected a `guarantees` block
     "#
 )]
-#[case::effect_spec_overlap(
-    r#"
-        //- .ael/system.k
-        ael.Component("c") {**_doc}
-        ael.Operation("op1") { # error: spec/schema EffectSpec cannot both declare and forbid the same effect
-            **_doc
-            owner = ref.Component("c")
-            effects = {has = ["blocking"], forbids = ["blocking"]}
-        }
-    "#
-)]
-#[case::flow_effect_spec_overlap(
-    r#"
-        //- .ael/system.k
-        ael.Component("c") {**_doc}
-        ael.Flow("f") { # error: spec/schema EffectSpec cannot both declare and forbid the same effect
-            **_doc
-            mode = "pipeline"
-            steps = [ael.Step {run = ref.Component("c")}]
-            effects = ael.EffectSpec {has = ["io"], forbids = ["io"]}
-        }
-    "#
-)]
 #[case::tradeoff_missing_rationale(
     r#"
         //- .ael/system.k
@@ -835,7 +812,7 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
                 motivated_by = [ref.Requirement("fast")]
                 deprecates = [ref.Component("worker")]
                 waivers = [
-                    change.Waiver { rule = "arch/forbidden-effect", scope = [ref.Component("worker")], reason = "Transitional blocking call" }
+                    change.Waiver { rule = "arch/forbidden-dep", scope = [ref.Component("worker")], reason = "Transitional blocking call" }
                     change.Waiver { rule = "lint/orphan-requirement", scope = [ref.Component("worker")], reason = "Transitional requirement staging" }
                 ]
             }
@@ -890,7 +867,7 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
     assert_eq!(chg.waivers.len(), 2);
     assert_eq!(
         chg.waivers[0].rule,
-        WaiverRule::Rule(Rule::ArchForbiddenEffect)
+        WaiverRule::Rule(Rule::ArchForbiddenDep)
     );
     assert_eq!(
         chg.waivers[1].rule,
@@ -1295,7 +1272,7 @@ fn lowercase_anchor_functions_fail_where_they_are_written() {
     }
 }
 #[test]
-fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
+fn multi_bind_security_pack_and_init_workspace_e2e() {
     let repo = TestRepo::non_git();
 
     // 1. Scaffold via `init_workspace_with_ignores` with `--pack security`.
@@ -1340,13 +1317,11 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
                 title = "Fixture", statement = "Ingest HTTP request."
                 exposed_on = ref.Interface("http")
                 calls = [ref.Operation("sanitize")]
-                effects = ["io"]
             }
             ael.Operation("sanitize") {
                 owner = ref.Component("edge")
                 title = "Fixture", statement = "Validate and sanitize payload."
                 calls = [ref.Operation("exec")]
-                effects = { forbids = ["blocking"] }
                 binds = [security.Bind {sanitizes = [ref.Invariant("valid_input")]}]
             }
 
@@ -1401,17 +1376,6 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
         ws.graph
             .data_confidentiality(&EntityKey::new(EntityKind::Interface, "http")),
         Confidentiality::Public
-    );
-    assert_eq!(
-        ws.graph
-            .entities
-            .get(&EntityKey::new(EntityKind::Operation, "ingest"))
-            .unwrap()
-            .as_operation()
-            .unwrap()
-            .effects
-            .has,
-        BTreeSet::from([Effect::Io])
     );
 }
 

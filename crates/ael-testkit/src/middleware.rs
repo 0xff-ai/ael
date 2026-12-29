@@ -111,7 +111,6 @@ ael.Flow("request") {
 mode = "pipeline"
 title = "Fixture", statement = "Handle a request."
 steps = [ael.Step {run = ref.Flow("validate")}]
-effects = { forbids = ["io"] }
 }
 "#),
         );

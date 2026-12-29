@@ -31,7 +31,6 @@ ael.Operation("dispatch_cli") {
         ref.Operation("survey_repository")
         ref.Operation("vet_boundaries")
     ]
-    effects = ["io"]
     errors = {partial_batch = "Mixed successes and failures in a batch return exit four. Inspect each item before retrying."}
     satisfies = [ref.Requirement("deterministic_verification"), ref.Requirement("edit_guidance")]
     binds = [
@@ -55,7 +54,6 @@ ael.Operation("setup_workspace") {
     title = "Initialize a workspace"
     statement = "Initializes a missing workspace scaffold under a lock, leaves an existing workspace untouched and installs agent skills for a repository."
     exposed_on = ref.Interface("command_line")
-    effects = ["io"]
     description = "Setup writes no declarations or pins: the coding agent authors the first specification. Repositories that only want the skills use the skill installer instead."
     errors = {initialization = "Roll back files created by the failed initialization. Resolve the cause and retry. Previously existing files must survive."}
     satisfies = [ref.Requirement("author_workspace")]
@@ -92,7 +90,6 @@ ael.Operation("enforce_agent_and_git_hooks") {
     statement = "Agent hooks report violations during a session and the Git hook checks the staged tree before commit."
     exposed_on = ref.Interface("command_line")
     calls = [ref.Operation("run_check")]
-    effects = ["io"]
     errors = {staged_violation = "Reject the commit while preserving staged and unstaged work. Correct the staged content before retrying."}
     preserves = [ref.Invariant("local_hooks")]
     satisfies = [ref.Requirement("agent_feedback")]
@@ -122,7 +119,6 @@ ael.Operation("serve_uds_daemon") {
         ref.Operation("explain_history")
         ref.Operation("compare_revisions")
     ]
-    effects = ["io"]
     satisfies = [ref.Requirement("interactive_queries")]
     binds = [
         impl.Bind {
@@ -159,7 +155,6 @@ ael.Operation("serve_workbench_http") {
         ref.Operation("compare_revisions")
         ref.Operation("survey_repository")
     ]
-    effects = ["io"]
     errors = {untrusted_host = "Reject an untrusted Host with HTTP 403 before serving reports."}
     preserves = [ref.Invariant("read_only_http")]
     satisfies = [ref.Requirement("explore_workspace")]

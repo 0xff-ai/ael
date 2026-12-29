@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::entity::{
-    ComponentForbid, ComponentUse, Effect, Entity, EntityKey, MergedImplBinding,
-    MergedSecurityBinding,
+    ComponentForbid, ComponentUse, Entity, EntityKey, MergedImplBinding, MergedSecurityBinding,
 };
 use crate::graph::ParsedTradeoff;
 use crate::{EdgeRel, EntityKind, ForbiddenOrigin, Graph, OpTransitiveClosure};
@@ -28,7 +27,7 @@ pub enum ContextScope {
 pub struct ContextNeighborhood {
     pub direct_invariants: BTreeSet<EntityKey>,
     pub entity_distance: BTreeMap<EntityKey, u8>,
-    pub closures: BTreeMap<EntityKey, OpTransitiveClosure>,
+    closures: BTreeMap<EntityKey, OpTransitiveClosure>,
     roots: BTreeSet<EntityKey>,
     included: BTreeSet<EntityKey>,
     essential: BTreeSet<EntityKey>,
@@ -75,8 +74,6 @@ impl ContextNeighborhood {
                     transitive_reads: closure.reads,
                     direct_writes: closure.direct_writes,
                     transitive_writes: closure.writes,
-                    direct_effects: closure.direct_effects,
-                    transitive_effects: closure.effects,
                 });
             }
         }
@@ -340,10 +337,6 @@ pub struct OperationFootprint {
     pub direct_writes: BTreeSet<EntityKey>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub transitive_writes: BTreeSet<EntityKey>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub direct_effects: BTreeSet<Effect>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub transitive_effects: BTreeSet<Effect>,
 }
 
 /// Bounded source code excerpt resolved for an anchor in a [`ContextEnvelope`].

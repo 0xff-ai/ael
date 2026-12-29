@@ -44,7 +44,6 @@ ael.Operation("refresh_inputs") {
     reads = [ref.State("engine_session")]
     writes = [ref.State("engine_session")]
     calls = [ref.Operation("load_workspace"), ref.Operation("extract_and_index")]
-    effects = ["io"]
     satisfies = [ref.Requirement("interactive_queries")]
     binds = [
         impl.Bind {
@@ -98,7 +97,6 @@ ael.Operation("run_check") {
     ]
     reads = [ref.State("engine_session"), ref.State("pins")]
     writes = [ref.State("engine_session")]
-    effects = ["io"]
     post = ["A returned report may contain failures. Only its verdict establishes success, and no pin is updated."]
     errors = {
         unknown_base = "An unresolved explicit revision fails the request. Correct the revision before retrying."
@@ -176,7 +174,6 @@ ael.Operation("record_pins") {
     description = "A corrupt old file can be regenerated. Review the delta and rerun verification because preflight checks only compilation and binding resolution."
     reads = [ref.State("pins")]
     writes = [ref.State("pins"), ref.State("engine_session")]
-    effects = ["io"]
     post = ["The write completed before the caller received the pin counts and delta."]
     errors = {
         refused = "Repair the specification or restore the missing declaration or verifier, then retry."

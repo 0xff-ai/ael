@@ -189,7 +189,6 @@ ael.Component("child") {
 ael.Operation("run") {
     owner = ref.Component("child")
     title = "Run", statement = "Run work."
-    effects = { forbids = ["unsafe"] }
     binds = [
         impl.Bind {
             code = [impl.File("src/work.rs") {purpose = "Runs work."}]
@@ -230,7 +229,6 @@ ael.Decision("strict_layering") {
     let canonical = |c: &EditContract| {
         serde_json::json!({
             "forbids": c.forbids,
-            "forbidden_effects": c.forbidden_effects,
             "uses": c.uses,
             "operations": c.operations,
             "decisions": c.decisions,

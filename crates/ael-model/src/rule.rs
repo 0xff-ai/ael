@@ -31,7 +31,7 @@ use strum::{AsRefStr, Display, EnumString, IntoStaticStr, VariantArray};
 pub enum RuleCategory {
     /// Structural, referential, and read-only integrity of the `.ael/` spec (non-waivable errors).
     Spec,
-    /// Architectural boundary, dependency, state-access, effect, invariant, and deprecation rules.
+    /// Architectural boundary, dependency, state-access, invariant, and deprecation rules.
     Arch,
     /// Opt-in Security Pack trust-boundary, taint, and secret-isolation rules.
     Security,
@@ -94,7 +94,7 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 33] = [$(Self::$variant),+];
+            pub const ALL: [Self; 32] = [$(Self::$variant),+];
 
             /// Canonical human-readable rule ID (e.g. `"arch/forbidden-dep"`).
             #[must_use]
@@ -242,13 +242,6 @@ define_rules! {
         statement: "Fires when `[ael] packs` enables `security` and untrusted input reaches a privileged operation or is written to `validated` or `trusted` state, or an untrusted component reaches `secret` state or interfaces, without passing an operation that `sanitizes` an in-scope `security` or `safety` invariant.",
         fix: "Insert or route through a sanitizer operation whose `binds` has `security.Bind {sanitizes = [ref.Invariant(\"<id>\")]}` with an in-scope `security` or `safety` invariant before privileged execution or trusted state writes, and keep secrets out of untrusted components.",
         escalate: "Ask for a security review if `security.Bind` privilege, integrity, confidentiality, or sanitizer assignments are wrong.",
-    },
-    ArchForbiddenEffect => {
-        id: "arch/forbidden-effect",
-        category: Arch,
-        statement: "Fires when an operation or flow lists an effect in `effects.forbids` and something it runs has that effect, through `calls`, flow `steps`, nested flows or `on_error` handlers.",
-        fix: "Remove operations or nested flows with effects listed in `effects = { forbids = [...] }` from the operation's call graph or the flow's execution/`on_error` recovery path, or replace them with compliant operations.",
-        escalate: "Escalate if the `effects.forbids` list should be relaxed or a `Change` waiver is needed during migration.",
     },
     ArchInvariantCoverage => {
         id: "arch/invariant-coverage",

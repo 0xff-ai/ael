@@ -5,7 +5,6 @@ import { buildGraph, type Graph } from '../ael/graph';
 import { type EntityKey, keyOf } from '../ael/keys';
 import type {
   Edge,
-  Effect,
   FlowMode,
   FlowSpec,
   FlowStep,
@@ -78,7 +77,6 @@ const shortWordGen = gs.fromRegex('[a-z][a-z0-9_]{0,10}');
 const shortTextGen = gs
   .arrays(shortWordGen, { minSize: 1, maxSize: 8 })
   .map((words) => words.join(' '));
-const uniqueEffectsGen = gs.subsequences(['blocking', 'allocates', 'io', 'unsafe'] as const);
 const flowModeGen: gs.PrintableGenerator<FlowMode> = gs.sampledFrom([
   'pipeline',
   'reconcile',
@@ -187,7 +185,6 @@ describe('Hegel properties: diagram layouts', () => {
       const hasWatches = tc.draw(gs.booleans());
       const hasRecovers = tc.draw(gs.booleans());
       const hasPreserves = tc.draw(gs.booleans());
-      const hasEffects = tc.draw(gs.booleans());
       const spec: FlowSpec = {
         mode,
         steps,
@@ -206,14 +203,6 @@ describe('Hegel properties: diagram layouts', () => {
           : {}),
         ...(hasPreserves
           ? { preserves: tc.draw(gs.arrays(invRefGen, { minSize: 1, maxSize: 2 })) }
-          : {}),
-        ...(hasEffects
-          ? {
-              effects: {
-                has: tc.draw(uniqueEffectsGen),
-                forbids: tc.draw(uniqueEffectsGen),
-              },
-            }
           : {}),
       };
       const drawing = layoutFlowLine({ spec, graph: minimalGraph() }, charMeasure(scale));
@@ -260,14 +249,11 @@ describe('Hegel properties: diagram layouts', () => {
       const reads = tc.draw(gs.arrays(stateRefGen, { minSize: 0, maxSize: 4 }));
       const writes = tc.draw(gs.arrays(stateRefGen, { minSize: 0, maxSize: 4 }));
       const calls = tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 3 }));
-      const directHas: Effect[] = tc.draw(uniqueEffectsGen);
-      const directForbids: Effect[] = tc.draw(uniqueEffectsGen);
       const spec: OperationSpec = {
         owner: { kind: 'component', id: 'c0' },
         reads,
         writes,
         calls,
-        effects: { has: directHas, forbids: directForbids },
       };
       const hasFootprint = tc.draw(gs.booleans());
       const footprint: OperationFootprint | undefined = hasFootprint
@@ -276,7 +262,6 @@ describe('Hegel properties: diagram layouts', () => {
             transitive_calls: tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 3 })),
             transitive_reads: tc.draw(gs.arrays(stateRefGen, { minSize: 0, maxSize: 3 })),
             transitive_writes: tc.draw(gs.arrays(stateRefGen, { minSize: 0, maxSize: 3 })),
-            transitive_effects: tc.draw(uniqueEffectsGen),
           }
         : undefined;
       const showKey = tc.draw(gs.booleans());

@@ -14,7 +14,6 @@ ext.RedisCommand("key_write_cmd") {
     statement = "Standard mutating key commands (SET, HSET, LPUSH, ZADD, DEL, etc.)."
     reads = [ref.State("keyspace"), ref.State("client_conn")]
     writes = [ref.State("keyspace"), ref.State("client_conn"), ref.State("aof_buf"), ref.State("repl_backlog")]
-    effects = ["allocates"]
     pre = ["client authenticated & ACL permits command", "memory within maxmemory or eviction succeeds"]
     post = ["dirty counter incremented", "WATCHed clients flagged CLIENT_DIRTY_CAS", "deterministic mutation propagated to AOF & replicas"]
     errors = {
@@ -65,7 +64,6 @@ ext.RedisCommand("bgsave_cmd") {
     statement = "Fork a COW child process to write a point-in-time RDB snapshot."
     reads = [ref.State("keyspace"), ref.State("rdb_child")]
     writes = [ref.State("rdb_child")]
-    effects = ["io"]
     pre = ["no RDB or AOF child process currently running"]
     post = ["child process serializes frozen keyspace snapshot to temp RDB and atomically renames on exit"]
     errors = {
@@ -110,7 +108,6 @@ ael.Flow("command_lifecycle") {
     title = "Command lifecycle"
     statement = "End-to-end main-thread lifecycle of a mutating Redis command from RESP parse to AOF/replica propagation."
     trigger = ref.Operation("key_write_cmd")
-    effects = { forbids = ["blocking"] }
     steps = [
         ael.Step {action = "1. networking reads socket & parses RESP frame (main thread or I/O thread)"}
         ael.Step {action = "2. command_table validates ACL, arity, and maxmemory eviction policy"}

@@ -228,7 +228,7 @@ fn advisory_topics_render_in_markdown_and_json() {
     "Write `.ael/` as the system is today. Git keeps the history"
 )]
 #[case("Operation", true, "dense algorithm or numeric kernel")]
-#[case("Flow", false, "A `ComponentRef` step is not looked inside")]
+#[case("Flow", false, "Recovery flows must declare recovered targets")]
 #[case("impl.Bind", true, "An entity has at most one `impl.Bind`")]
 #[case("Component", false, "binds = [impl.Bind {verifiers = [...]}]")]
 #[case(
@@ -279,7 +279,7 @@ fn compact_templates_are_deduplicated_and_include_extension_anchors() {
             "`impl.Symbol(symbol: str) {purpose?: str}` — ",
         ],
     );
-    for needle in ["## Module `ael.arch`", "- `EffectSpec`"] {
+    for needle in ["## Module `ael.arch`", "- `Step`"] {
         assert_eq!(md.matches(needle).count(), 1, "{needle:?}");
     }
     let err = doc_report(&["bogus-topic".to_owned()], false).expect_err("unknown topic");
