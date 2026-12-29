@@ -1002,6 +1002,11 @@ impl BoundWorkspace<'_> {
                 for (sym, span) in self.signature_bindings(&entity.key) {
                     if let Some(span) = span {
                         let (canonical, mut pinned) = pin_signature(span, scheme);
+                        if span.uses_canonical_names() {
+                            entry
+                                .signature_bindings
+                                .insert(sym.name.clone(), canonical.clone());
+                        }
                         pinned.signature_text = readable_signature_text(index, span);
                         projection.insert(&entity.key, &mut entry.signatures, (canonical, pinned));
                     } else {
@@ -1028,11 +1033,13 @@ impl BoundWorkspace<'_> {
                     }
                     VerifierRef::Symbol(sym) if index.has_source() => {
                         if let Some(span) = span {
-                            projection.insert(
-                                &entity.key,
-                                &mut entry.verifier_symbols,
-                                pin_symbol(span, scheme),
-                            );
+                            let pin = pin_symbol(span, scheme);
+                            if span.uses_canonical_names() {
+                                entry
+                                    .verifier_bindings
+                                    .insert(sym.name.clone(), pin.0.clone());
+                            }
+                            projection.insert(&entity.key, &mut entry.verifier_symbols, pin);
                         } else {
                             projection
                                 .errors

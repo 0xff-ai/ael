@@ -424,6 +424,20 @@ fn blood_namespace_suffix_beats_a_source_alias_in_lookups() {
         namespace app; pub fn run() {}
         //- other.blood
         namespace outer.web.app; pub fn run() {}
+        //- Key.blood
+        test "raw" { assert true }
+        //- slot.blood
+        namespace std; pub struct SlotMap {} pub struct SlotMap.Key { word: u64 }
+        pub fn SlotMap.Key.raw(k: SlotMap.Key) -> u64 { k.word }
+        //- .ael/system.k
+        ael.Component("web") { **_doc, binds = [impl.Bind {code = [impl.File("src/web.blood")]}] }
+        ael.Operation("run") {
+            **_doc, owner = ref.Component("web")
+            binds = [impl.Bind {
+                code = [impl.Symbol("web.app.run"), impl.Symbol("outer.web.app.run")]
+                verifiers = [impl.Symbol("Key.raw"), impl.Symbol("std.SlotMap.Key.raw")]
+            }]
+        }
     "#,
     );
     configure(&repo, "experimental=['lang:blood']");
@@ -446,6 +460,19 @@ fn blood_namespace_suffix_beats_a_source_alias_in_lookups() {
     assert_eq!(
         anchors.targets[0].declarations[0].recipe.as_deref(),
         Some(r#"impl.Symbol("web::app::run")"#)
+    );
+    engine.pin().unwrap();
+    let pins = ael_engine::SpecDir::new(repo.root())
+        .read_pins()
+        .unwrap()
+        .unwrap();
+    let entry = pins.entities.values().next().unwrap();
+    assert_eq!(
+        [
+            entry.code_file(&ael_model::SymbolRef::new("web.app.run")),
+            entry.verifier_file(&ael_model::SymbolRef::new("Key.raw"))
+        ],
+        [Some("src/web.blood"), Some("Key.blood")]
     );
 }
 

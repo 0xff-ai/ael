@@ -293,6 +293,7 @@ enum PinBinding<'a> {
 // binding. A rename needs a fresh pin, not one borrowed from a surviving declaration.
 fn match_bindings<'a, 'p, V: PinnedInFile>(
     base: &'p BTreeMap<String, V>,
+    names: &'p BTreeMap<String, String>,
     head: Option<&BTreeMap<String, V>>,
     bindings: impl Iterator<Item = (&'a SymbolRef, Option<&'a SymbolSpan>)>,
     before: impl Fn(&SymbolRef) -> AnchorResolution<'a>,
@@ -333,12 +334,12 @@ fn match_bindings<'a, 'p, V: PinnedInFile>(
             .iter()
             .filter_map(|(sym, resolution)| {
                 // Even the base declaration can have moved or changed modules since its last pin.
-                let previous = match before(sym) {
+                let previous = names.get(&sym.name).or_else(|| match before(sym) {
                     AnchorResolution::Unique(span) => original_pin(span),
                     _ => None,
-                };
+                });
                 if !previous.map_or_else(
-                    || sym.pin_match_rank(key, saved.pinned_file()).is_some(),
+                    || saved.source_symbol(key).is_none() && sym.matches_canonical(key),
                     |p| p == key,
                 ) {
                     return None;
@@ -448,6 +449,7 @@ impl<'a> BaseEntityReview<'a> {
         let after_bound = self.comparer.after;
         for (name, saved, binding) in match_bindings(
             &self.base_entry.signatures,
+            &self.base_entry.signature_bindings,
             self.head_pinned_entry.map(|e| &e.signatures),
             after_bound.signature_bindings(&self.display_key),
             |sym| self.before.resolve_symbol_for(self.base_key, sym).0,
@@ -524,6 +526,7 @@ impl<'a> BaseEntityReview<'a> {
             });
         for (base_canonical, base_sym, binding) in match_bindings(
             &self.base_entry.verifier_symbols,
+            &self.base_entry.verifier_bindings,
             self.head_pinned_entry.map(|e| &e.verifier_symbols),
             bindings,
             |sym| self.before.resolve_verification_symbol(sym).0,

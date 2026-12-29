@@ -187,6 +187,12 @@ pub struct PinnedEntity {
     pub verifier_files: BTreeMap<String, PinnedFile>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub verifier_symbols: BTreeMap<String, PinnedSymbol>,
+    // A reader without source cannot reconstruct the owning scope or a
+    // method's minimum qualifier. Keep the selected keys for file#symbol pins.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub signature_bindings: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub verifier_bindings: BTreeMap<String, String>,
 }
 
 impl PinnedEntity {
@@ -194,6 +200,9 @@ impl PinnedEntity {
     /// that name.
     #[must_use]
     pub fn code_file(&self, symbol: &SymbolRef) -> Option<&str> {
+        if let Some(key) = self.signature_bindings.get(&symbol.name) {
+            return Some(&self.signatures.get(key)?.file);
+        }
         let files = self.signatures.iter().map(|(name, pin)| (name, &pin.file));
         only_match(symbol, files)
     }
@@ -202,6 +211,9 @@ impl PinnedEntity {
     /// that name.
     #[must_use]
     pub fn verifier_file(&self, symbol: &SymbolRef) -> Option<&str> {
+        if let Some(key) = self.verifier_bindings.get(&symbol.name) {
+            return Some(&self.verifier_symbols.get(key)?.file);
+        }
         let files = self
             .verifier_symbols
             .iter()
@@ -218,40 +230,19 @@ impl PinnedEntity {
     }
 }
 
-impl SymbolRef {
-    /// Rank a stored name without a source index. For file#symbol keys a direct
-    /// namespace match wins over the module alias, as it does during binding.
-    #[must_use]
-    pub fn pin_match_rank(&self, key: &str, file: &str) -> Option<u8> {
-        let Some(symbol) = key.strip_prefix(file).and_then(|s| s.strip_prefix('#')) else {
-            return self.matches_canonical(key).then_some(1);
-        };
-        let name = self.name.replace('.', "::");
-        if self.matches_canonical(symbol) {
-            return Some(u8::from(symbol != name));
-        }
-        let (stem, _) = file.rsplit_once('.')?;
-        let alias = format!("{}::{symbol}", stem.replace(['/', '.'], "::"));
-        self.matches_canonical(&alias)
-            .then_some(2 + u8::from(alias != name))
-    }
-}
-
 fn only_match<'a>(
     symbol: &SymbolRef,
     files: impl Iterator<Item = (&'a String, &'a String)>,
 ) -> Option<&'a str> {
-    let mut best = u8::MAX;
-    let mut found = None;
-    for (key, file) in files {
-        if let Some(rank) = symbol.pin_match_rank(key, file)
-            && rank <= best
-        {
-            found = (rank < best).then_some(file.as_str());
-            best = rank;
-        }
+    let mut matches = files.filter(|(key, file)| {
+        !key.strip_prefix(file.as_str())
+            .is_some_and(|s| s.starts_with('#'))
+            && symbol.matches_canonical(key)
+    });
+    match (matches.next(), matches.next()) {
+        (Some((_, file)), None) => Some(file),
+        _ => None,
     }
-    found
 }
 
 /// Pinned BLAKE3 file content digest for an `impl.File(...)` verifier.
