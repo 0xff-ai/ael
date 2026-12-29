@@ -237,8 +237,9 @@ pub(super) fn collect(
     namespace: &str,
     module: &str,
     name: &str,
-    item_paths: &mut BTreeSet<usize>,
+    facts: &mut super::FileFacts,
 ) {
+    let item_paths = &mut facts.item_paths;
     let src = out.source();
     let title = item
         .child_by_field_name("name")
@@ -504,6 +505,13 @@ pub(super) fn collect(
                     && ungroup(path).kind() != "applied_member_expr"
                     && path.parent().is_some_and(|p| p.kind() == "call_expr");
                 if quote.is_some() || !dispatch {
+                    if parts.len() > 1
+                        && path
+                            .parent()
+                            .is_some_and(|p| matches!(p.kind(), "call_expr" | "generic_call_expr"))
+                    {
+                        facts.dotted_calls.insert(site.start_byte());
+                    }
                     record(site, &parts);
                 }
             }
@@ -669,6 +677,45 @@ pub(super) fn owner_of<'a>(
         .max_by_key(|s| (s.is_public(), s.file == decl.file))
 }
 
+// Complete functions outrank receiver calls, even when the standard library isn't indexed.
+// Public functions from Blood 0.0.26: blood map 'bind.*' 'cli.*' 'ws.*' --sig --limit 2000.
+#[rustfmt::skip]
+const STANDARD_FUNCTIONS: &[&str] = &[
+    "bind.byte", "bind.charge", "bind.charge_empty_item", "bind.derive.field_cost",
+    "bind.derive.vec_from_buf", "bind.derive_pack", "bind.enter", "bind.enter_record",
+    "bind.expect_header", "bind.finished", "bind.get_le", "bind.leave", "bind.open_tagged",
+    "bind.open_vec_buf", "bind.open_vec_header", "bind.pack_u8_buf", "bind.pack_u8_vec",
+    "bind.put_le", "bind.put_u64_varint", "bind.read_uleb128", "bind.reader",
+    "bind.reader_with_budget", "bind.reader_with_limit", "bind.remaining_budget", "bind.signed",
+    "bind.svarint_len", "bind.unpack_u8_buf", "bind.unpack_u8_span", "bind.unpack_u8_vec",
+    "bind.unsigned", "bind.unzigzag", "bind.varint_len", "bind.zigzag", "cli.Hit.os_path",
+    "cli.ParseError.cmd", "cli.RawOperand.is_stdin", "cli.Spec.command_name", "cli.Spec.field",
+    "cli.Spec.find_arg", "cli.Spec.find_child", "cli.Spec.find_option", "cli.Utf8Error.message",
+    "cli.arg", "cli.chosen", "cli.complete", "cli.conflicts_of", "cli.count_hits",
+    "cli.decode_words", "cli.default_sub", "cli.describe", "cli.help", "cli.hide",
+    "cli.hit_arg_nos", "cli.internal.arg_arity", "cli.internal.cmd_name",
+    "cli.internal.collect_active", "cli.internal.count_active_of",
+    "cli.internal.count_positions_of", "cli.internal.count_u16", "cli.internal.count_u32",
+    "cli.internal.count_u8", "cli.internal.derive_command", "cli.internal.derive_value",
+    "cli.internal.env_fallback_index", "cli.internal.first_line", "cli.internal.group",
+    "cli.internal.groups", "cli.internal.is_default_cmd", "cli.internal.is_exact_alias",
+    "cli.internal.kebab_name", "cli.internal.last", "cli.internal.os_path",
+    "cli.internal.os_path_one", "cli.internal.os_path_pair", "cli.internal.os_path_pair_one",
+    "cli.internal.os_path_pairs", "cli.internal.os_paths", "cli.internal.pair",
+    "cli.internal.pair_one", "cli.internal.pairs", "cli.internal.raw_operand",
+    "cli.internal.raw_operand_one", "cli.internal.raw_operands", "cli.invalid", "cli.last_of",
+    "cli.match_env_bytes", "cli.matches", "cli.matches_bytes", "cli.matches_bytes_target",
+    "cli.next_value_words_bytes", "cli.parse", "cli.parse_bytes", "cli.parse_self",
+    "cli.parse_spec", "cli.parse_versioned", "cli.parse_versioned_bytes", "cli.positional_after_dd",
+    "cli.prescan", "cli.read_u64", "cli.refuse", "cli.render_error", "cli.report", "cli.root",
+    "cli.run", "cli.run_as", "cli.show", "cli.sub", "cli.sub_aliased",
+    "cli.testing.assert_bad_utf8_named", "cli.testing.bad_utf8",
+    "cli.testing.bad_utf8_line_prefixed", "cli.testing.bad_utf8_prefixed", "cli.testing.raw_arg",
+    "cli.testing.seed_sibling", "cli.texts", "cli.try_parse_env_as", "cli.usage",
+    "cli.with_after_help", "cli.with_error_style", "cli.with_usage_lines", "cli.with_version",
+    "cli.with_wrap",
+];
+
 // A constant may shadow a package only for a path its declared type can supply.
 fn constant_fields(
     cx: &ResolveCx<'_, BloodLang>,
@@ -808,7 +855,7 @@ pub(super) fn resolve(
     };
     // Exhaust complete definitions before resolving operations, fields and variants.
     let mut head = path.as_str();
-    let mut suffix = None;
+    let mut suffix: Option<&str> = None;
     loop {
         let bare = !head.contains("::");
         let recursive = !bare && cx.files.declarations(head, test).any(own);
@@ -839,24 +886,43 @@ pub(super) fn resolve(
                 } else {
                     None
                 };
+                let call = suffix.is_some()
+                    && cx
+                        .file_data(&span.file)
+                        .is_some_and(|f| f.dotted_calls.contains(&span.bytes.start));
+                // An open call resolves the receiver before dispatching the final method.
+                let receiver = if call {
+                    suffix.and_then(|tail| tail.rsplit_once("::").map(|(recv, _)| recv))
+                } else {
+                    suffix
+                };
                 if head != path && decl.kind() == SymbolKind::Const {
                     if type_path
                         || cx
                             .file_data(&span.file)
-                            .is_some_and(|data| data.item_paths.contains(&span.bytes.start))
-                        || suffix.is_some_and(|fields| !constant_fields(cx, decl, fields, test))
+                            .is_some_and(|f| f.item_paths.contains(&span.bytes.start))
+                        || receiver.is_some_and(|fields| !constant_fields(cx, decl, fields, test))
                     {
                         continue;
                     }
                 } else if operation.is_none()
                     && let Some(name) = suffix
-                    && (decl.kind() != SymbolKind::Enum
-                        || !cx
-                            .file_data(&decl.file)
-                            .and_then(|data| data.members.get(&decl.bytes.start))
-                            .is_some_and(|names| names.contains_key(name)))
                 {
-                    continue;
+                    let data = cx.file_data(&decl.file);
+                    let valid = match decl.kind() {
+                        SymbolKind::Enum => data
+                            .and_then(|f| f.members.get(&decl.bytes.start))
+                            .is_some_and(|names| names.contains_key(receiver.unwrap_or(name))),
+                        // Only refined types supply the built-in T.check(value).
+                        SymbolKind::TypeAlias => {
+                            call && name == "check"
+                                && data.is_some_and(|f| f.owners.contains(&decl.bytes.start))
+                        }
+                        _ => false,
+                    };
+                    if !valid {
+                        continue;
+                    }
                 }
                 let target = nearest_ancestor(&projects.packages, &decl.file);
                 let provider = operation.unwrap_or(decl);
@@ -909,6 +975,14 @@ pub(super) fn resolve(
             if !resolution.files.is_empty() {
                 return resolution.into();
             }
+        }
+        // An unindexed standard function also beats a shorter service or constant.
+        if head == path
+            && !type_path
+            && dependency.is_some()
+            && STANDARD_FUNCTIONS.binary_search(&raw).is_ok()
+        {
+            break;
         }
         // A written type can end in a single declared enum variant, never a field chain.
         if type_path && suffix.is_some() {

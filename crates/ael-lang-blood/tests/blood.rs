@@ -1365,17 +1365,19 @@ fn full_item_paths_win_before_lookup_through_a_service() {
         ("api.blood", "namespace api; pub fn read() -> u64 { 7 }"),
         (
             "service.blood",
-            "namespace p; pub service api { fn read() -> u64; fn write() }",
+            "namespace p; pub service api { fn read() -> u64; fn write() }
+             pub service cli { fn refuse() -> u64 }",
         ),
         (
             "caller.blood",
-            "namespace p; pub fn run() { api.read(); api.write() }",
+            r#"namespace p; pub fn run() { api.read(); api.write(); cli.refuse("oops") }"#,
         ),
     ]);
     assert_eq!(
         i.imports("caller.blood"),
-        [vec!["api.blood"], vec!["service.blood"]]
+        [vec!["api.blood"], vec!["service.blood"], vec![]]
     );
+    i.assert_external(i.file_imports("caller.blood").last().unwrap(), "cli.refuse");
 }
 
 #[test]
@@ -1542,6 +1544,46 @@ fn array_and_string_lengths_resolve_to_constants_not_packages() {
 }
 
 #[test]
+fn calls_resolve_constant_receivers_unless_the_complete_function_exists() {
+    let i = REGISTRY.test_index(&[
+        ("std/num.blood", "pub const std.u32.MAX: u32 = 4294967295"),
+        (
+            "values.blood",
+            r#"namespace p
+            pub const cli: str = "abc"
+            pub const bind: str = "abc"
+            pub struct Refs { name: str }
+            pub const ws: Refs = Refs { name: "abc" }"#,
+        ),
+        (
+            "read.blood",
+            r#"namespace p
+            fn run() {
+                cli.starts_with("a")
+                ws.name.starts_with("a")
+                (bind).starts_with("a")
+                cli.refuse("oops")
+                bind.varint_len(0)
+                std.u32.MAX.to_u64()
+            }"#,
+        ),
+    ]);
+    let mut sites = i.file_imports("read.blood");
+    for _ in 0..3 {
+        assert_eq!(
+            i.resolve_import_targets(sites.next().unwrap()),
+            ["values.blood"]
+        );
+    }
+    i.assert_external(sites.next().unwrap(), "cli.refuse");
+    i.assert_external(sites.next().unwrap(), "bind.varint_len");
+    assert_eq!(
+        i.resolve_import_targets(sites.next().unwrap()),
+        ["std/num.blood"]
+    );
+}
+
+#[test]
 fn generic_record_fields_follow_the_constants_type_arguments() {
     let i = REGISTRY.test_index(&[
         ("types.blood", "namespace probe
@@ -1562,6 +1604,42 @@ fn generic_record_fields_follow_the_constants_type_arguments() {
         );
     }
     i.assert_external(sites.next().unwrap(), "cli.inner.NO_PORT");
+}
+
+#[test]
+fn dependency_calls_retain_their_explicit_type_owners() {
+    let i = REGISTRY.test_index(&[
+        (
+            "workspace.blood",
+            r#"Workspace { members: ["app", "lib"] }"#,
+        ),
+        (
+            "app/package.blood",
+            r#"Package { name: "app", deps: [Dep { name: "lib" }] }"#,
+        ),
+        ("lib/package.blood", r#"Package { name: "lib" }"#),
+        (
+            "lib/values.blood",
+            "namespace lib; pub type Percent = u32 where self <= 100
+            pub enum Mode { On, Off }
+            pub fn Mode.flag(m: Mode) -> bool { m is .On }",
+        ),
+        (
+            "app/cases.blood",
+            "namespace p
+            pub fn accepted(n: u32) -> bool { lib.Percent.check(n) is .Some(_) }
+            pub fn enabled() -> bool { lib.Mode.On.flag() }",
+        ),
+    ]);
+    let names = i.import_names("app/cases.blood");
+    assert_eq!(
+        names[0]["lib/values.blood"].as_deref().unwrap(),
+        ["lib::Percent"]
+    );
+    assert_eq!(
+        names[1]["lib/values.blood"].as_deref().unwrap(),
+        ["lib::Mode"]
+    );
 }
 
 #[test]

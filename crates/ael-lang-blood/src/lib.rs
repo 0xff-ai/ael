@@ -292,6 +292,7 @@ struct FileFacts {
     constant_types: BTreeMap<usize, usize>,
     type_links: BTreeMap<usize, TypeLink>,
     item_paths: BTreeSet<usize>,
+    dotted_calls: BTreeSet<usize>,
     // Dotted declarations bind outside their lexical namespace.
     lexical: BTreeMap<usize, String>,
     explicit: BTreeMap<usize, String>,
@@ -720,14 +721,7 @@ impl BloodLang {
             if module != namespace && !name.contains("::") {
                 facts.explicit.insert(item.start_byte(), module.clone());
             }
-            references::collect(
-                &mut out,
-                item,
-                &namespace,
-                &module,
-                &name,
-                &mut facts.item_paths,
-            );
+            references::collect(&mut out, item, &namespace, &module, &name, &mut facts);
             if item.kind() == "test_item" {
                 tests.push((item, module, name));
                 continue;
