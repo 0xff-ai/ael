@@ -663,10 +663,9 @@ struct InlineImports<'a, 'src> {
 
 impl InlineImports<'_, '_> {
     fn emit(&mut self, node: Node<'_>, module: &str, path: String, role: Role) {
-        let line = node.start_line();
         if self
             .seen
-            .insert((module.to_string(), path.clone(), line, role))
+            .insert((module.to_string(), path.clone(), node.start_byte(), role))
         {
             self.out.push_import_in(
                 node,

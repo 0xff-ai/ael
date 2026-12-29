@@ -214,6 +214,10 @@ pub struct ByteSpan {
 }
 
 impl ByteSpan {
+    pub const fn contains(self, inner: Self) -> bool {
+        self.start <= inner.start && inner.end <= self.end
+    }
+
     #[must_use]
     pub const fn new(start: usize, end: usize) -> Self {
         let end = if end < start { start } else { end };
@@ -767,6 +771,7 @@ pub struct ImportDetails {
     pub import_ref: ImportRef,
     pub binding: Option<ImportBinding>,
     pub role: Role,
+    pub column: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -820,11 +825,11 @@ impl SymbolSpan {
             .min_by_key(|span| (span.file.as_str().len(), span.file.as_str()))
     }
 
-    /// True when `inner` lies strictly inside `self`'s lines in the same file with a distinct name.
+    /// True when `inner` is a distinct declaration nested inside `self`, even on one line.
     pub fn contains_member(&self, inner: &Self) -> bool {
         self.file == inner.file
-            && self.start_line() < inner.start_line()
-            && inner.end_line() < self.end_line()
+            && self.bytes.start < inner.bytes.start
+            && inner.bytes.end < self.bytes.end
             && self.canonical_name() != inner.canonical_name()
     }
 

@@ -472,6 +472,8 @@ impl<'a> BoundWorkspace<'a> {
         });
         let mut best_width = usize::MAX;
         let mut enclosing: Vec<&'a SymbolSpan> = Vec::new();
+        let inline = span.is_inline_import();
+        let members = span.import_ref().and_then(|import| import.member_scope);
         for decl in self.index().file(file) {
             if !decl.is_production() || decl.is_import() {
                 continue;
@@ -479,15 +481,28 @@ impl<'a> BoundWorkspace<'a> {
             if decl.is_module() && decl.start_line() == 1 && decl.end_line() >= max_line {
                 continue;
             }
-            if decl.start_line() < span.start_line() && span.end_line() < decl.end_line() {
-                let width = decl.end_line().saturating_sub(decl.start_line());
-                if width < best_width {
-                    best_width = width;
-                    enclosing.clear();
-                    enclosing.push(decl);
-                } else if width == best_width {
-                    enclosing.push(decl);
+            // Inline uses can share a line with their caller; a top-level require binding isn't a caller.
+            let width = if let Some(scope) = members {
+                if !scope.contains(decl.bytes) {
+                    continue;
                 }
+                0
+            } else if inline {
+                if !decl.bytes.contains(span.bytes) {
+                    continue;
+                }
+                decl.bytes.end - decl.bytes.start
+            } else if decl.start_line() < span.start_line() && span.end_line() < decl.end_line() {
+                decl.end_line() - decl.start_line()
+            } else {
+                continue;
+            };
+            if width < best_width {
+                best_width = width;
+                enclosing.clear();
+                enclosing.push(decl);
+            } else if width == best_width {
+                enclosing.push(decl);
             }
         }
         if !enclosing.is_empty() {

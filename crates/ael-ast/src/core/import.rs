@@ -9,7 +9,7 @@ use std::sync::Arc;
 use smol_str::SmolStr;
 
 use crate::core::id::LanguageId;
-use crate::model::ImportMention;
+use crate::model::{ByteSpan, ImportMention};
 use crate::resolve::LookupMode;
 
 /// Private language-owned import payload attached to [`ImportRef`] when a language needs
@@ -67,6 +67,8 @@ pub struct ImportRef {
     pub named_module: Option<SmolStr>,
     pub flags: ImportFlags,
     pub named_symbols: Arc<[SmolStr]>,
+    /// A shared header with no symbol of its own attributes its uses to members in this range.
+    pub member_scope: Option<ByteSpan>,
     data: Option<Arc<dyn ImportData>>,
 }
 
@@ -84,6 +86,7 @@ impl ImportRef {
             named_module: None,
             flags: ImportFlags::EMPTY,
             named_symbols: Arc::default(),
+            member_scope: None,
             data: None,
         }
     }

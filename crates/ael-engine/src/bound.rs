@@ -1543,7 +1543,7 @@ impl<'a> BoundWorkspace<'a> {
                 if !outer.contains_member(span) {
                     continue;
                 }
-                let width = outer.end_line().saturating_sub(outer.start_line());
+                let width = outer.bytes.end - outer.bytes.start;
                 match &mut inherited {
                     Some((best, set)) if width < *best => {
                         *best = width;

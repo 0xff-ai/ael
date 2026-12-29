@@ -729,6 +729,7 @@ impl<'a> SpanBuilder<'a> {
                 import_ref,
                 binding,
                 role,
+                column: node.start_position().column + 1,
             }),
             lang: None,
         });

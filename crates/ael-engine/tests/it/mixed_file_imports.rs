@@ -107,3 +107,28 @@ fn ambiguous_imports_reach_every_owner(
         assert_eq!(message.contains(CONSERVATIVE), conservative, "{message}");
     }
 }
+
+#[test]
+fn top_level_require_still_reaches_the_consumer_in_a_mixed_file() {
+    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_ts_auth");
+    repo.write(
+        "src/server/middleware.ts",
+        "const secret = require('../secret');\nexport function verify_jwt() { return secret.leak(); }",
+    );
+    let hits = check_forbidden(&repo);
+    assert!(hits.iter().any(|hit| hit.0 == "component.auth"), "{hits:?}");
+}
+
+#[test]
+fn same_line_inline_uses_keep_distinct_rust_callers() {
+    let repo = fixture_non_git_repo("mixed_file_imports/outgoing_named_rust_auth");
+    repo.write(
+        "src/server/middleware.rs",
+        "pub fn route() { crate::secret::leak(); } pub fn verify_jwt() { crate::secret::leak(); }",
+    );
+    let hits = check_forbidden(&repo);
+    assert_eq!(
+        hits.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(),
+        ["component.auth", "component.gateway"]
+    );
+}

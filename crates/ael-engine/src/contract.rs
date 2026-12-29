@@ -739,9 +739,14 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             local.sites.clone_from(&bindings.sites);
             local.entities.extend(&bindings.entities);
             if let Some(span) = focus {
+                let labels = self.bound.index().file_labels(file);
                 local.sites.retain(|site| {
                     site.label.as_ref().is_none_or(|label| {
-                        (span.start_line()..=span.end_line()).contains(&label.line)
+                        labels.iter().any(|mark| {
+                            mark.tag == label.tag
+                                && mark.line == label.line
+                                && span.bytes.contains(mark.scope)
+                        })
                     })
                 });
                 local.entities.retain(|key| {
