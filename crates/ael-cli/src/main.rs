@@ -1818,10 +1818,17 @@ pub(crate) fn exit_from_bool(ok: bool) -> ExitCode {
 /// Never suggests spec-edit acceptance flags.
 fn legacy_cli_hint(args: impl IntoIterator<Item = String>) -> Option<&'static str> {
     let args: Vec<String> = args.into_iter().collect();
-    let subcommand = args
-        .iter()
-        .find(|a| !a.starts_with('-'))
-        .map(String::as_str);
+    // `--root` is the only option before the subcommand that takes a separate value.
+    let mut words = args.iter().map(String::as_str);
+    let mut subcommand = None;
+    while let Some(word) = words.next() {
+        if word == "--root" {
+            words.next();
+        } else if !word.starts_with('-') {
+            subcommand = Some(word);
+            break;
+        }
+    }
     let has_flag = |flag: &str| {
         args.iter().any(|a| {
             a.strip_prefix(flag)

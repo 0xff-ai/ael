@@ -5845,6 +5845,8 @@ fn removed_v02_flags_emit_migration_hints() {
     let repo = portable_repo();
     for (args, expected) in [
         (&["lock"][..], "ael pin"),
+        (&["--root", ".", "lock"][..], "ael pin"),
+        (&["--root=.", "--no-daemon", "lock"][..], "ael pin"),
         (&["schema"][..], "ael dev json-schema"),
         (&["reconcile"][..], "ael vet"),
         (&["check", "--only-new"][..], "--incremental"),
