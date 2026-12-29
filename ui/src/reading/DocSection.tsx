@@ -5,7 +5,8 @@ import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { Glide } from '../atoms';
 import { DOT_RULE } from '../theme/dots';
-import { HOSTED, type ItemStyle } from './DocItem';
+import type { ItemStyle } from './DocItem';
+import { HOSTED } from './DocItem';
 import type { Section } from './order';
 import { tone } from './tone';
 

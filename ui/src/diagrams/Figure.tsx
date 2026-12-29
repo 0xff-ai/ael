@@ -1,14 +1,8 @@
 // The one renderer of a diagram's geometry: SVG for strokes and rectangles, absolutely placed
 // HTML for labels. It draws exactly the boxes the layout computed and does no arithmetic of
 // its own, so what the property tests check is what the page shows.
-import {
-  type CSSProperties,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { EntityKey } from '../ael/keys';
 import { KindIcon, Ref } from '../atoms';
 import type { Box, Drawing, Label, Paint, Rect, Stroke } from './geometry';
@@ -232,7 +226,9 @@ function useMoreToScroll(ref: RefObject<HTMLDivElement | null>): { left: boolean
   const [more, setMore] = useState({ left: false, right: false });
   useEffect(() => {
     const el = ref.current;
-    if (el === null) return;
+    if (el === null) {
+      return;
+    }
     const update = () => {
       const left = el.scrollLeft > 1;
       const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;

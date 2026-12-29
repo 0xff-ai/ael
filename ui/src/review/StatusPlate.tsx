@@ -75,7 +75,9 @@ export function StatusPlate({ check, compact = false, tiny = false }: StatusPlat
 }
 
 function Waived({ n, compact }: { n: number; compact: boolean }) {
-  if (n === 0) return null;
+  if (n === 0) {
+    return null;
+  }
   return <span className={compact ? 't-note text-on-bar-secondary' : 't-note'}>{n} waived</span>;
 }
 

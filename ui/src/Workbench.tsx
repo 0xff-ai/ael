@@ -1,8 +1,10 @@
 // Embeddable AEL Workbench host and Perspective plugin contract.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
-import { createContext, type ReactNode, useContext, useMemo } from 'react';
-import { carried, type ShellSearch } from './ael/search';
+import type { ReactNode } from 'react';
+import { createContext, useContext, useMemo } from 'react';
+import type { ShellSearch } from './ael/search';
+import { carried } from './ael/search';
 import { queryClient } from './app/queryClient';
 import { createWorkbenchRouter } from './app/router';
 

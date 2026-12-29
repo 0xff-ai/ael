@@ -84,7 +84,9 @@ function highlighter(grammar: keyof typeof GRAMMARS): Promise<RegisteredHighligh
 
 /** Tokens per line of `code`. */
 export async function tokenize(grammar: Grammar, code: string): Promise<ThemedToken[][]> {
-  if (grammar === 'ael') return tokenizeAel(code);
+  if (grammar === 'ael') {
+    return tokenizeAel(code);
+  }
   const h = await highlighter(grammar);
   return h.codeToTokens(code, { lang: grammar, theme: SNIPPET_THEME.name }).tokens;
 }

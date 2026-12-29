@@ -3,7 +3,8 @@
 // tradeoff beam in `diagrams/`; the app swaps those in through `SectionsProvider`.
 
 import { keyOf } from '../ael/keys';
-import { bodyOf, type FlowStep, type ShowEntityDetail, type TradeoffSide } from '../ael/schema';
+import type { FlowStep, ShowEntityDetail, TradeoffSide } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { Note, Ref } from '../atoms';
 import { FieldValue } from './FieldValue';
 import { Group, NamedRows, PhaseList, RefList, Row, Rows, Statements } from './layout';
@@ -11,7 +12,9 @@ import { Group, NamedRows, PhaseList, RefList, Row, Rows, Statements } from './l
 /** Preconditions, postconditions and errors: what the operation promises. */
 export function OperationContract({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'operation') return null;
+  if (body.kind !== 'operation') {
+    return null;
+  }
   const { pre, post, errors } = body.spec;
   return (
     <>
@@ -67,7 +70,9 @@ function Step({ step, n }: { step: FlowStep; n: string }) {
 
 export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'flow') return null;
+  if (body.kind !== 'flow') {
+    return null;
+  }
   const { triggered_by: triggers = [], recovers = [], steps, satisfies, preserves } = body.spec;
   const hasTableAbove = (satisfies?.length ?? 0) > 0 || (preserves?.length ?? 0) > 0;
   return (
@@ -106,9 +111,13 @@ export function FlowSection({ detail }: { detail: ShowEntityDetail }) {
 /** What the phases mean, for the ones that say it. The state rail draws only their names. */
 export function PhaseStatements({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'state') return null;
+  if (body.kind !== 'state') {
+    return null;
+  }
   const described = (body.spec.phases ?? []).filter((p) => p.statement !== undefined);
-  if (described.length === 0) return null;
+  if (described.length === 0) {
+    return null;
+  }
   return (
     <div className="pt-4">
       <PhaseList phases={described} />
@@ -118,7 +127,9 @@ export function PhaseStatements({ detail }: { detail: ShowEntityDetail }) {
 
 export function StateSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'state') return null;
+  if (body.kind !== 'state') {
+    return null;
+  }
   const { phases, transitions } = body.spec;
   return (
     <>
@@ -160,7 +171,9 @@ export function StateSection({ detail }: { detail: ShowEntityDetail }) {
 
 export function DecisionSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'decision') return null;
+  if (body.kind !== 'decision') {
+    return null;
+  }
   const { rejected_alternatives, assumes } = body.spec;
   return (
     <>
@@ -189,7 +202,9 @@ function Side({ side }: { side: TradeoffSide }) {
 
 export function TradeoffSection({ detail }: { detail: ShowEntityDetail }) {
   const body = bodyOf(detail.entity.body);
-  if (body.kind !== 'tradeoff') return null;
+  if (body.kind !== 'tradeoff') {
+    return null;
+  }
   const { via, sides } = body.spec;
   const columns = (['improves', 'degrades'] as const).map((direction) => ({
     direction,

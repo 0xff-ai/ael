@@ -2,29 +2,34 @@
 // to answer it: over HTTP from `ael serve`, or from a chunked snapshot (a Pages export or a
 // browser-compiled GitHub workspace). Neither reader knows which backend the build targets.
 import type { z } from 'zod';
-import { REPORT_SCHEMAS, type ReportKind, type SnapshotChunks } from './chunks';
+import type { ReportKind, SnapshotChunks } from './chunks';
+import { REPORT_SCHEMAS } from './chunks';
 import { ApiError, NO_SNAPSHOT_SOURCE, snapshotUnavailable } from './errors';
 import { keyOf } from './keys';
+import type {
+  CheckReport,
+  ContextScope,
+  GitRevisions,
+  GitState,
+  GraphReport,
+  MapReport,
+  RepoScan,
+  ResolvedAnchor,
+  UnresolvedAnchor,
+} from './schema';
 import {
-  type CheckReport,
   ContextEnvelope,
-  type ContextScope,
   DiffReport,
   EditContractBatch,
-  type GitRevisions,
-  type GitState,
-  type GraphReport,
   HistoryReport,
-  type MapReport,
   RenderedContext,
   RenderedDiff,
-  type RepoScan,
-  type ResolvedAnchor,
   SourceSlice,
-  type UnresolvedAnchor,
 } from './schema';
-import { type EntitySnapshot, sliceSourceLines } from './snapshot';
-import { type FullSource, loadFullSource, normalizeSourcePath } from './source';
+import type { EntitySnapshot } from './snapshot';
+import { sliceSourceLines } from './snapshot';
+import type { FullSource } from './source';
+import { loadFullSource, normalizeSourcePath } from './source';
 import type { WasmBundle } from './wasm';
 
 /** The anchors of a set of entities, as the `pinned` mark reads them. */
@@ -108,7 +113,9 @@ const own = <T>(record: Readonly<Record<string, T>>, key: string): T | undefined
 
 async function entityOf(chunks: SnapshotChunks, key: string): Promise<EntitySnapshot> {
   const index = own((await chunks.readIndex()).entities, key);
-  if (index === undefined) throw snapshotUnavailable(chunks.unavailableMessage);
+  if (index === undefined) {
+    throw snapshotUnavailable(chunks.unavailableMessage);
+  }
   return chunks.readEntity(index);
 }
 
@@ -149,7 +156,9 @@ const fromChunks: Readers<SnapshotChunks> = {
   },
   contract: async (chunks, { file }) => {
     const entry = await fileOf(chunks, file);
-    if (entry === undefined) throw snapshotUnavailable(chunks.unavailableMessage);
+    if (entry === undefined) {
+      throw snapshotUnavailable(chunks.unavailableMessage);
+    }
     return (await chunks.readFile(entry.index)).contract;
   },
   sourceSlice: async (chunks, { file, start, end }) => {
@@ -158,12 +167,16 @@ const fromChunks: Readers<SnapshotChunks> = {
       lines === undefined
         ? undefined
         : sliceSourceLines(normalizeSourcePath(file), lines, start, end);
-    if (slice === undefined) throw snapshotUnavailable(chunks.unavailableMessage);
+    if (slice === undefined) {
+      throw snapshotUnavailable(chunks.unavailableMessage);
+    }
     return slice;
   },
   fullSource: async (chunks, { file }) => {
     const lines = await linesOf(chunks, file);
-    if (lines === undefined) throw missingSource();
+    if (lines === undefined) {
+      throw missingSource();
+    }
     return { file: normalizeSourcePath(file), lines };
   },
   snapshotFiles: async (chunks) => Object.keys((await chunks.readIndex()).files),
@@ -257,7 +270,9 @@ function anchorsOf<A extends { entity: ResolvedAnchor['entity'] }>(
   const unique = new Map<string, A>();
   for (const anchor of anchors) {
     const id = JSON.stringify(anchor);
-    if (asked.has(keyOf(anchor.entity)) && !unique.has(id)) unique.set(id, anchor);
+    if (asked.has(keyOf(anchor.entity)) && !unique.has(id)) {
+      unique.set(id, anchor);
+    }
   }
   return [...unique.values()];
 }

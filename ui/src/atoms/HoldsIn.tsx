@@ -4,7 +4,9 @@ import { Mono } from './text';
 
 /** The regimes a guarantee is limited to, a line each. Any one is enough; none means it always holds. */
 export function HoldsIn({ regimes }: { regimes: readonly Regime[] | undefined }) {
-  if (regimes === undefined || regimes.length === 0) return null;
+  if (regimes === undefined || regimes.length === 0) {
+    return null;
+  }
   return (
     <span className="flex flex-col gap-0.5">
       {regimes.map((regime, i) => (

@@ -7,7 +7,9 @@ const report = (path: string) => fixture(path, HistoryReport);
 const runCheck = report('self/history/operation.run_check.json');
 
 const history = (r: typeof runCheck) => {
-  if (r.git.status !== 'history') throw new Error('fixture has history');
+  if (r.git.status !== 'history') {
+    throw new Error('fixture has history');
+  }
   return r.git;
 };
 
@@ -26,7 +28,9 @@ describe('provenanceRows', () => {
   it('preserves the engine commit order without re-sorting on the client', () => {
     const git = history(runCheck);
     const seed = git.value[0];
-    if (seed === undefined) throw new Error('expected at least one commit');
+    if (seed === undefined) {
+      throw new Error('expected at least one commit');
+    }
     const value = [
       commit(seed, 3, '2026-12-01T03:00:00+00:00'),
       commit(seed, 4, '2026-11-30T22:00:00-05:00'),
@@ -41,7 +45,9 @@ describe('provenanceRows', () => {
   it('shows only the prior id on a rename', () => {
     const git = history(runCheck);
     const seed = git.value[0];
-    if (seed === undefined) throw new Error('expected at least one commit');
+    if (seed === undefined) {
+      throw new Error('expected at least one commit');
+    }
     const current = 'run_check';
     const prior = 'check_drift';
     const value = [{ ...seed, event: 'renamed' as const, matched_names: [current, prior] }];
@@ -87,7 +93,9 @@ describe('historySummary', () => {
   it('leaves out the date or author the newest commit lacks', () => {
     const git = history(runCheck);
     const seed = git.value[0];
-    if (seed === undefined) throw new Error('expected at least one commit');
+    if (seed === undefined) {
+      throw new Error('expected at least one commit');
+    }
     const latest = (date: string, author: string) =>
       historySummary(
         provenanceRows({ ...git, value: [{ ...commit(seed, 1, date), author }] }, 'run_check'),

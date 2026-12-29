@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
-import { type CodeRef, ContextEnvelope, type Edge } from '../ael/schema';
+import type { CodeRef, Edge } from '../ael/schema';
+import { ContextEnvelope } from '../ael/schema';
 import { fixture, fixtureGraph } from '../testing/live';
 import { affectedBy, codeAnchors, referencedBy, refText } from './references';
 

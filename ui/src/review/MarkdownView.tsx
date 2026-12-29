@@ -3,19 +3,15 @@
 // page, files the envelope grounds open their edit contract. Badges are stamps.
 // Unrecognised lines render verbatim.
 import { Link } from '@tanstack/react-router';
-import { Fragment, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { Fragment } from 'react';
 import { parseKey } from '../ael/keys';
 import { carried, shellSearch } from '../ael/search';
-import { FileLink, PAIR, PAIR_LABEL, PAIRS, Path, Stamp, type StampTone, useScope } from '../atoms';
+import type { StampTone } from '../atoms';
+import { FileLink, PAIR, PAIR_LABEL, PAIRS, Path, Stamp, useScope } from '../atoms';
 import { SourceLines } from '../document/SourceSnippet';
-import {
-  locationOf,
-  type MarkdownBlock,
-  markdownSections,
-  parseMarkdown,
-  parseSpans,
-  type Span,
-} from './markdown';
+import type { MarkdownBlock, Span } from './markdown';
+import { locationOf, markdownSections, parseMarkdown, parseSpans } from './markdown';
 
 interface MarkdownViewProps {
   markdown: string;
@@ -144,9 +140,15 @@ function MarkdownHeading({
   className: string;
   children: ReactNode;
 }) {
-  if (level === 1) return <h2 className={className}>{children}</h2>;
-  if (level === 2) return <h3 className={className}>{children}</h3>;
-  if (level === 3) return <h4 className={className}>{children}</h4>;
+  if (level === 1) {
+    return <h2 className={className}>{children}</h2>;
+  }
+  if (level === 2) {
+    return <h3 className={className}>{children}</h3>;
+  }
+  if (level === 3) {
+    return <h4 className={className}>{children}</h4>;
+  }
   return <h5 className={className}>{children}</h5>;
 }
 
@@ -197,7 +199,9 @@ function SpanView({ span, files }: { span: Span; files: ReadonlySet<string> }) {
 /** A code span: a graph key, a grounded file or location, or plain mono. */
 function CodeToken({ text, files }: { text: string; files: ReadonlySet<string> }) {
   const { graph } = useScope();
-  if (parseKey(text) !== null && graph.get(text) !== undefined) return <KeyLink entityKey={text} />;
+  if (parseKey(text) !== null && graph.get(text) !== undefined) {
+    return <KeyLink entityKey={text} />;
+  }
   const loc = locationOf(text);
   if (loc !== null && files.has(loc.file)) {
     return (
@@ -209,7 +213,9 @@ function CodeToken({ text, files }: { text: string; files: ReadonlySet<string> }
     );
   }
   const file = text.startsWith('file:') ? text.slice(5) : text;
-  if (files.has(file)) return <FileLink path={file} className="t-mono" />;
+  if (files.has(file)) {
+    return <FileLink path={file} className="t-mono" />;
+  }
   return <Path path={text} soft className="t-mono" />;
 }
 
@@ -217,7 +223,9 @@ function CodeToken({ text, files }: { text: string; files: ReadonlySet<string> }
 function KeyLink({ entityKey }: { entityKey: string }) {
   const { ws, links } = useScope();
   const cls = 't-mono underline decoration-accent decoration-1 underline-offset-[3px]';
-  if (links === 'inert') return <span className={cls}>{entityKey}</span>;
+  if (links === 'inert') {
+    return <span className={cls}>{entityKey}</span>;
+  }
   return (
     <Link
       to="/w/$ws/e/$key"

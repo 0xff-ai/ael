@@ -8,48 +8,39 @@ import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { XIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { carriedQuery, useGraph, useMapReport } from '../../ael/api';
 import type { Graph } from '../../ael/graph';
 import { keyOf } from '../../ael/keys';
 import type { ContextScope } from '../../ael/schema';
+import type { Overlay, ShellSearch } from '../../ael/search';
 import {
   atMap,
   carried,
   OVERLAY_LABEL,
   OVERLAYS,
-  type Overlay,
   overlaysOf,
-  type ShellSearch,
   shellSearch,
   withOverlay,
 } from '../../ael/search';
 import { Canvas, EdgeLine, Glyphs, REL_LABEL, TRUST_ICON } from '../../atlas/Canvas';
+import type { SpotClass, Spotlight, TrustMark } from '../../atlas/focus';
 import {
   hasTrust,
   highlightOf,
   markWords,
   NO_HIGHLIGHT,
   rollMarks,
-  type SpotClass,
-  type Spotlight,
   spotClass,
   spotlightOf,
-  type TrustMark,
   trustCrossings,
   trustOf,
   visibleEdges,
 } from '../../atlas/focus';
 import { nodeTitle, useAtlasDrawing } from '../../atlas/geometry';
-import {
-  type AtlasRel,
-  containersOf,
-  levelOf,
-  openParam,
-  type Projection,
-  project,
-  systemView,
-} from '../../atlas/projection';
+import type { AtlasRel, Projection } from '../../atlas/projection';
+import { containersOf, levelOf, openParam, project, systemView } from '../../atlas/projection';
 import { ErrorMessage, HazardSwatch, KindIcon, Ref } from '../../atoms';
 import { SEGMENT, SEGMENTS, SWITCH, SWITCH_NAME } from '../../chrome/controls';
 import { EntitySummaryCard } from '../../chrome/EntitySummaryCard';
@@ -99,11 +90,15 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const trustable = useMemo(() => hasTrust(graph), [graph]);
   const edges = useMemo(() => visibleEdges(shown.edges, overlays), [shown, overlays]);
   const trust = useMemo(() => {
-    if (!trustable || !overlays.has('trust')) return undefined;
+    if (!trustable || !overlays.has('trust')) {
+      return undefined;
+    }
     const glyphs = new Map<string, TrustMark[]>();
     for (const key of shown.standsFor.values()) {
       const t = trustOf(graph, key);
-      if (t.length > 0) glyphs.set(key, t);
+      if (t.length > 0) {
+        glyphs.set(key, t);
+      }
     }
     return { glyphs, crossings: trustCrossings(graph, edges) };
   }, [trustable, overlays, shown, graph, edges]);
@@ -121,9 +116,13 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
 
   const [picking, setPicking] = useState(false);
   useEffect(() => {
-    if (!picking) return;
+    if (!picking) {
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPicking(false);
+      if (e.key === 'Escape') {
+        setPicking(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -150,8 +149,11 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
 
   const toggle = (container: string, open: boolean) => {
     const next = new Set(view.open);
-    if (open) next.add(container);
-    else next.delete(container);
+    if (open) {
+      next.add(container);
+    } else {
+      next.delete(container);
+    }
     setHover(undefined);
     set((prev) => ({ ...prev, open: openParam(graph, next) }), false);
   };
@@ -250,7 +252,9 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
             onValueChange={(value) => {
               for (const o of OVERLAYS) {
                 const on = value.includes(o);
-                if (on !== overlays.has(o)) set((prev) => withOverlay(prev, o, on));
+                if (on !== overlays.has(o)) {
+                  set((prev) => withOverlay(prev, o, on));
+                }
               }
             }}
             className={`${SEGMENTS} ${stacked ? 'shrink-0 flex-nowrap' : 'flex-wrap'}`}
@@ -482,9 +486,13 @@ function chainOf(graph: Graph, component: string): string[] {
   const out = [component];
   for (let at = component; ; ) {
     const parent = graph.outgoing(at, 'parent')[0];
-    if (parent === undefined) break;
+    if (parent === undefined) {
+      break;
+    }
     at = keyOf(parent.dst);
-    if (out.includes(at)) break;
+    if (out.includes(at)) {
+      break;
+    }
     out.unshift(at);
   }
   return out;
@@ -730,7 +738,9 @@ function Key({
       </KeyItem>,
     );
   }
-  if (items.length === 0) return null;
+  if (items.length === 0) {
+    return null;
+  }
   return (
     <ul aria-label="Key" className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
       {items}
@@ -791,7 +801,9 @@ function CrossCutting({
           <ul className="flex flex-col">
             {group.keys.map((key) => {
               const d = graph.get(key);
-              if (d === undefined) return null;
+              if (d === undefined) {
+                return null;
+              }
               const title = nodeTitle(graph, key);
               const spot = spotlight === undefined ? undefined : spotClass(spotlight, key);
               const essential = spotlight?.essential.has(key) ?? false;
@@ -819,15 +831,21 @@ function CrossCutting({
                     search={(prev: unknown) => atMap(shellSearch.parse(prev), key)}
                     resetScroll={false}
                     onClick={(e) => {
-                      if (onPick === undefined) return;
+                      if (onPick === undefined) {
+                        return;
+                      }
                       e.preventDefault();
                       onPick(key);
                     }}
                     onPointerEnter={(e) => {
-                      if (e.pointerType !== 'touch') onHover(key);
+                      if (e.pointerType !== 'touch') {
+                        onHover(key);
+                      }
                     }}
                     onPointerLeave={(e) => {
-                      if (e.pointerType !== 'touch') onHover(undefined);
+                      if (e.pointerType !== 'touch') {
+                        onHover(undefined);
+                      }
                     }}
                     onFocus={() => onHover(key)}
                     onBlur={() => onHover(undefined)}

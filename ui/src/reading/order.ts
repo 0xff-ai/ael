@@ -2,18 +2,11 @@
 // facet, by component, by file). Pure functions of the graph; every order places every entity
 // exactly once, so the document, the Explorer, the sidemap and [ / ] all agree on one sequence.
 import type { Graph } from '../ael/graph';
-import {
-  type EntityKey,
-  type EntityKind,
-  KIND_ORDER,
-  keyOf,
-  kindPlural,
-  LAYER_ORDER,
-  type Layer,
-  layerOf,
-} from '../ael/keys';
+import type { EntityKey, EntityKind, Layer } from '../ael/keys';
+import { KIND_ORDER, keyOf, kindPlural, LAYER_ORDER, layerOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
-import { ORDERS, type Order } from '../ael/search';
+import type { Order } from '../ael/search';
+import { ORDERS } from '../ael/search';
 import { titleOf } from '../ael/title';
 
 export { kindPlural, ORDERS, type Order };
@@ -76,9 +69,13 @@ export function sectionPath(sections: readonly Section[], key: string): Section[
     const own =
       (s.lead !== undefined && keyOf(s.lead.entity.key) === key) ||
       s.items.some((d) => keyOf(d.entity.key) === key);
-    if (own) return [s];
+    if (own) {
+      return [s];
+    }
     const inner = sectionPath(s.sections, key);
-    if (inner.length > 0) return [s, ...inner];
+    if (inner.length > 0) {
+      return [s, ...inner];
+    }
   }
   return [];
 }
@@ -138,7 +135,9 @@ function byComponent(graph: Graph): Section[] {
   const implementer = new Map<string, EntityKey>();
   for (const c of graph.byKind('component')) {
     for (const e of graph.outgoing(c.entity.key, 'implements')) {
-      if (!implementer.has(keyOf(e.dst))) implementer.set(keyOf(e.dst), c.entity.key);
+      if (!implementer.has(keyOf(e.dst))) {
+        implementer.set(keyOf(e.dst), c.entity.key);
+      }
     }
   }
   // `null`: no known home (loose entities) or no known parent (root components).
@@ -158,7 +157,9 @@ function byComponent(graph: Graph): Section[] {
     seen.add(key);
     const subsections: Section[] = [];
     for (const child of childrenOf.get(key) ?? []) {
-      if (!seen.has(keyOf(child.entity.key))) subsections.push(place(child));
+      if (!seen.has(keyOf(child.entity.key))) {
+        subsections.push(place(child));
+      }
     }
     return {
       id: `component.${c.entity.key.id}`,
@@ -169,10 +170,14 @@ function byComponent(graph: Graph): Section[] {
     };
   };
   const top: Section[] = [];
-  for (const root of childrenOf.get(null) ?? []) top.push(place(root));
+  for (const root of childrenOf.get(null) ?? []) {
+    top.push(place(root));
+  }
   // Anything a parent cycle kept unreachable from a root is placed in graph order.
   for (const c of components) {
-    if (!seen.has(keyOf(c.entity.key))) top.push(place(c));
+    if (!seen.has(keyOf(c.entity.key))) {
+      top.push(place(c));
+    }
   }
   return [...top, ...byLayer(loose, 'loose.')];
 }

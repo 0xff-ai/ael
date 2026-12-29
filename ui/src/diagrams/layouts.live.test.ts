@@ -2,19 +2,16 @@
 // every measurer: labels do not overlap, no stroke crosses a label, nothing leaves the drawing.
 // The Hegel suite (`properties.test.ts`) fuzzes the same layouts' invariants on generated input.
 import { describe, expect, it } from 'vitest';
-import { type EntityKey, keyOf } from '../ael/keys';
-import {
-  bodyOf,
-  type ComponentSpec,
-  ContextEnvelope,
-  type FlowSpec,
-  forbidTarget,
-  type OperationFootprint,
-  type ParsedTradeoff,
-  type StateSpec,
-  triggerSource,
-  useTarget,
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
+import type {
+  ComponentSpec,
+  FlowSpec,
+  OperationFootprint,
+  ParsedTradeoff,
+  StateSpec,
 } from '../ael/schema';
+import { bodyOf, ContextEnvelope, forbidTarget, triggerSource, useTarget } from '../ael/schema';
 import { fixture, fixtureGraph, WORKSPACES } from '../testing/live';
 import { layoutBlastRadius } from './BlastRadius.layout';
 import { layoutBoundaryMatrix } from './BoundaryMatrix.layout';
@@ -78,7 +75,9 @@ const stateCases = WORKSPACES.flatMap((ws) => {
   const graph = fixtureGraph(ws);
   return graph.byKind('state').flatMap((d) => {
     const body = bodyOf(d.entity.body);
-    if (body.kind !== 'state' || body.spec.phases === undefined) return [];
+    if (body.kind !== 'state' || body.spec.phases === undefined) {
+      return [];
+    }
     return [{ name: `${ws} ${keyOf(d.entity.key)}`, spec: body.spec, graph }];
   });
 });
@@ -160,7 +159,9 @@ describe('layoutFlowLine', () => {
       // A handler branches off below its own step, before the next one.
       for (const [i, row] of g.rows.entries()) {
         const handler = steps[row.step]?.on_error;
-        if (handler === undefined) continue;
+        if (handler === undefined) {
+          continue;
+        }
         const next = g.rows[i + 1]?.y ?? g.height;
         const branch = g.labels.filter(
           (l) =>
@@ -212,7 +213,9 @@ describe('layoutTradeoffBeam', () => {
         }
       }
       expect(g.width).toBeGreaterThanOrEqual(BEAM_WIDTH);
-      if (measurer !== 'wide') expect(g.width).toBe(BEAM_WIDTH);
+      if (measurer !== 'wide') {
+        expect(g.width).toBe(BEAM_WIDTH);
+      }
     },
   );
 });
@@ -236,7 +239,9 @@ const blastCases = WORKSPACES.flatMap((ws) => {
   const graph = fixtureGraph(ws);
   return graph.byKind('operation').flatMap((d) => {
     const body = bodyOf(d.entity.body);
-    if (body.kind !== 'operation') return [];
+    if (body.kind !== 'operation') {
+      return [];
+    }
     const name = `${ws} ${keyOf(d.entity.key)}`;
     const base = { key: d.entity.key, spec: body.spec, graph };
     const footprint = footprints.get(name);
@@ -286,8 +291,12 @@ describe('layoutBlastRadius', () => {
       const count = (n: number) => (n === 0 ? 0 : n + 1);
       expect(beside.filter((l) => l.box.x < g.plate.x)).toHaveLength(count(s.reads.length));
       expect(beside.filter((l) => l.box.x > g.plate.x)).toHaveLength(count(s.writes.length));
-      for (const l of s.reads) expect(l.box.x + l.box.w).toBeLessThan(g.plate.x);
-      for (const l of s.writes) expect(l.box.x).toBeGreaterThan(g.plate.x + g.plate.w);
+      for (const l of s.reads) {
+        expect(l.box.x + l.box.w).toBeLessThan(g.plate.x);
+      }
+      for (const l of s.writes) {
+        expect(l.box.x).toBeGreaterThan(g.plate.x + g.plate.w);
+      }
     },
   );
 });

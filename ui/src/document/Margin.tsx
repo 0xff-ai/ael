@@ -5,9 +5,11 @@
 // envelope to resolve its anchors.
 import { CaretDownIcon, CaretRightIcon, CodeIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
+import { useState } from 'react';
 import { contextQuery } from '../ael/api';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type {
   CodeRef,
   Edge,
@@ -29,7 +31,8 @@ import {
   useScope,
 } from '../atoms';
 import { RefList } from './layout';
-import { type CodeAnchor, codeAnchors, referencedBy, refText, verifierFile } from './references';
+import type { CodeAnchor } from './references';
+import { codeAnchors, referencedBy, refText, verifierFile } from './references';
 import { SourceSnippet } from './SourceSnippet';
 
 /** The sub-groups of an expanded group, 16 apart. */
@@ -67,7 +70,9 @@ function Labelled({
  * anchors, and older engines do not send it.
  */
 export function purposeOf(ref: CodeRef | VerifierRef | undefined): string | undefined {
-  if (ref === undefined || !('purpose' in ref)) return undefined;
+  if (ref === undefined || !('purpose' in ref)) {
+    return undefined;
+  }
   const p: unknown = ref.purpose;
   return typeof p === 'string' && p.trim() !== '' ? p : undefined;
 }
@@ -220,7 +225,9 @@ export function GroundingCode({
         {anchors.map((a) => {
           const resolved = a.state !== 'declared' && a.state !== 'unresolved';
           const inline = resolved && shown < inlineSnippets;
-          if (inline) shown += 1;
+          if (inline) {
+            shown += 1;
+          }
           return (
             <CodeAnchorView
               key={a.symbol}
@@ -288,7 +295,9 @@ export function GroundingCode({
 
 /** A verifier: its file linked when `file` is known, else its name or tag in mono. */
 export function VerifierTarget({ verifier: c, file }: { verifier: VerifierRef; file?: string }) {
-  if (file === undefined) return <Mono>{refText(c)}</Mono>;
+  if (file === undefined) {
+    return <Mono>{refText(c)}</Mono>;
+  }
   return <FileLink path={file} suffix={c.kind === 'symbol' ? `#${c.name}` : undefined} />;
 }
 
@@ -399,7 +408,9 @@ function groundingOf(detail: ShowEntityDetail): Grounding[] {
 export function GroundingStrip({ detail }: { detail: ShowEntityDetail }) {
   const groups = groundingOf(detail);
   const [open, setOpen] = useState<GroundingId>();
-  if (groups.length === 0) return null;
+  if (groups.length === 0) {
+    return null;
+  }
   const shown = groups.find((g) => g.id === open);
   return (
     <section

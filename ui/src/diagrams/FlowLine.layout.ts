@@ -1,18 +1,17 @@
 // Flow line: a flow's steps as rows on one vertical line, in declared order.
 import type { Graph } from '../ael/graph';
-import { type EntityKey, layerOf } from '../ael/keys';
-import { type FlowSpec, triggerSource } from '../ael/schema';
+import type { EntityKey } from '../ael/keys';
+import { layerOf } from '../ael/keys';
+import type { FlowSpec } from '../ael/schema';
+import { triggerSource } from '../ael/schema';
+import type { Drawing, Label, Rect, Stroke } from './geometry';
 import {
-  type Drawing,
   extent,
   flowRow,
-  type Label,
   labelLane,
   paragraph,
   REF_H,
-  type Rect,
   refWidth,
-  type Stroke,
   square,
   textLabel,
   textWidth,
@@ -121,7 +120,9 @@ export function layoutFlowLine({ spec, graph }: FlowLineInput, measure: Measure)
     labels.push(textLabel(RECOVERS, 'caps', 0, y, measure, { h: ROW_H }));
     y = refsRow(recovers, column, y) + HEAD_GAP;
   }
-  if (y > 0) y += STEP_GAP - HEAD_GAP;
+  if (y > 0) {
+    y += STEP_GAP - HEAD_GAP;
+  }
 
   const out: FlowRow[] = [];
   const markerYs: number[] = [];

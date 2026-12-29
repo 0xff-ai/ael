@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
-import { Command } from 'commander';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Command } from 'commander';
 
 export interface CiOptions {
   e2e: boolean;
@@ -14,12 +14,20 @@ export interface CiOptions {
 }
 
 export function diffArtifact(exitCode: number, body: string | undefined, diagnostics: string) {
-  if (exitCode === 0 && body === '') return { status: 'clean', exitCode };
-  if ((exitCode === 0 || exitCode === 1) && body) return { status: 'review', exitCode, body };
+  if (exitCode === 0 && body === '') {
+    return { status: 'clean', exitCode };
+  }
+  if ((exitCode === 0 || exitCode === 1) && body) {
+    return { status: 'review', exitCode, body };
+  }
   return { status: 'unavailable', exitCode, diagnostics: diagnostics.slice(0, 4000) };
 }
 
-function runInherited(cmd: string[], cwd: string, env: Record<string, string | undefined> = {}): void {
+function runInherited(
+  cmd: string[],
+  cwd: string,
+  env: Record<string, string | undefined> = {},
+): void {
   const proc = Bun.spawnSync(cmd, {
     cwd,
     env: { ...process.env, AEL_NO_DAEMON: '1', ...env },
@@ -48,7 +56,10 @@ function capture(cmd: string[], cwd: string, env: Record<string, string | undefi
 
 export function resolveBase(root: string, explicitBase?: string): { base: string; reason: string } {
   if (explicitBase) {
-    const verified = capture(['git', 'rev-parse', '--verify', '--quiet', `${explicitBase}^{commit}`], root);
+    const verified = capture(
+      ['git', 'rev-parse', '--verify', '--quiet', `${explicitBase}^{commit}`],
+      root,
+    );
     if (verified.exitCode !== 0) {
       console.error(`unknown --base revision: ${explicitBase}`);
       process.exit(2);
@@ -61,8 +72,13 @@ export function resolveBase(root: string, explicitBase?: string): { base: string
   }
 
   for (const candidate of ['upstream/main', 'origin/main', 'main']) {
-    const exists = capture(['git', 'rev-parse', '--verify', '--quiet', `${candidate}^{commit}`], root);
-    if (exists.exitCode !== 0) continue;
+    const exists = capture(
+      ['git', 'rev-parse', '--verify', '--quiet', `${candidate}^{commit}`],
+      root,
+    );
+    if (exists.exitCode !== 0) {
+      continue;
+    }
     const mb = capture(['git', 'merge-base', 'HEAD', candidate], root);
     if (mb.exitCode === 0 && mb.stdout.trim()) {
       return { base: mb.stdout.trim(), reason: `merge-base with ${candidate}; AEL_BASE unset` };
@@ -84,7 +100,9 @@ function runInWorktree(srcRoot: string, opts: CiOptions): void {
   const removeWorktree = () => {
     const targetLink = path.join(wt, 'target');
     try {
-      if (fs.lstatSync(targetLink).isSymbolicLink()) fs.unlinkSync(targetLink);
+      if (fs.lstatSync(targetLink).isSymbolicLink()) {
+        fs.unlinkSync(targetLink);
+      }
     } catch {
       // ignore if absent
     }
@@ -116,11 +134,15 @@ function runInWorktree(srcRoot: string, opts: CiOptions): void {
   });
 
   try {
-    if (fs.existsSync(wt)) removeWorktree();
+    if (fs.existsSync(wt)) {
+      removeWorktree();
+    }
     capture(['git', 'worktree', 'prune'], srcRoot);
 
     const { base, reason } = resolveBase(srcRoot, opts.base);
-    console.log(reason ? `==> base: ${base} (${reason})` : '==> base: none resolved; checking against HEAD');
+    console.log(
+      reason ? `==> base: ${base} (${reason})` : '==> base: none resolved; checking against HEAD',
+    );
 
     fs.mkdirSync(targetDir, { recursive: true });
     runInherited(['git', 'worktree', 'add', '--quiet', '--detach', wt, 'HEAD'], srcRoot);
@@ -162,7 +184,7 @@ function runInWorktree(srcRoot: string, opts: CiOptions): void {
         '-m',
         'ci-worktree: working tree snapshot',
       ],
-      wt
+      wt,
     );
 
     fs.symlinkSync(targetDir, path.join(wt, 'target'));
@@ -181,9 +203,15 @@ function runInWorktree(srcRoot: string, opts: CiOptions): void {
     }
 
     const childArgs = ['bun', 'run', path.join(wt, 'scripts', 'gate.ts')];
-    if (!opts.ui) childArgs.push('--no-ui');
-    if (!opts.e2e) childArgs.push('--no-e2e');
-    if (opts.specOnly) childArgs.push('--spec-only');
+    if (!opts.ui) {
+      childArgs.push('--no-ui');
+    }
+    if (!opts.e2e) {
+      childArgs.push('--no-e2e');
+    }
+    if (opts.specOnly) {
+      childArgs.push('--spec-only');
+    }
     console.log(`==> ${childArgs.join(' ')}`);
     const child = Bun.spawnSync(childArgs, {
       cwd: wt,
@@ -248,7 +276,7 @@ function runCi(root: string, opts: CiOptions): void {
     console.log(`==> base: ${base} (${reason})`);
   } else {
     console.log(
-      '==> semantic diff skipped: AEL_BASE unset and no upstream/main, origin/main, or main resolves; checking against HEAD'
+      '==> semantic diff skipped: AEL_BASE unset and no upstream/main, origin/main, or main resolves; checking against HEAD',
     );
   }
 
@@ -261,22 +289,39 @@ function runCi(root: string, opts: CiOptions): void {
     console.log(`==> semantic & pin diff (${base}..HEAD)`);
     const projection = path.join(os.tmpdir(), `ael-review-${crypto.randomUUID()}.md`);
     const { stdout, stderr, exitCode } = capture(
-      [aelBin, 'diff', '--base', base, 'HEAD', '--fail-on=breaking', '--pr-comment-out', projection],
-      root
+      [
+        aelBin,
+        'diff',
+        '--base',
+        base,
+        'HEAD',
+        '--fail-on=breaking',
+        '--pr-comment-out',
+        projection,
+      ],
+      root,
     );
     diffExit = exitCode;
     const diffOut = stdout.trimEnd();
-    if (diffOut) console.log(diffOut);
-    if (stderr.trim()) console.error(stderr.trimEnd());
+    if (diffOut) {
+      console.log(diffOut);
+    }
+    if (stderr.trim()) {
+      console.error(stderr.trimEnd());
+    }
 
     const body = fs.existsSync(projection) ? fs.readFileSync(projection, 'utf8') : undefined;
-    if (body !== undefined) fs.unlinkSync(projection);
+    if (body !== undefined) {
+      fs.unlinkSync(projection);
+    }
     const result = diffArtifact(exitCode, body, stderr.trim() || diffOut);
     if (artifact) {
       fs.mkdirSync(path.dirname(artifact), { recursive: true });
       fs.writeFileSync(artifact, JSON.stringify(result));
     }
-    if (result.status === 'review') console.log('::warning::AEL diff requires review');
+    if (result.status === 'review') {
+      console.log('::warning::AEL diff requires review');
+    }
     if (process.env.GITHUB_STEP_SUMMARY && diffOut) {
       fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${diffOut}\n`);
     }
@@ -286,8 +331,12 @@ function runCi(root: string, opts: CiOptions): void {
   // `--allow-spec-edit` accepts a pull request's `.ael/` change. Code owners review those changes separately.
   runInherited([aelBin, 'check', '--allow-spec-edit', '--strict', '--base', base], root);
 
-  if (diffExit !== 0 && process.env.AEL_DIFF_NONFATAL !== '1') process.exit(diffExit);
-  if (opts.specOnly || !opts.ui) return;
+  if (diffExit !== 0 && process.env.AEL_DIFF_NONFATAL !== '1') {
+    process.exit(diffExit);
+  }
+  if (opts.specOnly || !opts.ui) {
+    return;
+  }
 
   console.log('==> ui typecheck, lint & live-engine tests');
   runInherited(['bun', 'run', '--cwd', 'ui', 'typecheck'], root);
@@ -298,7 +347,10 @@ function runCi(root: string, opts: CiOptions): void {
     AEL_LIVE_CAPTURES: undefined,
     AEL_BIN: '/absent',
   });
-  runInherited(['bun', 'run', '--cwd', 'ui', 'test', '--', '--project', 'live', '--project', 'wasi'], root);
+  runInherited(
+    ['bun', 'run', '--cwd', 'ui', 'test', '--', '--project', 'live', '--project', 'wasi'],
+    root,
+  );
 
   if (opts.e2e) {
     console.log('==> ui playwright e2e');
@@ -313,8 +365,15 @@ if (import.meta.main) {
     .option('--no-ui', 'Skip the UI and browser checks')
     .option('--no-e2e', 'Skip the Playwright e2e suite while iterating')
     .option('--spec-only', 'Run only the spec, pin, and semantic-diff checks', false)
-    .option('--worktree', 'Snapshot uncommitted changes into a throwaway commit in a detached worktree', false)
-    .option('--base <rev>', 'Base revision for the semantic diff (default: AEL_BASE or merge-base with main)')
+    .option(
+      '--worktree',
+      'Snapshot uncommitted changes into a throwaway commit in a detached worktree',
+      false,
+    )
+    .option(
+      '--base <rev>',
+      'Base revision for the semantic diff (default: AEL_BASE or merge-base with main)',
+    )
     .parse(process.argv);
 
   const opts = program.opts<CiOptions>();

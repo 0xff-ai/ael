@@ -1,7 +1,8 @@
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { Link } from '@tanstack/react-router';
 import type { ComponentPropsWithRef, MouseEvent } from 'react';
-import { type EntityKey, keyOf, layerOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf, layerOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
@@ -47,7 +48,9 @@ export function Ref({ entityKey, peek = true, tone, fit = false }: RefProps) {
     );
   }
   const trigger = <RefLink detail={detail} tone={tone} fit={fit} />;
-  if (!peek || coarse || handler.peek === false) return trigger;
+  if (!peek || coarse || handler.peek === false) {
+    return trigger;
+  }
   return (
     <PreviewCard.Root>
       <PreviewCard.Trigger delay={PEEK_DELAY_MS} render={trigger} />
@@ -113,8 +116,12 @@ function RefLink({
   }
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     triggerProps.onClick?.(e);
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    if (handler.open?.(key) === true) e.preventDefault();
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    if (handler.open?.(key) === true) {
+      e.preventDefault();
+    }
   };
   return (
     <Link

@@ -10,7 +10,8 @@ import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { checkQuery, renderedDiffQuery, revisionsQuery, staticDemo } from '../../ael/api';
 import type { DiffReport } from '../../ael/schema';
-import { carried, type ShellSearch, shellSearch } from '../../ael/search';
+import type { ShellSearch } from '../../ael/search';
+import { carried, shellSearch } from '../../ael/search';
 import { CapsLabel, ErrorMessage } from '../../atoms';
 import { Choice } from '../../chrome/Choice';
 import { SWITCH } from '../../chrome/controls';
@@ -153,7 +154,9 @@ function Tiers({ diff }: { diff: DiffReport }) {
     ['Unmatched waivers', diff.unmatched_waivers?.length ?? 0],
   ];
   const shown = tiers.filter(([, n]) => n > 0);
-  if (shown.length === 0) return null;
+  if (shown.length === 0) {
+    return null;
+  }
   return (
     <Ruled label="Tiers">
       <ul className="flex flex-wrap gap-x-5 gap-y-1">

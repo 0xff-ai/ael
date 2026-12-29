@@ -16,7 +16,9 @@ function rollUp(p: Projection, keys: Iterable<string>): string[] {
   const out = new Set<string>();
   for (const key of keys) {
     const at = p.standsFor.get(key);
-    if (at !== undefined) out.add(at);
+    if (at !== undefined) {
+      out.add(at);
+    }
   }
   return [...out];
 }
@@ -24,11 +26,19 @@ function rollUp(p: Projection, keys: Iterable<string>): string[] {
 /** What a flow's steps run, in order. Steps with only an action are skipped. */
 export function flowSteps(graph: Graph, flow: string): string[] {
   const d = graph.get(flow);
-  if (d === undefined) return [];
+  if (d === undefined) {
+    return [];
+  }
   const body = bodyOf(d.entity.body);
-  if (body.kind !== 'flow') return [];
+  if (body.kind !== 'flow') {
+    return [];
+  }
   const steps: string[] = [];
-  for (const { run } of body.spec.steps ?? []) if (run !== undefined) steps.push(keyOf(run));
+  for (const { run } of body.spec.steps ?? []) {
+    if (run !== undefined) {
+      steps.push(keyOf(run));
+    }
+  }
   return steps;
 }
 
@@ -58,7 +68,9 @@ const neighbours = (graph: Graph, key: string): string[] => [
  */
 export function highlightOf(graph: Graph, p: Projection, key: string): Highlight {
   const at = p.standsFor.get(key);
-  if (at === undefined) return NO_HIGHLIGHT;
+  if (at === undefined) {
+    return NO_HIGHLIGHT;
+  }
   const drawnHere = at === key && !isRail(p, key);
   if (drawnHere) {
     const edges = p.edges.filter((e) => e.src === key || e.dst === key);
@@ -75,7 +87,9 @@ export function highlightOf(graph: Graph, p: Projection, key: string): Highlight
     const numbered = new Map<string, number[]>();
     steps.forEach((s, i) => {
       const node = p.standsFor.get(s);
-      if (node === undefined) return;
+      if (node === undefined) {
+        return;
+      }
       numbered.set(node, [...(numbered.get(node) ?? []), i + 1]);
     });
     const order = rollUp(p, steps);
@@ -83,7 +97,9 @@ export function highlightOf(graph: Graph, p: Projection, key: string): Highlight
     for (let i = 1; i < steps.length; i++) {
       const a = p.standsFor.get(steps[i - 1] ?? '');
       const b = p.standsFor.get(steps[i] ?? '');
-      if (a !== undefined && b !== undefined && a !== b) pairs.add(`${a}\n${b}`);
+      if (a !== undefined && b !== undefined && a !== b) {
+        pairs.add(`${a}\n${b}`);
+      }
     }
     const edges = p.edges.filter(
       (e) => pairs.has(`${e.src}\n${e.dst}`) || pairs.has(`${e.dst}\n${e.src}`),
@@ -124,11 +140,16 @@ export function spotlightOf(p: Projection, root: string, sets: SpotEnvelopes): S
   const classes = new Map<string, SpotClass>();
   const essential = new Set(rollUp(p, sets.essential));
   // Write weaker highlights first so the strongest wins when entities share a node.
-  for (const key of rollUp(p, sets.full))
+  for (const key of rollUp(p, sets.full)) {
     classes.set(key, sets.scope === 'full' ? 'kept' : 'related');
-  for (const key of essential) classes.set(key, 'kept');
+  }
+  for (const key of essential) {
+    classes.set(key, 'kept');
+  }
   const at = p.standsFor.get(root);
-  if (at !== undefined) classes.set(at, 'root');
+  if (at !== undefined) {
+    classes.set(at, 'root');
+  }
   return { root, classes, essential };
 }
 
@@ -152,7 +173,9 @@ export function rollMarks(p: Projection, data: MarkData): ReadonlyMap<string, No
   const out = new Map<string, NodeMarks>();
   const at = (key: string): NodeMarks | undefined => {
     const node = p.standsFor.get(key);
-    if (node === undefined) return undefined;
+    if (node === undefined) {
+      return undefined;
+    }
     let m = out.get(node);
     if (m === undefined) {
       m = { findings: 0, pinned: false };
@@ -162,32 +185,51 @@ export function rollMarks(p: Projection, data: MarkData): ReadonlyMap<string, No
   };
   for (const [key, n] of data.health ?? []) {
     const m = at(key);
-    if (m !== undefined) m.findings += n;
+    if (m !== undefined) {
+      m.findings += n;
+    }
   }
   for (const [key, change] of data.diff ?? []) {
     const m = at(key);
-    if (m === undefined) continue;
+    if (m === undefined) {
+      continue;
+    }
     const own = p.standsFor.get(key) === key;
-    if (own) m.diff = change;
-    else m.diff ??= 'amended';
+    if (own) {
+      m.diff = change;
+    } else {
+      m.diff ??= 'amended';
+    }
   }
   for (const key of data.pinned?.keys() ?? []) {
     const m = at(key);
-    if (m !== undefined) m.pinned = true;
+    if (m !== undefined) {
+      m.pinned = true;
+    }
   }
   for (const [key, m] of out) {
-    if (m.findings === 0 && m.diff === undefined && !m.pinned) out.delete(key);
+    if (m.findings === 0 && m.diff === undefined && !m.pinned) {
+      out.delete(key);
+    }
   }
   return out;
 }
 
 /** A node's or rail entry's marks, as words for its accessible name. */
 export function markWords(m: NodeMarks | undefined): string[] {
-  if (m === undefined) return [];
+  if (m === undefined) {
+    return [];
+  }
   const out: string[] = [];
-  if (m.findings > 0) out.push(m.findings === 1 ? '1 finding' : `${m.findings} findings`);
-  if (m.diff !== undefined) out.push(m.diff);
-  if (m.pinned) out.push('pinned');
+  if (m.findings > 0) {
+    out.push(m.findings === 1 ? '1 finding' : `${m.findings} findings`);
+  }
+  if (m.diff !== undefined) {
+    out.push(m.diff);
+  }
+  if (m.pinned) {
+    out.push('pinned');
+  }
   return out;
 }
 
@@ -219,11 +261,19 @@ export type TrustMark = 'privileged' | 'untrusted' | 'secret';
 /** What an entity's security binding says, as glyphs: privileged, untrusted (or tainted), secret. */
 export function trustOf(graph: Graph, key: string): TrustMark[] {
   const b = graph.get(key)?.security_binding;
-  if (b === undefined) return [];
+  if (b === undefined) {
+    return [];
+  }
   const out: TrustMark[] = [];
-  if (b.privilege === 'privileged') out.push('privileged');
-  if (b.privilege === 'untrusted' || b.integrity === 'untrusted') out.push('untrusted');
-  if (b.confidentiality === 'secret') out.push('secret');
+  if (b.privilege === 'privileged') {
+    out.push('privileged');
+  }
+  if (b.privilege === 'untrusted' || b.integrity === 'untrusted') {
+    out.push('untrusted');
+  }
+  if (b.confidentiality === 'secret') {
+    out.push('secret');
+  }
   return out;
 }
 

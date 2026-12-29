@@ -13,16 +13,24 @@ import type { AgentDiagnostic, RepoScan, ResolvedAnchor, ShowEntityDetail } from
  */
 export function filePath(raw: string): string | null {
   const path = raw.trim().replace(/^(\.\/)+/, '');
-  if (path === '' || path.endsWith('/') || path.startsWith('/')) return null;
+  if (path === '' || path.endsWith('/') || path.startsWith('/')) {
+    return null;
+  }
   // A qualified symbol (`crate::module::test`) names code, not a file.
-  if (path.includes('::')) return null;
-  if (path.split('/').some((part) => part === '' || part === '.' || part === '..')) return null;
+  if (path.includes('::')) {
+    return null;
+  }
+  if (path.split('/').some((part) => part === '' || part === '.' || part === '..')) {
+    return null;
+  }
   return path;
 }
 
 /** A file named by a binding target, or none when the target names symbols or packages. */
 function refFiles(r: { kind: string; path?: string; pattern?: string }): string[] {
-  if (r.kind === 'file') return r.path === undefined ? [] : [r.path];
+  if (r.kind === 'file') {
+    return r.path === undefined ? [] : [r.path];
+  }
   if (r.kind === 'glob') {
     return r.pattern === undefined || isGlobPattern(r.pattern) ? [] : [r.pattern];
   }
@@ -60,7 +68,9 @@ export function workspaceFiles(
   const out = new Set<string>();
   for (const raw of all) {
     const path = filePath(raw);
-    if (path !== null) out.add(path);
+    if (path !== null) {
+      out.add(path);
+    }
   }
   return [...out].sort();
 }
@@ -78,14 +88,23 @@ export function fileStatuses(
 ): GitStatusEntry[] {
   const known = new Set(paths);
   const status = new Map<string, GitStatusEntry['status']>();
-  for (const a of anchors) if (a.dirty && known.has(a.file)) status.set(a.file, 'modified');
+  for (const a of anchors) {
+    if (a.dirty && known.has(a.file)) {
+      status.set(a.file, 'modified');
+    }
+  }
   if (diff !== undefined) {
     for (const d of details) {
       const change = diff.get(keyOf(d.entity.key));
       const file = d.entity.loc?.file;
-      if (change === undefined || file === undefined || !known.has(file)) continue;
-      if (change === 'added' && !status.has(file)) status.set(file, 'added');
-      else status.set(file, 'modified');
+      if (change === undefined || file === undefined || !known.has(file)) {
+        continue;
+      }
+      if (change === 'added' && !status.has(file)) {
+        status.set(file, 'added');
+      } else {
+        status.set(file, 'modified');
+      }
     }
   }
   return [...status]
@@ -99,7 +118,9 @@ export function findingsByFile(
 ): Map<string, number> {
   const out = new Map<string, number>();
   for (const d of diagnostics) {
-    if (d.loc === null) continue;
+    if (d.loc === null) {
+      continue;
+    }
     out.set(d.loc.file, (out.get(d.loc.file) ?? 0) + 1);
   }
   return out;

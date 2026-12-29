@@ -1,7 +1,8 @@
 // The sheet's typographic structure: caps-labelled groups, the 96 label lane, wrapped refs and
 // 120-lane name/text rows. Structure comes from space and type only; nothing is boxed.
 import type { ReactNode } from 'react';
-import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
+import type { EntityKey, EntityKind } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { Phase } from '../ael/schema';
 import { CapsLabel, kindLabel, layerText, PAIR, PAIR_LABEL, PAIRS, Prose, Ref } from '../atoms';
 
@@ -66,8 +67,11 @@ export function RefList({
   const by = new Map<EntityKind, EntityKey[]>();
   for (const k of keys) {
     const list = by.get(k.kind);
-    if (list === undefined) by.set(k.kind, [k]);
-    else list.push(k);
+    if (list === undefined) {
+      by.set(k.kind, [k]);
+    } else {
+      list.push(k);
+    }
   }
   return (
     <div className="flex flex-col gap-1">

@@ -32,16 +32,22 @@ export function fixtureWorkspaceArgs(root: string): string[] {
 function newestSource(root: string): { path: string; mtimeMs: number } {
   let newest = { path: '', mtimeMs: 0 };
   const visit = (path: string) => {
-    if (!existsSync(path)) return;
+    if (!existsSync(path)) {
+      return;
+    }
     const stat = statSync(path);
     if (stat.isDirectory()) {
       for (const entry of readdirSync(path, { withFileTypes: true })) {
-        if (entry.name === 'tests' || entry.name === 'tests.rs' || entry.name === '.gen') continue;
+        if (entry.name === 'tests' || entry.name === 'tests.rs' || entry.name === '.gen') {
+          continue;
+        }
         visit(join(path, entry.name));
       }
       return;
     }
-    if (stat.mtimeMs > newest.mtimeMs) newest = { path, mtimeMs: stat.mtimeMs };
+    if (stat.mtimeMs > newest.mtimeMs) {
+      newest = { path, mtimeMs: stat.mtimeMs };
+    }
   };
 
   for (const top of [
@@ -52,12 +58,15 @@ function newestSource(root: string): { path: string; mtimeMs: number } {
     'handbook',
     'skills/',
     'npm/pi-ael/ael.ts',
-  ])
+  ]) {
     visit(join(root, top));
+  }
   const cratesDir = join(root, 'crates');
   if (existsSync(cratesDir)) {
     for (const crate of readdirSync(cratesDir, { withFileTypes: true })) {
-      if (!crate.isDirectory() || crate.name === 'ael-testkit') continue;
+      if (!crate.isDirectory() || crate.name === 'ael-testkit') {
+        continue;
+      }
       visit(join(cratesDir, crate.name, 'Cargo.toml'));
       visit(join(cratesDir, crate.name, 'src'));
       visit(join(cratesDir, crate.name, 'queries'));
@@ -145,11 +154,15 @@ function relativize<T>(json: T, root: string): T {
       let s = mapRevisionExports(value, root);
       for (const r of roots) {
         s = s.replaceAll(`${r}/`, '');
-        if (s === r) s = '.';
+        if (s === r) {
+          s = '.';
+        }
       }
       return s;
     }
-    if (Array.isArray(value)) return value.map(walk);
+    if (Array.isArray(value)) {
+      return value.map(walk);
+    }
     if (value !== null && typeof value === 'object') {
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(value)) {

@@ -6,29 +6,16 @@
 // a drag scrubs the document. Drawn in whole device pixels from token colours read at draw time,
 // so it is crisp at any pixel ratio and redraws when the theme or the ratio changes.
 // Pointer-only: the Explorer's rows are the keyboard path to the same entities.
-import {
-  type PointerEvent,
-  type RefObject,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
-import { keyOf, type Layer, layerOf } from '../ael/keys';
+import type { PointerEvent, RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { Layer } from '../ael/keys';
+import { keyOf, layerOf } from '../ael/keys';
 import type { MarkData } from '../ael/marks';
 import type { ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { KindIcon, kindLabel, layerText } from '../atoms';
-import {
-  deviceRect,
-  rowAt,
-  SIDEMAP,
-  type SidemapLayout,
-  sidemapLayout,
-  viewportBand,
-} from './sidemapLayout';
+import type { SidemapLayout } from './sidemapLayout';
+import { deviceRect, rowAt, SIDEMAP, sidemapLayout, viewportBand } from './sidemapLayout';
 
 interface SidemapProps {
   /** Entities by section, in reading order. */
@@ -68,7 +55,9 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
   const rowFor = (e: PointerEvent<HTMLCanvasElement>) => rowAt(layout, e.nativeEvent.offsetY);
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0) {
+      return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     press.current = { y: e.clientY, scrubbing: false };
   };
@@ -76,8 +65,12 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
     const row = rowFor(e);
     setHover(row === undefined ? null : { key: row.key, y: e.clientY });
     const p = press.current;
-    if (p === null) return;
-    if (!p.scrubbing && Math.abs(e.clientY - p.y) < DRAG) return;
+    if (p === null) {
+      return;
+    }
+    if (!p.scrubbing && Math.abs(e.clientY - p.y) < DRAG) {
+      return;
+    }
     p.scrubbing = true;
     if (row !== undefined && row.key !== p.last) {
       p.last = row.key;
@@ -87,9 +80,13 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
   const onPointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
     const p = press.current;
     press.current = null;
-    if (p === null || p.scrubbing) return;
+    if (p === null || p.scrubbing) {
+      return;
+    }
     const row = rowFor(e);
-    if (row !== undefined) onSelect(row.key, { scrub: false });
+    if (row !== undefined) {
+      onSelect(row.key, { scrub: false });
+    }
   };
 
   const hovered = hover === null ? undefined : details.get(hover.key);
@@ -135,10 +132,14 @@ function useHeight(ref: RefObject<HTMLElement | null>): number {
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el === null) return;
+    if (el === null) {
+      return;
+    }
     setHeight(el.clientHeight);
     const observer = new ResizeObserver(([entry]) => {
-      if (entry !== undefined) setHeight(Math.floor(entry.contentRect.height));
+      if (entry !== undefined) {
+        setHeight(Math.floor(entry.contentRect.height));
+      }
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -162,7 +163,9 @@ function draw(
   hovered: string | undefined,
 ) {
   const ctx = el.getContext('2d');
-  if (ctx === null) return;
+  if (ctx === null) {
+    return;
+  }
   const style = getComputedStyle(el);
   const color = (name: string) => style.getPropertyValue(name).trim();
   const resting = color('--ael-resting');
@@ -212,7 +215,9 @@ function hazardPattern(ctx: CanvasRenderingContext2D, ink: string, ground: strin
   const size = Math.round(8 * dpr);
   const tile = new OffscreenCanvas(size, size);
   const t = tile.getContext('2d');
-  if (t === null) return null;
+  if (t === null) {
+    return null;
+  }
   t.fillStyle = ground;
   t.fillRect(0, 0, size, size);
   t.fillStyle = ink;

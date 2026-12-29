@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
-import { defineConfig, type Plugin } from 'vite';
+import type { Plugin } from 'vite';
+import { defineConfig } from 'vite';
 import { LIVE_TESTS, UNIT_TEST_CONFIG, WASI_TESTS } from './scripts/vitestProjects.ts';
 
 // Extra allowed hosts for dev/preview (for example, `VITE_ALLOWED_HOSTS=.ts.net`).
@@ -40,7 +41,9 @@ function pagesFallback(): Plugin {
       ],
     },
     async writeBundle({ dir }) {
-      if (dir === undefined) throw new Error('Pages build requires an output directory');
+      if (dir === undefined) {
+        throw new Error('Pages build requires an output directory');
+      }
       await writeFile(
         join(dir, '404.html'),
         `<!doctype html>

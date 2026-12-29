@@ -5,7 +5,8 @@
 // resolve the anchors.
 import { PushPinIcon, PushPinSlashIcon, XIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail, VerifierRef } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { ForbidIcon, isForbidRel, KindIcon, kindLabel, layerText } from '../atoms';

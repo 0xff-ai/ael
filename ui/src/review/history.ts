@@ -1,4 +1,5 @@
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type {
   GoverningDecision,
   HistoryAssumption,

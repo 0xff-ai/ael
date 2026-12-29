@@ -53,20 +53,26 @@ function startServer(root: string, runtimeDir: string) {
     let stderr = '';
     let settled = false;
     const timer = setTimeout(() => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       reject(new Error(`Timed out waiting for ael serve to listen. stderr:\n${stderr}`));
     }, 15_000);
 
     child.once('error', (err) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       reject(err);
     });
 
     child.once('close', (code) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       reject(new Error(`ael serve exited (${code}) before listening. stderr:\n${stderr}`));
@@ -75,7 +81,9 @@ function startServer(root: string, runtimeDir: string) {
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
       stderr += chunk;
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       const match = /ael serve listening on (http:\/\/[^\s]+)/.exec(stderr);
       if (match?.[1]) {
         settled = true;

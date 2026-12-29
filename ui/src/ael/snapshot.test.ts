@@ -4,7 +4,8 @@ import { pagesSnapshot, wasmBundleChunks } from './chunks';
 import { NO_SNAPSHOT_SOURCE } from './errors';
 import { formatGithubWorkspace } from './github';
 import { EntitySnapshot, FileSnapshot, SnapshotIndex } from './snapshot';
-import { readLiveQuery, resolveFromChunks, type WorkbenchQuery } from './transport';
+import type { WorkbenchQuery } from './transport';
+import { readLiveQuery, resolveFromChunks } from './transport';
 import { WasmBundle } from './wasm';
 
 const entry = { index: 0, hasSource: true };
@@ -165,18 +166,20 @@ const queries: [WorkbenchQuery, unknown][] = [
   [{ kind: 'contract', file: './queue.rs' }, file.contract],
   [full('./queue.rs'), { file: path, lines }],
 ];
-for (const kind of ['graph', 'map', 'git', 'scan', 'revisions', 'check'] as const)
+for (const kind of ['graph', 'map', 'git', 'scan', 'revisions', 'check'] as const) {
   queries.push([{ kind }, fixture[kind]]);
+}
 for (const [start, end, last] of [
   [2, 4, 4],
   [1, 401, 400],
   [401, 500, 401],
   [402, 500, 401],
-] as const)
+] as const) {
   queries.push([
     slice(start, end),
     { file: path, start, end: last, total: 401, lines: lines.slice(start - 1, last) },
   ]);
+}
 
 const absent = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'missing', 'ghost'];
 const invalid = [slice(0, 1), slice(5, 4), slice(NaN, 2), slice(1.5, 2), slice(1, Infinity)];
@@ -190,8 +193,12 @@ for (const [query] of queries) {
   const names = everyName.has(query.kind) && !seen.has(query.kind) ? absent : ['constructor'];
   seen.add(query.kind);
   for (const name of names) {
-    if ('key' in query) rejected.push({ ...query, key: name });
-    if ('file' in query) rejected.push({ ...query, file: name });
+    if ('key' in query) {
+      rejected.push({ ...query, key: name });
+    }
+    if ('file' in query) {
+      rejected.push({ ...query, file: name });
+    }
   }
 }
 it.each([...queries, ...rejected.map((q) => [q, undefined] as const)])(
@@ -199,15 +206,17 @@ it.each([...queries, ...rejected.map((q) => [q, undefined] as const)])(
   async (query, expected) => {
     for (const backend of [await pages.workspace('a b'), wasmBundleChunks(fixture)]) {
       const result = resolveFromChunks(backend, query);
-      if (expected !== undefined) await expect(result).resolves.toEqual(expected);
-      else if (query.kind === 'fullSource')
+      if (expected !== undefined) {
+        await expect(result).resolves.toEqual(expected);
+      } else if (query.kind === 'fullSource') {
         await expect(result).rejects.toMatchObject({ status: 404, code: NO_SNAPSHOT_SOURCE });
-      else
+      } else {
         await expect(result).rejects.toMatchObject({
           status: 400,
           code: 'snapshot_unavailable',
           message: backend.unavailableMessage,
         });
+      }
     }
   },
 );
@@ -238,15 +247,21 @@ it.each(['messageerror', 'error', 'send', 'compile', 'github'])(
         workers++;
       }
       postMessage({ id }: { id: number }) {
-        if (fail && failure === 'send') throw new DOMException();
-        if (fail && failure !== 'compile') return this.dispatchEvent(new Event(failure));
+        if (fail && failure === 'send') {
+          throw new DOMException();
+        }
+        if (fail && failure !== 'compile') {
+          return this.dispatchEvent(new Event(failure));
+        }
         const data = { id, ok: !fail, error: 'syntax', bundle: fixture };
         this.dispatchEvent(new MessageEvent('message', { data }));
       }
     }
     vi.stubGlobal('Worker', Worker);
     await expect(load('self')).rejects.toMatchObject({ status: 400, code: 'invalid_workspace' });
-    if (failure === 'github') fetch.mockResolvedValueOnce(new Response('', { status: 404 }));
+    if (failure === 'github') {
+      fetch.mockResolvedValueOnce(new Response('', { status: 404 }));
+    }
     const expected =
       failure === 'github'
         ? { status: 404, code: 'github_not_found' }
@@ -292,8 +307,9 @@ it.each([0, 120])('batches %i anchors in order without duplicate neighbours', as
   };
   const result = await readLiveQuery(get, 'demo', { kind: 'anchors', keys });
   expect(batches).toEqual(n ? [keys.slice(0, 50), keys.slice(50, 100), keys.slice(100)] : []);
-  for (const group of [result.resolved, result.unresolved])
+  for (const group of [result.resolved, result.unresolved]) {
     expect(group.map((a) => `component.${a.entity.id}`)).toEqual(keys);
+  }
 });
 
 it.each(['0', '1'])('propagates HTTP errors in static mode %s', async (mode) => {
@@ -303,8 +319,12 @@ it.each(['0', '1'])('propagates HTTP errors in static mode %s', async (mode) => 
   const client = new QueryClient();
   const fetch = vi.fn(async (url: string) => {
     const p = url.slice(api.snapshotRoot.length, -5);
-    if (p === 'workspaces') return Response.json({ workspaces: ['demo', 'other'] });
-    if (p === 'w/other/index') return Response.json({ entities: {}, files: {} });
+    if (p === 'workspaces') {
+      return Response.json({ workspaces: ['demo', 'other'] });
+    }
+    if (p === 'w/other/index') {
+      return Response.json({ entities: {}, files: {} });
+    }
     return Response.json(chunks[p.slice(7)]);
   });
   vi.stubGlobal('fetch', fetch);

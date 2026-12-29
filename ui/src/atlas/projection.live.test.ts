@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { buildGraph } from '../ael/graph';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { Edge } from '../ael/schema';
 import { GRAPH_WORKSPACES } from '../diagrams/testing';
 import { fixtureGraph } from '../testing/live';
-import { type AtlasNode, interiorOf, levelOf, project, systemView } from './projection';
+import type { AtlasNode } from './projection';
+import { interiorOf, levelOf, project, systemView } from './projection';
 
 const flat = (nodes: readonly AtlasNode[]): AtlasNode[] =>
   nodes.flatMap((n) => [n, ...flat(n.members)]);
@@ -41,7 +43,9 @@ describe('atlas projection', () => {
         if (e.rel === 'uses' || e.rel === 'forbids') {
           expect(e.src.startsWith('component.') && e.dst.startsWith('component.'), e.id).toBe(true);
         }
-        if (e.rel === 'forbids') expect(e.upper, e.id).toBeUndefined();
+        if (e.rel === 'forbids') {
+          expect(e.upper, e.id).toBeUndefined();
+        }
       }
     });
 
@@ -50,7 +54,9 @@ describe('atlas projection', () => {
         const p = project(graph, { kind: 'scope', component: c });
         const nodes = new Map(p.nodes.map((n) => [n.key, n]));
         const interior = new Set(interiorOf(graph, c));
-        for (const key of interior) expect(nodes.get(key)?.stub, `${c}: ${key}`).toBe(false);
+        for (const key of interior) {
+          expect(nodes.get(key)?.stub, `${c}: ${key}`).toBe(false);
+        }
         for (const e of p.edges) {
           const src = nodes.get(e.src);
           const dst = nodes.get(e.dst);

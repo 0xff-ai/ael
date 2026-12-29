@@ -1,6 +1,7 @@
 // Test support for the diagram layouts: deterministic measurers and the geometric properties
 // every drawing must hold. Not imported by app code.
-import { type Box, type Drawing, type Label, STROKE, type Stroke } from './geometry';
+import type { Box, Drawing, Label, Stroke } from './geometry';
+import { STROKE } from './geometry';
 import type { Measure, TypeRole } from './measure';
 
 // Per-character advance at each role's size for a "normal" face, roughly Inter/Geist Mono.
@@ -43,7 +44,9 @@ export function labelOverlaps(d: Pick<Drawing, 'labels'>): string[] {
   const out: string[] = [];
   d.labels.forEach((a, i) => {
     for (const b of d.labels.slice(i + 1)) {
-      if (boxesOverlap(a.box, b.box)) out.push(`${labelName(a)} overlaps ${labelName(b)}`);
+      if (boxesOverlap(a.box, b.box)) {
+        out.push(`${labelName(a)} overlaps ${labelName(b)}`);
+      }
     }
   });
   return out;
@@ -56,14 +59,24 @@ function segmentEntersBox(p: { x: number; y: number }, q: { x: number; y: number
   let t0 = 0;
   let t1 = 1;
   const clip = (den: number, num: number): boolean => {
-    if (Math.abs(den) < 1e-9) return num > EPS;
+    if (Math.abs(den) < 1e-9) {
+      return num > EPS;
+    }
     const t = num / den;
     if (den < 0) {
-      if (t > t1) return false;
-      if (t > t0) t0 = t;
+      if (t > t1) {
+        return false;
+      }
+      if (t > t0) {
+        t0 = t;
+      }
     } else {
-      if (t < t0) return false;
-      if (t < t1) t1 = t;
+      if (t < t0) {
+        return false;
+      }
+      if (t < t1) {
+        t1 = t;
+      }
     }
     return true;
   };
@@ -111,7 +124,11 @@ export function outOfBounds(d: Drawing): string[] {
     }
   }
   for (const s of d.strokes) {
-    for (const p of s) if (!inside(p.x, p.y)) out.push(`stroke point ${p.x},${p.y} outside`);
+    for (const p of s) {
+      if (!inside(p.x, p.y)) {
+        out.push(`stroke point ${p.x},${p.y} outside`);
+      }
+    }
   }
   return out;
 }
@@ -119,6 +136,8 @@ export function outOfBounds(d: Drawing): string[] {
 /** Count of each string in a list. */
 export const tally = (items: readonly string[]): Map<string, number> => {
   const m = new Map<string, number>();
-  for (const i of items) m.set(i, (m.get(i) ?? 0) + 1);
+  for (const i of items) {
+    m.set(i, (m.get(i) ?? 0) + 1);
+  }
   return m;
 };

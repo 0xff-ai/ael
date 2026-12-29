@@ -3,8 +3,10 @@
 // Requirements, Invariants). Within a type, each relation is a branch: a trunk from the hub
 // carrying the relation's name, then a bus that ticks off to each target. Every row has a fixed
 // height, so the connectors are drawn from this layout alone, with nothing measured.
-import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
-import { type ComponentSpec, forbidTarget, useTarget } from '../ael/schema';
+import type { EntityKey, EntityKind } from '../ael/keys';
+import { keyOf } from '../ael/keys';
+import type { ComponentSpec } from '../ael/schema';
+import { forbidTarget, useTarget } from '../ael/schema';
 import type { FieldOf } from './fields';
 
 /** What the chart draws: every component field, so the field table is left empty. */
@@ -152,7 +154,9 @@ export function visible(
   keys: readonly string[],
   open: boolean,
 ): { keys: readonly string[]; more: number } {
-  if (open || keys.length <= CHART.shown) return { keys, more: 0 };
+  if (open || keys.length <= CHART.shown) {
+    return { keys, more: 0 };
+  }
   const kept = CHART.shown - 1;
   return { keys: keys.slice(0, kept), more: keys.length - kept };
 }
@@ -161,11 +165,16 @@ export function visible(
 export function typesOf(edges: BoundaryEdges): { kind: EntityKind; groups: BoundaryGroup[] }[] {
   const out: { kind: EntityKind; groups: BoundaryGroup[] }[] = [];
   for (const group of GROUPS) {
-    if (edges[group].length === 0) continue;
+    if (edges[group].length === 0) {
+      continue;
+    }
     const kind = GROUP_KIND[group];
     const last = out.at(-1);
-    if (last?.kind === kind) last.groups.push(group);
-    else out.push({ kind, groups: [group] });
+    if (last?.kind === kind) {
+      last.groups.push(group);
+    } else {
+      out.push({ kind, groups: [group] });
+    }
   }
   return out;
 }
@@ -180,11 +189,15 @@ export function boundaryLayout(
   const slots: Slot[] = [];
   let y = 0;
   for (const [t, type] of typesOf(edges).entries()) {
-    if (t > 0) y += CHART.typeGap;
+    if (t > 0) {
+      y += CHART.typeGap;
+    }
     headings.push({ kind: type.kind, y });
     y += CHART.heading;
     for (const [b, group] of type.groups.entries()) {
-      if (b > 0) y += CHART.branchGap;
+      if (b > 0) {
+        y += CHART.branchGap;
+      }
       const shown = visible(
         edges[group].map((e) => e.key),
         open.has(group),
@@ -221,7 +234,9 @@ export function tick(from: number, to: number, room: number): string {
   const { bus, width } = GUTTER;
   const end = width - room;
   const r = Math.min(4, Math.abs(to - from));
-  if (r === 0) return `M ${bus} ${from} H ${end}`;
+  if (r === 0) {
+    return `M ${bus} ${from} H ${end}`;
+  }
   const turn = to > from ? to - r : to + r;
   return `M ${bus} ${from} V ${turn} Q ${bus} ${to}, ${bus + r} ${to} H ${end}`;
 }

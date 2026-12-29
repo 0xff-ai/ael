@@ -6,11 +6,13 @@ import type { Diagnostic, ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { RefHandlerProvider } from '../atoms';
 import type { Density } from '../document/fields';
-import { DocItem, type ItemStyle } from './DocItem';
+import type { ItemStyle } from './DocItem';
+import { DocItem } from './DocItem';
 import { Facts, FieldView, isFact } from './FieldView';
 import { FindingsButton } from './FindingsButton';
 import { RelationLines, useExpanding } from './Inline';
-import { type FieldId, passage } from './passage';
+import type { FieldId } from './passage';
+import { passage } from './passage';
 
 export interface PassageProps {
   detail: ShowEntityDetail;
@@ -34,9 +36,14 @@ function PassageBody({ detail, fields }: { detail: ShowEntityDetail; fields: rea
   for (const f of fields) {
     const last = runs.at(-1);
     if (isFact(detail, f)) {
-      if (Array.isArray(last)) last.push(f);
-      else runs.push([f]);
-    } else runs.push(f);
+      if (Array.isArray(last)) {
+        last.push(f);
+      } else {
+        runs.push([f]);
+      }
+    } else {
+      runs.push(f);
+    }
   }
   return (
     <>

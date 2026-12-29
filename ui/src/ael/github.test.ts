@@ -63,7 +63,9 @@ async function captureError(run: () => Promise<unknown>): Promise<GithubFetchErr
     (reason: unknown) => reason,
   );
   expect(error).toBeInstanceOf(GithubFetchError);
-  if (!(error instanceof GithubFetchError)) throw new Error('expected a GithubFetchError');
+  if (!(error instanceof GithubFetchError)) {
+    throw new Error('expected a GithubFetchError');
+  }
   return error;
 }
 
@@ -246,7 +248,9 @@ describe('GitHub spec files', () => {
         pull: (controller) => {
           chunks++;
           controller.enqueue(new Uint8Array(mib));
-          if (chunks >= 20) controller.close();
+          if (chunks >= 20) {
+            controller.close();
+          }
         },
         cancel: () => {
           cancelled = true;
@@ -269,8 +273,12 @@ describe('GitHub spec files', () => {
         path,
       })),
       async (path, init) => {
-        if (path === '.ael/kcl.mod') return new Response('', { status: 500 });
-        if (init?.signal != null) signals.push(init.signal);
+        if (path === '.ael/kcl.mod') {
+          return new Response('', { status: 500 });
+        }
+        if (init?.signal != null) {
+          signals.push(init.signal);
+        }
         await new Promise<void>((_resolve, reject) => {
           init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), {
             once: true,

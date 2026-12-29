@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { AnchoredSymbolDto, ResolvedAnchor } from '../ael/schema';
+import type { SourceAnchor } from './sourceModel';
 import {
   clampRange,
   clickRange,
   displayLines,
   lineHash,
   parseLineHash,
-  type SourceAnchor,
   sourceAnchors,
   sourceFindings,
   sourceRows,
@@ -54,7 +54,9 @@ describe('the `#L` range', () => {
   ])('reads %s', (_name, hash) => {
     const range = parseLineHash(hash);
     expect(range).not.toBeNull();
-    if (range !== null) expect(parseLineHash(lineHash(range))).toEqual(range);
+    if (range !== null) {
+      expect(parseLineHash(lineHash(range))).toEqual(range);
+    }
   });
 
   it.each(['', 'spec', 'L0', 'L-3', 'L1-L0', 'Lx', 'L12-', 'line12'])('rejects %j', (hash) =>

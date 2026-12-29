@@ -10,12 +10,14 @@ import {
   WarningDiamondIcon,
   XIcon,
 } from '@phosphor-icons/react';
-import { type KeyboardEvent, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import { useRef, useState } from 'react';
 import { ownerOf } from '../ael/body';
 import { titleOf } from '../ael/title';
 import { Glide, KindIcon, kindLabel, layerText, useScope } from '../atoms';
 import { useCoarse } from '../theme/media';
-import { type JumpItem, jumpResults } from './jumpMatch';
+import type { JumpItem } from './jumpMatch';
+import { jumpResults } from './jumpMatch';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 
 /** `page`: the reader asked for the entity's page (cmd/ctrl) rather than its place. */
@@ -92,7 +94,9 @@ function JumpPanel({
       onDismiss();
       return;
     }
-    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || highlighted.current === undefined) return;
+    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || highlighted.current === undefined) {
+      return;
+    }
     e.preventBaseUIHandler();
     e.preventDefault();
     onPick(highlighted.current, true);

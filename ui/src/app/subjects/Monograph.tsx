@@ -10,28 +10,22 @@
 import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { Link, useNavigate } from '@tanstack/react-router';
-import {
-  type FocusEvent,
-  type MouseEvent,
-  type PointerEvent,
-  type RefObject,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type { FocusEvent, MouseEvent, PointerEvent, RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCheckReport, useGraph, useMapReport } from '../../ael/api';
 import { keyOf } from '../../ael/keys';
-import { atDocument, type ShellSearch, shellSearch } from '../../ael/search';
+import type { ShellSearch } from '../../ael/search';
+import { atDocument, shellSearch } from '../../ael/search';
 import { titleOf } from '../../ael/title';
 import { RefHandlerProvider } from '../../atoms';
 import { Choice } from '../../chrome/Choice';
 import { SEGMENT, SEGMENTS, SWITCH_NAME } from '../../chrome/controls';
 import { Sheet } from '../../chrome/Sheet';
-import { DENSITIES, type Density } from '../../document/fields';
+import type { Density } from '../../document/fields';
+import { DENSITIES } from '../../document/fields';
 import { GroundingCard } from '../../document/Grounding';
-import { type ItemStyle, itemId } from '../../reading/DocItem';
+import type { ItemStyle } from '../../reading/DocItem';
+import { itemId } from '../../reading/DocItem';
 import { orderDocument } from '../../reading/order';
 import { ReadingDocument } from '../../reading/ReadingDocument';
 import { ContextView } from '../../review';
@@ -63,7 +57,9 @@ export function spreadOf(
   width: number,
   margin: boolean,
 ): { text: number; margin: number; left: number } {
-  if (width <= 0) return { text: TEXT.max, margin: MARGIN_W.max, left: AIR.left };
+  if (width <= 0) {
+    return { text: TEXT.max, margin: MARGIN_W.max, left: AIR.left };
+  }
   const room = width - AIR.left - AIR.right;
   const centre = (spread: number) => Math.max(AIR.left, Math.floor((width - spread) / 2));
   if (!margin) {
@@ -104,16 +100,22 @@ function connectorPath(
     el = host.querySelector<HTMLElement>(`article[data-entity-key="${CSS.escape(shown.key)}"]`);
   }
   const card = pane.querySelector('[data-grounding] h2');
-  if (el === null || card === null) return '';
+  if (el === null || card === null) {
+    return '';
+  }
   // A passage connects from its title's first line; a reference from itself.
   const title = el.tagName === 'ARTICLE' ? (el.querySelector('button span') ?? el) : el;
   const from = title.getClientRects()[0];
   const to = card.getClientRects()[0];
-  if (from === undefined || to === undefined) return '';
+  if (from === undefined || to === undefined) {
+    return '';
+  }
   const origin = host.getBoundingClientRect();
   const y1 = from.top + from.height / 2;
   const y2 = Math.max(to.top + Math.min(to.height, 26) / 2, pane.getBoundingClientRect().top);
-  if (y1 < view.top + FADE || y1 > view.bottom - FADE) return '';
+  if (y1 < view.top + FADE || y1 > view.bottom - FADE) {
+    return '';
+  }
   const edge = column.getBoundingClientRect().right;
   const gutter = edge + GAP / 2;
   const x1 = Math.min(from.right + 8, edge - 4);
@@ -127,9 +129,13 @@ function connectorPath(
 
 /** What the margin can show for an element under the pointer or the focus. */
 function entityAt(target: EventTarget | null): { key: string; el: HTMLElement } | undefined {
-  if (!(target instanceof Element)) return undefined;
+  if (!(target instanceof Element)) {
+    return undefined;
+  }
   const hit = target.closest<HTMLElement>('[data-ref], [data-inline-entity], [data-entity-key]');
-  if (hit === null) return undefined;
+  if (hit === null) {
+    return undefined;
+  }
   const key = hit.dataset.ref ?? hit.dataset.inlineEntity ?? hit.dataset.entityKey;
   return key === undefined ? undefined : { key, el: hit };
 }
@@ -171,7 +177,9 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   const arrived = useRef(false);
   useEffect(() => {
     const at = search.at;
-    if (at === undefined) return;
+    if (at === undefined) {
+      return;
+    }
     if (placedHere.current === at) {
       placedHere.current = undefined;
       return;
@@ -212,10 +220,15 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   const follow = (target: EventTarget | null, delay: number) => {
     window.clearTimeout(timer.current);
     const hit = entityAt(target);
-    if (hit === undefined) return;
+    if (hit === undefined) {
+      return;
+    }
     const next = () => setHover((h) => (h?.key === hit.key && h.el === hit.el ? h : hit));
-    if (delay === 0) next();
-    else timer.current = window.setTimeout(next, delay);
+    if (delay === 0) {
+      next();
+    } else {
+      timer.current = window.setTimeout(next, delay);
+    }
   };
   const leave = () => {
     window.clearTimeout(timer.current);
@@ -226,14 +239,20 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
       setSheet(key);
       return;
     }
-    if (!margin) return;
+    if (!margin) {
+      return;
+    }
     // A second click on what is pinned lets it go.
     setPin((p) => (p?.key === key ? undefined : { key, el }));
   };
   useEffect(() => {
-    if (pin === undefined) return;
+    if (pin === undefined) {
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPin(undefined);
+      if (e.key === 'Escape') {
+        setPin(undefined);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -241,7 +260,9 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const onPointerOver = (e: PointerEvent) => {
-    if (!margin || e.pointerType === 'touch') return;
+    if (!margin || e.pointerType === 'touch') {
+      return;
+    }
     if (e.target instanceof Element && e.target.closest('[data-margin]') !== null) {
       window.clearTimeout(timer.current);
       return;
@@ -249,16 +270,26 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
     follow(e.target, HOVER_DELAY);
   };
   const onFocus = (e: FocusEvent) => {
-    if (!margin) return;
-    if (e.target instanceof Element && e.target.closest('[data-margin]') !== null) return;
+    if (!margin) {
+      return;
+    }
+    if (e.target instanceof Element && e.target.closest('[data-margin]') !== null) {
+      return;
+    }
     follow(e.target, 0);
   };
   // Cmd/ctrl-click on a reference pins it in the margin instead of opening a tab.
   const onClickCapture = (e: MouseEvent) => {
-    if (!(e.metaKey || e.ctrlKey) || !(e.target instanceof Element)) return;
-    if (e.target.closest('[data-margin]') !== null) return;
+    if (!(e.metaKey || e.ctrlKey) || !(e.target instanceof Element)) {
+      return;
+    }
+    if (e.target.closest('[data-margin]') !== null) {
+      return;
+    }
     const hit = entityAt(e.target);
-    if (hit === undefined) return;
+    if (hit === undefined) {
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     pinAt(hit.key, hit.el);
@@ -272,7 +303,9 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   // time, straight onto the path: no render per frame.
   useLayoutEffect(() => {
     const [host, path, col, side] = [root.current, wire.current, column.current, pane.current];
-    if (host === null || path === null || col === null || side === null) return;
+    if (host === null || path === null || col === null || side === null) {
+      return;
+    }
     if (!margin || shown === undefined) {
       path.setAttribute('d', '');
       return;
@@ -285,7 +318,9 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
       path.setAttribute('d', connectorPath(host, col, side, shown, view));
     };
     const schedule = () => {
-      if (frame === 0) frame = requestAnimationFrame(draw);
+      if (frame === 0) {
+        frame = requestAnimationFrame(draw);
+      }
     };
     draw();
     // The card lays out after this commit (its code loads): once more when it settles.
@@ -358,7 +393,9 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
                     value={[density]}
                     onValueChange={(value) => {
                       const next = DENSITIES.find((d) => d === value[0]);
-                      if (next !== undefined) set({ density: next === 'prose' ? undefined : next });
+                      if (next !== undefined) {
+                        set({ density: next === 'prose' ? undefined : next });
+                      }
                     }}
                     className={SEGMENTS}
                   >
@@ -484,7 +521,9 @@ function useWidth(ref: RefObject<HTMLElement | null>): number {
   const [w, setW] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el === null) return;
+    if (el === null) {
+      return;
+    }
     const read = () => setW(el.clientWidth);
     read();
     const observer = new ResizeObserver(read);

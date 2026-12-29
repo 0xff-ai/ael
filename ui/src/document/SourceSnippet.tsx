@@ -2,10 +2,12 @@
 // until then, and for languages the engine does not index). At most 24 lines are shown.
 import type { ThemedToken } from '@pierre/highlights/core';
 import { useQuery } from '@tanstack/react-query';
-import { type CSSProperties, Fragment, useEffect, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { sourceQuery } from '../ael/api';
 import { Note } from '../atoms';
-import { type Grammar, grammarOf, tokenize } from './highlight';
+import type { Grammar } from './highlight';
+import { grammarOf, tokenize } from './highlight';
 
 const MAX_LINES = 24;
 
@@ -23,11 +25,15 @@ export const tokenStyle = (t: ThemedToken): CSSProperties => ({
 function useTokens(grammar: Grammar | undefined, code: string): ThemedToken[][] | undefined {
   const [result, setResult] = useState<{ code: string; tokens: ThemedToken[][] }>();
   useEffect(() => {
-    if (grammar === undefined) return;
+    if (grammar === undefined) {
+      return;
+    }
     let live = true;
     void tokenize(grammar, code)
       .then((tokens) => {
-        if (live) setResult({ code, tokens });
+        if (live) {
+          setResult({ code, tokens });
+        }
       })
       .catch(() => {});
     return () => {
@@ -93,7 +99,11 @@ export function SourceSnippet({
   end: number;
 }) {
   const { data, error } = useQuery(sourceQuery(ws, file, start, end));
-  if (error !== null) return <Note>{error.message}</Note>;
-  if (data === undefined) return null;
+  if (error !== null) {
+    return <Note>{error.message}</Note>;
+  }
+  if (data === undefined) {
+    return null;
+  }
   return <SourceLines file={data.file} start={data.start} lines={data.lines} />;
 }

@@ -1,16 +1,13 @@
 import { Link } from '@tanstack/react-router';
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
+import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { useScope } from '../atoms';
-import {
-  type BoundaryMatrixGeometry,
-  layoutBoundaryMatrix,
-  type MarkKind,
-  type MatrixCell,
-} from './BoundaryMatrix.layout';
+import type { BoundaryMatrixGeometry, MarkKind, MatrixCell } from './BoundaryMatrix.layout';
+import { layoutBoundaryMatrix } from './BoundaryMatrix.layout';
 import { DiagramHeader, Figure, place } from './Figure';
 import { useMeasure } from './measure';
 
@@ -47,7 +44,9 @@ export function BoundaryMatrix({ graph, action }: BoundaryMatrixProps) {
 
 /** The marks on show, each drawn as the matrix draws it. */
 function MatrixKey({ kinds }: { kinds: ReadonlySet<MarkKind> }) {
-  if (kinds.size === 0) return null;
+  if (kinds.size === 0) {
+    return null;
+  }
   return (
     <figcaption>
       <ul aria-label="Key" className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2">
@@ -108,9 +107,13 @@ function Matrix({ geometry, graph }: { geometry: BoundaryMatrixGeometry; graph: 
     if (d !== undefined) {
       row = Math.min(n - 1, Math.max(0, row + d[0]));
       col = Math.min(n - 1, Math.max(0, col + d[1]));
-    } else if (e.key === 'Home') col = 0;
-    else if (e.key === 'End') col = n - 1;
-    else return;
+    } else if (e.key === 'Home') {
+      col = 0;
+    } else if (e.key === 'End') {
+      col = n - 1;
+    } else {
+      return;
+    }
     e.preventDefault();
     setFocus({ row, col });
     grid.current?.querySelector<HTMLElement>(`[data-cell="${row},${col}"]`)?.focus();

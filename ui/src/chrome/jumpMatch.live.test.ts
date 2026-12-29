@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
 import { fixtureGraph } from '../testing/live';
-import { JUMP_LIMIT, type JumpItem, jumpResults } from './jumpMatch';
+import type { JumpItem } from './jumpMatch';
+import { JUMP_LIMIT, jumpResults } from './jumpMatch';
 
 const self = fixtureGraph('self');
 const redis = fixtureGraph('redis');

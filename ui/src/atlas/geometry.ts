@@ -8,8 +8,10 @@ import type { Graph } from '../ael/graph';
 import { titleOf } from '../ael/title';
 // From its module, not the `../atoms` barrel, which loads the search schemas (see `Canvas.tsx`).
 import { kindLabel } from '../atoms/layer';
-import { type Measure, type TypeRole, useMeasure, warmMeasure } from '../diagrams/measure';
-import { type AtlasGeometry, HEADER, type LayoutBox, layoutAtlas, warmElk } from './elk';
+import type { Measure, TypeRole } from '../diagrams/measure';
+import { useMeasure, warmMeasure } from '../diagrams/measure';
+import type { AtlasGeometry, LayoutBox } from './elk';
+import { HEADER, layoutAtlas, warmElk } from './elk';
 import type { AtlasNode, Projection } from './projection';
 
 /**
@@ -43,9 +45,14 @@ function hasMixedKinds(nodes: readonly AtlasNode[]): boolean {
   let seen: string | undefined;
   const walk = (list: readonly AtlasNode[]): boolean => {
     for (const n of list) {
-      if (seen === undefined) seen = n.entity.kind;
-      else if (n.entity.kind !== seen) return true;
-      if (walk(n.members)) return true;
+      if (seen === undefined) {
+        seen = n.entity.kind;
+      } else if (n.entity.kind !== seen) {
+        return true;
+      }
+      if (walk(n.members)) {
+        return true;
+      }
     }
     return false;
   };
@@ -73,13 +80,17 @@ export interface Card {
  * boundaries (`_`, `/`, `.`, `:`, `-`). The second line takes the rest (it truncates).
  */
 function wrapTitle(text: string, role: TypeRole, measure: Measure, max: number): string[] {
-  if (measure(text, role) <= max) return [text];
+  if (measure(text, role) <= max) {
+    return [text];
+  }
   const tokens = text.split(/(?<=[\s_/.:-])/);
   let first = '';
   let i = 0;
   for (; i < tokens.length; i++) {
     const next = first + (tokens[i] as string);
-    if (first !== '' && measure(next.trimEnd(), role) > max) break;
+    if (first !== '' && measure(next.trimEnd(), role) > max) {
+      break;
+    }
     first = next;
   }
   const rest = tokens.slice(i).join('');
@@ -94,7 +105,9 @@ export const partsText = (parts: number): string =>
 const BADGE = { glyph: 12, gap: 3, space: 10 } as const;
 
 function factsWidth(node: AtlasNode, measure: Measure): number {
-  if (node.parts === undefined) return 0;
+  if (node.parts === undefined) {
+    return 0;
+  }
   const badge = (n: number) =>
     n > 0 ? BADGE.space + BADGE.glyph + BADGE.gap + measure(String(n), 'mono') : 0;
   return (
@@ -212,10 +225,14 @@ export function useAtlasDrawing(projection: Projection, graph: Graph): AtlasDraw
   const measure = useMeasure();
   const [drawing, setDrawing] = useState<AtlasDrawing | null>(null);
   useEffect(() => {
-    if (measure === null) return;
+    if (measure === null) {
+      return;
+    }
     let live = true;
     void atlasDrawing(projection, graph, measure).then((d) => {
-      if (live) setDrawing(d);
+      if (live) {
+        setDrawing(d);
+      }
     });
     return () => {
       live = false;

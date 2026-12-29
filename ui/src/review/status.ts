@@ -13,7 +13,9 @@ export function statusOf(check: CheckReport): Status {
       return { kind: 'readonly' };
     case 'evaluated': {
       const waived = (check.waived ?? []).length;
-      if (check.diagnostics.length === 0) return { kind: 'clean', waived };
+      if (check.diagnostics.length === 0) {
+        return { kind: 'clean', waived };
+      }
       const of = (s: Severity) => check.diagnostics.filter((d) => d.severity === s).length;
       return { kind: 'findings', errors: of('error'), warnings: of('warning'), waived };
     }

@@ -3,7 +3,8 @@
 // a leading `/` switches to files.
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
-import { ownerOf, Rule, type ShowEntityDetail } from '../ael/schema';
+import type { ShowEntityDetail } from '../ael/schema';
+import { ownerOf, Rule } from '../ael/schema';
 import { titleOf } from '../ael/title';
 
 export type JumpItem =
@@ -27,12 +28,24 @@ function rank(d: ShowEntityDetail, q: string): number | undefined {
   const { key } = d.entity;
   const title = normalise(titleOf(d.entity).text);
   const id = normalise(key.id);
-  if (title === q || id === q || normalise(keyOf(key)) === q) return 0;
-  if (title.startsWith(q) || id.startsWith(q)) return 1;
-  if (`${title} ${id}`.split(' ').some((w) => w.startsWith(q))) return 2;
-  if (title.includes(q) || id.includes(q)) return 3;
-  if (normalise(ownerOf(d.entity.body)?.id ?? '').startsWith(q)) return 4;
-  if (key.kind.startsWith(q)) return 5;
+  if (title === q || id === q || normalise(keyOf(key)) === q) {
+    return 0;
+  }
+  if (title.startsWith(q) || id.startsWith(q)) {
+    return 1;
+  }
+  if (`${title} ${id}`.split(' ').some((w) => w.startsWith(q))) {
+    return 2;
+  }
+  if (title.includes(q) || id.includes(q)) {
+    return 3;
+  }
+  if (normalise(ownerOf(d.entity.body)?.id ?? '').startsWith(q)) {
+    return 4;
+  }
+  if (key.kind.startsWith(q)) {
+    return 5;
+  }
   return undefined;
 }
 
@@ -42,7 +55,9 @@ export function jumpResults(
   extraFiles: readonly string[] = [],
 ): JumpItem[] {
   const raw = query.trim();
-  if (raw.startsWith('/')) return files(graph, raw.slice(1).trim(), extraFiles);
+  if (raw.startsWith('/')) {
+    return files(graph, raw.slice(1).trim(), extraFiles);
+  }
   const q = normalise(raw);
   if (q === '') {
     return graph.all
@@ -64,7 +79,9 @@ export function jumpResults(
 
 /** The typed path (the file lens asks the engine about it), then known spec and source files that contain it. */
 function files(graph: Graph, path: string, extraFiles: readonly string[]): JumpItem[] {
-  if (path === '') return [];
+  if (path === '') {
+    return [];
+  }
   const needle = path.toLowerCase();
   const known = [
     ...new Set([

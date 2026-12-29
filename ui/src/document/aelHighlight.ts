@@ -4,12 +4,8 @@
 // without re-tokenizing.
 import type { ThemedToken } from '@pierre/highlights/core';
 import { createJavaScriptRegexEngine } from '@shikijs/engine-javascript';
-import {
-  codeToTokensBase,
-  createShikiPrimitive,
-  type LanguageRegistration,
-  type ThemeRegistration,
-} from '@shikijs/primitive';
+import type { LanguageRegistration, ThemeRegistration } from '@shikijs/primitive';
+import { codeToTokensBase, createShikiPrimitive } from '@shikijs/primitive';
 import aelGrammar from '../../../editors/textmate/ael.tmLanguage.json';
 import { parseKey } from '../ael/keys';
 import { isGlobPattern } from '../ael/paths';
@@ -133,7 +129,9 @@ const PUNCT_RUN = /[{}[\]()=:,.]|[^ {}[\]()=:,.]+|\s+/g;
 
 /** Extracts clickable `ref.<Kind>("id")` and `impl.File`/`impl.Glob` targets plus line metadata. */
 export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
-  if (lines.length === 0) return [];
+  if (lines.length === 0) {
+    return [];
+  }
   // Reuse the TextMate grammar so docstrings and `#` comments (the only italic tokens in
   // `AEL_THEME`) are masked with same-length spaces without maintaining a second lexer.
   const tokenized = codeToTokensBase(aelShiki, lines.join('\n'), { lang: 'ael', theme: 'ael' });
@@ -148,42 +146,59 @@ export function analyzeAelLines(lines: readonly string[]): AelLineMeta[] {
         ((t.fontStyle ?? 0) & ITALIC_FONT_STYLE) !== 0 ? ' '.repeat(t.content.length) : t.content,
       )
       .join('');
-    if (code.trim() === '') return { blockStart: false, forbid: false, links };
+    if (code.trim() === '') {
+      return { blockStart: false, forbid: false, links };
+    }
 
     for (const m of code.matchAll(REF)) {
       // An `ael.Extern` is an entity of kind `component`.
       const kind = m[1] === 'Extern' ? 'component' : m[1]?.toLowerCase();
       const quoted = m[2];
-      if (quoted === undefined) continue;
+      if (quoted === undefined) {
+        continue;
+      }
       const key = `${kind}.${quoted.slice(1, -1)}`;
       // `ref.Phase` names a phase of the enclosing state, which is not an entity and has no page.
-      if (parseKey(key) === null) continue;
+      if (parseKey(key) === null) {
+        continue;
+      }
       links.set((m.index ?? 0) + m[0].length - quoted.length, { kind: 'entity', key });
     }
 
     for (const m of code.matchAll(IMPL_PATH)) {
       const targetKind = m[1];
       const quoted = m[2];
-      if (quoted === undefined) continue;
+      if (quoted === undefined) {
+        continue;
+      }
       const path = quoted.slice(1, -1);
       // `impl.File` is always an exact file path even with `[id]` or `?`; `impl.Glob` links only
       // when it carries no glob metacharacters.
-      if (targetKind === 'Glob' && isGlobPattern(path)) continue;
+      if (targetKind === 'Glob' && isGlobPattern(path)) {
+        continue;
+      }
       links.set((m.index ?? 0) + m[0].length - quoted.length, { kind: 'file', path });
     }
 
     const isDecl = TOP_DECL.test(code);
     const blockStart = isDecl && seenBlock;
-    if (isDecl) seenBlock = true;
+    if (isDecl) {
+      seenBlock = true;
+    }
     const opensForbids = forbidsDepth === 0 && FORBIDS_FIELD.test(code);
     const forbid = opensForbids || (forbidsDepth > 0 && /\bref\.(?:Component|Extern)\(/.test(code));
     if (opensForbids || forbidsDepth > 0) {
       let delta = 0;
       for (const t of tokens) {
-        if (t.color !== C.tertiary || t.fontStyle) continue;
+        if (t.color !== C.tertiary || t.fontStyle) {
+          continue;
+        }
         for (const ch of t.content) {
-          if (ch === '[' || ch === '(' || ch === '{') delta++;
-          else if (ch === ']' || ch === ')' || ch === '}') delta--;
+          if (ch === '[' || ch === '(' || ch === '{') {
+            delta++;
+          } else if (ch === ']' || ch === ')' || ch === '}') {
+            delta--;
+          }
         }
       }
       forbidsDepth = Math.max(0, forbidsDepth + delta);
@@ -247,7 +262,9 @@ const CLAUSE_FIELDS = new Set([
 /** Leading ASCII space count of `text` (for clean hanging-indent soft wraps). */
 export function leadingSpaces(text: string): number {
   let n = 0;
-  while (n < text.length && text[n] === ' ') n++;
+  while (n < text.length && text[n] === ' ') {
+    n++;
+  }
   return n;
 }
 
@@ -256,8 +273,11 @@ function matchingBrace(tokens: readonly ThemedToken[], open: number): number {
   let depth = 0;
   for (let i = Math.max(open, 0); i < tokens.length; i++) {
     const c = tokens[i]?.content;
-    if (c === '{') depth++;
-    else if (c === '}' && --depth === 0) return i;
+    if (c === '{') {
+      depth++;
+    } else if (c === '}' && --depth === 0) {
+      return i;
+    }
   }
   return -1;
 }
@@ -266,11 +286,15 @@ export function structuralBreaks(
   tokens: readonly ThemedToken[] | undefined,
   line: string,
 ): ReadonlyMap<number, number> | undefined {
-  if (tokens === undefined || line.length < STRUCTURAL_WRAP_MIN) return undefined;
+  if (tokens === undefined || line.length < STRUCTURAL_WRAP_MIN) {
+    return undefined;
+  }
   const baseIndent = leadingSpaces(line);
   const nextNonSpace = (from: number): number => {
     let k = from;
-    while (k < tokens.length && /^\s+$/.test(tokens[k]?.content ?? '')) k++;
+    while (k < tokens.length && /^\s+$/.test(tokens[k]?.content ?? '')) {
+      k++;
+    }
     return k;
   };
   const breaks = new Map<number, number>();
@@ -287,9 +311,11 @@ export function structuralBreaks(
       let depth = 0;
       for (let i = firstInner; i < closeBrace; i++) {
         const c = tokens[i]?.content;
-        if (c === '[' || c === '(' || c === '{') depth++;
-        else if (c === ']' || c === ')' || c === '}') depth--;
-        else if (c === ',' && depth === 0) {
+        if (c === '[' || c === '(' || c === '{') {
+          depth++;
+        } else if (c === ']' || c === ')' || c === '}') {
+          depth--;
+        } else if (c === ',' && depth === 0) {
           const after = nextNonSpace(i + 1);
           const word = tokens[after]?.content;
           if (word !== undefined && CLAUSE_FIELDS.has(word)) {
@@ -310,19 +336,27 @@ export function structuralBreaks(
     const isItem = (at: number) => ['ref', 'impl'].includes(tokens[at]?.content ?? '');
     const itemStarts: number[] = [];
     const first = nextNonSpace(openBracket + 1);
-    if (first < closeBracket && isItem(first)) itemStarts.push(first);
+    if (first < closeBracket && isItem(first)) {
+      itemStarts.push(first);
+    }
     for (let i = first; i < closeBracket; i++) {
       const c = tokens[i]?.content;
-      if (c === '(' || c === '[' || c === '{') depth++;
-      else if (c === ')' || c === ']' || c === '}') depth--;
-      else if (c === ',' && depth === 0) {
+      if (c === '(' || c === '[' || c === '{') {
+        depth++;
+      } else if (c === ')' || c === ']' || c === '}') {
+        depth--;
+      } else if (c === ',' && depth === 0) {
         const after = nextNonSpace(i + 1);
-        if (after < closeBracket && isItem(after)) itemStarts.push(after);
+        if (after < closeBracket && isItem(after)) {
+          itemStarts.push(after);
+        }
       }
     }
     if (itemStarts.length >= 2) {
       const innerIndent = Math.min(24, baseIndent + 4);
-      for (const idx of itemStarts) breaks.set(idx, innerIndent);
+      for (const idx of itemStarts) {
+        breaks.set(idx, innerIndent);
+      }
       breaks.set(closeBracket, Math.min(20, baseIndent));
       return breaks;
     }
@@ -334,9 +368,11 @@ export function structuralBreaks(
     let depth = 0;
     for (let i = openParen; i < tokens.length; i++) {
       const c = tokens[i]?.content;
-      if (c === '(') depth++;
-      else if (c === ')' && --depth === 0) break;
-      else if (c === ',' && depth === 1) {
+      if (c === '(') {
+        depth++;
+      } else if (c === ')' && --depth === 0) {
+        break;
+      } else if (c === ',' && depth === 1) {
         const after = nextNonSpace(i + 1);
         const word = tokens[after]?.content;
         if (word !== undefined && CLAUSE_FIELDS.has(word)) {

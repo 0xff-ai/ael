@@ -1,7 +1,8 @@
 // The one seam through which the diagrams enter the sheet. `sections` holds the typeset
 // renderers; the app overrides a kind (flow -> FlowLine, state -> StateRail, tradeoff ->
 // TradeoffBeam) with `SectionsProvider`.
-import { createContext, createElement, type ReactNode, use } from 'react';
+import type { ReactNode } from 'react';
+import { createContext, createElement, use } from 'react';
 import type { EntityKind } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { BoundaryChart } from './BoundaryChart';

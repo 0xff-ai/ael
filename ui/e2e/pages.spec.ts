@@ -6,12 +6,16 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   const landingResponses = new Map<string, Promise<number>>();
   let recordingLanding = true;
   page.on('console', (message) => {
-    if (message.type() === 'error') failures.push(message.text());
+    if (message.type() === 'error') {
+      failures.push(message.text());
+    }
   });
   page.on('pageerror', (error) => failures.push(error.message));
   page.on('requestfailed', (request) => failures.push(request.url()));
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname.includes('/api/')) failures.push(request.url());
+    if (new URL(request.url()).pathname.includes('/api/')) {
+      failures.push(request.url());
+    }
   });
   page.on('response', async (response) => {
     if (!response.ok() && response.status() !== 304) {
@@ -26,7 +30,9 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
       );
     }
     const match = /\/demo-data\/w\/([^/]+)\/graph\.json$/.exec(path);
-    if (match?.[1]) graphs.set(match[1], (await response.json()).matches.length);
+    if (match?.[1]) {
+      graphs.set(match[1], (await response.json()).matches.length);
+    }
   });
 
   await page.goto('./');

@@ -4,11 +4,14 @@
 // turn. Another click on the same reference, or the entity's close button, folds it again. A
 // reference already open further up the trail, or past the depth limit, goes to its page.
 import { XIcon } from '@phosphor-icons/react';
-import { createContext, type ReactNode, useContext, useState } from 'react';
+import type { ReactNode } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { regimesOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
-import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
+import type { EntityKey, EntityKind } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import { titleOf } from '../ael/title';
+import type { RefHandler } from '../atoms';
 import {
   ForbidIcon,
   HoldsIn,
@@ -18,10 +21,10 @@ import {
   layerText,
   Prose,
   Ref,
-  type RefHandler,
   RefHandlerProvider,
 } from '../atoms';
-import { type RelGroup, relationGroups } from './relations';
+import type { RelGroup } from './relations';
+import { relationGroups } from './relations';
 
 /** How deep inline entities nest. */
 const MAX_DEPTH = 4;
@@ -50,8 +53,11 @@ export function useExpanding(
   const setOpen = (next: (o: string[]) => string[]) =>
     setOpenState((o) => {
       const n = next(o);
-      if (n.length === 0) memory?.delete(id);
-      else memory?.set(id, n);
+      if (n.length === 0) {
+        memory?.delete(id);
+      } else {
+        memory?.set(id, n);
+      }
       return n;
     });
   const handler: RefHandler = {
@@ -99,7 +105,9 @@ function InlineEntity({
 }) {
   const d = graph.get(entityKey);
   const inner = useExpanding(graph, trail, incoming);
-  if (d === undefined) return null;
+  if (d === undefined) {
+    return null;
+  }
   const title = titleOf(d.entity);
   const groups = relationGroups(d).filter((g) => incoming || g.dir === 'out');
   return (
@@ -146,7 +154,9 @@ function InlineEntity({
 
 /** A passage's relations, one line per verb: the verb, then its references. */
 export function RelationLines({ groups }: { groups: readonly RelGroup[] }) {
-  if (groups.length === 0) return null;
+  if (groups.length === 0) {
+    return null;
+  }
   return (
     <div className="flex flex-col gap-1">
       {groups.map((g) => (
@@ -161,8 +171,11 @@ function groupRefsByKind(refs: readonly EntityKey[]): { kind: EntityKind; refs: 
   const by = new Map<EntityKind, EntityKey[]>();
   for (const k of refs) {
     const list = by.get(k.kind);
-    if (list === undefined) by.set(k.kind, [k]);
-    else list.push(k);
+    if (list === undefined) {
+      by.set(k.kind, [k]);
+    } else {
+      list.push(k);
+    }
   }
   return [...by.entries()].map(([kind, list]) => ({ kind, refs: list }));
 }

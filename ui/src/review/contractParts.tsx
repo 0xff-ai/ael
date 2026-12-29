@@ -1,10 +1,13 @@
-import { Fragment, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { Fragment } from 'react';
 import type { MapRule, ScopedRuleDto } from '../ael/schema';
 import { HoldsIn, Prose, Ref } from '../atoms';
 import { Section } from './parts';
 
 export function ReferenceField({ label, keys }: { label: string; keys?: readonly string[] }) {
-  if (!keys?.length) return null;
+  if (!keys?.length) {
+    return null;
+  }
   return (
     <ContractField label={label}>
       <ContractRefs keys={keys} />
@@ -36,7 +39,9 @@ function RuleScope({ rule }: { rule: Rule }) {
 }
 
 export function Rules({ label, rules }: { label: string; rules?: readonly Rule[] }) {
-  if (!rules?.length) return null;
+  if (!rules?.length) {
+    return null;
+  }
   return (
     <Section label={label}>
       <ul className="flex flex-col gap-3">

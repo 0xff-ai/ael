@@ -15,7 +15,9 @@ const precedes = (a: Element, b: Element): boolean =>
 export function useEntitiesInView(container: HTMLElement | null): ReadonlySet<string> {
   const [keys, setKeys] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
-    if (container === null) return;
+    if (container === null) {
+      return;
+    }
     const visible = new Map<Element, string>();
     const publish = () =>
       setKeys(
@@ -25,8 +27,11 @@ export function useEntitiesInView(container: HTMLElement | null): ReadonlySet<st
       (entries) => {
         for (const entry of entries) {
           const key = entry.target.getAttribute('data-entity-key');
-          if (entry.isIntersecting && key !== null) visible.set(entry.target, key);
-          else visible.delete(entry.target);
+          if (entry.isIntersecting && key !== null) {
+            visible.set(entry.target, key);
+          } else {
+            visible.delete(entry.target);
+          }
         }
         publish();
       },
@@ -36,13 +41,17 @@ export function useEntitiesInView(container: HTMLElement | null): ReadonlySet<st
     const sync = () => {
       const now = new Set(container.querySelectorAll('[data-entity-key]'));
       for (const el of observed) {
-        if (now.has(el)) continue;
+        if (now.has(el)) {
+          continue;
+        }
         intersection.unobserve(el);
         observed.delete(el);
         visible.delete(el);
       }
       for (const el of now) {
-        if (observed.has(el)) continue;
+        if (observed.has(el)) {
+          continue;
+        }
         intersection.observe(el);
         observed.add(el);
       }

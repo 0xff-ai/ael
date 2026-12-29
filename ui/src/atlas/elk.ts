@@ -118,7 +118,9 @@ const elk = (): Promise<Engine> => {
  * still on its way. Only where a worker will run it: tests load ELK when they lay out.
  */
 export function warmElk(): void {
-  if (typeof Worker === 'undefined') return;
+  if (typeof Worker === 'undefined') {
+    return;
+  }
   // A failure stays cached in `engine`, and the first layout reports it.
   elk().catch(() => undefined);
 }
@@ -127,7 +129,9 @@ const byKey = (a: { key: string }, b: { key: string }) =>
   a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
 
 function toElk(box: LayoutBox): ElkNode {
-  if (box.members.length === 0) return { id: box.key, width: box.w, height: box.h };
+  if (box.members.length === 0) {
+    return { id: box.key, width: box.w, height: box.h };
+  }
   return {
     id: box.key,
     layoutOptions: {
@@ -167,7 +171,9 @@ export async function layoutAtlas(input: {
   const reversed = new Set<string>();
   const edges: ElkExtendedEdge[] = links.map((l) => {
     const flip = l.upper !== undefined && l.upper === l.dst;
-    if (flip) reversed.add(l.id);
+    if (flip) {
+      reversed.add(l.id);
+    }
     return { id: l.id, sources: [flip ? l.dst : l.src], targets: [flip ? l.src : l.dst] };
   });
   const out = await (await elk()).layout({
@@ -188,7 +194,9 @@ export async function layoutAtlas(input: {
   const heads = new Map<string, number>();
   const headOf = (boxes: readonly LayoutBox[]) => {
     for (const b of boxes) {
-      if (b.members.length > 0) heads.set(b.key, b.h);
+      if (b.members.length > 0) {
+        heads.set(b.key, b.h);
+      }
       headOf(b.members);
     }
   };
@@ -197,7 +205,9 @@ export async function layoutAtlas(input: {
   const walk = (n: ElkNode, parent: string | undefined) => {
     for (const e of n.edges ?? []) {
       const section = e.sections?.[0];
-      if (section === undefined) continue;
+      if (section === undefined) {
+        continue;
+      }
       const points = simplify([
         section.startPoint,
         ...(section.bendPoints ?? []),

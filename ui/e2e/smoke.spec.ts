@@ -7,7 +7,9 @@ test('a Ref peeks on hover', async ({ page }) => {
   const doc = page.getByTestId('document');
   const ref = doc.locator('article a[data-ref]').first();
   const key = await ref.getAttribute('data-ref');
-  if (!key) throw new Error('Reference has no entity key');
+  if (!key) {
+    throw new Error('Reference has no entity key');
+  }
   const peek = page.locator(`[data-peek="${key}"]`);
   await expect(peek).toHaveCount(0);
   await doc.locator(`article a[data-ref="${key}"]`).first().hover();

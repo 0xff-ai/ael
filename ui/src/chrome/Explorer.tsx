@@ -10,16 +10,22 @@ import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { CaretRightIcon, PushPinSimpleIcon, XIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
-import { lazy, type ReactNode, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Graph } from '../ael/graph';
-import { DIFF_LETTER, type MarkData, marksOn } from '../ael/marks';
-import { atPlace, type Place, shellSearch } from '../ael/search';
+import type { MarkData } from '../ael/marks';
+import { DIFF_LETTER, marksOn } from '../ael/marks';
+import type { Place } from '../ael/search';
+import { atPlace, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { Glide, HazardSwatch, KindIcon, useScope } from '../atoms';
-import { ORDER_LABEL, ORDER_SHORT, ORDERS, type Order, orderDocument } from '../reading/order';
+import type { Order } from '../reading/order';
+import { ORDER_LABEL, ORDER_SHORT, ORDERS, orderDocument } from '../reading/order';
 import { TONE } from '../reading/tone';
-import { type ExplorerEntity, type ExplorerNode, explorerTree, openFor } from './explorerTree';
-import { type MarksControl, MarksSwitch } from './MarksSwitch';
+import type { ExplorerEntity, ExplorerNode } from './explorerTree';
+import { explorerTree, openFor } from './explorerTree';
+import type { MarksControl } from './MarksSwitch';
+import { MarksSwitch } from './MarksSwitch';
 
 // The file tree's library loads only when the reader groups by file.
 const FileExplorer = lazy(() =>
@@ -81,7 +87,9 @@ export function Explorer(props: ExplorerProps) {
           value={[order]}
           onValueChange={(value) => {
             const next = ORDERS.find((o) => o === value[0]);
-            if (next !== undefined) props.onOrder(next);
+            if (next !== undefined) {
+              props.onOrder(next);
+            }
           }}
           className="flex gap-px border border-resting p-px"
         >
@@ -354,7 +362,9 @@ function Glyphs({
   const findings = marks.health?.get(entityKey);
   const change = marks.diff?.get(entityKey);
   const pinned = marks.pinned?.has(entityKey) ?? false;
-  if (findings === undefined && change === undefined && !pinned) return null;
+  if (findings === undefined && change === undefined && !pinned) {
+    return null;
+  }
   return (
     <span className={`flex shrink-0 items-center gap-1 ${current ? 'text-on-invert' : ''}`}>
       {findings !== undefined && <HazardSwatch />}

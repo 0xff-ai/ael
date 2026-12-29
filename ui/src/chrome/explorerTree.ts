@@ -3,7 +3,8 @@
 // states, operations) and its child components hang under it, and it never repeats as
 // a row of its own. Pure, so every order on every workspace can be checked to place each entity
 // exactly once, in the document's own sequence.
-import { type EntityKind, keyOf, type Layer } from '../ael/keys';
+import type { EntityKind, Layer } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { kindLabel } from '../atoms';
 import type { Section } from '../reading/order';
@@ -45,7 +46,9 @@ function groupByKind(parentId: string, nodes: ExplorerNode[]): ExplorerNode[] {
   let run: ExplorerNode[] = [];
   let runIndex = 0;
   const flush = () => {
-    if (runKind === undefined || run.length === 0) return;
+    if (runKind === undefined || run.length === 0) {
+      return;
+    }
     out.push({
       type: 'group',
       id: `${parentId}.kind.${runKind}.${runIndex++}`,
@@ -111,9 +114,13 @@ export function explorerKeys(nodes: readonly ExplorerNode[]): string[] {
 export function openFor(nodes: readonly ExplorerNode[], key: string): string[] {
   for (const n of nodes) {
     const folds = n.type === 'entity' || !n.nested;
-    if (n.type === 'entity' && n.key === key) return n.children.length > 0 ? [n.id] : [];
+    if (n.type === 'entity' && n.key === key) {
+      return n.children.length > 0 ? [n.id] : [];
+    }
     const inner = openFor(n.children, key);
-    if (inner.length > 0 || holds(n.children, key)) return folds ? [n.id, ...inner] : inner;
+    if (inner.length > 0 || holds(n.children, key)) {
+      return folds ? [n.id, ...inner] : inner;
+    }
   }
   return [];
 }

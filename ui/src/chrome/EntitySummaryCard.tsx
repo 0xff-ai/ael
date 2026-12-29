@@ -15,9 +15,13 @@ import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 
 function findNode(nodes: readonly AtlasNode[], key: string): AtlasNode | undefined {
   for (const n of nodes) {
-    if (n.key === key) return n;
+    if (n.key === key) {
+      return n;
+    }
     const inner = findNode(n.members, key);
-    if (inner !== undefined) return inner;
+    if (inner !== undefined) {
+      return inner;
+    }
   }
   return undefined;
 }
@@ -58,7 +62,9 @@ export function EntitySummaryCard({
     () => (projection === undefined ? undefined : findNode(projection.nodes, entity)),
     [projection, entity],
   );
-  if (d === undefined) return null;
+  if (d === undefined) {
+    return null;
+  }
   const title = titleOf(d.entity);
   const related = (rel: string, incoming = false) =>
     (incoming ? graph.incoming(entity, rel) : graph.outgoing(entity, rel)).map((e) =>

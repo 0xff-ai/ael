@@ -2,7 +2,8 @@
 // the code they own, then the boundary matrix. The system map below it carries the rules.
 import { Link } from '@tanstack/react-router';
 import type { Graph } from '../ael/graph';
-import { keyOf, LAYER_ORDER, type Layer, layerOf } from '../ael/keys';
+import type { Layer } from '../ael/keys';
+import { keyOf, LAYER_ORDER, layerOf } from '../ael/keys';
 import type { CheckReport, MapComponent, MapReport } from '../ael/schema';
 import { atDocument, carried, shellSearch } from '../ael/search';
 import { CapsLabel, ErrorMessage, FileLink, useScope } from '../atoms';
@@ -36,7 +37,9 @@ export function Overview({
     components.flatMap((c) => {
       const key = `component.${c.id}`;
       const detail = graph.get(key);
-      if (detail === undefined) return [];
+      if (detail === undefined) {
+        return [];
+      }
       const owns = c.owns ?? [];
       return [
         <StubRow key={key} detail={detail}>
@@ -86,19 +89,27 @@ export function Overview({
 function FacetLegend({ graph }: { graph: Graph }) {
   const { ws } = useScope();
   const counts = new Map<Layer, { count: number; first?: string }>();
-  for (const layer of LAYER_ORDER) counts.set(layer, { count: 0 });
+  for (const layer of LAYER_ORDER) {
+    counts.set(layer, { count: 0 });
+  }
   for (const d of graph.all) {
     const layer = layerOf(d.entity.key.kind);
     const entry = counts.get(layer);
-    if (entry === undefined) continue;
+    if (entry === undefined) {
+      continue;
+    }
     entry.count++;
-    if (entry.first === undefined) entry.first = keyOf(d.entity.key);
+    if (entry.first === undefined) {
+      entry.first = keyOf(d.entity.key);
+    }
   }
   const active = LAYER_ORDER.map((layer) => ({
     layer,
     ...(counts.get(layer) ?? { count: 0 }),
   })).filter((item) => item.count > 0);
-  if (active.length === 0) return null;
+  if (active.length === 0) {
+    return null;
+  }
   return (
     <nav aria-label="Spec facets" className="flex flex-wrap items-center gap-x-5 gap-y-2">
       {active.map(({ layer, count, first }) =>

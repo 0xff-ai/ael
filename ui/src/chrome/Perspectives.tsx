@@ -4,7 +4,8 @@
 // entity the reader is on. On a phone the row scrolls sideways on its own, never the window.
 import { CodeIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { staticDemo } from '../ael/api';
 import { carried, shellSearch } from '../ael/search';
 import { useScope } from '../atoms';
@@ -47,7 +48,9 @@ export function Perspectives({
   useLayoutEffect(() => {
     const el = row.current;
     const current = el?.querySelector<HTMLElement>('[aria-current]');
-    if (el === null || current === null || current === undefined) return;
+    if (el === null || current === null || current === undefined) {
+      return;
+    }
     if (current.offsetLeft + current.offsetWidth > el.clientWidth + el.scrollLeft) {
       el.scrollLeft = current.offsetLeft + current.offsetWidth - el.clientWidth + 16;
     }

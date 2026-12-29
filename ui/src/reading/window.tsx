@@ -5,9 +5,9 @@
 // words under `hidden="until-found"`: the browser's find still reaches them, and a match
 // mounts the passage it lands in. Without IntersectionObserver (a test DOM) every passage
 // mounts, as before.
+import type { ReactNode } from 'react';
 import {
   createContext,
-  type ReactNode,
   startTransition,
   useContext,
   useLayoutEffect,
@@ -16,7 +16,8 @@ import {
 } from 'react';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
-import { bodyOf, type ShowEntityDetail } from '../ael/schema';
+import type { ShowEntityDetail } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import type { Density } from '../document/fields';
 import { ITEM_SCROLL, itemId } from './DocItem';
@@ -46,27 +47,35 @@ export const PassageWindowProvider = WindowContext.Provider;
 function scrollerOf(el: Element): Element | null {
   for (let p = el.parentElement; p !== null; p = p.parentElement) {
     const { overflowY } = getComputedStyle(p);
-    if (overflowY === 'auto' || overflowY === 'scroll') return p;
+    if (overflowY === 'auto' || overflowY === 'scroll') {
+      return p;
+    }
   }
   return null;
 }
 
 /** A window over the passages under `host`; null where there is no IntersectionObserver. */
 function createPassageWindow(host: Element): PassageWindow | null {
-  if (typeof IntersectionObserver === 'undefined') return null;
+  if (typeof IntersectionObserver === 'undefined') {
+    return null;
+  }
   const root = scrollerOf(host);
   const listeners = new Map<Element, { key: string; on: (near: boolean) => void }>();
   const heights = new Map<string, number>();
   let width = host.clientWidth;
   const remember = (el: Element, key: string, h: number) => {
     // Only a mounted passage measures; a placeholder already says what it was.
-    if (el.tagName === 'ARTICLE' && h > 0) heights.set(key, h);
+    if (el.tagName === 'ARTICLE' && h > 0) {
+      heights.set(key, h);
+    }
   };
   const observer = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
         const l = listeners.get(e.target);
-        if (l === undefined) continue;
+        if (l === undefined) {
+          continue;
+        }
         remember(e.target, l.key, e.boundingClientRect.height);
         l.on(e.isIntersecting);
       }
@@ -75,7 +84,9 @@ function createPassageWindow(host: Element): PassageWindow | null {
   );
   // A new column width reflows every passage: what was measured no longer holds.
   const resize = new ResizeObserver(() => {
-    if (host.clientWidth === width) return;
+    if (host.clientWidth === width) {
+      return;
+    }
     width = host.clientWidth;
     heights.clear();
   });
@@ -117,7 +128,9 @@ export function usePassageWindow(host: {
     typeof IntersectionObserver === 'undefined' ? null : undefined,
   );
   useLayoutEffect(() => {
-    if (host.current === null) return;
+    if (host.current === null) {
+      return;
+    }
     const w = createPassageWindow(host.current);
     setWin(w);
     return () => w?.dispose();
@@ -137,7 +150,9 @@ export function estimateHeight(
   // Inter Variable at 15px runs about 7.4px a character; lines are 24px.
   const lines = (chars: number, room: number) => Math.max(1, Math.ceil((chars * 7.4) / room));
   let h = 12 + (lead ? 32 : 22) * lines(d.entity.title.length, w);
-  if (d.entity.statement !== '') h += 6 + 22 * lines(d.entity.statement.length, w);
+  if (d.entity.statement !== '') {
+    h += 6 + 22 * lines(d.entity.statement.length, w);
+  }
   const groups = relationGroups(d).filter((g) => incoming || g.dir === 'out');
   // A relation line: the verb in a 104px column (above the references when narrow).
   const narrow = w < 480;
@@ -147,16 +162,22 @@ export function estimateHeight(
     const run = refs.reduce((n, k) => n + 28 + 7.4 * (graph.get(k)?.entity.title.length ?? 12), 0);
     h += 4 + 24 * (Math.ceil(run / room) + (narrow ? 1 : 0));
   }
-  if (groups.length > 0) h += 10;
+  if (groups.length > 0) {
+    h += 10;
+  }
   return Math.round(h);
 }
 
 /** Every string in a field's value, in order; named sets (error codes) by their keys too. */
 function strings(value: unknown, out: string[]): void {
   if (typeof value === 'string') {
-    if (value !== '') out.push(value);
+    if (value !== '') {
+      out.push(value);
+    }
   } else if (Array.isArray(value)) {
-    for (const v of value) strings(v, out);
+    for (const v of value) {
+      strings(v, out);
+    }
   } else if (typeof value === 'object' && value !== null) {
     for (const [k, v] of Object.entries(value)) {
       out.push(k);
@@ -181,11 +202,16 @@ export function searchText(
   const entity: Readonly<Record<string, unknown>> = d.entity;
   for (const { field, label } of passage(d, density).inline) {
     words.push(label);
-    if (field.startsWith('body.')) strings(spec[field.slice(5)], words);
-    else if (field in entity) strings(entity[field], words);
+    if (field.startsWith('body.')) {
+      strings(spec[field.slice(5)], words);
+    } else if (field in entity) {
+      strings(entity[field], words);
+    }
   }
   for (const g of relationGroups(d)) {
-    if (!incoming && g.dir === 'in') continue;
+    if (!incoming && g.dir === 'in') {
+      continue;
+    }
     const names = g.refs.map((k) => {
       const e = graph.get(k)?.entity;
       return e === undefined ? keyOf(k) : titleOf(e).text;
@@ -228,16 +254,25 @@ export function Windowed({
   const placeholder = useRef<HTMLDivElement>(null);
   const seek = useRef(false);
   useLayoutEffect(() => {
-    if (win == null) return;
+    if (win == null) {
+      return;
+    }
     const el = on ? document.getElementById(itemId(entityKey)) : placeholder.current;
-    if (el === null) return;
+    if (el === null) {
+      return;
+    }
     // Near the view already: mount before the first paint rather than a frame later.
-    if (!on && win.near(el)) setNear(true);
+    if (!on && win.near(el)) {
+      setNear(true);
+    }
     const stop = win.observe(el, entityKey, (next) => {
       // Focus inside keeps a passage mounted: a keyboard never loses its place.
       // A find-in-page match holds it until the browser has scrolled it into view.
-      if (next) seek.current = false;
-      else if (seek.current || el.contains(document.activeElement)) return;
+      if (next) {
+        seek.current = false;
+      } else if (seek.current || el.contains(document.activeElement)) {
+        return;
+      }
       startTransition(() => {
         setNear(next);
         // Leaving: the placeholder holds the height the passage had.
@@ -248,7 +283,9 @@ export function Windowed({
         }
       });
     });
-    if (on) return stop;
+    if (on) {
+      return stop;
+    }
     // A find-in-page match in the placeholder: mount the passage it belongs to, now.
     const found = () => {
       seek.current = true;
@@ -260,7 +297,9 @@ export function Windowed({
       stop();
     };
   }, [win, on, entityKey]);
-  if (on) return children;
+  if (on) {
+    return children;
+  }
   return (
     <div
       ref={(el) => {

@@ -1,10 +1,10 @@
 // Pure-JS in-memory WASI runner for `ael-wasm.wasm`.
 // Shared between the browser Web Worker (`wasm.worker.ts`) and Node/Vitest tests.
+import type { Inode } from '@bjorn3/browser_wasi_shim';
 import {
   ConsoleStdout,
   Directory,
   File,
-  type Inode,
   OpenFile,
   PreopenDirectory,
   WASI,
@@ -22,12 +22,16 @@ function buildDirectoryTree(files: Record<string, Uint8Array>): Map<string, Inod
       .replace(/^\/+/, '')
       .split('/')
       .filter((part) => part.length > 0);
-    if (parts.length === 0) continue;
+    if (parts.length === 0) {
+      continue;
+    }
 
     let current = root;
     for (let i = 0; i < parts.length - 1; i++) {
       const segment = parts[i];
-      if (segment === undefined) continue;
+      if (segment === undefined) {
+        continue;
+      }
       const existing = current.get(segment);
       let dir: Directory;
       if (existing instanceof Directory) {
@@ -48,7 +52,9 @@ function buildDirectoryTree(files: Record<string, Uint8Array>): Map<string, Inod
 
 function concatChunks(chunks: readonly Uint8Array[]): Uint8Array {
   let total = 0;
-  for (const chunk of chunks) total += chunk.byteLength;
+  for (const chunk of chunks) {
+    total += chunk.byteLength;
+  }
   const out = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
@@ -80,8 +86,12 @@ export async function runWasmCompiler(
   const workspaceDir = new PreopenDirectory('/workspace', buildDirectoryTree(files));
 
   const args = ['ael-wasm', '/workspace'];
-  if (meta.branch) args.push('--branch', meta.branch);
-  if (meta.sha) args.push('--sha', meta.sha);
+  if (meta.branch) {
+    args.push('--branch', meta.branch);
+  }
+  if (meta.sha) {
+    args.push('--sha', meta.sha);
+  }
 
   const wasi = new WASI(args, [], [stdin, stdout, stderr, workspaceDir], { debug: false });
   const instance = await WebAssembly.instantiate(module, {

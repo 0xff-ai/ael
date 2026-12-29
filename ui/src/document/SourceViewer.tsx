@@ -8,16 +8,8 @@ import type { ThemedToken } from '@pierre/highlights/core';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import {
-  type MouseEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type { MouseEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   anchorsQuery,
@@ -30,24 +22,16 @@ import { anchoredKeys } from '../ael/graph';
 import { layerOf, parseKey } from '../ael/keys';
 import { carried, navigateToEntity, placeForView, shellSearch } from '../ael/search';
 import { Note, Ref, RuleMark, Stamp, useScope } from '../atoms';
-import {
-  type AelLineMeta,
-  type AelLink,
-  analyzeAelLines,
-  leadingSpaces,
-  structuralBreaks,
-} from './aelHighlight';
+import type { AelLineMeta, AelLink } from './aelHighlight';
+import { analyzeAelLines, leadingSpaces, structuralBreaks } from './aelHighlight';
 import { grammarOf, tokenize } from './highlight';
 import { tokenStyle } from './SourceSnippet';
+import type { LineRange, SourceAnchor, SourceFinding, SourceRow } from './sourceModel';
 import {
   clampRange,
   clickRange,
   displayLines,
-  type LineRange,
   lineHash,
-  type SourceAnchor,
-  type SourceFinding,
-  type SourceRow,
   sourceAnchors,
   sourceFindings,
   sourceRows,
@@ -64,9 +48,13 @@ const KIND_LABEL = { code: 'Code', verifier: 'Verifier' } as const;
 const capitalize = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 function aelLinkTitle(link: AelLink): string {
-  if (link.kind === 'file') return `Open ${link.path}`;
+  if (link.kind === 'file') {
+    return `Open ${link.path}`;
+  }
   const parsed = parseKey(link.key);
-  if (parsed === null) return link.key;
+  if (parsed === null) {
+    return link.key;
+  }
   const layer = capitalize(layerOf(parsed.kind));
   const kind = capitalize(parsed.kind);
   return `${kind} (${layer}) — ${parsed.id}`;
@@ -77,13 +65,17 @@ function useFileTokens(file: string, lines: readonly string[] | undefined) {
   const [result, setResult] = useState<{ lines: readonly string[]; tokens: ThemedToken[][] }>();
   const grammar = grammarOf(file);
   useEffect(() => {
-    if (grammar === undefined || lines === undefined || lines.length === 0) return;
+    if (grammar === undefined || lines === undefined || lines.length === 0) {
+      return;
+    }
     let live = true;
     // After the plain lines have painted.
     const frame = requestAnimationFrame(() => {
       void tokenize(grammar, lines.join('\n'))
         .then((tokens) => {
-          if (live) setResult({ lines, tokens });
+          if (live) {
+            setResult({ lines, tokens });
+          }
         })
         .catch(() => {});
     });
@@ -108,7 +100,9 @@ interface SourceViewerProps {
 
 export function SourceViewer({ ws, file, range, onRange, embedded = false }: SourceViewerProps) {
   const source = useQuery(fullSourceQuery(ws, file));
-  if (source.isPending) return <SourceFrame label={file} embedded={embedded} />;
+  if (source.isPending) {
+    return <SourceFrame label={file} embedded={embedded} />;
+  }
   if (source.isError) {
     const missing = source.error instanceof ApiError && source.error.code === NO_SNAPSHOT_SOURCE;
     return (
@@ -207,7 +201,9 @@ function Loaded({
         });
         return;
       }
-      if (graph.get(link.key) === undefined) return;
+      if (graph.get(link.key) === undefined) {
+        return;
+      }
       navigateToEntity(navigate, {
         ws,
         key: link.key,
@@ -225,7 +221,9 @@ function Loaded({
   const [paneWidth, setPaneWidth] = useState(0);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el === null) return;
+    if (el === null) {
+      return;
+    }
     setPaneWidth(el.clientWidth);
     const observer = new ResizeObserver(() => setPaneWidth(el.clientWidth));
     observer.observe(el);
@@ -237,8 +235,12 @@ function Loaded({
     getScrollElement: () => scroller.current,
     estimateSize: (i) => {
       const row = model.rows[i];
-      if (row?.type === 'band') return 28 + row.anchors.length * 40;
-      if (row?.type === 'finding') return 32 * row.findings.length;
+      if (row?.type === 'band') {
+        return 28 + row.anchors.length * 40;
+      }
+      if (row?.type === 'finding') {
+        return 32 * row.findings.length;
+      }
       return LINE;
     },
     overscan: 24,
@@ -261,11 +263,15 @@ function Loaded({
   const reveal = useRef(() => {});
   reveal.current = () => {
     const pane = scroller.current;
-    if (start === undefined || pane === null) return;
+    if (start === undefined || pane === null) {
+      return;
+    }
     const index = model.rowOf[start] ?? 0;
     const at = virtualizer.getVirtualItems().find((v) => v.index === index);
     const top = pane.scrollTop;
-    if (at !== undefined && at.start >= top && at.end <= top + pane.clientHeight) return;
+    if (at !== undefined && at.start >= top && at.end <= top + pane.clientHeight) {
+      return;
+    }
     const lead = model.rows[index - 1];
     const target = lead?.type === 'band' && lead.line === start ? index - 1 : index;
     virtualizer.scrollToIndex(target, { align: 'start' });
@@ -273,20 +279,26 @@ function Loaded({
   const here = selected === null ? undefined : lineHash(selected);
   useEffect(() => {
     void start;
-    if (here !== undefined && here === picked.current) return;
+    if (here !== undefined && here === picked.current) {
+      return;
+    }
     touched.current = false;
     reveal.current();
   }, [start, here]);
   useEffect(() => {
     void model;
-    if (!touched.current) reveal.current();
+    if (!touched.current) {
+      reveal.current();
+    }
   }, [model]);
   const router = useRouter();
   useEffect(
     () =>
       router.subscribe('onRendered', (event) => {
         const to = event.toLocation.hash;
-        if (event.fromLocation?.hash === to || to === picked.current) return;
+        if (event.fromLocation?.hash === to || to === picked.current) {
+          return;
+        }
         reveal.current();
       }),
     [router],
@@ -299,14 +311,20 @@ function Loaded({
   };
   useEffect(() => {
     const pane = scroller.current;
-    if (pane === null) return;
+    if (pane === null) {
+      return;
+    }
     const touch = () => {
       touched.current = true;
     };
     const events = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
-    for (const e of events) pane.addEventListener(e, touch, { passive: true });
+    for (const e of events) {
+      pane.addEventListener(e, touch, { passive: true });
+    }
     return () => {
-      for (const e of events) pane.removeEventListener(e, touch);
+      for (const e of events) {
+        pane.removeEventListener(e, touch);
+      }
     };
   }, []);
   const items = virtualizer.getVirtualItems();
@@ -335,7 +353,9 @@ function Loaded({
         >
           {items.map((v) => {
             const row = model.rows[v.index];
-            if (row === undefined) return null;
+            if (row === undefined) {
+              return null;
+            }
             const meta = row.type === 'line' ? aelMeta?.[row.line - 1] : undefined;
             return (
               <div
@@ -389,7 +409,9 @@ function Toolbar({
 }) {
   const [copied, setCopied] = useState<'link' | 'lines'>();
   useEffect(() => {
-    if (copied === undefined) return;
+    if (copied === undefined) {
+      return;
+    }
     const timer = setTimeout(() => setCopied(undefined), 1400);
     return () => clearTimeout(timer);
   }, [copied]);
@@ -468,9 +490,12 @@ function Row({
   onPick,
   onLink,
 }: RowProps) {
-  if (row.type === 'band') return <Band anchors={row.anchors} paneWidth={paneWidth} />;
-  if (row.type === 'finding')
+  if (row.type === 'band') {
+    return <Band anchors={row.anchors} paneWidth={paneWidth} />;
+  }
+  if (row.type === 'finding') {
     return <Findings findings={row.findings} paneWidth={paneWidth} cover={cover > 0} />;
+  }
   const bg = selected ? 'bg-selection' : 'bg-ground';
   const indent = wrap ? Math.min(20, leadingSpaces(text)) : 0;
   const links = meta?.links;

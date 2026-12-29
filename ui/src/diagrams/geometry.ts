@@ -2,9 +2,11 @@
 // strokes, filled or outlined rectangles, and label boxes that HTML fills with refs, text and
 // plates. Coordinates are CSS px from the drawing's top-left corner.
 import type { Graph } from '../ael/graph';
-import { type EntityKey, keyOf, type Layer } from '../ael/keys';
+import type { EntityKey, Layer } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import { titleOf } from '../ael/title';
-import { LINE, type Measure, type TypeRole } from './measure';
+import type { Measure, TypeRole } from './measure';
+import { LINE } from './measure';
 
 export interface Point {
   x: number;
@@ -63,7 +65,9 @@ const REF_ICON = 19;
 /** One-line width of `<Ref entityKey>` as the atom renders it in `graph`. */
 export function refWidth(key: EntityKey, graph: Graph, measure: Measure): number {
   const detail = graph.get(key);
-  if (detail === undefined) return Math.ceil(measure(keyOf(key), 'mono'));
+  if (detail === undefined) {
+    return Math.ceil(measure(keyOf(key), 'mono'));
+  }
   const title = titleOf(detail.entity);
   return Math.ceil(REF_ICON + measure(title.text, title.mono ? 'mono' : 'strong'));
 }
@@ -114,7 +118,9 @@ export function wrap(text: string, role: TypeRole, maxW: number, measure: Measur
       line = joined;
       continue;
     }
-    if (line !== '') lines.push(line);
+    if (line !== '') {
+      lines.push(line);
+    }
     line = '';
     for (const ch of word) {
       if (line !== '' && !fits(line + ch)) {
@@ -124,7 +130,9 @@ export function wrap(text: string, role: TypeRole, maxW: number, measure: Measur
       line += ch;
     }
   }
-  if (line !== '' || lines.length === 0) lines.push(line);
+  if (line !== '' || lines.length === 0) {
+    lines.push(line);
+  }
   return lines;
 }
 
@@ -227,8 +235,16 @@ export function extent(
     right = Math.max(right, x);
     bottom = Math.max(bottom, y);
   };
-  for (const s of parts.strokes) for (const p of s) grow(p.x, p.y);
-  for (const r of parts.rects) grow(r.box.x + r.box.w, r.box.y + r.box.h);
-  for (const l of parts.labels) grow(l.box.x + l.box.w, l.box.y + l.box.h);
+  for (const s of parts.strokes) {
+    for (const p of s) {
+      grow(p.x, p.y);
+    }
+  }
+  for (const r of parts.rects) {
+    grow(r.box.x + r.box.w, r.box.y + r.box.h);
+  }
+  for (const l of parts.labels) {
+    grow(l.box.x + l.box.w, l.box.y + l.box.h);
+  }
   return { width: Math.ceil(right), height: Math.ceil(bottom) };
 }

@@ -46,21 +46,29 @@ const workerError = (message: string, options?: ErrorOptions) =>
   new ApiError(500, 'wasm_worker_error', message, options);
 
 function getWorker(): Worker {
-  if (workerInstance !== undefined) return workerInstance;
+  if (workerInstance !== undefined) {
+    return workerInstance;
+  }
   const worker = new Worker(new URL('./wasm.worker.ts', import.meta.url), {
     type: 'module',
   });
   // A crashed worker, or one whose reply could not be deserialized, may never answer: reject
   // every pending request and retire it, so the next compilation starts a fresh one.
   const retire = (error: ApiError) => {
-    for (const pending of inflight.values()) pending.reject(error);
+    for (const pending of inflight.values()) {
+      pending.reject(error);
+    }
     inflight.clear();
     worker.terminate();
-    if (workerInstance === worker) workerInstance = undefined;
+    if (workerInstance === worker) {
+      workerInstance = undefined;
+    }
   };
   worker.addEventListener('message', (event: MessageEvent<WasmWorkerResponse>) => {
     const pending = inflight.get(event.data.id);
-    if (!pending) return;
+    if (!pending) {
+      return;
+    }
     inflight.delete(event.data.id);
     if (event.data.ok) {
       pending.resolve(event.data.bundle);

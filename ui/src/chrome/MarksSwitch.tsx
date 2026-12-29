@@ -2,9 +2,11 @@
 // Explorer where the top bar is compact.
 import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
-import { GitDiffIcon, HeartbeatIcon, type Icon, PushPinSimpleIcon } from '@phosphor-icons/react';
+import type { Icon } from '@phosphor-icons/react';
+import { GitDiffIcon, HeartbeatIcon, PushPinSimpleIcon } from '@phosphor-icons/react';
 import { staticDemo } from '../ael/api';
-import { MARK_LABEL, MARKS, type Mark } from '../ael/search';
+import type { Mark } from '../ael/search';
+import { MARK_LABEL, MARKS } from '../ael/search';
 import { SWITCH_NAME } from './controls';
 
 const availableMarks = staticDemo ? MARKS.filter((mark) => mark !== 'diff') : MARKS;
@@ -40,7 +42,9 @@ export function MarksSwitch({
         onValueChange={(value) => {
           for (const m of availableMarks) {
             const next = value.includes(m);
-            if (next !== marks.on.has(m)) marks.onToggle(m, next);
+            if (next !== marks.on.has(m)) {
+              marks.onToggle(m, next);
+            }
           }
         }}
         className={`flex items-center gap-px border p-px ${onBar ? 'border-on-bar-secondary' : 'border-resting'}`}

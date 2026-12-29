@@ -7,9 +7,15 @@ const repoRoot = join(import.meta.dirname, '../../..');
 const schemaRoot = join(repoRoot, 'schema');
 
 function namespaceForSchemaFile(relPath: string): string {
-  if (relPath.startsWith('ael/change/')) return 'change';
-  if (relPath.startsWith('ael/impl/')) return 'impl';
-  if (relPath.startsWith('packs/security/')) return 'security';
+  if (relPath.startsWith('ael/change/')) {
+    return 'change';
+  }
+  if (relPath.startsWith('ael/impl/')) {
+    return 'impl';
+  }
+  if (relPath.startsWith('packs/security/')) {
+    return 'security';
+  }
   return 'ael';
 }
 
@@ -30,7 +36,9 @@ describe('AEL TextMate grammar schema coverage', () => {
 
     for (const rel of files) {
       // `ael/base.k` declares abstract/type-annotation base schemas (`Ref`, `*Ref`, `Entity`, `Bind`, `Documented`).
-      if (rel === 'ael/base.k' || rel === 'ael/ref/ref.k') continue;
+      if (rel === 'ael/base.k' || rel === 'ael/ref/ref.k') {
+        continue;
+      }
       const ns = namespaceForSchemaFile(rel);
       const src = readFileSync(join(schemaRoot, rel), 'utf8');
       for (const m of src.matchAll(/^schema ([A-Z][A-Za-z0-9_]*)\b/gm)) {

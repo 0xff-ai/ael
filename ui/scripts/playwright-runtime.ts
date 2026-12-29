@@ -21,7 +21,9 @@ export function createRuntimeDir(): string {
 /** Remove the runtime dir `createRuntimeDir` made, with the socket and files inside it. */
 export function removeRuntimeDir(): void {
   const dir = process.env[ENV];
-  if (dir === undefined) return;
+  if (dir === undefined) {
+    return;
+  }
   delete process.env[ENV];
   rmSync(dir, { recursive: true, force: true });
 }

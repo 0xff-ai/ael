@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { ZodType } from 'zod';
-import { buildGraph, type Graph } from '../ael/graph';
+import type { Graph } from '../ael/graph';
+import { buildGraph } from '../ael/graph';
 import { GraphReport } from '../ael/schema';
 
 export { WORKSPACES } from './globalSetup';

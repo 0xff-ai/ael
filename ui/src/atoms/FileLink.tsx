@@ -25,11 +25,15 @@ export function FileLink({
 }) {
   const scope = useOptionalScope();
   const text = <Path className={className} path={path} suffix={suffix} />;
-  if (scope === null || scope.links === 'inert') return text;
+  if (scope === null || scope.links === 'inert') {
+    return text;
+  }
   const { ws, onJump } = scope;
   const look = 'text-left hover:underline hover:decoration-accent hover:underline-offset-[3px]';
   if (pattern && isGlobPattern(path)) {
-    if (onJump === undefined) return text;
+    if (onJump === undefined) {
+      return text;
+    }
     const prefix = globPrefix(path);
     return (
       <button

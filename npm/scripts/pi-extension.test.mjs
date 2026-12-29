@@ -3,15 +3,25 @@
 // context. Run: AEL_BIN=target/debug/ael node npm/scripts/pi-extension.test.mjs
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { createAelExtension } from '../pi-ael/ael.ts';
 
-if (!process.env.AEL_BIN) throw new Error('Set AEL_BIN to an ael binary (cargo build --bin ael).');
+if (!process.env.AEL_BIN) {
+  throw new Error('Set AEL_BIN to an ael binary (cargo build --bin ael).');
+}
 const bin = resolve(process.env.AEL_BIN);
 
 const CALLER = 'src/caller/index.ts';
@@ -63,8 +73,12 @@ function repository(name, { spec }) {
   write(root, CALLER, CLEAN);
   write(root, 'src/legacy/index.ts', 'export const legacy = true;\n');
   if (spec) {
-    write(root, '.ael/kcl.mod', '[package]\nname = "fixture"\nedition = "v0.13.3"\nversion = "0.1.0"\n\n'
-      + '[dependencies]\nael = { path = ".gen/ael" }\npacks = { path = ".gen/packs" }\n');
+    write(
+      root,
+      '.ael/kcl.mod',
+      '[package]\nname = "fixture"\nedition = "v0.13.3"\nversion = "0.1.0"\n\n' +
+        '[dependencies]\nael = { path = ".gen/ael" }\npacks = { path = ".gen/packs" }\n',
+    );
     write(root, '.ael/.gitignore', '.gen/\n');
     write(root, '.ael/system.k', SPEC);
   }
@@ -77,40 +91,64 @@ const repo = repository('spec', { spec: true });
 
 // pi.exec reports a process that cannot start as a failed run (exit 1, the error in stderr), and
 // a process it killed at its timeout or on abort as `killed`. `timeoutCapMs` shortens the timeout.
-const exec = (calls, timeoutCapMs = Infinity) => (command, args, options) => {
-  calls.push({ command, args });
-  const timeout = Math.min(options.timeout, timeoutCapMs);
-  const { signal } = options;
-  return new Promise((done) => {
-    execFile(command, args, { cwd: options.cwd, timeout, signal, env: aelEnv }, (error, stdout, stderr) => {
-      if (error === null) done({ stdout, stderr, code: 0, killed: false, truncated: false });
-      else if (typeof error.code === 'number') done({ stdout, stderr, code: error.code, killed: false, truncated: false });
-      else if (error.killed || signal?.aborted) done({ stdout, stderr, code: 143, killed: true, truncated: false });
-      else done({ stdout, stderr: error.message, code: 1, killed: false, truncated: false });
+const exec =
+  (calls, timeoutCapMs = Infinity) =>
+  (command, args, options) => {
+    calls.push({ command, args });
+    const timeout = Math.min(options.timeout, timeoutCapMs);
+    const { signal } = options;
+    return new Promise((done) => {
+      execFile(
+        command,
+        args,
+        { cwd: options.cwd, timeout, signal, env: aelEnv },
+        (error, stdout, stderr) => {
+          if (error === null) {
+            done({ stdout, stderr, code: 0, killed: false, truncated: false });
+          } else if (typeof error.code === 'number') {
+            done({ stdout, stderr, code: error.code, killed: false, truncated: false });
+          } else if (error.killed || signal?.aborted) {
+            done({ stdout, stderr, code: 143, killed: true, truncated: false });
+          } else {
+            done({ stdout, stderr: error.message, code: 1, killed: false, truncated: false });
+          }
+        },
+      );
     });
-  });
-};
+  };
 
 /** Temporarily override process.env keys for the duration of `fn`. */
 async function withEnv(overrides, fn) {
   const previous = new Map();
   for (const [key, value] of Object.entries(overrides)) {
     previous.set(key, process.env[key]);
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
   }
   try {
     return await fn();
   } finally {
     for (const [key, value] of previous.entries()) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
     }
   }
 }
 
 /** One loaded extension: its handlers, recorded exec calls, and notices. */
-function load({ install = { bin }, session, cwd = repo, timeoutCapMs = Infinity, hasUI = true } = {}) {
+function load({
+  install = { bin },
+  session,
+  cwd = repo,
+  timeoutCapMs = Infinity,
+  hasUI = true,
+} = {}) {
   const handlers = new Map();
   const notices = [];
   const calls = [];
@@ -133,7 +171,12 @@ async function session(name, options = {}) {
 }
 
 async function start(pi) {
-  const event = { messageType: 'user', prompt: 'go', systemPrompt: '', systemPromptOptions: { sections: {} } };
+  const event = {
+    messageType: 'user',
+    prompt: 'go',
+    systemPrompt: '',
+    systemPromptOptions: { sections: {} },
+  };
   await pi.fire('before_agent_start', event);
   return event.systemPromptOptions.sections;
 }
@@ -144,11 +187,22 @@ function finalText(response) {
   return response.content.at(-1).text;
 }
 
-const result = (toolName, toolCallId, extra = {}) =>
-  ({ toolName, toolCallId, input: {}, content: [{ type: 'text', text: 'tool output' }], isError: false, ...extra });
+const result = (toolName, toolCallId, extra = {}) => ({
+  toolName,
+  toolCallId,
+  input: {},
+  content: [{ type: 'text', text: 'tool output' }],
+  isError: false,
+  ...extra,
+});
 
 // As in pi: the run ends on an assistant message, so only an added entry makes it continuable.
-const settle = { entries: [], continue: false, outcome: 'completed', context: { canContinue: false } };
+const settle = {
+  entries: [],
+  continue: false,
+  outcome: 'completed',
+  context: { canContinue: false },
+};
 
 test('default noMap keeps the system map out of clean sessions and seeds once', async () => {
   write(repo, CALLER, CLEAN);
@@ -263,7 +317,10 @@ ael.Term {
 
   const healthy = join(scratch, 'compact-healthy');
   const flaky = join(scratch, 'compact-flaky-ael');
-  writeFileSync(flaky, `#!/bin/sh\n[ -e '${healthy}' ] && exec '${bin}' "$@"\necho unavailable >&2; exit 2\n`);
+  writeFileSync(
+    flaky,
+    `#!/bin/sh\n[ -e '${healthy}' ] && exec '${bin}' "$@"\necho unavailable >&2; exit 2\n`,
+  );
   chmodSync(flaky, 0o755);
   writeFileSync(healthy, '');
 
@@ -287,7 +344,11 @@ ael.Term {
   rmSync(healthy);
   await pi.fire('session_compact', {});
   const fallback = (await start(pi)).ael_system_map;
-  assert.equal(fallback, after, 'transient refresh failure keeps prior cached map after compaction');
+  assert.equal(
+    fallback,
+    after,
+    'transient refresh failure keeps prior cached map after compaction',
+  );
   assert.equal(pi.calls.length, 3);
   assert.equal(pi.notices.length, 1);
 });
@@ -300,10 +361,17 @@ test('a write that adds a forbidden import gets the error in its tool result', a
   const text = finalText(await pi.fire('tool_result', result('write', 'w2')));
   assert.match(text, /^ael check: 1 new error\./);
   assert.match(text, /arch\/forbidden-dep/);
-  assert.equal(await pi.fire('tool_result', result('read', 'r1')), undefined, 'a read runs no check');
+  assert.equal(
+    await pi.fire('tool_result', result('read', 'r1')),
+    undefined,
+    'a read runs no check',
+  );
 
   write(repo, CALLER, CLEAN);
-  assert.match(finalText(await pi.fire('tool_result', result('edit', 'e1'))), /resolved arch\/forbidden-dep/);
+  assert.match(
+    finalText(await pi.fire('tool_result', result('edit', 'e1'))),
+    /resolved arch\/forbidden-dep/,
+  );
 });
 
 test('common mutating tools trigger checks, str_replace_editor view is skipped, and custom tools extend the set', async () => {
@@ -325,13 +393,18 @@ test('common mutating tools trigger checks, str_replace_editor view is skipped, 
   write(repo, CALLER, FORBIDDEN);
   const editorPi = await session('str-replace-view');
   assert.equal(
-    await editorPi.fire('tool_result', result('str_replace_editor', 'v1', { input: { command: 'view' } })),
+    await editorPi.fire(
+      'tool_result',
+      result('str_replace_editor', 'v1', { input: { command: 'view' } }),
+    ),
     undefined,
     'str_replace_editor view is read-only',
   );
   assert.equal(editorPi.calls.length, 0);
 
-  const optionPi = await session('custom-option', { install: { bin, mutatingTools: ['custom_patch'] } });
+  const optionPi = await session('custom-option', {
+    install: { bin, mutatingTools: ['custom_patch'] },
+  });
   assert.match(
     finalText(await optionPi.fire('tool_result', result('custom_patch', 'c1'))),
     /arch\/forbidden-dep/,
@@ -354,7 +427,10 @@ test('a codemode script gets one check in its own result, not in its nested call
   write(repo, CALLER, FORBIDDEN);
   const nested = { parentToolCallId: 'script' };
   assert.equal(await pi.fire('tool_result', result('apply_patch', 'script/1', nested)), undefined);
-  assert.match(finalText(await pi.fire('tool_result', result('codemode', 'script'))), /arch\/forbidden-dep/);
+  assert.match(
+    finalText(await pi.fire('tool_result', result('codemode', 'script'))),
+    /arch\/forbidden-dep/,
+  );
   write(repo, CALLER, CLEAN);
 });
 
@@ -373,12 +449,19 @@ test('open errors continue the run once, then only notify until the next run', a
   assert.match(pi.notices[0].message, /not blocking again/);
 
   await start(pi);
-  assert.equal((await pi.fire('agent_before_settle', settle)).continue, true, 'a new run blocks again');
+  assert.equal(
+    (await pi.fire('agent_before_settle', settle)).continue,
+    true,
+    'a new run blocks again',
+  );
   write(repo, CALLER, CLEAN);
 });
 
 test('a hook that cannot run fails open with one warning, keeps a cached map, and warns again after recovery', async () => {
-  const missing = load({ install: { bin: join(scratch, 'missing-ael'), noMap: false }, session: 'broken' });
+  const missing = load({
+    install: { bin: join(scratch, 'missing-ael'), noMap: false },
+    session: 'broken',
+  });
   await missing.fire('session_start', { reason: 'startup' });
   assert.equal((await start(missing)).ael_system_map, undefined);
   assert.equal(await missing.fire('tool_result', result('write', 'w1')), undefined);
@@ -389,7 +472,10 @@ test('a hook that cannot run fails open with one warning, keeps a cached map, an
   write(repo, CALLER, CLEAN);
   const healthy = join(scratch, 'healthy');
   const flaky = join(scratch, 'flaky-ael');
-  writeFileSync(flaky, `#!/bin/sh\n[ -e '${healthy}' ] && exec '${bin}' "$@"\necho broken >&2; exit 3\n`);
+  writeFileSync(
+    flaky,
+    `#!/bin/sh\n[ -e '${healthy}' ] && exec '${bin}' "$@"\necho broken >&2; exit 3\n`,
+  );
   chmodSync(flaky, 0o755);
   const recovering = await session('flaky', { install: { bin: flaky, noMap: false } });
   assert.equal((await start(recovering)).ael_system_map, undefined);
@@ -398,7 +484,11 @@ test('a hook that cannot run fails open with one warning, keeps a cached map, an
   const map = (await start(recovering)).ael_system_map;
   assert.match(map, /# System map/, 'a transient startup failure retries on the next run');
   rmSync(healthy);
-  assert.equal((await start(recovering)).ael_system_map, map, 'a later outage keeps the cached system map stable');
+  assert.equal(
+    (await start(recovering)).ael_system_map,
+    map,
+    'a later outage keeps the cached system map stable',
+  );
   assert.equal(await recovering.fire('tool_result', result('write', 'w1')), undefined);
   assert.equal(recovering.notices.length, 2, 'a new failure after a success warns again');
   assert.match(recovering.notices[1].message, /exited 3: broken$/);
@@ -441,11 +531,18 @@ test('AEL_PI_DISABLE and AEL_PI_NO_MAP opt subagents out cleanly', async () => {
     assert.equal(noMap.calls.length, 1, 'no-map still seeds session state once');
     assert.ok(!noMap.calls[0].args.includes('--include-map'));
     write(repo, CALLER, FORBIDDEN);
-    assert.match(finalText(await noMap.fire('tool_result', result('write', 'w1'))), /arch\/forbidden-dep/);
+    assert.match(
+      finalText(await noMap.fire('tool_result', result('write', 'w1'))),
+      /arch\/forbidden-dep/,
+    );
     assert.equal((await noMap.fire('agent_before_settle', settle)).continue, true);
     assert.equal(await noMap.fire('agent_before_settle', settle), undefined);
     await start(noMap);
-    assert.equal((await noMap.fire('agent_before_settle', settle)).continue, true, 'before_agent_start still resets stopHookActive');
+    assert.equal(
+      (await noMap.fire('agent_before_settle', settle)).continue,
+      true,
+      'before_agent_start still resets stopHookActive',
+    );
   });
 
   write(repo, CALLER, CLEAN);
@@ -459,7 +556,10 @@ test('AEL_PI_DISABLE and AEL_PI_NO_MAP opt subagents out cleanly', async () => {
   assert.equal(optNoMap.calls.length, 1);
   assert.ok(!optNoMap.calls[0].args.includes('--include-map'));
   write(repo, CALLER, FORBIDDEN);
-  assert.match(finalText(await optNoMap.fire('tool_result', result('write', 'w1'))), /arch\/forbidden-dep/);
+  assert.match(
+    finalText(await optNoMap.fire('tool_result', result('write', 'w1'))),
+    /arch\/forbidden-dep/,
+  );
 
   write(repo, CALLER, CLEAN);
 });
@@ -468,7 +568,10 @@ test('a second instance in the same session stays silent until the first one shu
   write(repo, CALLER, FORBIDDEN);
   const first = await session('twice', { install: { bin, noMap: false } });
   const second = await session('twice', { install: { bin, noMap: false } });
-  assert.match(finalText(await first.fire('tool_result', result('write', 'w1'))), /arch\/forbidden-dep/);
+  assert.match(
+    finalText(await first.fire('tool_result', result('write', 'w1'))),
+    /arch\/forbidden-dep/,
+  );
   assert.equal(await second.fire('tool_result', result('write', 'w2')), undefined);
   assert.equal((await start(second)).ael_system_map, undefined);
 
@@ -528,7 +631,9 @@ test('release staging ships the extension as its own package', () => {
     write(binaries, `${target}/${bin}`, '#!/bin/sh\n');
   }
   const stage = fileURLToPath(new URL('./stage-packages.mjs', import.meta.url));
-  execFileSync(process.execPath, [stage, '--version', '1.2.3', '--binaries-dir', binaries], { cwd: work });
+  execFileSync(process.execPath, [stage, '--version', '1.2.3', '--binaries-dir', binaries], {
+    cwd: work,
+  });
   const dir = join(work, 'dist', 'npm', 'pi-ael');
   const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
   assert.equal(manifest.name, '@0xff-ai/pi-ael');

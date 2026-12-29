@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
-import { Command } from 'commander';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Command } from 'commander';
 import semver from 'semver';
 
 const REPO = '0xff-ai/ael';
@@ -54,7 +54,9 @@ export function validateReleaseFiles(params: {
     return errors;
   }
 
-  const parsedCargo = Bun.TOML.parse(cargoToml) as { workspace?: { package?: { version?: string } } };
+  const parsedCargo = Bun.TOML.parse(cargoToml) as {
+    workspace?: { package?: { version?: string } };
+  };
   const cargoVersion = parsedCargo.workspace?.package?.version;
   if (cargoVersion !== version) {
     errors.push(`Cargo.toml has ${cargoVersion ?? '<missing>'}, expected ${version}`);
@@ -65,17 +67,23 @@ export function validateReleaseFiles(params: {
     optionalDependencies?: Record<string, string>;
   };
   if (pkg.version !== version) {
-    errors.push(`npm/ael/package.json version is ${pkg.version ?? '<missing>'}, expected ${version}`);
+    errors.push(
+      `npm/ael/package.json version is ${pkg.version ?? '<missing>'}, expected ${version}`,
+    );
   }
   for (const [dep, depVer] of Object.entries(pkg.optionalDependencies ?? {})) {
     if (depVer !== version) {
-      errors.push(`npm/ael/package.json optionalDependencies.${dep} is ${depVer}, expected ${version}`);
+      errors.push(
+        `npm/ael/package.json optionalDependencies.${dep} is ${depVer}, expected ${version}`,
+      );
     }
   }
   if (piPackageJson !== undefined) {
     const piPkg = JSON.parse(piPackageJson) as { version?: string };
     if (piPkg.version !== version) {
-      errors.push(`npm/pi-ael/package.json version is ${piPkg.version ?? '<missing>'}, expected ${version}`);
+      errors.push(
+        `npm/pi-ael/package.json version is ${piPkg.version ?? '<missing>'}, expected ${version}`,
+      );
     }
   }
 
@@ -92,7 +100,9 @@ export function validateReleaseFiles(params: {
     errors.push(`Missing release heading "## [${version}] - YYYY-MM-DD" in CHANGELOG.md`);
   }
   if (!changelog.includes(`[${version}]: https://github.com/${REPO}/compare/`)) {
-    errors.push(`Missing compare link "[${version}]: https://github.com/${REPO}/compare/..." in CHANGELOG.md`);
+    errors.push(
+      `Missing compare link "[${version}]: https://github.com/${REPO}/compare/..." in CHANGELOG.md`,
+    );
   }
   if (!changelog.includes(`[Unreleased]: https://github.com/${REPO}/compare/v${version}...HEAD`)) {
     errors.push(`Missing updated [Unreleased] compare link for v${version}...HEAD in CHANGELOG.md`);
@@ -132,19 +142,28 @@ function prepareRelease(root: string): void {
   const branch = capture(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], root).stdout.trim();
   const status = capture(['git', 'status', '--porcelain'], root).stdout.trim();
   runInherited(['git', 'fetch', '--tags', 'origin'], root);
-  const aheadBehind = capture(['git', 'rev-list', '--left-right', '--count', 'HEAD...origin/main'], root).stdout.trim();
+  const aheadBehind = capture(
+    ['git', 'rev-list', '--left-right', '--count', 'HEAD...origin/main'],
+    root,
+  ).stdout.trim();
 
   const tags = capture(['git', 'tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*', '--sort=-v:refname'], root)
     .stdout.trim()
     .split('\n')
     .filter(Boolean);
-  const prevTag = tags.find(tag => /^v\d+\.\d+\.\d+$/.test(tag)) ?? '';
+  const prevTag = tags.find((tag) => /^v\d+\.\d+\.\d+$/.test(tag)) ?? '';
 
   const cargoToml = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
-  const parsedCargo = Bun.TOML.parse(cargoToml) as { workspace?: { package?: { version?: string } } };
+  const parsedCargo = Bun.TOML.parse(cargoToml) as {
+    workspace?: { package?: { version?: string } };
+  };
   const cargoVersion = parsedCargo.workspace?.package?.version ?? '<missing>';
-  const npmPkg = JSON.parse(fs.readFileSync(path.join(root, 'npm/ael/package.json'), 'utf8')) as { version: string };
-  const piPkg = JSON.parse(fs.readFileSync(path.join(root, 'npm/pi-ael/package.json'), 'utf8')) as { version: string };
+  const npmPkg = JSON.parse(fs.readFileSync(path.join(root, 'npm/ael/package.json'), 'utf8')) as {
+    version: string;
+  };
+  const piPkg = JSON.parse(fs.readFileSync(path.join(root, 'npm/pi-ael/package.json'), 'utf8')) as {
+    version: string;
+  };
 
   console.log('## Pre-flight');
   console.log(`- branch: ${branch}${branch === 'main' ? '' : ' (WARNING: not main)'}`);
@@ -158,7 +177,9 @@ function prepareRelease(root: string): void {
   console.log('\n## Recent CI runs on main');
   runInherited(['gh', 'run', 'list', '--branch', 'main', '--limit', '5'], root);
 
-  if (!prevTag) return;
+  if (!prevTag) {
+    return;
+  }
 
   console.log(`\n## Commits since ${prevTag}`);
   const commitsRes = capture(['git', 'log', `${prevTag}..HEAD`, '--pretty=format:%h %H %s'], root);
@@ -180,27 +201,51 @@ function prepareRelease(root: string): void {
       '--json',
       'number,title,author,url,body',
     ],
-    root
+    root,
   );
-  const prs = prsRes.exitCode === 0 ? (JSON.parse(prsRes.stdout) as Array<{ number: number; title: string; author?: { login: string }; url: string; body?: string }>) : [];
+  const prs =
+    prsRes.exitCode === 0
+      ? (JSON.parse(prsRes.stdout) as Array<{
+          number: number;
+          title: string;
+          author?: { login: string };
+          url: string;
+          body?: string;
+        }>)
+      : [];
   for (const pr of prs) {
     console.log(`- #${pr.number} ${pr.title} (@${pr.author?.login ?? 'unknown'}) ${pr.url}`);
   }
 
-  const issueIds = extractReferencedIssues([commitsRes.stdout, ...prs.map((p) => `${p.title}\n${p.body ?? ''}`)]);
+  const issueIds = extractReferencedIssues([
+    commitsRes.stdout,
+    ...prs.map((p) => `${p.title}\n${p.body ?? ''}`),
+  ]);
   if (issueIds.length > 0) {
     console.log('\n## Referenced issues (REST-verified reporters)');
     for (const id of issueIds) {
       const res = capture(
-        ['gh', 'api', `repos/${REPO}/issues/${id}`, '--jq', '{number, title, reporter: .user.login, url: .html_url}'],
-        root
+        [
+          'gh',
+          'api',
+          `repos/${REPO}/issues/${id}`,
+          '--jq',
+          '{number, title, reporter: .user.login, url: .html_url}',
+        ],
+        root,
       );
-      if (res.exitCode === 0) console.log(res.stdout.trim());
+      if (res.exitCode === 0) {
+        console.log(res.stdout.trim());
+      }
     }
   }
 }
 
-function cutRelease(root: string, version: string, opts: { ship: boolean; bumpOnly: boolean }): void {
+function cutRelease(
+  root: string,
+  version: string,
+  opts: { ship: boolean; bumpOnly: boolean },
+): void {
   if (!semver.valid(version)) {
     console.error(`Invalid semver version: ${version}`);
     process.exit(2);
@@ -231,7 +276,9 @@ function cutRelease(root: string, version: string, opts: { ship: boolean; bumpOn
     changelog: fs.readFileSync(changelogPath, 'utf8'),
   });
   if (errors.length > 0) {
-    for (const err of errors) console.error(`ERROR: ${err}`);
+    for (const err of errors) {
+      console.error(`ERROR: ${err}`);
+    }
     process.exit(1);
   }
 
@@ -245,13 +292,17 @@ function cutRelease(root: string, version: string, opts: { ship: boolean; bumpOn
   runInherited(['bun', 'run', 'scripts/gate.ts', '--spec-only'], root);
 
   if (!opts.ship) {
-    console.log(`\nRelease v${version} validated cleanly. Review git diff and re-run with --ship to commit, tag, and push.`);
+    console.log(
+      `\nRelease v${version} validated cleanly. Review git diff and re-run with --ship to commit, tag, and push.`,
+    );
     return;
   }
 
   const tag = `v${version}`;
   const files = ['Cargo.toml', 'Cargo.lock', 'npm/ael/package.json', 'npm/pi-ael/package.json'];
-  if (!semver.prerelease(version)) files.push('CHANGELOG.md');
+  if (!semver.prerelease(version)) {
+    files.push('CHANGELOG.md');
+  }
   runInherited(['git', 'commit', '-m', `chore(release): cut ${tag}`, '--', ...files], root);
   runInherited(['git', 'tag', '-a', tag, '-m', tag], root);
   runInherited(['git', 'push', 'origin', 'main', tag], root);
@@ -260,20 +311,30 @@ function cutRelease(root: string, version: string, opts: { ship: boolean; bumpOn
 
 if (import.meta.main) {
   const root = path.resolve(import.meta.dir, '..');
-  const program = new Command().name('release').description('AEL release preparation and cutting helper');
+  const program = new Command()
+    .name('release')
+    .description('AEL release preparation and cutting helper');
 
   program
     .command('prepare')
-    .description('Run pre-flight checks and dump commits, merged PRs, and verified issue reporters since the last tag')
+    .description(
+      'Run pre-flight checks and dump commits, merged PRs, and verified issue reporters since the last tag',
+    )
     .action(() => prepareRelease(root));
 
   program
     .command('cut')
     .description('Bump versions, validate parity/build/spec, and optionally commit, tag, and push')
     .argument('<version>', 'Semver version without leading v (e.g. 0.3.0)')
-    .option('--bump-only', 'Only bump Cargo.toml, Cargo.lock, npm/ael/package.json, and npm/pi-ael/package.json', false)
+    .option(
+      '--bump-only',
+      'Only bump Cargo.toml, Cargo.lock, npm/ael/package.json, and npm/pi-ael/package.json',
+      false,
+    )
     .option('--ship', 'Commit, tag, and push to origin after all validations pass', false)
-    .action((version: string, opts: { ship: boolean; bumpOnly: boolean }) => cutRelease(root, version, opts));
+    .action((version: string, opts: { ship: boolean; bumpOnly: boolean }) =>
+      cutRelease(root, version, opts),
+    );
 
   program.parse(process.argv);
 }

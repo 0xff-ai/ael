@@ -43,7 +43,9 @@ export function useShellKeys({
   useEffect(() => {
     let chordAt = Number.NEGATIVE_INFINITY;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || fromField(e.target)) return;
+      if (e.defaultPrevented || fromField(e.target)) {
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         openJump();
@@ -60,7 +62,9 @@ export function useShellKeys({
         toggleExplorer();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
       if (e.key === '\\' && toggleSpec !== undefined) {
         e.preventDefault();
         toggleSpec();
@@ -70,7 +74,9 @@ export function useShellKeys({
         const at = current === undefined ? -1 : sequence.indexOf(current);
         const next =
           e.key === ']' ? sequence[at + 1] : at === -1 ? sequence.at(-1) : sequence[at - 1];
-        if (next === undefined) return;
+        if (next === undefined) {
+          return;
+        }
         if (along === 'place') {
           onPlace(next);
           return;
@@ -98,7 +104,9 @@ export function useShellKeys({
 }
 
 function fromField(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
   return (
     target.isContentEditable ||
     target instanceof HTMLInputElement ||

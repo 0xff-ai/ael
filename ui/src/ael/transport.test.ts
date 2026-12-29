@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { type LiveRequest, liveUrlForQuery } from './transport';
+import type { LiveRequest } from './transport';
+import { liveUrlForQuery } from './transport';
 
 const ws = 'my ws/1';
 const base = '/api/w/my%20ws%2F1';

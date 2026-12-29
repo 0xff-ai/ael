@@ -26,7 +26,9 @@ describe('passage', () => {
     for (const [, d] of all) {
       const present = new Set(presentFields(d));
       const listed = new Set(kindFields(d.entity.key.kind).map((f) => f.id));
-      for (const f of present) expect(listed.has(f)).toBe(true);
+      for (const f of present) {
+        expect(listed.has(f)).toBe(true);
+      }
       const sheet = classifyFields(d.entity);
       const body = [
         ...sheet.heading,
@@ -34,8 +36,12 @@ describe('passage', () => {
         ...sheet.table.map((r) => r.field),
         ...sheet.section,
       ];
-      for (const f of body) expect(present.has(bodyFieldId(d.entity.key.kind, f))).toBe(true);
-      if (sheet.extra.length > 0) expect(present.has('extra')).toBe(true);
+      for (const f of body) {
+        expect(present.has(bodyFieldId(d.entity.key.kind, f))).toBe(true);
+      }
+      if (sheet.extra.length > 0) {
+        expect(present.has('extra')).toBe(true);
+      }
     }
   });
 
@@ -51,18 +57,22 @@ describe('passage', () => {
   it('writes when a guarantee holds right after its statement, at every density', () => {
     const conditional = all.filter(([, d]) => presentFields(d).includes('body.holds_in'));
     expect(conditional.length).toBeGreaterThan(0);
-    for (const [, d] of conditional)
-      for (const density of DENSITIES)
+    for (const [, d] of conditional) {
+      for (const density of DENSITIES) {
         expect(
           passage(d, density)
             .inline.slice(0, 2)
             .map((b) => b.field),
         ).toEqual(['statement', 'body.holds_in']);
+      }
+    }
   });
 
   it('prose inlines statement, description and rationale in that order, ahead of the body', () => {
     const decision = fixtureGraph('redis').get('decision.fork_cow_snapshots');
-    if (decision === undefined) throw new Error('fork_cow_snapshots');
+    if (decision === undefined) {
+      throw new Error('fork_cow_snapshots');
+    }
     const described = ShowEntityDetail.parse({
       ...decision,
       entity: {

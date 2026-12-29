@@ -1,11 +1,6 @@
 import { z } from 'zod';
-import {
-  EditContractBatch,
-  HistoryReport,
-  RenderedContext,
-  type SourceSlice,
-  safeRecord,
-} from './schema';
+import type { SourceSlice } from './schema';
+import { EditContractBatch, HistoryReport, RenderedContext, safeRecord } from './schema';
 import { SOURCE_CHUNK } from './source';
 
 export const SnapshotIndex = z.strictObject({

@@ -1,5 +1,6 @@
 // Dedicated Web Worker compiling `.ael/` specifications inside `ael-wasm.wasm` off the main thread.
-import { type CompileMeta, runWasmCompiler } from './wasiRunner';
+import type { CompileMeta } from './wasiRunner';
+import { runWasmCompiler } from './wasiRunner';
 
 export interface WasmWorkerRequest {
   id: number;
@@ -41,7 +42,9 @@ async function compileModule(wasmUrl: string): Promise<WebAssembly.Module> {
 
 /** The compiler for `wasmUrl`, compiled once. A failed load is forgotten so a retry starts over. */
 function loadModule(wasmUrl: string): Promise<WebAssembly.Module> {
-  if (cachedModule !== undefined && cachedUrl === wasmUrl) return cachedModule;
+  if (cachedModule !== undefined && cachedUrl === wasmUrl) {
+    return cachedModule;
+  }
   const pending = compileModule(wasmUrl);
   cachedUrl = wasmUrl;
   cachedModule = pending;

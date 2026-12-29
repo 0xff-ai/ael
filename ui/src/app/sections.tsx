@@ -4,7 +4,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { contextQuery } from '../ael/api';
 import { keyOf } from '../ael/keys';
-import { bodyOf, type ShowEntityDetail } from '../ael/schema';
+import type { ShowEntityDetail } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { useScope } from '../atoms';
 import {
   BLAST_RADIUS_FIELDS,
@@ -16,11 +17,11 @@ import {
   TRADEOFF_BEAM_FIELDS,
   TradeoffBeam,
 } from '../diagrams';
+import type { Sections } from '../document';
 import {
   OPERATION_CONTRACT_FIELDS,
   OperationContract,
   PhaseStatements,
-  type Sections,
   sections,
 } from '../document';
 
@@ -48,7 +49,9 @@ function OperationFigure({ detail }: { detail: ShowEntityDetail }) {
 function TradeoffFigure({ detail }: { detail: ShowEntityDetail }) {
   const own = detail.tradeoffs?.find((t) => keyOf(t.key) === keyOf(detail.entity.key));
   // The engine parses every tradeoff entity into its own `tradeoffs`; without it, the fallback.
-  if (own === undefined) return sections.tradeoff?.render(detail);
+  if (own === undefined) {
+    return sections.tradeoff?.render(detail);
+  }
   return (
     <Figure>
       <TradeoffBeam tradeoff={own} header={false} />

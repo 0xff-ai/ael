@@ -7,16 +7,10 @@
 // selected fill covers it. Touch input never lights anything: a tap is not a hover. Its timing is
 // `motion-glide` in the tokens; a new hover session fades in where it lands instead of travelling
 // from the last one.
-import {
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
-import { type Box, nearestItem } from './nearestItem';
+import type { MouseEvent, PointerEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Box } from './nearestItem';
+import { nearestItem } from './nearestItem';
 
 interface Lit extends Box {
   on: boolean;
@@ -75,7 +69,9 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
   const measure = useCallback(
     (fresh: boolean) => {
       const root = container.current;
-      if (root === null) return;
+      if (root === null) {
+        return;
+      }
       if (source === 'highlighted') {
         show(root.querySelector('[data-highlighted]'), fresh);
         return;
@@ -113,12 +109,16 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
     pending.current = next;
   };
   const cancelMeasure = () => {
-    if (pending.current !== null) cancelAnimationFrame(pending.current.frame);
+    if (pending.current !== null) {
+      cancelAnimationFrame(pending.current.frame);
+    }
     pending.current = null;
   };
   useEffect(
     () => () => {
-      if (pending.current !== null) cancelAnimationFrame(pending.current.frame);
+      if (pending.current !== null) {
+        cancelAnimationFrame(pending.current.frame);
+      }
     },
     [],
   );
@@ -126,7 +126,9 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
   // Base UI moves `data-highlighted` itself; follow it.
   useEffect(() => {
     const root = container.current;
-    if (source !== 'highlighted' || root === null) return;
+    if (source !== 'highlighted' || root === null) {
+      return;
+    }
     const observer = new MutationObserver(() => measure(false));
     observer.observe(root, { subtree: true, attributeFilter: ['data-highlighted'] });
     measure(true);
@@ -136,7 +138,9 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
   // Content scrolling under a still pointer changes what is under it.
   const on = lit?.on ?? false;
   useEffect(() => {
-    if (!on) return;
+    if (!on) {
+      return;
+    }
     const onScroll = () => measure(false);
     document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => document.removeEventListener('scroll', onScroll, { capture: true });
@@ -144,25 +148,35 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
 
   const mouse = (e: PointerEvent) => source === 'pointer' && e.pointerType === 'mouse';
   const onPointerEnter = (e: PointerEvent) => {
-    if (!mouse(e)) return;
+    if (!mouse(e)) {
+      return;
+    }
     pointer.current = { x: e.clientX, y: e.clientY };
     measureNextFrame(true);
   };
   const onPointerMove = (e: PointerEvent) => {
-    if (!mouse(e)) return;
+    if (!mouse(e)) {
+      return;
+    }
     pointer.current = { x: e.clientX, y: e.clientY };
     measureNextFrame(false);
   };
   const onPointerLeave = (e: PointerEvent) => {
-    if (!mouse(e)) return;
+    if (!mouse(e)) {
+      return;
+    }
     pointer.current = null;
     cancelMeasure();
     show(null, false);
   };
   // What is lit is what a click hits: a click between items goes to the lit one.
   const onClick = (e: MouseEvent) => {
-    if (source !== 'pointer' || !(e.target instanceof Element)) return;
-    if (e.target.closest('[data-glide-item]') !== null || litItem.current === null) return;
+    if (source !== 'pointer' || !(e.target instanceof Element)) {
+      return;
+    }
+    if (e.target.closest('[data-glide-item]') !== null || litItem.current === null) {
+      return;
+    }
     activator(litItem.current)?.click();
   };
 

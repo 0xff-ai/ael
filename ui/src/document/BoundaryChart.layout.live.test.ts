@@ -3,13 +3,11 @@ import { keyOf } from '../ael/keys';
 import { bodyOf } from '../ael/schema';
 import { GRAPH_WORKSPACES } from '../diagrams/testing';
 import { fixtureGraph } from '../testing/live';
+import type { BoundaryEdges, BoundaryGroup, ChartLayout } from './BoundaryChart.layout';
 import {
-  type BoundaryEdges,
-  type BoundaryGroup,
   boundaryEdges,
   boundaryLayout,
   CHART,
-  type ChartLayout,
   edgeCount,
   GROUP_KIND,
   GROUPS,
@@ -29,7 +27,9 @@ const boundaries = [
         .byKind('component')
         .map(({ entity }) => {
           const body = bodyOf(entity.body);
-          if (body.kind !== 'component') throw new Error(keyOf(entity.key));
+          if (body.kind !== 'component') {
+            throw new Error(keyOf(entity.key));
+          }
           return { name: `${ws} ${keyOf(entity.key)}`, edges: boundaryEdges(body.spec) };
         }),
     ),
@@ -113,7 +113,9 @@ describe('boundaryLayout', () => {
             expect(box.top).toBeGreaterThanOrEqual(0);
             expect(box.bottom).toBeLessThanOrEqual(layout.height);
             const next = boxes[i + 1];
-            if (next !== undefined) expect(next.top).toBeGreaterThanOrEqual(box.bottom);
+            if (next !== undefined) {
+              expect(next.top).toBeGreaterThanOrEqual(box.bottom);
+            }
           }
           expect(layout.center).toBe(layout.height / 2);
           expect(layout.height).toBeGreaterThanOrEqual(CHART.center);
@@ -137,7 +139,9 @@ describe('boundaryLayout', () => {
           const ys = layout.branches.map((b) => b.y);
           for (const [i, y] of ys.entries()) {
             const next = ys[i + 1];
-            if (next !== undefined) expect(next - y).toBeGreaterThanOrEqual(CHART.row);
+            if (next !== undefined) {
+              expect(next - y).toBeGreaterThanOrEqual(CHART.row);
+            }
           }
           for (const group of GROUPS) {
             const targets = layout.slots.filter((s) => s.group === group && s.type === 'target');

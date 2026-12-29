@@ -32,15 +32,33 @@ export type KindBody =
 
 /** Unwraps the externally tagged body. The engine guarantees the tag matches `key.kind`. */
 export function bodyOf(body: EntityBody): KindBody {
-  if ('Requirement' in body) return { kind: 'requirement', spec: body.Requirement };
-  if ('Invariant' in body) return { kind: 'invariant', spec: body.Invariant };
-  if ('Component' in body) return { kind: 'component', spec: body.Component };
-  if ('Interface' in body) return { kind: 'interface', spec: body.Interface };
-  if ('State' in body) return { kind: 'state', spec: body.State };
-  if ('Operation' in body) return { kind: 'operation', spec: body.Operation };
-  if ('Flow' in body) return { kind: 'flow', spec: body.Flow };
-  if ('Decision' in body) return { kind: 'decision', spec: body.Decision };
-  if ('Tradeoff' in body) return { kind: 'tradeoff', spec: body.Tradeoff };
+  if ('Requirement' in body) {
+    return { kind: 'requirement', spec: body.Requirement };
+  }
+  if ('Invariant' in body) {
+    return { kind: 'invariant', spec: body.Invariant };
+  }
+  if ('Component' in body) {
+    return { kind: 'component', spec: body.Component };
+  }
+  if ('Interface' in body) {
+    return { kind: 'interface', spec: body.Interface };
+  }
+  if ('State' in body) {
+    return { kind: 'state', spec: body.State };
+  }
+  if ('Operation' in body) {
+    return { kind: 'operation', spec: body.Operation };
+  }
+  if ('Flow' in body) {
+    return { kind: 'flow', spec: body.Flow };
+  }
+  if ('Decision' in body) {
+    return { kind: 'decision', spec: body.Decision };
+  }
+  if ('Tradeoff' in body) {
+    return { kind: 'tradeoff', spec: body.Tradeoff };
+  }
   return { kind: 'assumption', spec: body.Assumption };
 }
 

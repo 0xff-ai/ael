@@ -1,20 +1,13 @@
 // Boundary matrix: who may depend on whom. Rows are the depending component, columns the
 // dependency; marks come from the engine's `uses`, `forbids` and `parent` edges.
 import type { Graph } from '../ael/graph';
-import { type EntityKey, keyOf } from '../ael/keys';
-import { bodyOf, type ShowEntityDetail } from '../ael/schema';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
+import type { ShowEntityDetail } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import {
-  type Box,
-  type Drawing,
-  extent,
-  type Label,
-  type Rect,
-  type Stroke,
-  square,
-  textLabel,
-  textWidth,
-} from './geometry';
+import type { Box, Drawing, Label, Rect, Stroke } from './geometry';
+import { extent, square, textLabel, textWidth } from './geometry';
 import type { Measure } from './measure';
 
 const CELL = 32;
@@ -94,16 +87,30 @@ function order(graph: Graph): { detail: ShowEntityDetail; depth: number }[] {
   const seen = new Set<string>();
   const visit = (d: ShowEntityDetail, depth: number) => {
     const k = keyOf(d.entity.key);
-    if (seen.has(k) || isExternal(d)) return;
+    if (seen.has(k) || isExternal(d)) {
+      return;
+    }
     seen.add(k);
     out.push({ detail: d, depth });
-    for (const c of [...graph.children(d.entity.key)].sort(byLoc)) visit(c, depth + 1);
+    for (const c of [...graph.children(d.entity.key)].sort(byLoc)) {
+      visit(c, depth + 1);
+    }
   };
   const sorted = [...all].sort(byLoc);
-  for (const d of sorted) if (!hasParent.has(keyOf(d.entity.key))) visit(d, 0);
+  for (const d of sorted) {
+    if (!hasParent.has(keyOf(d.entity.key))) {
+      visit(d, 0);
+    }
+  }
   // Anything a parent cycle kept unreachable, then the externals.
-  for (const d of sorted) visit(d, 0);
-  for (const d of sorted) if (isExternal(d)) out.push({ detail: d, depth: 0 });
+  for (const d of sorted) {
+    visit(d, 0);
+  }
+  for (const d of sorted) {
+    if (isExternal(d)) {
+      out.push({ detail: d, depth: 0 });
+    }
+  }
   return out;
 }
 
@@ -147,8 +154,9 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
       ...rowLabels.map(({ name, note }) => (note ?? name).box.x + (note ?? name).box.w + LANE_PAD),
     ),
   );
-  for (const { num, name, note } of rowLabels)
+  for (const { num, name, note } of rowLabels) {
     labels.push(num, name, ...(note === undefined ? [] : [note]));
+  }
 
   const cellBox = (r: number, c: number): Box => ({
     x: lane + c * CELL,
@@ -183,15 +191,23 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
   const mark = (src: EntityKey, kind: MarkKind, dst: EntityKey) => {
     const r = at.get(keyOf(src));
     const c = at.get(keyOf(dst));
-    if (r === undefined || c === undefined) return;
+    if (r === undefined || c === undefined) {
+      return;
+    }
     const id = `${r},${c}`;
     kinds[id] = [...(kinds[id] ?? []), kind];
   };
   for (const { detail } of ordered) {
     const key = detail.entity.key;
-    for (const e of graph.outgoing(key, 'uses')) mark(key, 'uses', e.dst);
-    for (const e of graph.outgoing(key, 'forbids')) mark(key, 'forbids', e.dst);
-    for (const c of graph.children(key)) mark(key, 'contains', c.entity.key);
+    for (const e of graph.outgoing(key, 'uses')) {
+      mark(key, 'uses', e.dst);
+    }
+    for (const e of graph.outgoing(key, 'forbids')) {
+      mark(key, 'forbids', e.dst);
+    }
+    for (const c of graph.children(key)) {
+      mark(key, 'contains', c.entity.key);
+    }
   }
   const marks: MatrixMark[] = [];
   for (const [id, list] of Object.entries(kinds)) {

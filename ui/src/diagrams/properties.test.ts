@@ -1,8 +1,10 @@
 import * as hegel from '@hegeldev/hegel';
 import * as gs from '@hegeldev/hegel/generators';
 import { describe, expect, it } from 'vitest';
-import { buildGraph, type Graph } from '../ael/graph';
-import { type EntityKey, keyOf } from '../ael/keys';
+import type { Graph } from '../ael/graph';
+import { buildGraph } from '../ael/graph';
+import type { EntityKey } from '../ael/keys';
+import { keyOf } from '../ael/keys';
 import type {
   Edge,
   FlowSpec,
@@ -17,7 +19,8 @@ import type {
 import { layoutBlastRadius } from './BlastRadius.layout';
 import { layoutBoundaryMatrix } from './BoundaryMatrix.layout';
 import { layoutFlowLine } from './FlowLine.layout';
-import { type Box, type Drawing, STROKE } from './geometry';
+import type { Box, Drawing } from './geometry';
+import { STROKE } from './geometry';
 import { charMeasure } from './measurer';
 import { layoutStateRail } from './StateRail.layout';
 import { layoutTradeoffBeam } from './TradeoffBeam.layout';
@@ -301,18 +304,26 @@ describe('Hegel properties: diagram layouts', () => {
       if (n > 0) {
         for (let i = 0; i < n; i++) {
           const src = details[i]?.entity.key;
-          if (src === undefined) continue;
-          if (tc.draw(gs.booleans())) {
-            const dst = details[tc.draw(gs.integers({ minValue: 0, maxValue: n - 1 }))]?.entity.key;
-            if (dst !== undefined) addEdge({ src, dst, rel: 'parent' });
+          if (src === undefined) {
+            continue;
           }
           if (tc.draw(gs.booleans())) {
             const dst = details[tc.draw(gs.integers({ minValue: 0, maxValue: n - 1 }))]?.entity.key;
-            if (dst !== undefined) addEdge({ src, dst, rel: 'uses' });
+            if (dst !== undefined) {
+              addEdge({ src, dst, rel: 'parent' });
+            }
           }
           if (tc.draw(gs.booleans())) {
             const dst = details[tc.draw(gs.integers({ minValue: 0, maxValue: n - 1 }))]?.entity.key;
-            if (dst !== undefined) addEdge({ src, dst, rel: 'forbids' });
+            if (dst !== undefined) {
+              addEdge({ src, dst, rel: 'uses' });
+            }
+          }
+          if (tc.draw(gs.booleans())) {
+            const dst = details[tc.draw(gs.integers({ minValue: 0, maxValue: n - 1 }))]?.entity.key;
+            if (dst !== undefined) {
+              addEdge({ src, dst, rel: 'forbids' });
+            }
           }
         }
       }

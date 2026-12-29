@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { buildGraph, type Graph } from '../ael/graph';
+import type { Graph } from '../ael/graph';
+import { buildGraph } from '../ael/graph';
 import type { GraphReport } from '../ael/schema';
 import { MEASURERS } from '../diagrams/testing';
 import { fixtureGraph, WORKSPACES } from '../testing/live';
@@ -24,7 +25,9 @@ describe('atlas layout', () => {
     // A system small enough to read whole already opens everything by default.
     const graph = fixtureGraph(ws);
     const whole = project(graph, { kind: 'system' }, ALL_OPEN(graph));
-    if (isDeepStrictEqual(whole, project(graph, { kind: 'system' }))) continue;
+    if (isDeepStrictEqual(whole, project(graph, { kind: 'system' }))) {
+      continue;
+    }
     it(`${ws}: the whole system, every container open, is sound`, async () => {
       const d = await atlasDrawing(whole, graph, normal);
       expect(geometryProblems(d.geometry, routed(d.projection))).toEqual([]);
@@ -137,7 +140,9 @@ function deepSystem(): Graph {
     ids.push(`ext_${i}`);
     edges.push({ src: `ext_${i}`, rel: 'parent', dst: 'ext' });
   }
-  for (const i of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) ids.push(`tool_${i}`);
+  for (const i of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+    ids.push(`tool_${i}`);
+  }
   edges.push(
     { src: 'vdbe', rel: 'uses', dst: 'btree' },
     { src: 'btree', rel: 'uses', dst: 'pager' },
@@ -243,13 +248,21 @@ describe('system view', () => {
       const stack = [from];
       while (stack.length > 0) {
         const at = stack.pop() as string;
-        if (at === to) return true;
-        if (seen.has(at)) continue;
+        if (at === to) {
+          return true;
+        }
+        if (seen.has(at)) {
+          continue;
+        }
         seen.add(at);
-        for (const e of next.get(at) ?? []) stack.push(e.dst);
+        for (const e of next.get(at) ?? []) {
+          stack.push(e.dst);
+        }
       }
       return false;
     };
-    for (const e of uses.filter((u) => !u.route)) expect(reaches(e.src, e.dst), e.id).toBe(true);
+    for (const e of uses.filter((u) => !u.route)) {
+      expect(reaches(e.src, e.dst), e.id).toBe(true);
+    }
   });
 });

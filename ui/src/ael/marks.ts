@@ -26,10 +26,16 @@ export interface MarkData {
 export function marksOn(data: MarkData, key: string): string[] {
   const out: string[] = [];
   const findings = data.health?.get(key);
-  if (findings !== undefined) out.push(findings === 1 ? '1 finding' : `${findings} findings`);
+  if (findings !== undefined) {
+    out.push(findings === 1 ? '1 finding' : `${findings} findings`);
+  }
   const change = data.diff?.get(key);
-  if (change !== undefined) out.push(change);
+  if (change !== undefined) {
+    out.push(change);
+  }
   const pins = data.pinned?.get(key);
-  if (pins !== undefined) out.push(`pinned: ${[...pins].join(', ')}`);
+  if (pins !== undefined) {
+    out.push(`pinned: ${[...pins].join(', ')}`);
+  }
   return out;
 }

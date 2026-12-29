@@ -23,7 +23,9 @@ export interface LineRange {
 /** `L12` or `L12-L20` (a leading `#` allowed, either order); null for anything else. */
 export function parseLineHash(hash: string): LineRange | null {
   const m = /^#?L([1-9]\d{0,8})(?:-L?([1-9]\d{0,8}))?$/.exec(hash);
-  if (m === null) return null;
+  if (m === null) {
+    return null;
+  }
   const a = Number(m[1]);
   const b = m[2] === undefined ? a : Number(m[2]);
   return { start: Math.min(a, b), end: Math.max(a, b) };
@@ -35,14 +37,18 @@ export const lineHash = ({ start, end }: LineRange): string =>
 
 /** The range a click on `line` makes: the line alone, or with Shift from `from` to it. */
 export function clickRange(line: number, from: LineRange | null, shift: boolean): LineRange {
-  if (!shift || from === null) return { start: line, end: line };
+  if (!shift || from === null) {
+    return { start: line, end: line };
+  }
   const anchor = from.start;
   return { start: Math.min(anchor, line), end: Math.max(anchor, line) };
 }
 
 /** `range` clamped to lines `1..count`; null when it lies wholly past the end. */
 export function clampRange(range: LineRange, count: number): LineRange | null {
-  if (count < 1 || range.start > count) return null;
+  if (count < 1 || range.start > count) {
+    return null;
+  }
   return { start: Math.max(1, range.start), end: Math.min(count, range.end) };
 }
 
@@ -90,10 +96,14 @@ export function sourceAnchors(
   const id = (entity: string, kind: AnchorBindingKind, symbol: string, start: number) =>
     `${entity} ${kind} ${symbol} ${start}`;
   for (const a of resolved) {
-    if (a.file !== file) continue;
+    if (a.file !== file) {
+      continue;
+    }
     const entity = keyOf(a.entity);
     const key = id(entity, a.kind, a.qualified, a.start_line);
-    if (anchors.has(key)) continue;
+    if (anchors.has(key)) {
+      continue;
+    }
     anchors.set(key, {
       entity,
       kind: a.kind,
@@ -112,7 +122,9 @@ export function sourceAnchors(
       const purpose = s.purposes?.[entity]?.join(' ');
       const existing = anchors.get(key);
       if (existing) {
-        if (purpose !== undefined) existing.purpose = purpose;
+        if (purpose !== undefined) {
+          existing.purpose = purpose;
+        }
         continue;
       }
       anchors.set(key, {
@@ -183,12 +195,16 @@ export function sourceRows(
   const bands = new Map<number, SourceAnchor[]>();
   const cover = new Uint8Array(count + 1);
   for (const a of anchors) {
-    if (count < 1) break;
+    if (count < 1) {
+      break;
+    }
     const start = pin(a.start);
     const list = bands.get(start) ?? [];
     list.push(a);
     bands.set(start, list);
-    for (let n = start; n <= pin(a.end); n++) cover[n] = Math.max(cover[n] ?? 0, 1);
+    for (let n = start; n <= pin(a.end); n++) {
+      cover[n] = Math.max(cover[n] ?? 0, 1);
+    }
     cover[start] = 2;
   }
   const flagged = Map.groupBy(count < 1 ? [] : findings, (f) => pin(f.line));
@@ -196,11 +212,15 @@ export function sourceRows(
   const rowOf = new Int32Array(count + 1);
   for (let line = 1; line <= count; line++) {
     const band = bands.get(line);
-    if (band !== undefined) rows.push({ type: 'band', line, anchors: band });
+    if (band !== undefined) {
+      rows.push({ type: 'band', line, anchors: band });
+    }
     rowOf[line] = rows.length;
     rows.push({ type: 'line', line });
     const found = flagged.get(line);
-    if (found !== undefined) rows.push({ type: 'finding', line, findings: found });
+    if (found !== undefined) {
+      rows.push({ type: 'finding', line, findings: found });
+    }
   }
   return { rows, rowOf, cover };
 }
@@ -215,8 +235,12 @@ export function widestLine(lines: readonly string[], tab = 4): number {
   let widest = 0;
   for (const line of lines) {
     let width = line.length;
-    for (let i = line.indexOf('\t'); i !== -1; i = line.indexOf('\t', i + 1)) width += tab - 1;
-    if (width > widest) widest = width;
+    for (let i = line.indexOf('\t'); i !== -1; i = line.indexOf('\t', i + 1)) {
+      width += tab - 1;
+    }
+    if (width > widest) {
+      widest = width;
+    }
   }
   return widest;
 }

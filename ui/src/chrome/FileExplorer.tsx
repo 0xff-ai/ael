@@ -118,15 +118,20 @@ function Tree({ ws, paths, statuses, findings, current, onFollow }: TreeProps) {
     unsafeCSS: UNSAFE_CSS,
     renderRowDecoration: ({ item }) => {
       const count = latest.current.findings.get(item.path);
-      if (count === undefined || item.kind !== 'file') return null;
+      if (count === undefined || item.kind !== 'file') {
+        return null;
+      }
       return { icon: 'ael-hazard', title: count === 1 ? '1 finding' : `${count} findings` };
     },
     onSelectionChange: (selected) => {
-      if (syncing.current) return;
+      if (syncing.current) {
+        return;
+      }
       const path = selected.length === 1 ? selected[0] : undefined;
       const { ws, current, onFollow, navigate } = latest.current;
-      if (path === undefined || path === current || model.getItem(path)?.isDirectory() !== false)
+      if (path === undefined || path === current || model.getItem(path)?.isDirectory() !== false) {
         return;
+      }
       onFollow?.();
       void navigate({
         to: '/w/$ws/file/$',
@@ -139,7 +144,9 @@ function Tree({ ws, paths, statuses, findings, current, onFollow }: TreeProps) {
   // New files (the scan landing) reset the rows; the current file's folders open again.
   const first = useRef(paths);
   useEffect(() => {
-    if (first.current === paths) return;
+    if (first.current === paths) {
+      return;
+    }
     first.current = paths;
     const query = model.isSearchOpen() ? model.getSearchValue() : '';
     model.resetPaths(paths, {
@@ -174,16 +181,26 @@ function follow(model: FileTreeModel, current: string | undefined, syncing: { cu
   syncing.current = true;
   try {
     for (const path of model.getSelectedPaths()) {
-      if (path !== current) model.getItem(path)?.deselect();
+      if (path !== current) {
+        model.getItem(path)?.deselect();
+      }
     }
-    if (current === undefined) return;
+    if (current === undefined) {
+      return;
+    }
     const item = model.getItem(current);
-    if (item === null || item.isDirectory()) return;
+    if (item === null || item.isDirectory()) {
+      return;
+    }
     for (const dir of ancestorsOf(current)) {
       const folder = model.getItem(dir) ?? model.getItem(`${dir}/`);
-      if (folder !== null && 'expand' in folder && !folder.isExpanded()) folder.expand();
+      if (folder !== null && 'expand' in folder && !folder.isExpanded()) {
+        folder.expand();
+      }
     }
-    if (!item.isSelected()) item.select();
+    if (!item.isSelected()) {
+      item.select();
+    }
     model.scrollToPath(current, { focus: false, offset: 'nearest' });
   } finally {
     syncing.current = false;

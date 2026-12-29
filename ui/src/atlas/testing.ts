@@ -5,7 +5,8 @@ import type { Graph } from '../ael/graph';
 import type { Box, Point } from '../diagrams/geometry';
 import { boxesOverlap } from '../diagrams/testing';
 import type { AtlasGeometry } from './elk';
-import { containersOf, type SystemView } from './projection';
+import type { SystemView } from './projection';
+import { containersOf } from './projection';
 
 /** Every container open and every interface shown: the whole system at once. */
 export const ALL_OPEN = (graph: Graph): SystemView => ({
@@ -50,24 +51,34 @@ export function geometryProblems(
   // Nodes: no overlaps except a member inside its own containers; members below the header.
   g.nodes.forEach((a, i) => {
     for (const b of g.nodes.slice(i + 1)) {
-      if (ancestors(a.key).includes(b.key) || ancestors(b.key).includes(a.key)) continue;
-      if (boxesOverlap(a.box, b.box)) out.push(`node ${a.key} overlaps ${b.key}`);
+      if (ancestors(a.key).includes(b.key) || ancestors(b.key).includes(a.key)) {
+        continue;
+      }
+      if (boxesOverlap(a.box, b.box)) {
+        out.push(`node ${a.key} overlaps ${b.key}`);
+      }
     }
     if (a.parent !== undefined) {
       const p = byKey.get(a.parent);
-      if (p === undefined || !inside(a.box, p.box)) out.push(`member ${a.key} outside ${a.parent}`);
+      if (p === undefined || !inside(a.box, p.box)) {
+        out.push(`member ${a.key} outside ${a.parent}`);
+      }
       if (p?.label !== undefined && boxesOverlap(a.box, p.label)) {
         out.push(`member ${a.key} overlaps ${a.parent}'s header`);
       }
     }
-    if (a.box.x < -EPS || a.box.y < -EPS) out.push(`node ${a.key} at negative position`);
+    if (a.box.x < -EPS || a.box.y < -EPS) {
+      out.push(`node ${a.key} at negative position`);
+    }
     if (a.box.x + a.box.w > g.width + EPS || a.box.y + a.box.h > g.height + EPS) {
       out.push(`node ${a.key} beyond the drawing`);
     }
   });
   if (g.frame !== undefined) {
     for (const n of g.nodes) {
-      if (n.side && boxesOverlap(n.box, g.frame)) out.push(`stub ${n.key} inside the frame`);
+      if (n.side && boxesOverlap(n.box, g.frame)) {
+        out.push(`stub ${n.key} inside the frame`);
+      }
       if (!n.side && n.parent === undefined && !inside(n.box, g.frame)) {
         out.push(`node ${n.key} outside the frame`);
       }
@@ -79,7 +90,9 @@ export function geometryProblems(
   for (const l of links) {
     const src = byKey.get(l.src);
     const dst = byKey.get(l.dst);
-    if (src === undefined || dst === undefined) continue;
+    if (src === undefined || dst === undefined) {
+      continue;
+    }
     const e = drawn.get(l.id);
     if (e === undefined) {
       out.push(`link ${l.id} not drawn`);
@@ -91,8 +104,12 @@ export function geometryProblems(
       out.push(`edge ${l.id} empty`);
       continue;
     }
-    if (!onBorder(first, src.box)) out.push(`edge ${l.id} starts off ${l.src}`);
-    if (!onBorder(last, dst.box)) out.push(`edge ${l.id} ends off ${l.dst}`);
+    if (!onBorder(first, src.box)) {
+      out.push(`edge ${l.id} starts off ${l.src}`);
+    }
+    if (!onBorder(last, dst.box)) {
+      out.push(`edge ${l.id} ends off ${l.dst}`);
+    }
     for (let i = 1; i < e.points.length; i++) {
       const p = e.points[i - 1] as Point;
       const q = e.points[i] as Point;

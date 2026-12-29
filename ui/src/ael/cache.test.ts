@@ -4,7 +4,9 @@ import { cached } from './cache';
 it.each([3, 64])('keeps the %i most recently read promises', async (max) => {
   const load = vi.fn(async (key: number) => key);
   const read = cached(load, max === 64 ? undefined : max);
-  for (let i = 0; i < 1000; i++) await read(i);
+  for (let i = 0; i < 1000; i++) {
+    await read(i);
+  }
   const oldest = read(1000 - max);
   await read(1000);
   expect(read(1000 - max)).toBe(oldest);

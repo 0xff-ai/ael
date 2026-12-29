@@ -24,7 +24,7 @@ const SAMPLE_NPM = JSON.stringify(
     },
   },
   null,
-  2
+  2,
 );
 
 const SAMPLE_PI_NPM = JSON.stringify(
@@ -33,7 +33,7 @@ const SAMPLE_PI_NPM = JSON.stringify(
     version: '0.2.0',
   },
   null,
-  2
+  2,
 );
 
 const SAMPLE_CHANGELOG = `# Changelog
@@ -52,10 +52,7 @@ const SAMPLE_CHANGELOG = `# Changelog
 describe('release helpers', () => {
   it('extracts sorted unique issue numbers from Fixes/Closes/Resolves references', () => {
     expect(
-      extractReferencedIssues([
-        'fix: thing (Fixes #28, closes #12)',
-        'Resolves #28 and fixed #3',
-      ])
+      extractReferencedIssues(['fix: thing (Fixes #28, closes #12)', 'Resolves #28 and fixed #3']),
     ).toEqual([3, 12, 28]);
   });
 
@@ -70,7 +67,7 @@ describe('release helpers', () => {
         npmPackageJson: npm,
         piPackageJson: piNpm,
         changelog: SAMPLE_CHANGELOG,
-      })
+      }),
     ).toEqual([]);
   });
 

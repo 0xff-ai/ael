@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceSlice } from './schema';
-import {
-  type LineRange,
-  loadFullSource,
-  normalizeSourcePath,
-  SOURCE_CHUNK,
-  sourceChunks,
-} from './source';
+import type { LineRange } from './source';
+import { loadFullSource, normalizeSourcePath, SOURCE_CHUNK, sourceChunks } from './source';
 import { readLiveQuery } from './transport';
 
 function server(total: number, cap = SOURCE_CHUNK, file = 'src/pager.c') {

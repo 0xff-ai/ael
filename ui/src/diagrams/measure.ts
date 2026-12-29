@@ -79,7 +79,9 @@ const loadMeasure = (): Promise<Measure> => {
 
 /** Starts loading every role's font, so a diagram that mounts later measures without waiting. */
 export function warmMeasure(): void {
-  if (typeof document === 'undefined' || !('fonts' in document)) return;
+  if (typeof document === 'undefined' || !('fonts' in document)) {
+    return;
+  }
   loadMeasure().catch(() => undefined);
 }
 
@@ -89,7 +91,9 @@ export function useMeasure(): Measure | null {
   useEffect(() => {
     let live = true;
     void loadMeasure().then((m) => {
-      if (live) setMeasure(() => m);
+      if (live) {
+        setMeasure(() => m);
+      }
     });
     return () => {
       live = false;

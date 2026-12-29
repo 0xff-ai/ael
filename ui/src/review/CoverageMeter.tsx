@@ -12,7 +12,9 @@ interface CoverageMeterProps {
 /** Modelled public symbols over all public symbols, with a bar; a spec-only workspace has no bar. */
 export function CoverageMeter({ coverage, label = 'public symbols modelled' }: CoverageMeterProps) {
   const m = coverageMeter(coverage);
-  if (m.fraction === undefined) return <p className="t-note">No source code to measure.</p>;
+  if (m.fraction === undefined) {
+    return <p className="t-note">No source code to measure.</p>;
+  }
   return (
     <div className="flex flex-col gap-1.5">
       <p className="flex items-baseline gap-2">

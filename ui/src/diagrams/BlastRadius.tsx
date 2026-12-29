@@ -1,5 +1,6 @@
 import { keyOf } from '../ael/keys';
-import { bodyOf, type OperationFootprint, type ShowEntityDetail } from '../ael/schema';
+import type { OperationFootprint, ShowEntityDetail } from '../ael/schema';
+import { bodyOf } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { useScope } from '../atoms';
 import { layoutBlastRadius } from './BlastRadius.layout';
@@ -21,7 +22,9 @@ export function BlastRadius({ operation, footprint, header = true }: BlastRadius
   const measure = useMeasure();
   const { key } = operation.entity;
   const body = bodyOf(operation.entity.body);
-  if (body.kind !== 'operation') throw new Error(`BlastRadius drawn for ${keyOf(key)}`);
+  if (body.kind !== 'operation') {
+    throw new Error(`BlastRadius drawn for ${keyOf(key)}`);
+  }
   const geometry =
     measure === null
       ? null

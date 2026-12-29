@@ -39,14 +39,20 @@ export function formatGithubWorkspace({ owner, repo, sha }: GithubCommit): strin
 /** Decode a `/w/$ws` GitHub workspace ID back to `{ owner, repo, sha }`, if valid. */
 export function parseGithubWorkspace(ws: string): GithubCommit | undefined {
   const match = /^gh-([a-f0-9]{40}(?:[a-f0-9]{24})?)-([a-z0-9-]+)_([a-z0-9_-]+)$/.exec(ws);
-  if (!match) return undefined;
+  if (!match) {
+    return undefined;
+  }
   const sha = match[1];
   const owner = match[2];
   const encoded = match[3];
-  if (sha === undefined || owner === undefined || encoded === undefined) return undefined;
+  if (sha === undefined || owner === undefined || encoded === undefined) {
+    return undefined;
+  }
   const repo = encoded.replace(/__|_d/g, (token) => (token === '__' ? '_' : '.'));
   const parsed = parseRepository(owner, repo);
-  if (!parsed) return undefined;
+  if (!parsed) {
+    return undefined;
+  }
   const commit: GithubCommit = { ...parsed, sha };
   return formatGithubWorkspace(commit) === ws ? commit : undefined;
 }
@@ -84,7 +90,9 @@ type TreeEntry = z.infer<typeof GithubTreeEntry>;
 
 /** Rethrow a failed request or an interrupted body as a `GithubFetchError`. */
 function unreachable(cause: unknown): never {
-  if (cause instanceof GithubFetchError) throw cause;
+  if (cause instanceof GithubFetchError) {
+    throw cause;
+  }
   throw new GithubFetchError(
     502,
     'github_network',
@@ -94,8 +102,12 @@ function unreachable(cause: unknown): never {
 
 /** HTTP 429 is always rate-limiting; HTTP 403 is only rate-limiting when GitHub headers say so. */
 function isRateLimited(res: Response): boolean {
-  if (res.status === 429) return true;
-  if (res.status !== 403) return false;
+  if (res.status === 429) {
+    return true;
+  }
+  if (res.status !== 403) {
+    return false;
+  }
   return res.headers.get('x-ratelimit-remaining') === '0' || res.headers.has('retry-after');
 }
 
@@ -174,14 +186,24 @@ export async function resolveGithubRef(
 }
 
 function isSpecInputPath(path: string): boolean {
-  if (!path.startsWith('.ael/')) return false;
+  if (!path.startsWith('.ael/')) {
+    return false;
+  }
   const rel = path.slice('.ael/'.length);
-  if (rel === '' || rel.includes('..')) return false;
+  if (rel === '' || rel.includes('..')) {
+    return false;
+  }
   const segments = rel.split('/');
-  if (segments.some((seg) => seg === '' || seg.startsWith('.'))) return false;
+  if (segments.some((seg) => seg === '' || seg.startsWith('.'))) {
+    return false;
+  }
   // The pins locate each bound symbol: the browser has no source index to resolve them.
-  if (rel === 'kcl.mod' || rel === 'kcl.mod.lock' || rel === 'ael.pins') return true;
-  if (rel.endsWith('.k')) return true;
+  if (rel === 'kcl.mod' || rel === 'kcl.mod.lock' || rel === 'ael.pins') {
+    return true;
+  }
+  if (rel.endsWith('.k')) {
+    return true;
+  }
   // Local KCL packages under `.ael/` may also carry nested `kcl.mod` files.
   const leaf = segments[segments.length - 1];
   return leaf === 'kcl.mod' || leaf === 'kcl.mod.lock';
@@ -196,7 +218,9 @@ function specTooLargeError(): GithubFetchError {
 }
 
 function checkTotalBytes(totalBytes: number): void {
-  if (totalBytes > MAX_TOTAL_BYTES) throw specTooLargeError();
+  if (totalBytes > MAX_TOTAL_BYTES) {
+    throw specTooLargeError();
+  }
 }
 
 /**
@@ -231,7 +255,9 @@ async function readBytesCapped(
         throw signal.reason ?? new DOMException('Aborted', 'AbortError');
       }
       const { done, value } = await reader.read().catch(unreachable);
-      if (done) break;
+      if (done) {
+        break;
+      }
       addBytes(value.byteLength);
       chunks.push(value);
       length += value.byteLength;

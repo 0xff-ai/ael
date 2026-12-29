@@ -1,5 +1,6 @@
 // What the Workbench shows when a report fails or carries errors.
-import { expect, type Page, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 /** Every request for `report` of the `self` workspace fails with `message`. */
 const failReport = (page: Page, report: string, message: string) =>
