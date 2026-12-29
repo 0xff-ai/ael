@@ -1930,9 +1930,27 @@ fn nested_workspaces_resolve_dependencies_and_batches_relative_to_their_root() {
 }
 
 #[test]
+fn literal_batch_exclusions_strip_only_one_trailing_slash() {
+    let i = REGISTRY.test_index(&[
+        (
+            "package.blood",
+            r#"Package { name: "app" batches: [
+            Batch { name: "base", include: ["*.blood"], exclude: [".", "", "./", "./.", "old/", "keep//"] }
+        ] }"#,
+        ),
+        ("main.blood", "pub fn run() {}"),
+        ("old/main.blood", "pub fn old() {}"),
+        ("keep/main.blood", "pub fn keep() {}"),
+    ]);
+    assert_eq!(i.role("main.blood"), Some(Role::Production));
+    assert_eq!(i.role("old/main.blood"), Some(Role::Irrelevant));
+    assert_eq!(i.role("keep/main.blood"), Some(Role::Production));
+}
+
+#[test]
 fn standalone_selectors_strip_checkout_prefixes_once_and_omit_unloaded_parse_errors() {
     let manifest = r#"Package { name: "http"
-        batches: [Batch { include: ["pkg/http/*.blood"] exclude: ["http/disabled.blood", "./http/inner.blood"] }]
+        batches: [Batch { include: ["pkg/http/*.blood"] exclude: ["http/disabled.blood", "./http/inner.blood", "pkg//http/http.blood"] }]
         unloaded: ["pkg/http/old.blood"]
     }"#;
     let config = REGISTRY.config_from_exclude_patterns(&[]).with_languages(
@@ -1946,6 +1964,18 @@ fn standalone_selectors_strip_checkout_prefixes_once_and_omit_unloaded_parse_err
     assert_eq!(root.classify_path("http.blood"), Role::Production);
     assert_eq!(root.classify_path("disabled.blood"), Role::Irrelevant);
     assert_eq!(root.classify_path("old.blood"), Role::Irrelevant);
+    let mut dotted = ael_ast::SymbolIndex::for_checkout(
+        std::path::Path::new("build..old/http"),
+        &config,
+        &REGISTRY,
+    );
+    dotted.insert(
+        "package.blood",
+        r#"Package { name: "http", batches: [
+        Batch { include: ["*.blood"], exclude: ["http/disabled.blood"] }
+    ] }"#,
+    );
+    assert_eq!(dotted.classify_path("disabled.blood"), Role::Production);
     let mut i = REGISTRY.test_index(&[
         ("pkg/http/package.blood", manifest),
         ("pkg/http/http.blood", "fn fetch() {}"),

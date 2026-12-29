@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use ael_ast::paths::{
     enclosing_dirs, escape_glob_path, has_dir_segment, nearest_ancestor, normalize_rel_path,
-    strip_utf8_bom,
+    normalize_repo_path, strip_utf8_bom,
 };
 use ael_ast::project_model::{ManifestPattern, ManifestStatus, manifest_parts, manifest_path};
 use ael_ast::query::NodeExt;
@@ -109,16 +109,20 @@ impl Pathspecs {
         // Only after all manifests load do we know if the package is standalone.
         self.compiled
             .get_or_init(|| {
-                let base = standalone.map(|(root, dir)| root.join(dir));
+                let base = standalone
+                    .map(|(root, dir)| root.join(dir).to_string_lossy().replace('\\', "/"))
+                    .filter(|base| !base.contains(".."));
                 let mut patterns = Vec::new();
                 for spec in &self.entries {
                     let mut entry = spec.as_str();
-                    // Strip the longest matching suffix of the standalone package root once.
+                    // Match the root suffix literally: Path::ends_with collapses internal slashes.
                     if let Some(base) = &base
                         && !spec.starts_with("./")
-                        && let Some((i, _)) = spec
-                            .rmatch_indices('/')
-                            .find(|(i, _)| base.ends_with(&spec[..*i]))
+                        && let Some((i, _)) = spec.rmatch_indices('/').find(|(i, _)| {
+                            base.trim_end_matches('/')
+                                .strip_suffix(&spec[..*i])
+                                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'))
+                        })
                     {
                         entry = &spec[i + 1..];
                     }
@@ -126,7 +130,12 @@ impl Pathspecs {
                     if entry.contains('*') {
                         patterns.push(escape_glob_path(entry).replace("[*]", "*"));
                     } else {
-                        let path = escape_glob_path(entry.trim_end_matches('/'));
+                        let literal = normalize_repo_path(entry.strip_suffix('/').unwrap_or(entry));
+                        // Blood matches these literally. Appending /** would select every file.
+                        if matches!(literal.as_ref(), "" | ".") {
+                            continue;
+                        }
+                        let path = escape_glob_path(&literal);
                         patterns.push(format!("{path}/**"));
                         patterns.push(path);
                     }
