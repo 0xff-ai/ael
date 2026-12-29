@@ -409,6 +409,20 @@ mod suite {
     }
 
     #[test]
+    fn test_attributes_of_common_harnesses_mark_tests() {
+        let syms = REGISTRY.extract_symbols(
+            "src/db.rs".as_ref(),
+            "#[test_log::test] fn logged() {}\n\
+             #[test_log::test(tokio::test)] async fn logged_async() {}\n\
+             #[googletest::test] fn matched() {}\n\
+             #[sqlx::test(migrations = \"./m\")] async fn migrated() {}\n\
+             #[tracing::instrument] fn production() {}\n",
+        );
+        let tests = syms.iter().filter(|s| s.is_test()).map(|s| s.name.as_str());
+        assert!(tests.eq(["logged", "logged_async", "matched", "migrated"]));
+    }
+
+    #[test]
     fn rust_inline_mod_imports_and_cfg_test_isolation() {
         let inline = REGISTRY.test_index(&[
             ("src/other.rs", "pub struct Thing;\n"),

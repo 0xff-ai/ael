@@ -238,6 +238,9 @@ fn is_test_attr_node(path: Node<'_>, source: &str) -> bool {
             | "actix_rt::test"
             | "actix_web::test"
             | "wasm_bindgen_test"
+            | "test_log::test"
+            | "googletest::test"
+            | "sqlx::test"
     ) || (trimmed.starts_with("core::prelude::") && trimmed.ends_with("::test"))
 }
 
