@@ -1853,6 +1853,26 @@ fn last_replacement_decides_if_a_workspace_file_is_a_module() {
 }
 
 #[test]
+fn unlisted_workspace_root_only_supplies_grants() {
+    let listed = r#"Workspace { members: [".", "app"] }"#;
+    let mut i = REGISTRY.test_index(&[
+        ("workspace.blood", listed),
+        ("package.blood", r#"Package { name: "root" }"#),
+        ("example.blood", "namespace demo; pub fn run() {}"),
+        ("app/package.blood", r#"Package { name: "app" }"#),
+        ("app/main.blood", "namespace demo; pub fn run() {}"),
+    ]);
+    assert_eq!(i.resolve("demo.run").count(), 2);
+    i.replace_file("workspace.blood", r#"Workspace { members: ["app"] }"#);
+    assert_eq!(i.build_units().len(), 1);
+    assert_eq!(i.role("example.blood"), Some(Role::Irrelevant));
+    assert_eq!(i.resolve("demo.run").count(), 1);
+    i.replace_file("workspace.blood", listed);
+    assert_eq!(i.build_units().len(), 2);
+    assert_eq!(i.resolve("demo.run").count(), 2);
+}
+
+#[test]
 fn workspace_batches_override_inferred_test_roles_on_manifest_edits() {
     let file = "src/host/tests/render.blood";
     let mut i = REGISTRY.test_index(&[

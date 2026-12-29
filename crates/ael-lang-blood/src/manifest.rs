@@ -294,7 +294,7 @@ impl ProjectModel for BloodModel {
             .keys()
             .filter_map(|path| {
                 let (dir, name) = manifest_parts(path);
-                (name == "package.blood").then(|| CoreBuildUnit {
+                (name == "package.blood" && !loaded.data.grants_only(dir)).then(|| CoreBuildUnit {
                     root: RepoPath::new(dir),
                     kind: self.build_unit_kind(),
                     name: loaded.data.packages.get(dir).map(|p| p.name.clone()),
@@ -322,6 +322,11 @@ impl ProjectModel for BloodModel {
 }
 
 impl Projects {
+    // A root manifest can grant capabilities without enrolling "." as a source package.
+    fn grants_only(&self, dir: &str) -> bool {
+        self.workspaces.contains_key(dir) && self.workspace(dir).is_none()
+    }
+
     // Only the final component may be a wildcard; punctuation in the parent is literal.
     pub fn workspace(&self, dir: &str) -> Option<&str> {
         let (root, members) = std::iter::once(dir)
@@ -353,9 +358,9 @@ impl Projects {
         let mut std_path = path.starts_with("std/");
         let mut std_batch = false;
         let workspace = nearest_ancestor(&self.workspaces, path);
-        if let Some((dir, package)) = nearest_ancestor(&self.packages, path)
-            .filter(|(dir, _)| workspace.is_none_or(|(root, _)| root.len() <= dir.len()))
-        {
+        if let Some((dir, package)) = nearest_ancestor(&self.packages, path).filter(|(dir, _)| {
+            workspace.is_none_or(|(root, _)| root.len() <= dir.len()) && !self.grants_only(dir)
+        }) {
             relative = strip_repo_prefix(path, dir).unwrap_or(path);
             let standalone = Some((root.unwrap_or_else(|| Path::new("")), dir));
             let (base, batch_path) = self
