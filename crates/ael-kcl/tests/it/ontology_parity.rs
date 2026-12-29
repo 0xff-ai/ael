@@ -11,7 +11,7 @@ use ael_kcl::{ONTOLOGY_FILES, PACK_FILES, load_ontology_reference};
 use ael_model::{
     AssumptionStatus, Confidentiality, DataIntegrity, Effect, EntityKind, FlowMode,
     InvariantCategory, Mechanism, Privilege, StateAccess, TradeoffDirection, VariantArray as _,
-    VerifierKind, Visibility,
+    VerifierKind,
 };
 use walkdir::WalkDir;
 
@@ -205,7 +205,6 @@ fn all_ontology_string_unions_match_ael_model_enums() {
 
     check_named!("EntityKind", &EntityKind::ALL);
     check_named!("InvariantCategory", InvariantCategory::VARIANTS);
-    check_named!("Visibility", Visibility::VARIANTS);
     check_named!("Privilege", Privilege::VARIANTS);
     check_named!("DataIntegrity", DataIntegrity::VARIANTS);
     check_named!("Confidentiality", Confidentiality::VARIANTS);

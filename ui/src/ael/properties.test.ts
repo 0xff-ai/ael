@@ -157,7 +157,7 @@ function stubBody(kind: EntityKind): EntityBody {
     case 'invariant':
       return { Invariant: { category: 'safety' } };
     case 'component':
-      return { Component: { external: false, visibility: 'public' } };
+      return { Component: { external: false } };
     case 'interface':
       return { Interface: { mechanism: 'api' } };
     case 'state':

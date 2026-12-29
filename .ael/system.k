@@ -109,7 +109,6 @@ ael.Component("ael_project_npm") {
     title = "Shared npm project model"
     statement = "Discovers and parses package.json, pnpm-workspace.yaml and tsconfig.json manifests for npm-ecosystem language packs."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast")]
     forbids = _forbid_others(ref.component("ael_project_npm")) + [
         ref.component("tree_sitter", per = ref.decision("isolated_language_packs"))
@@ -124,7 +123,6 @@ ael.Component("ael_lang_c") {
     title = "C language pack"
     statement = "Extracts C and header declarations, comment labels and preprocessor include edges."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_c"), [ref.component("ael_project_npm")])
 }
@@ -135,7 +133,6 @@ ael.Component("ael_lang_csharp") {
     title = "C# language pack"
     statement = "Extracts C# namespaces, types, members and using directives and resolves namespace targets."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_csharp"), [ref.component("ael_project_npm")])
 }
@@ -145,7 +142,6 @@ ael.Component("ael_lang_gdscript") {
     title = "GDScript language pack"
     statement = "Extracts GDScript classes, signals, methods and resource preloads and resolves Godot paths."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_gdscript"), [ref.component("ael_project_npm")])
 }
@@ -155,7 +151,6 @@ ael.Component("ael_lang_cuda") {
     title = "CUDA language pack"
     statement = "Extracts explicit device and global CUDA functions and comment labels."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_cuda"), [ref.component("ael_project_npm")])
 }
@@ -166,7 +161,6 @@ ael.Component("ael_lang_go") {
     title = "Go language pack"
     statement = "Extracts Go packages, types, methods and imports and resolves go.mod and go.work modules."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_go"), [ref.component("ael_project_npm")])
 }
@@ -177,7 +171,6 @@ ael.Component("ael_lang_java") {
     title = "Java language pack"
     statement = "Extracts Java packages, types, members and imports and resolves declared package providers across modules."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_java"), [ref.component("ael_project_npm")])
 }
@@ -187,7 +180,6 @@ ael.Component("ael_lang_luau") {
     title = "Luau language pack"
     statement = "Extracts Luau bindings, exported types, functions and require calls and resolves module paths."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_luau"), [ref.component("ael_project_npm")])
 }
@@ -198,7 +190,6 @@ ael.Component("ael_lang_python") {
     title = "Python language pack"
     statement = "Extracts Python classes, functions, typing guards and imports and resolves pyproject.toml and source roots."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_python"), [ref.component("ael_project_npm")])
 }
@@ -209,7 +200,6 @@ ael.Component("ael_lang_rust") {
     title = "Rust language pack"
     statement = "Extracts Rust declarations, trait contracts and path references and resolves Cargo workspace and crate dependencies."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_rust"), [ref.component("ael_project_npm")])
 }
@@ -220,7 +210,6 @@ ael.Component("ael_lang_solidity") {
     title = "Solidity language pack"
     statement = "Extracts Solidity contracts, interfaces, libraries and imports and resolves Foundry remappings and npm packages."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("ael_project_npm"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_solidity"))
 }
@@ -231,7 +220,6 @@ ael.Component("ael_lang_typescript") {
     title = "TypeScript language pack"
     statement = "Extracts TypeScript and JavaScript declarations, test blocks and module bindings and resolves barrels and OXC workspace paths."
     parent = ref.component("ael_langs")
-    visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("ael_project_npm"), ref.component("tree_sitter")]
     forbids = _forbid_others(ref.component("ael_lang_typescript"))
 }
@@ -276,6 +264,9 @@ ael.Component("ael_engine") {
     ]
     forbids = [
         ref.component("ael_cli", per = ref.decision("layered_workspace"))
+    ] + [
+        ref.component(pack.id, reason = "Language packs are reached through ael_langs.")
+        for pack in _lang_packs + [ref.component("ael_project_npm")]
     ]
 }
 
@@ -286,6 +277,7 @@ impl.Bind(ref.component("ael_engine")) {
 ael.Component("cli_and_dist") {
     title = "CLI and distribution"
     statement = "Delivers the native command, agent integrations and release packages to developers and automation."
+    forbids = [ref.component("ael_langs", reason = "Only ael_engine works with language packs.")]
 }
 
 ael.Component("ael_cli") {
@@ -341,6 +333,7 @@ ael.Component("ael_testkit") {
     title = "Rust test support"
     statement = "Provides isolated repositories and reusable middleware for exercising real workspaces in Rust tests."
     uses = [ref.component("gix")]
+    forbids = [ref.component("ael_langs", reason = "Only ael_engine works with language packs.")]
 }
 
 impl.Bind(ref.component("ael_testkit")) {
@@ -457,6 +450,7 @@ ael.Component("ui_tooling") {
         ref.component("node_processes")
         ref.component("workspace_data")
     ]
+    forbids = [ref.component("ael_langs", reason = "Only ael_engine works with language packs.")]
 }
 
 impl.Bind(ref.component("ui_tooling")) {

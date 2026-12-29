@@ -39,11 +39,7 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
           ...fact('scope', body.spec.scope),
         ];
       case 'component':
-        return [
-          ...fact('parent', body.spec.parent),
-          ...fact('runtime', body.spec.runtime, true),
-          ...fact('visibility', body.spec.visibility, true),
-        ];
+        return [...fact('parent', body.spec.parent), ...fact('runtime', body.spec.runtime, true)];
       case 'interface':
         return fact('mechanism', body.spec.mechanism, true);
       case 'state':

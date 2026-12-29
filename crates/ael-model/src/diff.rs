@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::entity::{
     ComponentForbid, ComponentUse, Confidentiality, DataIntegrity, Entity, EntityBody, EntityKey,
-    EntityKind, Privilege, Regime, Visibility,
+    EntityKind, Privilege, Regime,
 };
 use crate::graph::Graph;
 use crate::rule::Rule;
@@ -192,8 +192,6 @@ pub enum FieldCondition {
     LastVerifierRemoved,
     /// A regime covered before is not inside any single regime listed after (absent: always holds).
     RegimesNarrowed,
-    /// Visibility after is narrower than before (unset counts as public).
-    VisibilityNarrowed,
     /// An `impl.code` territory glob present before is dropped or narrowed.
     CodeGlobsNarrowed,
     /// The security level on this axis changed (unset counts as the axis default).
@@ -209,7 +207,6 @@ impl FieldCondition {
             Self::LastVerifierRemoved => "the last verifier is removed",
             Self::ItemsRemoved => "an item is removed",
             Self::RegimesNarrowed => "a regime is narrowed or dropped",
-            Self::VisibilityNarrowed => "visibility narrows",
             Self::CodeGlobsNarrowed => "a code territory glob is dropped or narrowed",
             Self::LevelChanged(SecurityAxis::Integrity) => "integrity level changes",
             Self::LevelChanged(SecurityAxis::Confidentiality) => "confidentiality level changes",
@@ -228,10 +225,6 @@ impl FieldCondition {
             }
             Self::ItemsRemoved => GraphDiffer::array_items_removed(before, after),
             Self::RegimesNarrowed => GraphDiffer::regimes_narrowed(before, after),
-            Self::VisibilityNarrowed => GraphDiffer::visibility_narrowed(
-                before.and_then(Value::as_str),
-                after.and_then(Value::as_str),
-            ),
             Self::CodeGlobsNarrowed => GraphDiffer::code_globs_narrowed(before, after),
             Self::LevelChanged(SecurityAxis::Integrity) => {
                 GraphDiffer::security_axis_changed::<DataIntegrity>(before, after)
@@ -469,15 +462,6 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     },
     ChangeRule {
         tier: DiffTier::Breaking,
-        matches: ChangeMatch::Field {
-            kinds: &[EntityKind::Component],
-            fields: &["visibility"],
-            when: FieldCondition::VisibilityNarrowed,
-        },
-        statement: "Narrowing a component's visibility, with unset counting as public, cuts off existing dependents.",
-    },
-    ChangeRule {
-        tier: DiffTier::Breaking,
         matches: ChangeMatch::EntryRemoved {
             kinds: &[EntityKind::Component],
             list: "forbids",
@@ -618,7 +602,7 @@ const CHANGE_RULES_HELP_WIDTH: usize = 100;
 
 impl ChangeMatch {
     /// Plain-text description of what this match covers, e.g.
-    /// `component: visibility (visibility narrows)`.
+    /// `invariant: holds_in (a regime is narrowed or dropped)`.
     #[must_use]
     pub fn describe(self) -> String {
         let kinds = |kinds: &[EntityKind]| {
@@ -1257,14 +1241,6 @@ impl<'a> GraphDiffer<'a> {
         }
     }
 
-    fn visibility_narrowed(before: Option<&str>, after: Option<&str>) -> bool {
-        let parse_vis = |v: Option<&str>| {
-            v.and_then(|s| s.parse::<Visibility>().ok())
-                .unwrap_or(Visibility::Public)
-        };
-        parse_vis(after).is_narrower_than(parse_vis(before))
-    }
-
     fn code_globs_narrowed(before: Option<&Value>, after: Option<&Value>) -> bool {
         fn globs(value: Option<&Value>) -> Vec<&str> {
             value
@@ -1443,8 +1419,8 @@ mod change_rule_tests {
     /// Field edits are classified only through the `CHANGE_RULES` table, and the resulting diff
     /// splits review-required rewording from gating structural damage.
     #[rstest]
-    #[case::narrowed_visibility(
-        EntityKind::Component, "visibility", json!("public"), json!("internal"), DiffTier::Breaking
+    #[case::recategorized(
+        EntityKind::Invariant, "category", json!("safety"), json!("liveness"), DiffTier::Breaking
     )]
     #[case::statement_edit(
         EntityKind::Invariant, "statement", json!("Old wording."), json!("New wording."),

@@ -6,42 +6,6 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_with::{DefaultOnNull, serde_as};
 use strum::{AsRefStr, Display, EnumString, IntoStaticStr, VariantArray};
 
-/// Component encapsulation visibility matching `schema/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Visibility {
-    #[default]
-    Public,
-    Internal,
-}
-
-impl Visibility {
-    /// True iff `self` exposes strictly less than `other`.
-    #[must_use]
-    pub const fn is_narrower_than(self, other: Self) -> bool {
-        matches!((self, other), (Self::Internal, Self::Public))
-    }
-}
-
 /// Component execution privilege level matching `schema/packs/security/label.k`.
 #[derive(
     Debug,

@@ -96,6 +96,15 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Breaking:** `visibility` on `ael.Component`, with the `arch/visibility` rule.
+  AEL checked it only between declarations in the spec, never against imports.
+  Delete the field and any waiver of the rule. `ael check` rejects a leftover
+  `visibility` at its line, and `ael diff` cannot compare against a revision that
+  still sets it. `parent` stays, and children still inherit its `forbids`.
+  Nothing protects a formerly internal component by default: a new component can
+  use it until you forbid that, in the component or in a parent it shares with
+  others. Unlike `visibility`, `forbids` is also checked against imports:
+  `forbids = [ref.component("etcd", reason = "Only the API server talks to etcd.")]`.
 - **Breaking:** `impl.symbol` no longer takes a `file`. Delete the argument, and
   add the qualifiers that `ael check` lists if it then reports an ambiguity.
   `ael check` rejects a leftover `file` at its line. When no name is unique,
