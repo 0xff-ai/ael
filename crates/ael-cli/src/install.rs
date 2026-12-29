@@ -43,6 +43,17 @@ pub(crate) fn resolve_state_path(path: &Path) -> io::Result<PathBuf> {
             }
             Ok(resolved)
         }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::read_link(path) {
+            Ok(target) => Err(io::Error::new(
+                error.kind(),
+                format!(
+                    "{} is a symbolic link to {}, which does not exist",
+                    path.display(),
+                    target.display()
+                ),
+            )),
+            Err(_) => Err(error),
+        },
         Err(error) => Err(error),
     }
 }

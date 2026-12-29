@@ -4019,6 +4019,22 @@ fn doctor_checks_project_skills_without_hooks() {
             "{health}"
         );
     }
+
+    #[cfg(unix)]
+    {
+        let skill = repo.path(".claude/skills/ael-edit");
+        fs::remove_dir(&skill).unwrap();
+        std::os::unix::fs::symlink("../gone", &skill).unwrap();
+        let report: Value = ael!(&repo, "doctor", "--json").ok().json();
+        let health = doctor_check(&report, "skill");
+        assert!(
+            health["detail"]
+                .as_str()
+                .unwrap()
+                .contains("is a symbolic link to ../gone, which does not exist"),
+            "{health}"
+        );
+    }
 }
 
 #[rstest::rstest]
