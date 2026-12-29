@@ -80,7 +80,7 @@ export const PLACEMENT: Placements = {
   },
   operation: {
     component: 'table',
-    interface: 'table',
+    exposed_on: 'table',
     calls: 'table',
     effects: 'section',
     reads: 'table',
@@ -168,7 +168,7 @@ export const DENSITY: DensityTable = {
   },
   operation: {
     component: 'full',
-    interface: 'full',
+    exposed_on: 'full',
     calls: 'full',
     effects: 'full',
     reads: 'full',

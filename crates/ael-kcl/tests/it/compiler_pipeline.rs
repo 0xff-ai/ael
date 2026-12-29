@@ -1259,7 +1259,7 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
          ael.Component(\"edge\") { title = \"Fixture\", statement = \"Edge proxy.\", uses = [ref.component(\"core\")], preserves = [ref.invariant(\"valid_input\")] }\n\
          ael.Component(\"core\") { title = \"Fixture\", statement = \"Privileged core.\", preserves = [ref.invariant(\"valid_input\")] }\n\
          ael.Interface(\"http\") { mechanism = \"api\", title = \"Fixture\", statement = \"Public HTTP API.\" }\n\
-         ael.Operation(ref.component(\"edge\"), \"ingest\") {\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    interface = ref.interface(\"http\")\n    calls = [ref.component(\"edge\").operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
+         ael.Operation(ref.component(\"edge\"), \"ingest\") {\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    exposed_on = ref.interface(\"http\")\n    calls = [ref.component(\"edge\").operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
          ael.Operation(ref.component(\"edge\"), \"sanitize\") {\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.component(\"core\").operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
          ael.Operation(ref.component(\"core\"), \"exec\") {\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
          impl.Bind(ref.component(\"edge\")) { code = [impl.glob(\"src/edge/**\")] }\n\
@@ -2089,6 +2089,30 @@ fn removed_component_visibility_is_reported_at_the_authored_line() {
     };
     assert_eq!(diag.rule, Rule::SpecSchema);
     let message = "Cannot add member 'visibility' to schema 'Component'";
+    assert!(diag.message.contains(message), "{}", diag.message);
+    let loc = diag.loc.as_ref().unwrap();
+    assert_eq!(
+        (loc.file.as_path(), loc.line),
+        (Path::new(".ael/system.k"), 9)
+    );
+}
+
+#[test]
+fn removed_operation_interface_is_reported_at_the_authored_line() {
+    let repo = workspace(&[(
+        ".ael/system.k",
+        "import ael\nimport ael.ref\n\n\
+         ael.Interface(\"cli\") { title = \"CLI\", statement = \"Runs commands.\", mechanism = \"api\" }\n\
+         ael.Component(\"app\") { title = \"App\", statement = \"Serves commands.\" }\n\
+         ael.Operation(ref.component(\"app\"), \"run\") {\n    title = \"Run\"\n    \
+         statement = \"Runs one command.\"\n    interface = ref.interface(\"cli\")\n}\n",
+    )]);
+    let ws = load_workspace(repo.root()).unwrap();
+    let [diag] = ws.graph.diagnostics.as_slice() else {
+        panic!("{:?}", ws.graph.diagnostics);
+    };
+    assert_eq!(diag.rule, Rule::SpecSchema);
+    let message = "Cannot add member 'interface' to schema 'Operation'";
     assert!(diag.message.contains(message), "{}", diag.message);
     let loc = diag.loc.as_ref().unwrap();
     assert_eq!(

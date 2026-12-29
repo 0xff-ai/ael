@@ -5,7 +5,7 @@ import ael.ref
 import ext
 
 ext.RedisCommand(ref.component("command_table"), "key_write_cmd") {
-    interface = ref.interface("resp3")
+    exposed_on = ref.interface("resp3")
     arity = -2
     flags = ["write"]
     acl = ["@write"]
@@ -26,7 +26,7 @@ ext.RedisCommand(ref.component("command_table"), "key_write_cmd") {
 }
 
 ext.RedisCommand(ref.component("multi"), "exec_cmd") {
-    interface = ref.interface("resp3")
+    exposed_on = ref.interface("resp3")
     arity = 1
     flags = ["noscript", "loading", "stale"]
     acl = ["@fast", "@transaction"]
@@ -45,7 +45,7 @@ ext.RedisCommand(ref.component("multi"), "exec_cmd") {
 }
 
 ext.RedisCommand(ref.component("rdb"), "bgsave_cmd") {
-    interface = ref.interface("resp3")
+    exposed_on = ref.interface("resp3")
     arity = -1
     flags = ["admin", "noscript", "no_prop_ok"]
     acl = ["@admin", "@slow", "@dangerous"]
@@ -64,7 +64,7 @@ ext.RedisCommand(ref.component("rdb"), "bgsave_cmd") {
 }
 
 ext.RedisCommand(ref.component("replication"), "psync_cmd") {
-    interface = ref.interface("psync2")
+    exposed_on = ref.interface("psync2")
     arity = 3
     flags = ["readonly", "admin", "noscript"]
     acl = ["@admin", "@slow", "@dangerous"]

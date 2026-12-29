@@ -197,7 +197,7 @@ ael.State(ref.component("card_vault"), "tokenized_cards") {
 # --- Operations, Flows & Active Reasoning ---
 
 ext.PaymentEndpoint(ref.component("payment_intents"), "confirm_payment_intent") {
-    interface = ref.interface("public_payments_api")
+    exposed_on = ref.interface("public_payments_api")
     idempotency_key = True
     pci_scope = False
     title = "Confirm payment intent"
@@ -217,7 +217,7 @@ ext.PaymentEndpoint(ref.component("payment_intents"), "confirm_payment_intent") 
 }
 
 ext.PaymentEndpoint(ref.component("payment_intents"), "refund_payment") {
-    interface = ref.interface("public_payments_api")
+    exposed_on = ref.interface("public_payments_api")
     idempotency_key = True
     pci_scope = False
     title = "Refund payment"

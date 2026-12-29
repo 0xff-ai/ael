@@ -25,7 +25,7 @@ export type AtlasRel =
   | 'calls'
   | 'reads'
   | 'writes'
-  | 'exposes';
+  | 'exposed_on';
 
 export interface AtlasEdge {
   /** `src rel dst`, unique within a projection. */
@@ -410,7 +410,7 @@ const OPERATION_RELS: readonly [string, AtlasRel][] = [
   ['calls', 'calls'],
   ['reads', 'reads'],
   ['writes', 'writes'],
-  ['interface', 'exposes'],
+  ['exposed_on', 'exposed_on'],
 ];
 
 function scopedLevel(graph: Graph, component: string): Projection {
@@ -431,7 +431,7 @@ function scopedLevel(graph: Graph, component: string): Projection {
         reach(op);
         reach(dst);
         // Interfaces sit above what they expose; everything else hangs below its operation.
-        pushEdge(edges, { src: op, dst, rel: as, upper: as === 'exposes' ? dst : op });
+        pushEdge(edges, { src: op, dst, rel: as, upper: as === 'exposed_on' ? dst : op });
       }
     }
   }

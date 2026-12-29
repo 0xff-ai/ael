@@ -29,7 +29,7 @@ schema Operation[comp: ComponentRef, slug: str](Entity):
     id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
     kind = "operation"
     component: ComponentRef = comp
-    interface?: InterfaceRef # `Interface` through which callers invoke this operation.
+    exposed_on?: InterfaceRef # `Interface` through which callers reach this operation.
     calls?: [OperationRef] # Downstream `Operation`s invoked here (checked for uses, forbids, effects, taint).
     effects?: [Effect] | EffectSpec # Direct hazards list or `EffectSpec` with transitive `forbids`.
     reads?: [StateRef] # `State` entities read here (checked against `State.access` and `Confidentiality`).

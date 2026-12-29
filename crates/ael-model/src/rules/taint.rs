@@ -172,7 +172,7 @@ impl<'a> TaintSolver<'a> {
         if self.op_component_privilege(op_key) == Privilege::Untrusted {
             return true;
         }
-        if let Some(iface_ref) = &op.interface {
+        if let Some(iface_ref) = &op.exposed_on {
             let iface_key = iface_ref.key();
             if self.graph.entities.contains_key(&iface_key)
                 && self.graph.data_integrity(&iface_key) == DataIntegrity::Untrusted
@@ -225,7 +225,7 @@ impl<'a> TaintSolver<'a> {
         }) {
             return Some(st_key);
         }
-        op.interface
+        op.exposed_on
             .as_ref()
             .map(TypedRef::key)
             .filter(|iface_key| {
@@ -657,7 +657,7 @@ impl RuleRunner<'_> {
                         );
                     }
 
-                    // Clause 3b: Secret confidentiality exposure (direct reads/interface or via unguarded callees).
+                    // Clause 3b: Secret confidentiality exposure (direct reads/exposed_on or via unguarded callees).
                     if privilege == Privilege::Untrusted && !sanitized {
                         for st_ref in &op.reads {
                             let st_key = st_ref.key();
@@ -674,7 +674,7 @@ impl RuleRunner<'_> {
                                 );
                             }
                         }
-                        if let Some(iface_ref) = &op.interface {
+                        if let Some(iface_ref) = &op.exposed_on {
                             let iface_key = iface_ref.key();
                             if self.graph.entities.contains_key(&iface_key)
                                 && self.graph.data_confidentiality(&iface_key)

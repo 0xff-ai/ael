@@ -401,7 +401,7 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::Operation],
-            fields: &["component", "interface", "errors", "pre", "post"],
+            fields: &["component", "exposed_on", "errors", "pre", "post"],
             when: FieldCondition::AnyChange,
         },
         statement: "Moving an operation to another component or interface, or changing its errors, preconditions or postconditions, breaks its callers.",

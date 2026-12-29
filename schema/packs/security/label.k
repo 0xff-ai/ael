@@ -19,7 +19,7 @@ schema Label[ref: ael.Ref]:
 
     Several blocks may target one entity. Their `sanitizes` lists are joined, and a repeated `privilege`, `integrity` or `confidentiality` must have the same value.
 
-    An operation takes in untrusted data when its component is `untrusted`, its `interface` is `untrusted`, or it reads `untrusted` state.
+    An operation takes in untrusted data when its component is `untrusted`, its `exposed_on` interface is `untrusted`, or it reads `untrusted` state.
 
     Examples
     --------

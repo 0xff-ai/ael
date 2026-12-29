@@ -1010,7 +1010,7 @@ export function Glyphs({ marks, trust }: { marks?: NodeMarks; trust: readonly Tr
 const DASH: Partial<Record<AtlasRel, string>> = {
   forbids: '6 4',
   implements: '1.5 3',
-  exposes: '1.5 3',
+  exposed_on: '1.5 3',
 };
 
 type EndMark = 'arrow' | 'prohibit' | 'triangle' | 'square' | 'socket';
@@ -1025,7 +1025,7 @@ const ENDS: Record<AtlasRel, [EndMark | undefined, EndMark | undefined]> = {
   // Reading flows from the state into the operation.
   reads: ['arrow', undefined],
   writes: [undefined, 'arrow'],
-  exposes: [undefined, 'triangle'],
+  exposed_on: [undefined, 'triangle'],
 };
 
 export const REL_LABEL: Record<AtlasRel, string> = {
@@ -1036,7 +1036,7 @@ export const REL_LABEL: Record<AtlasRel, string> = {
   calls: 'calls',
   reads: 'reads',
   writes: 'writes',
-  exposes: 'exposes',
+  exposed_on: 'exposed on',
 };
 
 type EdgeLayerProps = CanvasProps & {
