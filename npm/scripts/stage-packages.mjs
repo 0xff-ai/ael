@@ -33,7 +33,7 @@ const sharedFiles = ['README.md', 'LICENSE'];
 const rawAssetsBase = `https://raw.githubusercontent.com/0xff-ai/ael/v${version}/assets/`;
 const readme = (await readFile(new URL('README.md', repoRoot), 'utf8'))
   .replaceAll(/(src(?:set)?=")assets\//g, `$1${rawAssetsBase}`)
-  .replaceAll('(LICENSE)', `(https://github.com/0xff-ai/ael/blob/v${version}/LICENSE)`);
+  .replaceAll(/\((LICENSE|EVOLUTION\.md)\)/g, `(https://github.com/0xff-ai/ael/blob/v${version}/$1)`);
 const output = join('dist', 'npm');
 const optionalDependencies = {};
 const binaries = platforms.map(([, target, os]) => join(binariesDir, target, binaryName(os)));

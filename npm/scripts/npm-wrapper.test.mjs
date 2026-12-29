@@ -96,6 +96,8 @@ exit "$2"
     'staged README should rewrite relative asset URLs to tag-pinned GitHub raw URLs',
   );
   assert.doesNotMatch(stagedReadme, /src(?:set)?="assets\//);
+  // npm has no repository to resolve a relative link against.
+  assert.deepEqual(stagedReadme.match(/\]\((?!https?:|#|mailto:)[^)]+\)/g), null);
 
   const [, host] = platforms.find(([, , os, cpu]) => os === process.platform && cpu === process.arch);
   const shim = join(scope, 'ael', wrapper.bin.ael);
