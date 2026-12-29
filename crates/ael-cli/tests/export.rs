@@ -176,6 +176,28 @@ fn refused_export_writes_nothing() {
 }
 
 #[test]
+fn export_without_a_workbench_is_a_usage_error() {
+    let repo = fixture();
+    let out = tempfile::tempdir().unwrap();
+    let ui = tempfile::tempdir().unwrap();
+    let site = out.path().join("site");
+    let args = [
+        site.to_str().unwrap(),
+        "--ui-dir",
+        ui.path().to_str().unwrap(),
+    ];
+    let refused = export(repo.root(), &args).exits(2);
+    assert!(refused.stderr().contains("no index.html"), "{refused}");
+    assert!(!site.exists());
+
+    if cfg!(not(ael_embedded_ui)) {
+        let refused = export(repo.root(), &args[..1]).exits(2);
+        assert!(refused.stderr().contains("--ui-dir"), "{refused}");
+        assert!(!site.exists());
+    }
+}
+
+#[test]
 fn export_into_the_workspace_says_how_to_keep_check_clean() {
     let repo = fixture();
     let ui = tempfile::tempdir().unwrap();

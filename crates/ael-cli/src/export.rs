@@ -259,7 +259,14 @@ fn site_assets(ui_dir: Option<&Path>) -> Result<Vec<(String, Vec<u8>)>> {
     let index = assets
         .iter_mut()
         .find(|(name, _)| name == "index.html")
-        .context("this ael has no embedded Workbench. Pass --ui-dir or --data-only")?;
+        .ok_or_else(|| {
+            EngineError::InvalidInput(match ui_dir {
+                Some(dir) => format!("--ui-dir {} has no index.html", dir.display()),
+                None => {
+                    "this ael has no embedded Workbench. Pass --ui-dir or --data-only".to_owned()
+                }
+            })
+        })?;
     let html = std::str::from_utf8(&index.1).context("index.html is not UTF-8")?;
     let (before, after) = html
         .split_once("<head>")
