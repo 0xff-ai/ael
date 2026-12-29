@@ -379,10 +379,11 @@ impl IndexFidelity {
         if !self.partial {
             return None;
         }
-        fn push_counts(parts: &mut Vec<String>, items: &[(usize, &str)]) {
-            for &(count, label) in items {
+        fn push_counts(parts: &mut Vec<String>, items: &[(usize, &str, &str)]) {
+            for &(count, singular, plural) in items {
                 if count > 0 {
-                    parts.push(format!("{count} {label}"));
+                    let noun = if count == 1 { singular } else { plural };
+                    parts.push(format!("{count} {noun}"));
                 }
             }
         }
@@ -390,9 +391,17 @@ impl IndexFidelity {
         push_counts(
             &mut parts,
             &[
-                (self.parse_failed_files, "failed parse(s)"),
-                (self.syntax_recovered_files, "syntax-recovered file(s)"),
-                (self.lowering_issue_files, "lowering issue file(s)"),
+                (self.parse_failed_files, "failed parse", "failed parses"),
+                (
+                    self.syntax_recovered_files,
+                    "syntax-recovered file",
+                    "syntax-recovered files",
+                ),
+                (
+                    self.lowering_issue_files,
+                    "lowering issue file",
+                    "lowering issue files",
+                ),
             ],
         );
         if !self.disabled_languages.is_empty() {
@@ -401,16 +410,25 @@ impl IndexFidelity {
                 .iter()
                 .map(|d| format!("{}: {}", d.language, d.file_count))
                 .collect();
-            parts.push(format!("disabled language(s) ({})", summary.join(", ")));
+            let noun = if self.disabled_languages.len() == 1 {
+                "language"
+            } else {
+                "languages"
+            };
+            parts.push(format!("disabled {noun} ({})", summary.join(", ")));
         }
         let ir = &self.import_resolution;
         push_counts(
             &mut parts,
             &[
-                (ir.unresolved_internal, "unresolved internal import(s)"),
-                (ir.ambiguous, "ambiguous import(s)"),
-                (ir.truncated, "truncated import(s)"),
-                (ir.unsupported, "unsupported import(s)"),
+                (
+                    ir.unresolved_internal,
+                    "unresolved internal import",
+                    "unresolved internal imports",
+                ),
+                (ir.ambiguous, "ambiguous import", "ambiguous imports"),
+                (ir.truncated, "truncated import", "truncated imports"),
+                (ir.unsupported, "unsupported import", "unsupported imports"),
             ],
         );
         let no_import: Vec<&str> = self
