@@ -55,7 +55,6 @@ hegeltest.workspace = true
 itertools.workspace = true
 libtest-mimic.workspace = true
 rstest.workspace = true
-tempfile.workspace = true
 toml.workspace = true
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
