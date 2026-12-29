@@ -435,20 +435,20 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
-            kinds: CONTRACTS,
+            kinds: &[EntityKind::Invariant],
             fields: &["category"],
             when: FieldCondition::AnyChange,
         },
-        statement: "Recategorizing an invariant or requirement changes what kind of promise it makes.",
+        statement: "Recategorizing an invariant changes what kind of promise it makes.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
-            kinds: CONTRACTS,
+            kinds: &[EntityKind::Invariant],
             fields: &["scope"],
             when: FieldCondition::ItemsRemoved,
         },
-        statement: "Dropping an entity from the `scope` of an invariant or requirement narrows what it covers.",
+        statement: "Dropping an entity from the `scope` of an invariant narrows what it covers.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -1412,7 +1412,20 @@ mod change_rule_tests {
                             claimed.insert((*kind, *field)),
                             "{kind:?}.{field} in two rows"
                         );
+                        if !field.contains('.') && *field != "statement" {
+                            assert!(
+                                kind.known_fields().contains(field),
+                                "{kind:?} has no field `{field}`"
+                            );
+                        }
                     }
+                }
+            } else if let ChangeMatch::EntryRemoved { kinds, list } = row.matches {
+                for kind in kinds {
+                    assert!(
+                        kind.known_fields().contains(&list),
+                        "{kind:?} has no list field `{list}`"
+                    );
                 }
             }
         }

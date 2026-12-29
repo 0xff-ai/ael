@@ -45,7 +45,7 @@ pub use pin::{
 pub use rule::{Rule, RuleCategory};
 pub use strum::VariantArray;
 pub use views::{
-    AlsoInScopeDto, AnchorPinKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
+    AlsoInScopeDto, AnchorBindingKind, AnchorPinKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
     CheckPhases, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, ContractNoteCode,
     ContractNoteDto, CorpusStatus, CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DecisionRefDto,
     EditContract, EditContractBatch, EditContractItem, EffectiveForbid, FileKind, ForbidRuleDto,

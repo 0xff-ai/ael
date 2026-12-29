@@ -625,7 +625,12 @@ impl Engine {
             };
             workspace.and_then(|rev_ws| {
                 if let Some(summary) = rev_ws.compile_error_summary() {
-                    Err(format!("`.ael/` compile error(s):\n{summary}"))
+                    let noun = if rev_ws.compile_errors().len() == 1 {
+                        "error"
+                    } else {
+                        "errors"
+                    };
+                    Err(format!("`.ael/` compile {noun}:\n{summary}"))
                 } else {
                     Ok(rev_ws.graph.clone())
                 }
@@ -1016,8 +1021,13 @@ impl Engine {
             .workspace(&base_oid)
             .expect("base workspace loaded");
         if let Some(msg) = base_workspace.compile_error_summary() {
+            let noun = if base_workspace.compile_errors().len() == 1 {
+                "error"
+            } else {
+                "errors"
+            };
             return Err(EngineError::Compile(anyhow!(
-                "refusing to diff: base revision `{base}` has `.ael/` compile error(s):\n{msg}"
+                "refusing to diff: base revision `{base}` has `.ael/` compile {noun}:\n{msg}"
             )));
         }
         if let Some(err) = missing
@@ -1039,8 +1049,13 @@ impl Engine {
             None => self.live.workspace().unwrap_or(&empty),
         };
         if let Some(msg) = target.compile_error_summary() {
+            let noun = if target.compile_errors().len() == 1 {
+                "error"
+            } else {
+                "errors"
+            };
             return Err(EngineError::Compile(anyhow!(
-                "refusing to diff: head target `{head}` has `.ael/` compile error(s):\n{msg}"
+                "refusing to diff: head target `{head}` has `.ael/` compile {noun}:\n{msg}"
             )));
         }
         let head_config = build_head_index_config(target)?;
@@ -1747,7 +1762,10 @@ impl Engine {
                 .len()
                 .checked_sub(5)
                 .filter(|&n| n > 0)
-                .map(|n| format!("\n  - ... and {n} more anchor/verifier error(s)"))
+                .map(|n| {
+                    let noun = if n == 1 { "error" } else { "errors" };
+                    format!("\n  - ... and {n} more anchor/verifier {noun}")
+                })
                 .unwrap_or_default();
             return Err(EngineError::Compile(anyhow!(
                 "refusing to {verb} `.ael/ael.pins` with unresolved anchors or verifiers:\n{}{extra}",
@@ -1766,7 +1784,6 @@ impl Engine {
         if !bound.index().has_source()
             && prior.is_some_and(|pin| {
                 pin.requires_source()
-                    || !pin.unknown_entities.is_empty()
                     || (!pin.entities.is_empty() && projection.pin.entities.is_empty())
             })
         {
@@ -1805,12 +1822,22 @@ impl Engine {
         delta.items.extend(
             prior
                 .into_iter()
-                .flat_map(|old| &old.unknown_entities)
+                .flat_map(|old| old.unknown_entities.keys())
                 .map(|key| {
                     format!("entity `{key}` (removed: AEL no longer has this kind of entity)")
                 }),
         );
-        if mode == PinMode::Migrate && prior != Some(snapshot) {
+        delta.items.extend(
+            prior
+                .into_iter()
+                .flat_map(|old| &old.removed_labels)
+                .map(|key| {
+                    format!("labels on `{key}` (removed: AEL no longer has `impl.Label` bindings)")
+                }),
+        );
+        if mode == PinMode::Migrate
+            && (prior != Some(snapshot) || prior.is_some_and(ael_model::Pinfile::has_legacy_entries))
+        {
             if delta.items.is_empty() {
                 delta.items.push("pinfile contains empty entries".into());
             }

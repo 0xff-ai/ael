@@ -533,13 +533,15 @@ impl<'a> PinVerifier<'a> {
 
         self.report_renamed_entities();
         self.report_unknown_entities(pin);
-        let renamed: BTreeSet<EntityKey> = self.renamed.values().cloned().collect();
+        self.report_removed_labels(pin);
+        let renamed_from: BTreeMap<EntityKey, EntityKey> = self
+            .renamed
+            .iter()
+            .map(|(old, new)| (new.clone(), old.clone()))
+            .collect();
         for entity in graph.entities.values() {
             let entity_key = &entity.key;
-            if renamed.contains(entity_key) {
-                continue;
-            }
-            let pinned = pin.entities.get(entity_key);
+            let pinned = pin.resolved_entry(entity_key, &renamed_from);
             let Some(bind) = graph.impl_bindings.get(entity_key) else {
                 continue;
             };
@@ -621,13 +623,13 @@ impl<'a> PinVerifier<'a> {
         self.diagnostics.push(Diagnostic::new(
             Rule::PinNeedsUpdate,
             format!(
-                "`{PINS_REL_PATH}` has {count} {entries} under the old ID of an operation or state, such as `{old}` for `{new}`. AEL does not compare them with the code. Run `ael pin` to rename them, and review the hashes it lists as updated."
+                "`{PINS_REL_PATH}` has {count} {entries} under the old ID of an operation or state, such as `{old}` for `{new}`. Run `ael pin` to rename them, and review any hashes it lists as updated."
             ),
         ));
     }
 
     fn report_unknown_entities(&mut self, pin: &Pinfile) {
-        let Some(example) = pin.unknown_entities.first() else {
+        let Some((example, _)) = pin.unknown_entities.first_key_value() else {
             return;
         };
         let count = pin.unknown_entities.len();
@@ -636,6 +638,20 @@ impl<'a> PinVerifier<'a> {
             Rule::PinNeedsUpdate,
             format!(
                 "`{PINS_REL_PATH}` has {count} {entries} for a kind of entity that this version of AEL does not have, such as `{example}`. AEL does not compare them with the code. Run `ael pin` to remove them."
+            ),
+        ));
+    }
+
+    fn report_removed_labels(&mut self, pin: &Pinfile) {
+        let Some(example) = pin.removed_labels.first() else {
+            return;
+        };
+        let count = pin.removed_labels.len();
+        let entries = if count == 1 { "entry" } else { "entries" };
+        self.diagnostics.push(Diagnostic::new(
+            Rule::PinNeedsUpdate,
+            format!(
+                "`{PINS_REL_PATH}` has {count} {entries} with removed `impl.Label` bindings, such as `{example}`. Run `ael pin` to remove them."
             ),
         ));
     }
@@ -661,26 +677,26 @@ impl<'a> PinVerifier<'a> {
     /// Report pin entries that no live binding matched.
     fn report_leftover_entries(&mut self, pin: &Pinfile, has_source: bool) {
         for (entity, kind, key) in pin_targets(pin) {
+            let live_entity = self.renamed.get(entity).unwrap_or(entity).clone();
             let skip = match kind {
                 PinnedChangeKind::Signature | PinnedChangeKind::VerifierSymbol => {
-                    !has_source || self.unresolved.contains(entity)
+                    !has_source || self.unresolved.contains(&live_entity)
                 }
                 PinnedChangeKind::VerifierFile => false,
             };
             if skip
-                || self.renamed.contains_key(entity)
                 || self
                     .matched
-                    .contains(&(entity.clone(), kind, key.to_owned()))
+                    .contains(&(live_entity.clone(), kind, key.to_owned()))
             {
                 continue;
             }
             let target = format!("`{key}`");
-            let loc = self.bound.graph().impl_bind_loc(entity);
+            let loc = self.bound.graph().impl_bind_loc(&live_entity);
             self.needs_pin(
-                entity,
+                &live_entity,
                 format!(
-                    "`{PINS_REL_PATH}` records the {} {target} for {entity}, but the spec no longer binds it. Run `ael pin`.",
+                    "`{PINS_REL_PATH}` records the {} {target} for {live_entity}, but the spec no longer binds it. Run `ael pin`.",
                     kind.noun()
                 ),
                 loc,

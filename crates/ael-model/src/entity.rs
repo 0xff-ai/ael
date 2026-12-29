@@ -306,7 +306,7 @@ macro_rules! define_entities {
                 }
             };
 
-            /// Kind-constrained reference to an entity of kind [`EntityKind::$variant`].
+            #[doc = concat!("Kind-constrained reference to an entity of kind [`EntityKind::", stringify!($variant), "`].")]
             pub type $ref_alias = TypedRef<$tag>;
         )+
     };
@@ -505,6 +505,21 @@ impl FromStr for EntityKey {
             });
         };
         let (prefix, id) = (&s[..idx], &s[idx + 1..]);
+        let mut prefix_bytes = prefix.bytes();
+        let valid_prefix = matches!(prefix_bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z'))
+            && prefix_bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !valid_prefix {
+            return Err(ModelParseError::InvalidEntityKey {
+                input: s.to_string(),
+                reason: "expected `<kind>.<id>`",
+            });
+        }
+        if id.is_empty() {
+            return Err(ModelParseError::InvalidEntityKey {
+                input: s.to_string(),
+                reason: "empty id",
+            });
+        }
         let kind = EntityKind::from_str(prefix)?;
         Self::try_new(kind, id).map_err(|_| ModelParseError::InvalidEntityKey {
             input: s.to_string(),
@@ -936,6 +951,7 @@ pub struct Step {
 impl<'de> Deserialize<'de> for Step {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct RawStep {
             run: Option<StepTarget>,
             action: Option<String>,
@@ -1852,6 +1868,8 @@ impl Entity {
             }
         }
 
+        let mut seen = BTreeSet::new();
+        refs.retain(|entry| seen.insert(entry.clone()));
         refs
     }
 }
