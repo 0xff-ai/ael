@@ -11,6 +11,7 @@ const PATHS: &[(&str, &str)] = &[
     ("src/module.lua", "luau"),
     ("kernels/add.cu", "cuda"),
     ("kernels/add.cuh", "cuda"),
+    ("src/lib.blood", "blood"),
     ("src/core.c", "c"),
     ("include/core.h", "c"),
     ("src/app.ts", "typescript"),
@@ -106,6 +107,7 @@ fn multilingual_syntax(tc: TestCase) {
             "contract Vault {{ {label}function {id}() external pure returns (string memory) {{ return unicode{value}; }} }}"
         ),
         "cuda" => format!("{label}__global__ void {id}() {{}}\n"),
+        "blood" => format!("{label}pub fn {id}() -> str {{ {value} }}\n"),
         "c" => format!("{label}const char *{id}(void) {{\n    return {value};\n}}\n"),
         "csharp" => format!(
             "{label}public class Sample {{\n    public void {id}() {{\n        var value = {value};\n    }}\n}}\n"

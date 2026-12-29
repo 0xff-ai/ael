@@ -1,10 +1,14 @@
 //! Symbol-precise incoming import attribution and mixed-owner outgoing forbidden imports.
 
-use ael_engine::{CheckOptions, Engine};
+use ael_engine::{
+    AnchorScanOptions, AnchorTargetStatus, CheckOptions, EditContractItem, Engine, RefsDirection,
+    RefsScanOptions, ScanOptions,
+};
 use ael_model::Rule;
 use ael_testkit::TestRepo;
 use rstest::rstest;
 
+use super::index_config::configure;
 use crate::{fixture_non_git_repo, open_engine};
 
 fn check_forbidden(repo: &TestRepo) -> Vec<(String, u64, String)> {
@@ -131,4 +135,395 @@ fn same_line_inline_uses_keep_distinct_rust_callers() {
         hits.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(),
         ["component.auth", "component.gateway"]
     );
+}
+
+#[test]
+fn blood_inline_paths_keep_the_exact_declaration_and_both_symbol_owners() {
+    let repo = TestRepo::non_git();
+    configure(&repo, "experimental=['lang:blood']");
+    repo.spec("system.k", &ael_testkit::kcl(r#"
+ael.Component("studio") { title = "Studio", statement = "Render frames." }
+impl.Bind(ref.component("studio")) { code = [impl.glob("*.blood")] }
+ael.Operation(ref.component("studio"), "fade") { title = "Fade", statement = "Fade to black." }
+impl.Bind(ref.component("studio").operation("fade")) { code = [impl.label("gradient")] }
+ael.Component("curves") { title = "Curves", statement = "Define easing curves." }
+impl.Bind(ref.component("curves")) { code = [impl.symbol("scene.Ease")] }
+ael.Component("scores") { title = "Scores", statement = "Score individual items." }
+impl.Bind(ref.component("scores")) { code = [impl.symbol("scene.Score")] }
+ael.Component("shadow") { title = "Shadow", statement = "Draw shadows." }
+impl.Bind(ref.component("shadow")) { code = [impl.symbol("shadow.draw"), impl.symbol("shadow.fade")] }
+ael.Component("timing") { title = "Timing", statement = "Time transitions.", forbids = [ref.component("curves"), ref.component("shadow"), ref.component("scores")] }
+impl.Bind(ref.component("timing")) { code = [impl.symbol("scene.transition"), impl.symbol("scene.Live"), impl.symbol("scene.Score_for_Item.score")] }
+"#))
+        .write("model.blood", r#"namespace scene; enum Ease { Out }
+fn Ease.first() {}
+fn Ease.other() {}
+trait Score { fn score() -> i32 }
+namespace light; fn draw() {}
+namespace shadow; fn draw() {} fn fade() { // @ael-label gradient
+    ()
+}
+test "smoke" { assert true }
+namespace outer.shadow; test "smoke" { assert true }"#)
+        .write("timing.blood", r#"namespace scene
+fn transition() { light.draw(); Ease.Out }
+fn render() { transition(); Ease.first() }
+service Reader { fn get() }
+layer Live: Reader { fn get() { shadow.fade() } }
+struct Item {}
+impl Score for Item { fn score() -> i32 { 1 } }
+test "checks" { transition(); transition(); light.draw() }"#)
+        .write("mock_tests.blood", r#"namespace scene
+priv service Mock { fn go() }
+test "mock" { Mock.go() }"#);
+
+    let hits = check_forbidden(&repo);
+    assert_eq!(
+        hits.iter().map(|h| h.1).collect::<Vec<_>>(),
+        [2, 5, 7],
+        "{hits:?}"
+    );
+    for ((entity, _, message), target) in hits.into_iter().zip(["curves", "shadow", "scores"]) {
+        assert_eq!(entity, "component.timing");
+        assert!(
+            message.contains(&format!("(component.{target})")),
+            "{message}"
+        );
+        assert!(!message.contains(CONSERVATIVE), "{message}");
+    }
+
+    let mut engine = open_engine(&repo);
+    let batch = engine
+        .edit_contracts_with_symbols(
+            &[
+                "timing.blood#scene.transition".into(),
+                "model.blood#shadow.draw".into(),
+                "model.blood#shadow.fade".into(),
+            ],
+            &[],
+        )
+        .unwrap();
+    let [
+        EditContractItem::Ok { contract, .. },
+        EditContractItem::Ok {
+            contract: shadow, ..
+        },
+        EditContractItem::Ok { contract: fade, .. },
+    ] = batch.items.as_slice()
+    else {
+        panic!("{:?}", batch.items);
+    };
+    let target = contract.target_symbol.as_ref().unwrap();
+    assert_eq!(target.observed_importers.production_count, 1);
+    assert_eq!(target.observed_importers.test_count, 2);
+    assert_eq!(
+        shadow
+            .target_symbol
+            .as_ref()
+            .unwrap()
+            .observed_importers
+            .test_count,
+        0
+    );
+    assert_eq!(shadow.symbol_owners[0].symbol, "shadow::draw");
+    assert!(shadow.code_bindings.iter().all(|s| s.label.is_none()));
+    assert!(fade.code_bindings.iter().any(|s| s.label.is_some()));
+    let exact = engine
+        .scan_anchors_report(&AnchorScanOptions {
+            targets: vec!["model.blood#shadow.smoke".into(), "scene.Mock".into()],
+            internal: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(exact.targets[0].status, AnchorTargetStatus::Resolved);
+    assert_eq!(exact.targets[1].status, AnchorTargetStatus::Resolved);
+    let anchors = engine
+        .scan_anchors_report(&AnchorScanOptions {
+            path: Some("model.blood".into()),
+            match_name: Some("draw".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let recipes: std::collections::BTreeSet<_> = anchors
+        .declarations
+        .items
+        .iter()
+        .filter_map(|a| a.recipe.as_ref())
+        .collect();
+    assert_eq!(recipes.len(), 2);
+    let local = engine
+        .scan_refs_report(&RefsScanOptions {
+            target: "timing.blood#scene.transition".into(),
+            direction: RefsDirection::In,
+        })
+        .unwrap();
+    assert_eq!(local.incoming_production.total, 1);
+    assert_eq!(local.incoming_tests.total, 2);
+    let uses = &local.incoming_tests.items;
+    assert_eq!(uses[0].line, uses[1].line);
+    assert!(uses[0].column < uses[1].column);
+    let mock = engine
+        .scan_refs_report(&RefsScanOptions {
+            target: "scene::Mock".into(),
+            direction: RefsDirection::In,
+        })
+        .unwrap();
+    assert_eq!(mock.incoming_tests.total, 1);
+    assert_eq!(mock.incoming_production.total, 0);
+    let file = engine
+        .scan_refs_report(&RefsScanOptions {
+            target: "timing.blood".into(),
+            direction: RefsDirection::Both,
+        })
+        .unwrap();
+    assert_eq!(file.incoming_tests.total, 0);
+    assert!(file.outgoing.items.iter().all(|s| s.file == "model.blood"));
+    for (name, count) in [
+        ("scene.Ease.first", 1),
+        ("scene.Ease.other", 0),
+        ("light.draw", 1),
+        ("shadow.draw", 0),
+    ] {
+        let refs = engine
+            .scan_refs_report(&RefsScanOptions {
+                target: format!("model.blood#{name}"),
+                direction: RefsDirection::In,
+            })
+            .unwrap();
+        assert_eq!(refs.incoming_production.total, count, "{name}");
+    }
+    let scan = engine
+        .scan_report(&ScanOptions {
+            symbols: true,
+            tests: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let tests = scan.tests.unwrap().items;
+    assert_eq!(tests[0].test_file, "timing.blood");
+    assert_eq!(tests[0].imports_prod, ["model.blood"]);
+    let symbols = scan.symbols.unwrap();
+    let counts: Vec<_> = symbols
+        .items
+        .iter()
+        .filter(|s| s.symbol.ends_with("::draw"))
+        .map(|s| (s.symbol.as_str(), s.importer_count))
+        .collect();
+    assert_eq!(counts, [("light::draw", 1), ("shadow::draw", 0)]);
+}
+
+#[test]
+fn blood_file_scoped_pins_track_unique_moves_and_independent_verifiers() {
+    let mut repo = TestRepo::new();
+    configure(&repo, "experimental=['lang:blood']");
+    let code = r#"
+        namespace app; fn read() {} test "read me" { read() }
+        namespace outer.app; fn read(x: i32) {} test "read me" { assert true }
+    "#;
+    repo.write("a.blood", code)
+        .write(
+            "b.blood",
+            r#"namespace app; test "read-me" { read() } namespace cross.app; fn read() {}"#,
+        )
+        .write("c.blood", "namespace app; fn read_me() { read() }")
+        .spec(
+            "system.k",
+            &ael_testkit::kcl(
+                r#"
+ael.Component("app") { title = "App", statement = "Read files." }
+impl.Bind(ref.component("app")) { code = [impl.glob("*.blood")] }
+ael.Operation(ref.component("app"), "read") { title = "Read", statement = "Read one file." }
+impl.Bind(ref.component("app").operation("read")) {
+    code = [impl.symbol("app.read"), impl.symbol("outer.app.read"), impl.symbol("cross.app.read")]
+    verifiers = [
+        impl.symbol("app.read_me", file="a.blood"),
+        impl.symbol("outer.app.read_me", file="a.blood"),
+        impl.symbol("app.read_me", file="b.blood"),
+        impl.symbol("app.read_me", file="c.blood")
+    ]
+}
+"#,
+            ),
+        );
+    assert_eq!(open_engine(&repo).pin().unwrap().verifiers, 4);
+    repo.commit("pin the three tests and the function");
+    let diff = || {
+        open_engine(&repo)
+            .diff(
+                &ael_engine::GitRev::head(),
+                &ael_engine::DiffTarget::Worktree,
+            )
+            .unwrap()
+    };
+    repo.write("a.blood", &code.replace("fn read() {}", ""))
+        .write("moved.blood", "namespace app; fn read(x: i64) {}");
+    let moved = open_engine(&repo).check(&CheckOptions::default()).unwrap();
+    assert!(moved.diagnostics().iter().any(|d| {
+        d.rule == Rule::DriftSignatureChanged
+            && d.loc
+                .as_ref()
+                .is_some_and(|loc| loc.file == std::path::Path::new("moved.blood"))
+    }));
+    assert!(
+        !moved
+            .diagnostics()
+            .iter()
+            .any(|d| d.rule == Rule::PinNeedsUpdate)
+    );
+    repo.remove("moved.blood")
+        .write("a.blood", &code.replace("x: i32", "x:i32"));
+    assert!(diff().drift_findings.is_empty());
+    repo.write("a.blood", &code.replace(r#"test "read me" { read() }"#, ""));
+    assert!(
+        diff()
+            .drift_findings
+            .iter()
+            .any(|d| d.rule == Rule::DriftVerifierModified)
+    );
+    repo.write("a.blood", &code.replace("{ read() }", "{ assert true }"));
+    let report = open_engine(&repo).check(&CheckOptions::default()).unwrap();
+    let drift: Vec<_> = report
+        .diagnostics()
+        .iter()
+        .filter(|d| d.rule == Rule::DriftVerifierModified)
+        .map(|d| &d.loc.as_ref().unwrap().file)
+        .collect();
+    assert_eq!(drift, [std::path::Path::new("a.blood")]);
+    let impact = open_engine(&repo)
+        .diff_impact(
+            &ael_engine::GitRev::head(),
+            &ael_engine::DiffTarget::Worktree,
+            &[],
+        )
+        .unwrap();
+    assert!(impact.symbols.iter().flat_map(|s| &s.evidence).any(|edge| {
+        edge.detail
+            .as_deref()
+            .is_some_and(|s| s.contains("a.blood#app::read_me"))
+    }));
+    repo.write("a.blood", code);
+    let spec = std::fs::read_to_string(repo.path(".ael/system.k")).unwrap();
+    repo.spec(
+        "system.k",
+        &spec
+            .replace(r#", impl.symbol("outer.app.read")"#, "")
+            .replace(r#", impl.symbol("cross.app.read")"#, "")
+            .replace(r#"impl.symbol("app.read_me", file="b.blood"),"#, "")
+            .replace(r#"impl.symbol("outer.app.read_me", file="a.blood"),"#, ""),
+    );
+    let mut engine = open_engine(&repo);
+    assert_eq!(engine.pin().unwrap().verifiers, 2);
+    let diff = diff();
+    assert!(diff.drift_findings.is_empty(), "{:?}", diff.drift_findings);
+    let mut removed: Vec<_> = diff
+        .pinned_changes
+        .iter()
+        .filter(|p| p.status == ael_engine::PinnedChangeStatus::RemovedOrRepointed)
+        .map(|p| p.file.as_deref().unwrap())
+        .collect();
+    removed.sort();
+    assert_eq!(removed, ["a.blood", "a.blood", "b.blood", "b.blood"]);
+}
+
+#[rstest]
+#[case::private("priv")]
+#[case::public("pub")]
+fn blood_operations_repin_independently_across_packages(#[case] visibility: &str) {
+    let mut repo = TestRepo::new();
+    configure(&repo, "experimental=['lang:blood']");
+    let host = &format!("namespace app; {visibility} service Host {{ fn read(x: i32); }}");
+    repo.write("a/package.blood", r#"Package { name: "a" }"#)
+        .write("b/package.blood", r#"Package { name: "b" }"#)
+        .write("a/main.blood", host)
+        .write("b/main.blood", host)
+        .spec("system.k", &ael_testkit::kcl(r#"
+ael.Component("app") { title = "App", statement = "Read from hosts." }
+impl.Bind(ref.component("app")) { code = [impl.glob("*/main.blood")] }
+ael.Operation(ref.component("app"), "read") { title = "Read", statement = "Read one value." }
+impl.Bind(ref.component("app").operation("read")) {
+    code = [impl.symbol("Host.read", file="a/main.blood"), impl.symbol("Host.read", file="b/main.blood")]
+}
+"#));
+    assert_eq!(open_engine(&repo).pin().unwrap().signatures, 2);
+    repo.commit("pin both services");
+    let diff = || {
+        open_engine(&repo)
+            .diff(
+                &ael_engine::GitRev::head(),
+                &ael_engine::DiffTarget::Worktree,
+            )
+            .unwrap()
+    };
+    repo.write(
+        "a/main.blood",
+        &host.replace("namespace app", "namespace other"),
+    );
+    assert!(
+        diff()
+            .drift_findings
+            .iter()
+            .any(|d| d.rule == Rule::DriftSignatureChanged)
+    );
+    repo.write("b/main.blood", &host.replace("i32", "u64"));
+    assert_eq!(open_engine(&repo).pin().unwrap().signatures, 2);
+    repo.write("b/main.blood", &host.replace("x: i32", "x:u64"));
+    let repinned = || {
+        let result = diff();
+        assert!(
+            result.drift_findings.is_empty(),
+            "{:?}",
+            result.drift_findings
+        );
+        let mut files: Vec<_> = result
+            .pinned_changes
+            .into_iter()
+            .filter(|p| p.status == ael_engine::PinnedChangeStatus::Repinned)
+            .map(|p| p.file.unwrap())
+            .collect();
+        files.sort();
+        files
+    };
+    assert_eq!(repinned(), ["a/main.blood", "b/main.blood"]);
+    repo.write("a/main.blood", &host.replace("i32", "u64"));
+    assert_eq!(open_engine(&repo).pin().unwrap().signatures, 2);
+    assert_eq!(repinned(), ["a/main.blood", "b/main.blood"]);
+}
+
+#[test]
+fn blood_local_calls_are_not_file_edges_and_bindings_are_not_bodies() {
+    let mut repo = TestRepo::new();
+    configure(&repo, "experimental=['lang:blood']");
+    let code = r#"extern service Host { fn finish() = "av_finish" }
+service EvalPlace { fn layout(vw: f32) -> bool }
+fn helper() {}
+fn run() {}"#;
+    repo.write("main.blood", code);
+    repo.commit("baseline");
+    repo.write(
+        "main.blood",
+        &code
+            .replace("av_finish", "av_abort")
+            .replace("vw: f32", "vw:f32")
+            .replace("run() {}", "run() { helper() }"),
+    );
+    let report = open_engine(&repo)
+        .diff_impact(
+            &ael_engine::GitRev::head(),
+            &ael_engine::DiffTarget::Worktree,
+            &[],
+        )
+        .unwrap();
+    assert!(report.added_import_edges.is_empty());
+    assert!(
+        !report
+            .symbols
+            .iter()
+            .any(|s| s.symbol.starts_with("EvalPlace"))
+    );
+    let finish = report
+        .symbols
+        .iter()
+        .find(|s| s.symbol == "Host::finish")
+        .unwrap();
+    assert!(finish.signature_changed && !finish.body_changed);
 }

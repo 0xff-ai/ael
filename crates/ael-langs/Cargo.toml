@@ -8,6 +8,7 @@ description = "Built-in language pack registration"
 
 [features]
 default = [
+    "lang-blood",
     "lang-c",
     "lang-csharp",
     "lang-gdscript",
