@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 import { useRef, useState } from 'react';
 import type { Graph } from '../ael/graph';
@@ -73,7 +74,9 @@ function MatrixKey({ kinds }: { kinds: ReadonlySet<MarkKind> }) {
                   </>
                 )}
               </svg>
-              <span className={`t-label ${kind === 'forbids' ? 'text-forbid' : 'text-secondary'}`}>
+              <span
+                className={clsx('t-label', kind === 'forbids' ? 'text-forbid' : 'text-secondary')}
+              >
                 {kind}
               </span>
             </li>
@@ -142,7 +145,7 @@ function Matrix({ geometry, graph }: { geometry: BoundaryMatrixGeometry; graph: 
           // biome-ignore lint/suspicious/noArrayIndexKey: a header's index is its row
           key={i}
           style={place(box)}
-          className={hot.row === i ? 'bg-selection' : ''}
+          className={clsx(hot.row === i && 'bg-selection')}
         />
       ))}
       {geometry.columnHeads.map((box, i) => (
@@ -150,7 +153,7 @@ function Matrix({ geometry, graph }: { geometry: BoundaryMatrixGeometry; graph: 
           // biome-ignore lint/suspicious/noArrayIndexKey: a header's index is its column
           key={i}
           style={place(box)}
-          className={hot.col === i ? 'bg-selection' : ''}
+          className={clsx(hot.col === i && 'bg-selection')}
         />
       ))}
     </>

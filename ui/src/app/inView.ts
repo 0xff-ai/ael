@@ -21,7 +21,11 @@ export function useEntitiesInView(container: HTMLElement | null): ReadonlySet<st
     const visible = new Map<Element, string>();
     const publish = () =>
       setKeys(
-        new Set([...visible].sort(([a], [b]) => (precedes(a, b) ? -1 : 1)).map(([, key]) => key)),
+        new Set(
+          Array.from(visible)
+            .sort(([a], [b]) => (precedes(a, b) ? -1 : 1))
+            .map(([, key]) => key),
+        ),
       );
     const intersection = new IntersectionObserver(
       (entries) => {

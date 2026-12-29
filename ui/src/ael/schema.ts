@@ -42,7 +42,12 @@ export type CoreEdgeRel = (typeof CORE_EDGE_RELS)[number];
 type RulePrefix<Id> = Id extends `${infer Prefix}/${string}` ? Prefix : never;
 export type RuleCategory = RulePrefix<Rule>;
 export const RuleCategory = z.enum([
-  ...new Set(Rule.options.map((rule) => rule.split('/')[0] as RuleCategory)),
+  ...new Set(
+    Rule.options.map((rule) => {
+      const [category] = rule.split('/') as [RuleCategory];
+      return category;
+    }),
+  ),
 ]);
 
 export const usedTarget = ({ kind, id }: ComponentUse): EntityRef => ({ kind, id });

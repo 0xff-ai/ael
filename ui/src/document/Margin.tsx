@@ -5,6 +5,7 @@
 // envelope to resolve its anchors.
 import { CaretDownIcon, CaretRightIcon, CodeIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { contextQuery } from '../ael/api';
@@ -55,7 +56,11 @@ function Labelled({
   return (
     <div className={note ? 'flex flex-col gap-0.5' : 'flex flex-col gap-1'}>
       <span
-        className={`${note ? 't-note' : 't-label'} flex items-center gap-1 ${tone === 'forbid' ? 'text-forbid' : ''}`}
+        className={clsx(
+          note ? 't-note' : 't-label',
+          'flex items-center gap-1',
+          tone === 'forbid' && 'text-forbid',
+        )}
       >
         {tone === 'forbid' && <ForbidIcon size={12} />}
         {label}
@@ -119,7 +124,7 @@ function CodeAnchorView({
   const showSnippet = expandable ? open : inlineSnippet && links === 'workbench';
   return (
     <div
-      className={`flex min-w-0 flex-col ${expandable ? 'gap-1' : 'gap-1.5'}`}
+      className={clsx('flex min-w-0 flex-col', expandable ? 'gap-1' : 'gap-1.5')}
       data-anchor={expandable ? undefined : anchor.file}
     >
       <Purpose text={purpose} />
@@ -143,7 +148,7 @@ function CodeAnchorView({
           <CaretRightIcon
             size={10}
             aria-hidden
-            className={`transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
+            className={clsx('transition-transform duration-150', open && 'rotate-90')}
           />
           <CodeIcon size={14} aria-hidden />
         </button>
@@ -331,10 +336,10 @@ export function GroundingTrust({
     rows.push({ label: 'sanitizes', list: true, value: <RefList keys={binding.sanitizes} /> });
   }
   const dl = (
-    <dl className={compact ? 'flex flex-col gap-1' : `${PAIRS} flex flex-col gap-1.5`}>
+    <dl className={compact ? 'flex flex-col gap-1' : clsx(PAIRS, 'flex flex-col gap-1.5')}>
       {rows.map(({ label, list, value }) => (
         <div key={label} className={trustRowClass(compact, list)}>
-          <dt className={`t-label ${compact ? 'text-secondary' : PAIR_LABEL}`}>{label}</dt>
+          <dt className={clsx('t-label', compact ? 'text-secondary' : PAIR_LABEL)}>{label}</dt>
           <dd className={compact ? undefined : 'min-w-0 flex-1'}>{value}</dd>
         </div>
       ))}
@@ -436,7 +441,10 @@ export function GroundingStrip({ detail }: { detail: ShowEntityDetail }) {
             type="button"
             aria-expanded={open === grounding.id}
             onClick={() => setOpen((o) => (o === grounding.id ? undefined : grounding.id))}
-            className={`flex items-center gap-1.5 focus-inset pointer-coarse:h-10 ${open === grounding.id ? 'text-ink' : 'text-secondary hover:text-ink'}`}
+            className={clsx(
+              'flex items-center gap-1.5 focus-inset pointer-coarse:h-10',
+              open === grounding.id ? 'text-ink' : 'text-secondary hover:text-ink',
+            )}
           >
             <CapsLabel>{grounding.label}</CapsLabel>
             {open === grounding.id ? (

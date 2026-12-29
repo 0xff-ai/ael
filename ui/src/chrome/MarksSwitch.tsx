@@ -4,6 +4,7 @@ import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import type { Icon } from '@phosphor-icons/react';
 import { GitDiffIcon, HeartbeatIcon, PushPinSimpleIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import { staticDemo } from '../ael/api';
 import type { Mark } from '../ael/search';
 import { MARK_LABEL, MARKS } from '../ael/search';
@@ -33,7 +34,7 @@ export function MarksSwitch({
   stacked?: boolean;
 }) {
   return (
-    <div className={`flex items-center ${stacked ? 'flex-col items-stretch gap-1' : ''}`}>
+    <div className={clsx('flex items-center', stacked && 'flex-col items-stretch gap-1')}>
       <span className={SWITCH_NAME}>Marks</span>
       <ToggleGroup
         aria-label="Marks"
@@ -47,7 +48,10 @@ export function MarksSwitch({
             }
           }
         }}
-        className={`flex items-center gap-px border p-px ${onBar ? 'border-on-bar-secondary' : 'border-resting'}`}
+        className={clsx(
+          'flex items-center gap-px border p-px',
+          onBar ? 'border-on-bar-secondary' : 'border-resting',
+        )}
       >
         {availableMarks.map((mark) => {
           const MarkIcon = MARK_ICON[mark];
@@ -55,7 +59,11 @@ export function MarksSwitch({
             <Toggle
               key={mark}
               value={mark}
-              className={`t-label inline-flex h-[22px] items-center gap-1 px-1.5 focus-inset data-pressed:bg-yellow data-pressed:text-bar pointer-coarse:h-9 pointer-coarse:px-2.5 ${stacked ? 'flex-auto justify-center' : ''} ${onBar ? 'hover:text-on-bar' : 'text-secondary hover:text-ink'}`}
+              className={clsx(
+                't-label inline-flex h-[22px] items-center gap-1 px-1.5 focus-inset data-pressed:bg-yellow data-pressed:text-bar pointer-coarse:h-9 pointer-coarse:px-2.5',
+                stacked && 'flex-auto justify-center',
+                onBar ? 'hover:text-on-bar' : 'text-secondary hover:text-ink',
+              )}
             >
               <MarkIcon size={12} aria-hidden className="shrink-0" />
               {MARK_LABEL[mark]}

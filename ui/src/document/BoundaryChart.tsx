@@ -7,6 +7,7 @@
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { GraphIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { FocusEvent } from 'react';
 import { useState } from 'react';
 import { match } from 'ts-pattern';
@@ -189,7 +190,7 @@ function Peek({ edge, title }: { edge: BoundaryEdge; title: string }) {
     <div className="flex flex-col gap-1.5">
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span className="t-label text-secondary">{title}</span>
-        <span className={`t-label ${forbid ? 'text-forbid' : 'text-secondary'}`}>
+        <span className={clsx('t-label', forbid ? 'text-forbid' : 'text-secondary')}>
           {relationOf(edge.group)}
         </span>
         {target !== undefined && (
@@ -250,7 +251,7 @@ function slotMark(slot: Slot, width: number, stroke: string, fill: string) {
   if (slot.group === 'forbids') {
     const cx = width - 5;
     return (
-      <g className={`${stroke} fill-ground`} strokeWidth={1.25}>
+      <g className={clsx(stroke, 'fill-ground')} strokeWidth={1.25}>
         <circle cx={cx} cy={slot.y} r={4} />
         <line x1={cx - 2.8} y1={slot.y + 2.8} x2={cx + 2.8} y2={slot.y - 2.8} />
       </g>
@@ -300,7 +301,7 @@ function Gutter({
               d={trunk(layout.center, branch.y)}
               fill="none"
               strokeWidth={lit === 'lit' ? 1.5 : 1}
-              className={`${STROKE[forbid ? 'forbid' : 'plain'][lit]} ${SMOOTH}`}
+              className={clsx(STROKE[forbid ? 'forbid' : 'plain'][lit], SMOOTH)}
             />
           );
         })}
@@ -319,7 +320,7 @@ function Gutter({
                 fill="none"
                 strokeWidth={lit === 'lit' ? 1.5 : 1}
                 strokeDasharray={slot.type === 'more' ? '2 3' : undefined}
-                className={`${stroke} ${SMOOTH}`}
+                className={clsx(stroke, SMOOTH)}
               />
               {slotMark(slot, width, stroke, FILL[lit])}
             </g>
@@ -369,7 +370,7 @@ function Row({
 }) {
   const id = slotKey(slot);
   const place = { top: slot.y - CHART.row / 2, height: CHART.row };
-  const className = `absolute inset-x-0 flex items-center px-2 ${hot === id ? 'bg-panel' : ''}`;
+  const className = clsx('absolute inset-x-0 flex items-center px-2', hot === id && 'bg-panel');
   if (slot.type === 'more' || edge === undefined) {
     return (
       <div className={className} style={place} onPointerEnter={() => onHot(id)}>
@@ -484,7 +485,10 @@ function Chart({
     >
       <div className="flex items-center" style={{ height: layout.height }}>
         <div
-          className={`flex max-w-[180px] items-center gap-2 border bg-panel px-3 ${hot === 'center' ? 'border-ink' : 'border-rail'}`}
+          className={clsx(
+            'flex max-w-[180px] items-center gap-2 border bg-panel px-3',
+            hot === 'center' ? 'border-ink' : 'border-rail',
+          )}
           style={{ height: CHART.center }}
           onPointerEnter={() => setHot('center')}
         >

@@ -331,7 +331,7 @@ export function generateSchemas(stdout: string): { json: string; typescript: str
     );
     return name;
   }
-  for (const name of [...schemas.keys()].sort()) {
+  for (const name of Array.from(schemas.keys()).sort()) {
     emit(name);
   }
 

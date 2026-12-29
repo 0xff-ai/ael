@@ -2,6 +2,7 @@
 // as prose (the `body`), then the digest of what is folded. No id, no box. The title is the
 // button that selects the entity; its hit area stretches over the passage, and everything
 // interactive inside the passage (references, digest parts) sits above that area.
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
@@ -98,7 +99,10 @@ export function DocItem({
       type="button"
       onClick={onOpen}
       aria-current={selected ? 'true' : undefined}
-      className={`cursor-pointer text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-accent focus-visible:after:outline-offset-2 ${titleType}`}
+      className={clsx(
+        "cursor-pointer text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-accent focus-visible:after:outline-offset-2",
+        titleType,
+      )}
     >
       <span className="box-decoration-clone">
         <Breakable text={title.text} />
@@ -116,9 +120,9 @@ export function DocItem({
     );
   const digestEl =
     digest === undefined ? null : <div className="relative z-[1] mt-1">{digest}</div>;
-  const icon = <KindIcon kind={entity.key.kind} size={lead !== undefined ? 18 : 14} />;
+  const icon = <KindIcon kind={entity.key.kind} size={lead === undefined ? 14 : 18} />;
   const kindKicker = showKind ? (
-    <span className={`t-note leading-none ${layerText(entity.key.kind)}`}>
+    <span className={clsx('t-note leading-none', layerText(entity.key.kind))}>
       {kindLabel(entity.key.kind)}
     </span>
   ) : null;
@@ -132,7 +136,10 @@ export function DocItem({
           {kindKicker}
           <div className="relative">
             <span
-              className={`absolute top-0 right-full mr-2 flex items-center ${lead === undefined ? 'h-[22px]' : LEAD_LINE[lead]}`}
+              className={clsx(
+                'absolute top-0 right-full mr-2 flex items-center',
+                lead === undefined ? 'h-[22px]' : LEAD_LINE[lead],
+              )}
             >
               {icon}
             </span>
@@ -148,7 +155,7 @@ export function DocItem({
         <div className="flex min-w-0 flex-col gap-1">
           {kindKicker}
           <div className="grid grid-cols-[22px_minmax(0,1fr)]">
-            <span className={`flex ${lead === 2 ? 'pt-[7px]' : 'pt-[4px]'}`}>{icon}</span>
+            <span className={clsx('flex', lead === 2 ? 'pt-[7px]' : 'pt-[4px]')}>{icon}</span>
             <div className="flex min-w-0 flex-col gap-1">
               <div>{heading}</div>
               {bodyEl}
@@ -165,7 +172,7 @@ export function DocItem({
       id={itemId(key)}
       data-entity-key={key}
       data-glide-item
-      className={`@container relative ${ITEM_SCROLL} ${BLEED[style]} ${selected ? 'bg-selection' : ''}`}
+      className={clsx('@container relative', ITEM_SCROLL, BLEED[style], selected && 'bg-selection')}
     >
       <div className="@container">{passage}</div>
     </article>

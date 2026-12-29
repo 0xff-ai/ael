@@ -1,3 +1,4 @@
+import { clsx } from 'clsx';
 import { match } from 'ts-pattern';
 
 /**
@@ -15,5 +16,5 @@ export function HazardSwatch({
     .with({ waived: true }, () => 'bg-tertiary')
     .with({ onBar: true }, () => 'hazard-on-bar')
     .otherwise(() => 'hazard');
-  return <span className={`inline-block size-3 shrink-0 ${fill}`} aria-hidden />;
+  return <span className={clsx('inline-block size-3 shrink-0', fill)} aria-hidden />;
 }

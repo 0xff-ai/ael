@@ -59,8 +59,7 @@ export function buildReleaseNotes(input: ReleaseNotesInput): ReleaseNotesOutput 
   }
 
   const bodyLines: string[] = [];
-  for (let i = startIdx + 1; i < lines.length; i += 1) {
-    const line = lines[i];
+  for (const line of lines.slice(startIdx + 1)) {
     if (/^## /.test(line) || /^\[[^\]]+\]:\s+https?:\/\//.test(line)) {
       break;
     }

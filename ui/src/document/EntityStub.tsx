@@ -1,3 +1,4 @@
+import { clsx } from 'clsx';
 import type { ShowEntityDetail } from '../ael/schema';
 import { kindLabel, layerText, Ref } from '../atoms';
 
@@ -17,7 +18,7 @@ export function EntityStub({
   return (
     <div className="flex min-h-[22px] min-w-0 items-center gap-2.5 overflow-hidden whitespace-nowrap">
       {showKind && (
-        <span className={`t-note w-[84px] shrink-0 ${layerText(key.kind)}`}>
+        <span className={clsx('t-note w-[84px] shrink-0', layerText(key.kind))}>
           {kindLabel(key.kind)}
         </span>
       )}

@@ -4,6 +4,7 @@
 // reference here moves the reader's place to that entity. It fetches the context envelope to
 // resolve the anchors.
 import { PushPinIcon, PushPinSlashIcon, XIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import type { EntityKey } from '../ael/keys';
 import { keyOf } from '../ael/keys';
@@ -35,7 +36,10 @@ function Part({ label, tone, children }: { label: string; tone?: 'forbid'; child
   return (
     <section className="flex flex-col gap-1.5">
       <h3
-        className={`t-label flex items-center gap-1 ${tone === 'forbid' ? 'text-forbid' : 'text-secondary'}`}
+        className={clsx(
+          't-label flex items-center gap-1',
+          tone === 'forbid' ? 'text-forbid' : 'text-secondary',
+        )}
       >
         {tone === 'forbid' && <ForbidIcon size={12} />}
         {label}
@@ -98,7 +102,12 @@ function headerAction(
         aria-label={pinned ? 'Unpin' : 'Pin'}
         title={pinned ? 'Unpin' : 'Pin'}
         onClick={() => onPin(!pinned)}
-        className={`touch-hit flex size-7 shrink-0 items-center justify-center border ${pinned ? 'border-ink bg-invert text-on-invert' : 'border-resting text-secondary hover:text-ink'}`}
+        className={clsx(
+          'touch-hit flex size-7 shrink-0 items-center justify-center border',
+          pinned
+            ? 'border-ink bg-invert text-on-invert'
+            : 'border-resting text-secondary hover:text-ink',
+        )}
       >
         {pinned ? (
           <PushPinSlashIcon size={14} aria-hidden />
@@ -144,10 +153,10 @@ export function GroundingCard({
       <header className="flex items-start gap-2">
         <KindIcon kind={entity.key.kind} size={18} className="mt-[14px] shrink-0" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className={`t-note leading-none ${layerText(entity.key.kind)}`}>
+          <span className={clsx('t-note leading-none', layerText(entity.key.kind))}>
             {kindLabel(entity.key.kind)}
           </span>
-          <h2 className={`${title.mono ? 't-mono font-medium' : 't-strong'} break-words`}>
+          <h2 className={clsx(title.mono ? 't-mono font-medium' : 't-strong', 'break-words')}>
             {title.text}
           </h2>
           <span className="t-mono-s break-all text-tertiary">{key}</span>

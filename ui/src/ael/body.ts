@@ -48,7 +48,7 @@ const KIND_OF_TAG: Record<TagOf<EntityBody>, KindBody['kind']> = {
 
 /** Unwraps the externally tagged body. The engine guarantees the tag matches `key.kind`. */
 export function bodyOf(body: EntityBody): KindBody {
-  const [tag, spec] = Object.entries(body)[0] as [TagOf<EntityBody>, unknown];
+  const [[tag, spec]] = Object.entries(body) as [[TagOf<EntityBody>, unknown]];
   return { kind: KIND_OF_TAG[tag], spec } as KindBody;
 }
 

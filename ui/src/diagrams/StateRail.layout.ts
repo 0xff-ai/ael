@@ -335,7 +335,7 @@ export function layoutStateRail(
             { x: xOf(seg + 1), y: trackY },
           ],
           refs,
-          ...(condition === undefined ? {} : { condition }),
+          condition,
         });
       }
       arrivals.add(seg + 1);
@@ -408,7 +408,7 @@ export function layoutStateRail(
         level: returnPath.level,
         path,
         refs,
-        ...(condition === undefined ? {} : { condition }),
+        condition,
       });
     }
 

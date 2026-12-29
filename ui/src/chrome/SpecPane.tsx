@@ -8,6 +8,7 @@ import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { ArrowSquareOutIcon, CaretDownIcon, CrosshairIcon, XIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { fullSourceQuery, snapshotFilesQuery, staticDemo, useMapReport } from '../ael/api';
@@ -217,7 +218,7 @@ export function SpecPane({
         >
           {SPEC_KEY.map(({ label, swatch }) => (
             <span key={label} className="inline-flex items-center gap-1.5">
-              <span aria-hidden className={`size-[7px] shrink-0 ${swatch}`} />
+              <span aria-hidden className={clsx('size-[7px] shrink-0', swatch)} />
               <span className="t-note text-secondary">{label}</span>
             </span>
           ))}
@@ -239,7 +240,7 @@ export function SpecPane({
                 setMode(next);
               }
             }}
-            className={`${SEGMENTS} shrink-0`}
+            className={clsx(SEGMENTS, 'shrink-0')}
           >
             <Toggle value="spec" className={SEGMENT}>
               .ael

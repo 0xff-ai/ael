@@ -6,6 +6,7 @@
 // a drag scrubs the document. Drawn in whole device pixels from token colours read at draw time,
 // so it is crisp at any pixel ratio and redraws when the theme or the ratio changes.
 // Pointer-only: the Explorer's rows are the keyboard path to the same entities.
+import { clsx } from 'clsx';
 import type { PointerEvent, RefObject } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { match } from 'ts-pattern';
@@ -107,7 +108,7 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
         width={Math.round(width * dpr)}
         height={Math.round(layout.height * dpr)}
         style={{ width, height: layout.height }}
-        className={`block touch-none ${hover !== null ? 'cursor-pointer' : ''}`}
+        className={clsx('block touch-none', hover !== null && 'cursor-pointer')}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -123,7 +124,7 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
           style={{ left: hover.left, top: hover.y - 11 }}
         >
           <KindIcon kind={hovered.entity.key.kind} />
-          <span className={`t-note ${layerText(hovered.entity.key.kind)}`}>
+          <span className={clsx('t-note', layerText(hovered.entity.key.kind))}>
             {kindLabel(hovered.entity.key.kind)}
           </span>
           <span className={title.mono ? 't-mono' : 't-body'}>{title.text}</span>

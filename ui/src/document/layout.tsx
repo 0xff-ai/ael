@@ -1,5 +1,6 @@
 // The sheet's typographic structure: caps-labelled groups, the 96 label lane, wrapped refs and
 // 120-lane name/text rows. Structure comes from space and type only; nothing is boxed.
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import type { EntityKey, EntityKind } from '../ael/keys';
 import { keyOf } from '../ael/keys';
@@ -20,13 +21,13 @@ export function Group({ label, children }: { label: string; children: ReactNode 
 
 /** Label/value rows: rows 22 high, 6 apart, labels in a 96 lane (stacked under 480 wide). */
 export function Rows({ children }: { children: ReactNode }) {
-  return <dl className={`${PAIRS} flex flex-col gap-1.5`}>{children}</dl>;
+  return <dl className={clsx(PAIRS, 'flex flex-col gap-1.5')}>{children}</dl>;
 }
 
 export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className={`${PAIR} min-h-[22px] py-px`}>
-      <dt className={`t-label ${PAIR_LABEL}`}>{label}</dt>
+    <div className={clsx(PAIR, 'min-h-[22px] py-px')}>
+      <dt className={clsx('t-label', PAIR_LABEL)}>{label}</dt>
       {/* A flex column, so a bare mono value sets its own line box instead of sitting on the
           dd's Inter strut (which made scalar rows 23 high). */}
       <dd className="flex min-w-0 flex-1 flex-col items-start">{children}</dd>
@@ -78,7 +79,10 @@ export function RefList({
       {[...by.entries()].map(([kind, list]) => (
         <div key={kind} className="flex min-w-0 items-baseline gap-x-2">
           <span
-            className={`t-note w-[78px] shrink-0 ${tone === 'forbid' ? 'text-forbid/85' : layerText(kind)}`}
+            className={clsx(
+              't-note w-[78px] shrink-0',
+              tone === 'forbid' ? 'text-forbid/85' : layerText(kind),
+            )}
           >
             {kindLabel(kind, list.length)}
           </span>
@@ -130,11 +134,11 @@ export function NamedRows({
   struck?: boolean;
 }) {
   return (
-    <div className={`${PAIRS} w-full`}>
+    <div className={clsx(PAIRS, 'w-full')}>
       <dl className="flex flex-col gap-y-1.5 @min-[480px]:grid @min-[480px]:grid-cols-[minmax(120px,max-content)_1fr] @min-[480px]:gap-x-3">
         {(Array.isArray(entries) ? entries : Object.entries(entries)).map(([name, text]) => (
           <div key={name} className="flex flex-col @min-[480px]:contents">
-            <dt className={`t-mono ${struck ? 'text-secondary line-through' : ''}`}>{name}</dt>
+            <dt className={clsx('t-mono', struck && 'text-secondary line-through')}>{name}</dt>
             <dd className="min-w-0">{text !== undefined && <Prose text={text} />}</dd>
           </div>
         ))}

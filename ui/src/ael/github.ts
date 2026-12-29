@@ -205,7 +205,7 @@ function isSpecInputPath(path: string): boolean {
     return true;
   }
   // Local KCL packages under `.ael/` may also carry nested `kcl.mod` files.
-  const leaf = segments[segments.length - 1];
+  const leaf = segments.at(-1);
   return leaf === 'kcl.mod' || leaf === 'kcl.mod.lock';
 }
 
@@ -235,11 +235,13 @@ async function readBytesCapped(
   signal: AbortSignal,
 ): Promise<Uint8Array> {
   const lengthHeader = res.headers.get('content-length');
-  if (lengthHeader !== null && /^\d+$/.test(lengthHeader.trim())) {
-    if (Number(lengthHeader) > remainingBytes()) {
-      await res.body?.cancel().catch(() => {});
-      throw specTooLargeError();
-    }
+  if (
+    lengthHeader !== null &&
+    /^\d+$/.test(lengthHeader.trim()) &&
+    Number(lengthHeader) > remainingBytes()
+  ) {
+    await res.body?.cancel().catch(() => {});
+    throw specTooLargeError();
   }
   if (res.body === null) {
     const bytes = new Uint8Array(await res.arrayBuffer().catch(unreachable));

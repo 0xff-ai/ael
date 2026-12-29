@@ -22,7 +22,7 @@ const byOrder = (a: ShowEntityDetail, b: ShowEntityDetail): number =>
 const str = (key: EntityKey | string): string => (typeof key === 'string' ? key : keyOf(key));
 
 export const buildGraph = (graphReport: GraphReport): Graph => {
-  const all = [...graphReport.matches].sort(byOrder);
+  const all = graphReport.matches.toSorted(byOrder);
   const index = new Map(all.map((d) => [keyOf(d.entity.key), d]));
   const kinds = Map.groupBy(all, (d) => d.entity.key.kind);
   const edges = (list: Edge[] | undefined, rel: EdgeRel | undefined) =>

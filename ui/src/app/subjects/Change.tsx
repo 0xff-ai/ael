@@ -7,6 +7,7 @@ import { Toggle } from '@base-ui/react/toggle';
 import { ArrowRightIcon } from '@phosphor-icons/react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { checkQuery, renderedDiffQuery, revisionsQuery, staticDemo } from '../../ael/api';
 import type { DiffReport, RenderedDiff } from '../../ael/schema';
@@ -141,7 +142,10 @@ function ChangeBody({
       <Tiers diff={data.report} />
       <section
         aria-label="Review"
-        className={`flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink ${isPlaceholderData ? 'opacity-60' : ''}`}
+        className={clsx(
+          'flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink',
+          isPlaceholderData && 'opacity-60',
+        )}
       >
         {raw === true ? (
           <pre className="t-mono-s overflow-x-auto whitespace-pre-wrap">{data.markdown}</pre>
@@ -218,15 +222,15 @@ function Handoff({ ws, base }: { ws: string; base: string }) {
   return (
     <Ruled label="Handoff">
       <div className="flex flex-col gap-2">
-        {check !== undefined ? (
-          <StatusPlate check={check} />
-        ) : (
+        {check === undefined ? (
           error !== null && (
             <div className="flex flex-col gap-1.5">
               <p className="t-body">Could not run the check.</p>
               <ErrorMessage error={error} />
             </div>
           )
+        ) : (
+          <StatusPlate check={check} />
         )}
         <Link
           to="/w/$ws/check"

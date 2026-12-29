@@ -232,7 +232,7 @@ export function sourceRows(
 
 /** A file's lines as the viewer shows them: a final newline does not open an empty last line. */
 export function displayLines(lines: readonly string[]): readonly string[] {
-  return lines.length > 1 && lines[lines.length - 1] === '' ? lines.slice(0, -1) : lines;
+  return lines.length > 1 && lines.at(-1) === '' ? lines.slice(0, -1) : lines;
 }
 
 /** The widest line in columns, a tab counting `tab` columns. */

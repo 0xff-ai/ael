@@ -4,6 +4,7 @@
 // turn. Another click on the same reference, or the entity's close button, folds it again. A
 // reference already open further up the trail, or past the depth limit, goes to its page.
 import { XIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { createContext, useContext, useState } from 'react';
 import { regimesOf } from '../ael/body';
@@ -119,11 +120,14 @@ function InlineEntity({
       <header className="flex items-start gap-1.5">
         <KindIcon kind={detail.entity.key.kind} className="mt-[18px] shrink-0" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className={`t-note leading-none ${layerText(detail.entity.key.kind)}`}>
+          <span className={clsx('t-note leading-none', layerText(detail.entity.key.kind))}>
             {kindLabel(detail.entity.key.kind)}
           </span>
           <span
-            className={`min-w-0 break-words ${title.mono ? 't-mono font-medium' : 'font-medium'}`}
+            className={clsx(
+              'min-w-0 break-words',
+              title.mono ? 't-mono font-medium' : 'font-medium',
+            )}
           >
             {title.text}
           </span>
@@ -192,7 +196,10 @@ function RelationLine({ group }: { group: RelGroup }) {
       className="grid grid-cols-[104px_minmax(0,1fr)] gap-x-3 @max-[480px]:grid-cols-1"
     >
       <span
-        className={`t-label flex h-6 items-center gap-1 ${forbid ? 'text-forbid' : 'text-secondary'}`}
+        className={clsx(
+          't-label flex h-6 items-center gap-1',
+          forbid ? 'text-forbid' : 'text-secondary',
+        )}
       >
         {forbid && <ForbidIcon size={12} />}
         {group.verb}
@@ -201,7 +208,10 @@ function RelationLine({ group }: { group: RelGroup }) {
         {runs.map((run, i) => (
           <div key={run.kind} className="flex min-w-0 items-baseline gap-x-2.5">
             <span
-              className={`t-note w-[84px] shrink-0 leading-6 ${forbid ? 'text-forbid/85' : layerText(run.kind)}`}
+              className={clsx(
+                't-note w-[84px] shrink-0 leading-6',
+                forbid ? 'text-forbid/85' : layerText(run.kind),
+              )}
             >
               {kindLabel(run.kind, run.refs.length)}
             </span>

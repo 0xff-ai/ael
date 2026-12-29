@@ -1,0 +1,8 @@
+// Spreading a conditional empty object hides which property is optional.
+or {
+  `$condition ? {} : $value`,
+  `$condition ? $value : {}`
+} as $choice where {
+  $choice <: within JsSpread(),
+  register_diagnostic(span=$choice, message="Set the optional property directly, or spread `condition && { ... }` when the key must stay absent.")
+}

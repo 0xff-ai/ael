@@ -10,15 +10,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Outlet, useLocation, useNavigate, useParams } from '@tanstack/react-router';
 import { Allotment, LayoutPriority } from 'allotment';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { match, P } from 'ts-pattern';
 import {
   checkQuery,
@@ -166,35 +158,29 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const [jump, setJump] = useState<{ open: false } | { open: true; query?: string }>({
     open: false,
   });
-  const openJump = useCallback(() => setJump({ open: true }), []);
+  const openJump = () => setJump({ open: true });
   const [explorerWidth] = useState(readExplorer);
   const [specWidth] = useState(readSpecWidth);
   const [drawer, setDrawer] = useState(false);
-  const toggleSpec = useCallback(
-    () =>
-      void navigate({
-        to: '.',
-        search: (prev) => {
-          const parsed = shellSearch.parse(prev);
-          return { ...parsed, spec: parsed.spec === false ? undefined : false };
-        },
-        hash: true,
-        hashScrollIntoView: false,
-        resetScroll: false,
-      }),
-    [navigate],
-  );
-  const closeSpec = useCallback(
-    () =>
-      void navigate({
-        to: '.',
-        search: (prev) => ({ ...shellSearch.parse(prev), spec: false }),
-        hash: true,
-        hashScrollIntoView: false,
-        resetScroll: false,
-      }),
-    [navigate],
-  );
+  const toggleSpec = () =>
+    void navigate({
+      to: '.',
+      search: (prev) => {
+        const parsed = shellSearch.parse(prev);
+        return { ...parsed, spec: parsed.spec === false ? undefined : false };
+      },
+      hash: true,
+      hashScrollIntoView: false,
+      resetScroll: false,
+    });
+  const closeSpec = () =>
+    void navigate({
+      to: '.',
+      search: (prev) => ({ ...shellSearch.parse(prev), spec: false }),
+      hash: true,
+      hashScrollIntoView: false,
+      resetScroll: false,
+    });
   // The workspace's column, which scrolls it. In state: what watches it follows it as it remounts.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const inView = useEntitiesInView(scroller);
@@ -219,23 +205,20 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       ? search.at
       : undefined);
   const [pageWidth, setPageWidth] = useState(0);
-  const toggleExplorer = useCallback(() => setDrawer((d) => !d), []);
+  const toggleExplorer = () => setDrawer((d) => !d);
 
   /** Takes the reader to `key` where they are looking (see `place`). */
-  const show = useCallback(
-    (key: string) =>
-      navigateToEntity(navigate, {
-        ws,
-        key,
-        place,
-        parse: (prev) => shellSearch.parse(prev),
-        atCustomPlace:
-          activePerspective === undefined
-            ? undefined
-            : (parsed, k) => atPerspective(parsed, activePerspective, k, mapView),
-      }),
-    [navigate, ws, place, activePerspective, mapView],
-  );
+  const show = (key: string) =>
+    navigateToEntity(navigate, {
+      ws,
+      key,
+      place,
+      parse: (prev) => shellSearch.parse(prev),
+      atCustomPlace:
+        activePerspective === undefined
+          ? undefined
+          : (parsed, k) => atPerspective(parsed, activePerspective, k, mapView),
+    });
   useShellKeys({
     ws,
     sequence,

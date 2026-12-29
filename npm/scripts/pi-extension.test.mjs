@@ -157,7 +157,7 @@ function load({
   const ctx = {
     cwd,
     hasUI,
-    ...(hasUI ? { ui: { notify: (message, level) => notices.push({ message, level }) } } : {}),
+    ...(hasUI && { ui: { notify: (message, level) => notices.push({ message, level }) } }),
     sessionManager: { getSessionId: () => sessionId },
   };
   const fire = (name, event) => handlers.get(name)?.({ type: name, ...event }, ctx);

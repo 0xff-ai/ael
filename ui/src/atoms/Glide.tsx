@@ -7,6 +7,7 @@
 // selected fill covers it. Touch input never lights anything: a tap is not a hover. Its timing is
 // `motion-glide` in the tokens; a new hover session fades in where it lands instead of travelling
 // from the last one.
+import { clsx } from 'clsx';
 import type { MouseEvent, PointerEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Box } from './nearestItem';
@@ -190,7 +191,7 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
     // biome-ignore lint/a11y/useKeyWithClickEvents: as above.
     <div
       ref={container}
-      className={`relative isolate ${className}`}
+      className={clsx('relative isolate', className)}
       onPointerEnter={onPointerEnter}
       onPointerMove={onPointerMove}
       onPointerLeave={onPointerLeave}
@@ -202,7 +203,7 @@ export function Glide({ source = 'pointer', fill, className = '', children }: Gl
           data-glide=""
           data-lit={lit.on ? '' : undefined}
           data-fresh={lit.fresh ? '' : undefined}
-          className={`motion-glide pointer-events-none absolute top-0 left-0 -z-10 ${fill}`}
+          className={clsx('motion-glide pointer-events-none absolute top-0 left-0 -z-10', fill)}
           style={{
             width: lit.width,
             height: lit.height,

@@ -153,7 +153,7 @@ async function redirectGithubRepo(owner: string, repo: string, splat?: string): 
     throw redirect({ to: '/w/$ws', params: { ws: formatGithubWorkspace(commit) }, replace: true });
   } catch (error: unknown) {
     if (error instanceof GithubFetchError) {
-      throw new ApiError(error.status, error.code, error.message);
+      throw new ApiError(error.status, error.code, error.message, { cause: error });
     }
     throw error;
   }

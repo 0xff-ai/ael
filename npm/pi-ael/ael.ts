@@ -185,7 +185,7 @@ export function createAelExtension(options: AelExtensionOptions = {}) {
         result = await pi.exec(bin, args, {
           cwd: ctx.cwd,
           timeout: event === 'post-tool-use' ? HOOK_TIMEOUT_MS : UNINTERRUPTIBLE_TIMEOUT_MS,
-          ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+          ...(ctx.signal !== undefined && { signal: ctx.signal }),
         });
       } catch (error) {
         return hookFailed(ctx, `cannot run \`${bin}\`: ${errorText(error)}`);
@@ -317,9 +317,9 @@ export function createAelExtension(options: AelExtensionOptions = {}) {
       return {
         content: [...event.content, { type: 'text', text: response.message }],
         // Replacing `content` alone would drop the structured result.
-        ...(event.structuredContent === undefined
-          ? {}
-          : { structuredContent: event.structuredContent }),
+        ...(event.structuredContent !== undefined && {
+          structuredContent: event.structuredContent,
+        }),
       };
     });
 

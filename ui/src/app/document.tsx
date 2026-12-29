@@ -1,6 +1,7 @@
 // The main column's furniture, shared by every subject: the document (its test id is what
 // end-to-end tests read the page through) and its rows: the page's full width, 40 in, one column.
 import { useNavigate } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { createContext, use } from 'react';
 import type { ShellSearch } from '../ael/search';
@@ -35,7 +36,7 @@ export function Document({ children, label }: { children: ReactNode; label?: str
 export function DocumentRow({ main }: { main: ReactNode }) {
   const layout = useShellLayout();
   // One column (the Explorer a drawer): 20 in either side; beside it, 40 in and 24 from the edge.
-  return <div className={`min-w-0 ${oneColumn(layout) ? 'px-5' : 'pr-6 pl-10'}`}>{main}</div>;
+  return <div className={clsx('min-w-0', oneColumn(layout) ? 'px-5' : 'pr-6 pl-10')}>{main}</div>;
 }
 
 /** A subject's heading row: caps kicker, title, then its controls. */

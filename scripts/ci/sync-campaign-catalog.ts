@@ -50,11 +50,11 @@ export function renderCatalog(params: {
   closedWindowDays?: number;
 }): string {
   const { campaignLabel, openIssues, recentClosedIssues, closedWindowDays = 30 } = params;
-  const sortedOpen = [...openIssues].sort(
+  const sortedOpen = openIssues.toSorted(
     (a, b) =>
       String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')) || b.number - a.number,
   );
-  const sortedClosed = [...recentClosedIssues].sort(
+  const sortedClosed = recentClosedIssues.toSorted(
     (a, b) =>
       String(b.closed_at ?? b.updated_at ?? '').localeCompare(
         String(a.closed_at ?? a.updated_at ?? ''),
@@ -118,7 +118,8 @@ async function main(): Promise<void> {
     .parse(process.argv);
 
   const opts = program.opts<{ config: string; repo?: string; label: string }>();
-  if (!opts.repo?.includes('/')) {
+  const [owner, repo] = opts.repo?.split('/') ?? [];
+  if (!owner || !repo) {
     throw new Error('Missing --repo (or GITHUB_REPOSITORY) in owner/repo format');
   }
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
@@ -126,7 +127,6 @@ async function main(): Promise<void> {
     throw new Error('Missing GITHUB_TOKEN or GH_TOKEN');
   }
 
-  const [owner, repo] = opts.repo.split('/');
   const config = CampaignsConfigSchema.parse(JSON.parse(fs.readFileSync(opts.config, 'utf8')));
   const campaigns = config.campaigns.filter((c) => !opts.label || c.label === opts.label);
 

@@ -15,7 +15,7 @@ describe('buildGraph', () => {
     const order = self.all.map(
       (d) => [KIND_ORDER.indexOf(d.entity.key.kind), d.entity.key.id] as const,
     );
-    const sorted = [...order].sort(
+    const sorted = order.toSorted(
       ([kindA, idA], [kindB, idB]) => kindA - kindB || compareCodeUnits(idA, idB),
     );
     expect(order).toEqual(sorted);

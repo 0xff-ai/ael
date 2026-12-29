@@ -22,7 +22,7 @@ describe('relationGroups', () => {
           ...(detail.outgoing ?? []).map((e) => `out.${e.rel} ${keyOf(e.dst)}`),
           ...(detail.incoming ?? []).map((e) => `in.${e.rel} ${keyOf(e.src)}`),
         ]);
-        expect(shown.sort()).toEqual([...edges].sort());
+        expect(shown.sort()).toEqual(Array.from(edges).sort());
       }
     }
   });

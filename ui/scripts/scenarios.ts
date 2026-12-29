@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import {
   cpSync,
   mkdirSync,
+  mkdtempDisposableSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -819,18 +820,18 @@ if (
     throw new Error('--out requires a directory argument');
   }
   const explicitOut = out === undefined ? undefined : resolve(out);
-  const outRoot = explicitOut ?? mkdtempSync(join(tmpdir(), 'ael-scenarios-'));
-  try {
-    const outcomes = await runAllScenarios(outRoot);
-    for (const outcome of outcomes) {
-      console.log(`ok   ${outcome.name.padEnd(22)} ${outcome.emitted}`);
-    }
-    console.log(
-      `\n${outcomes.length}/${outcomes.length} scenarios produced their expected engine state`,
-    );
-  } finally {
-    if (explicitOut === undefined) {
-      rmSync(outRoot, { recursive: true, force: true });
-    }
+  // A scratch directory is removed when this block ends; a directory named with --out is kept.
+  using temporary =
+    explicitOut === undefined ? mkdtempDisposableSync(join(tmpdir(), 'ael-scenarios-')) : undefined;
+  const outRoot = explicitOut ?? temporary?.path;
+  if (outRoot === undefined) {
+    throw new Error('Expected --out or a scratch directory');
   }
+  const outcomes = await runAllScenarios(outRoot);
+  for (const outcome of outcomes) {
+    console.log(`ok   ${outcome.name.padEnd(22)} ${outcome.emitted}`);
+  }
+  console.log(
+    `\n${outcomes.length}/${outcomes.length} scenarios produced their expected engine state`,
+  );
 }

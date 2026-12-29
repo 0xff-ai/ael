@@ -98,7 +98,7 @@ export function sidemapLayout(
   groups: readonly (readonly ShowEntityDetail[])[],
   { width, height }: { width: number; height: number },
 ): SidemapLayout {
-  let fit = place(groups, LADDER[LADDER.length - 1] ?? LADDER[0], width);
+  let fit = place(groups, LADDER.at(-1) ?? LADDER[0], width);
   for (const rung of LADDER) {
     const layout = place(groups, rung, width);
     if (layout.height <= height) {

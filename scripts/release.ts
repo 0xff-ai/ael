@@ -3,18 +3,44 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Command } from 'commander';
 import semver from 'semver';
+import { z } from 'zod';
 
 const REPO = '0xff-ai/ael';
 
+/**
+ * The fields of a package.json that the release reads. `version` is optional so that a missing
+ * version reaches the parity errors instead of failing the parse.
+ */
+const PackageManifest = z.object({
+  version: z.string().optional(),
+  optionalDependencies: z.record(z.string(), z.string()).optional(),
+});
+
+/**
+ * The fields of a `gh pr list --json number,title,author,url,body` entry that the release reads.
+ * GitHub sends `null` for an empty body and for a deleted author.
+ */
+const MergedPullRequest = z.object({
+  number: z.number(),
+  title: z.string(),
+  author: z.object({ login: z.string() }).nullish(),
+  url: z.string(),
+  body: z.string().nullish(),
+});
+
 export function extractReferencedIssues(texts: string[]): number[] {
   const ids = new Set<number>();
-  const re = /\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#(\d+)\b/gi;
+  const re = /\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#(?<issue>\d+)\b/gi;
   for (const text of texts) {
     for (const match of text.matchAll(re)) {
-      ids.add(Number.parseInt(match[1], 10));
+      const issue = match.groups?.issue;
+      if (issue === undefined) {
+        throw new Error('Issue reference match has no issue number group');
+      }
+      ids.add(Number.parseInt(issue, 10));
     }
   }
-  return [...ids].sort((a, b) => a - b);
+  return Array.from(ids).sort((a, b) => a - b);
 }
 
 export function bumpCargoToml(cargoToml: string, version: string): string {
@@ -62,10 +88,7 @@ export function validateReleaseFiles(params: {
     errors.push(`Cargo.toml has ${cargoVersion ?? '<missing>'}, expected ${version}`);
   }
 
-  const pkg = JSON.parse(npmPackageJson) as {
-    version?: string;
-    optionalDependencies?: Record<string, string>;
-  };
+  const pkg = PackageManifest.parse(JSON.parse(npmPackageJson));
   if (pkg.version !== version) {
     errors.push(
       `npm/ael/package.json version is ${pkg.version ?? '<missing>'}, expected ${version}`,
@@ -79,7 +102,7 @@ export function validateReleaseFiles(params: {
     }
   }
   if (piPackageJson !== undefined) {
-    const piPkg = JSON.parse(piPackageJson) as { version?: string };
+    const piPkg = PackageManifest.parse(JSON.parse(piPackageJson));
     if (piPkg.version !== version) {
       errors.push(
         `npm/pi-ael/package.json version is ${piPkg.version ?? '<missing>'}, expected ${version}`,
@@ -158,12 +181,12 @@ function prepareRelease(root: string): void {
     workspace?: { package?: { version?: string } };
   };
   const cargoVersion = parsedCargo.workspace?.package?.version ?? '<missing>';
-  const npmPkg = JSON.parse(fs.readFileSync(path.join(root, 'npm/ael/package.json'), 'utf8')) as {
-    version: string;
-  };
-  const piPkg = JSON.parse(fs.readFileSync(path.join(root, 'npm/pi-ael/package.json'), 'utf8')) as {
-    version: string;
-  };
+  const npmPkg = PackageManifest.parse(
+    JSON.parse(fs.readFileSync(path.join(root, 'npm/ael/package.json'), 'utf8')),
+  );
+  const piPkg = PackageManifest.parse(
+    JSON.parse(fs.readFileSync(path.join(root, 'npm/pi-ael/package.json'), 'utf8')),
+  );
 
   console.log('## Pre-flight');
   console.log(`- branch: ${branch}${branch === 'main' ? '' : ' (WARNING: not main)'}`);
@@ -204,15 +227,7 @@ function prepareRelease(root: string): void {
     root,
   );
   const prs =
-    prsRes.exitCode === 0
-      ? (JSON.parse(prsRes.stdout) as Array<{
-          number: number;
-          title: string;
-          author?: { login: string };
-          url: string;
-          body?: string;
-        }>)
-      : [];
+    prsRes.exitCode === 0 ? z.array(MergedPullRequest).parse(JSON.parse(prsRes.stdout)) : [];
   for (const pr of prs) {
     console.log(`- #${pr.number} ${pr.title} (@${pr.author?.login ?? 'unknown'}) ${pr.url}`);
   }

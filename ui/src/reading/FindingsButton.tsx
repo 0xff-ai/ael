@@ -1,4 +1,5 @@
 import { ArrowRightIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import type { Diagnostic, Severity } from '../ael/schema';
 import { ruleWords } from './relations';
 import { CHIP_TEXT } from './tone';
@@ -45,7 +46,13 @@ export function FindingsButton({
           aria-pressed={false}
           data-chip="health"
           onClick={onOpen}
-          className={`touch-hit relative inline-flex h-5 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap pr-1.5 ${CHIP_TEXT} text-ink transition-colors duration-100 ${error ? 'pl-0' : 'border-[1.5px] border-ink pl-1.5'} hover:bg-panel aria-pressed:bg-selection`}
+          className={clsx(
+            'touch-hit relative inline-flex h-5 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap pr-1.5',
+            CHIP_TEXT,
+            'text-ink transition-colors duration-100',
+            error ? 'pl-0' : 'border-[1.5px] border-ink pl-1.5',
+            'hover:bg-panel aria-pressed:bg-selection',
+          )}
         >
           {error && <span aria-hidden className="hazard h-5 w-2.5 shrink-0" />}
           <span>{rules.length === 1 ? rules[0] : 'rules'}</span>

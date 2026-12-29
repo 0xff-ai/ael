@@ -1,4 +1,5 @@
 import { CaretRightIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import { useState } from 'react';
 import type { DecisionSpec, GoverningDecision } from '../ael/schema';
 import { Prose, Ref } from '../atoms';
@@ -39,7 +40,10 @@ export function DecisionCard({ decision }: DecisionCardProps) {
             <CaretRightIcon
               size={10}
               aria-hidden
-              className={`shrink-0 transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+              className={clsx(
+                'shrink-0 transition-transform duration-150 motion-reduce:transition-none',
+                open && 'rotate-90',
+              )}
             />
             {rejected === 1 ? '1 rejected alternative' : `${rejected} rejected alternatives`}
           </button>

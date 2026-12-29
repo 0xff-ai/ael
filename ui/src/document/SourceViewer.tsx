@@ -8,6 +8,7 @@ import type { ThemedToken } from '@pierre/highlights/core';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { clsx } from 'clsx';
 import type { MouseEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { match } from 'ts-pattern';
@@ -441,7 +442,7 @@ function Toolbar({
         <button
           type="button"
           aria-pressed={wrap}
-          className={`${button} ${wrap ? 'text-ink' : ''}`}
+          className={clsx(button, wrap && 'text-ink')}
           onClick={onToggleWrap}
         >
           Wrap
@@ -485,7 +486,7 @@ function Rail({ on, forbid }: { on: boolean; forbid: boolean }) {
   return (
     <span
       aria-hidden
-      className={`absolute top-0 bottom-0 w-0.5 ${railClass(on, forbid)}`}
+      className={clsx('absolute top-0 bottom-0 w-0.5', railClass(on, forbid))}
       style={{ left: GUTTER + 6 }}
     />
   );
@@ -539,18 +540,17 @@ function Row({
   if (wrap && breaks !== undefined && tokens !== undefined) {
     // Group tokens into semantic sub-lines while keeping exact verbatim characters and line number.
     const segments: { indent: number; items: ThemedToken[] }[] = [{ indent, items: [] }];
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i] as ThemedToken;
+    for (const [i, token] of tokens.entries()) {
       const nextIndent = breaks.get(i);
-      if (nextIndent !== undefined) {
+      if (nextIndent === undefined) {
+        segments.at(-1)?.items.push(token);
+      } else {
         // Trim trailing whitespace-only token before the visual break.
         const cur = segments.at(-1)?.items;
         if (cur !== undefined && cur.length > 0 && /^\s+$/.test(cur.at(-1)?.content ?? '')) {
           cur.pop();
         }
         segments.push({ indent: nextIndent, items: [token] });
-      } else {
-        segments.at(-1)?.items.push(token);
       }
     }
     body = (
@@ -589,14 +589,23 @@ function Row({
     <div
       data-line={row.line}
       data-selected={selected || undefined}
-      className={`relative flex ${wrap ? 'min-h-5' : 'h-5'} ${selected ? 'bg-selection' : ''} ${meta?.blockStart ? 'mt-1.5 border-resting/50 border-t pt-1.5' : ''}`}
+      className={clsx(
+        'relative flex',
+        wrap ? 'min-h-5' : 'h-5',
+        selected && 'bg-selection',
+        meta?.blockStart === true && 'mt-1.5 border-resting/50 border-t pt-1.5',
+      )}
     >
       <button
         type="button"
         tabIndex={-1}
         aria-label={`Line ${row.line}`}
         onClick={(e) => onPick(row.line, e)}
-        className={`t-mono-s sticky left-0 z-[1] h-5 shrink-0 select-none pr-3 text-right leading-5 hover:text-ink ${bg} ${selected ? 'text-ink' : 'text-tertiary'}`}
+        className={clsx(
+          't-mono-s sticky left-0 z-[1] h-5 shrink-0 select-none pr-3 text-right leading-5 hover:text-ink',
+          bg,
+          selected ? 'text-ink' : 'text-tertiary',
+        )}
         style={{ width: GUTTER }}
       >
         {row.line}

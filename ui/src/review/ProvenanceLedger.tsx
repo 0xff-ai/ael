@@ -4,6 +4,7 @@
 // author, files and the name the entity went by then.
 import { Toggle } from '@base-ui/react/toggle';
 import { CaretDownIcon } from '@phosphor-icons/react';
+import { clsx } from 'clsx';
 import { useId, useState } from 'react';
 import type { HistoryGitProvenance } from '../ael/schema';
 import { Prose } from '../atoms';
@@ -65,13 +66,19 @@ export function ProvenanceLedger({ git, id, label }: ProvenanceLedgerProps) {
         <CaretDownIcon
           size={12}
           aria-hidden
-          className={`shrink-0 text-secondary transition-transform duration-200 group-hover:text-ink ${open ? 'rotate-180' : ''}`}
+          className={clsx(
+            'shrink-0 text-secondary transition-transform duration-200 group-hover:text-ink',
+            open && 'rotate-180',
+          )}
         />
       </button>
       <div
         id={panel}
         inert={!open}
-        className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+        className={clsx(
+          'grid transition-[grid-template-rows,opacity] duration-200 ease-out',
+          open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+        )}
       >
         <div className="min-h-0 overflow-hidden">
           {open && <Timeline rows={rows} events={events} thisYear={thisYear} />}
@@ -213,7 +220,10 @@ function Commit({
           {shortDate(date, thisYear)}
         </time>
         <span
-          className={`t-body min-w-0 flex-1 ${open ? 'text-ink' : 'truncate text-ink group-hover:text-ink'}`}
+          className={clsx(
+            't-body min-w-0 flex-1',
+            open ? 'text-ink' : 'truncate text-ink group-hover:text-ink',
+          )}
         >
           {commit.subject}
         </span>

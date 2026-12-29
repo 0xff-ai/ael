@@ -113,7 +113,7 @@ function drawStateTransitions(
       from: { name: from },
       to: { name: to },
       via,
-      ...(hasCond ? { condition: tc.draw(shortTextGen) } : {}),
+      ...(hasCond && { condition: tc.draw(shortTextGen) }),
     });
   }
   return transitions;
@@ -175,15 +175,13 @@ describe('Hegel properties: diagram layouts', () => {
         const hasAction = run === undefined || tc.draw(gs.booleans());
         const hasOnError = tc.draw(gs.booleans());
         steps.push({
-          ...(run === undefined ? {} : { run }),
-          ...(hasAction ? { action: tc.draw(shortTextGen) } : {}),
-          ...(hasOnError
-            ? {
-                on_error: tc.draw(
-                  gs.oneOf<{ kind: 'operation' | 'flow'; id: string }>(opRefGen, flowRefGen),
-                ),
-              }
-            : {}),
+          run,
+          ...(hasAction && { action: tc.draw(shortTextGen) }),
+          ...(hasOnError && {
+            on_error: tc.draw(
+              gs.oneOf<{ kind: 'operation' | 'flow'; id: string }>(opRefGen, flowRefGen),
+            ),
+          }),
         });
       }
       const hasTrigger = tc.draw(gs.booleans());
@@ -191,26 +189,22 @@ describe('Hegel properties: diagram layouts', () => {
       const hasPreserves = tc.draw(gs.booleans());
       const spec: FlowSpec = {
         steps,
-        ...(hasTrigger
-          ? {
-              triggered_by: tc
-                .draw(
-                  gs.arrays(
-                    gs.oneOf<{ kind: 'operation' | 'state'; id: string }>(opRefGen, stateRefGen),
-                    { minSize: 1, maxSize: 3 },
-                  ),
-                )
-                .map((source) =>
-                  tc.draw(gs.booleans()) ? { ...source, condition: tc.draw(shortTextGen) } : source,
-                ),
-            }
-          : {}),
-        ...(hasRecovers
-          ? { recovers: tc.draw(gs.arrays(opRefGen, { minSize: 1, maxSize: 2 })) }
-          : {}),
-        ...(hasPreserves
-          ? { preserves: tc.draw(gs.arrays(invRefGen, { minSize: 1, maxSize: 2 })) }
-          : {}),
+        ...(hasTrigger && {
+          triggered_by: tc
+            .draw(
+              gs.arrays(
+                gs.oneOf<{ kind: 'operation' | 'state'; id: string }>(opRefGen, stateRefGen),
+                { minSize: 1, maxSize: 3 },
+              ),
+            )
+            .map((source) =>
+              tc.draw(gs.booleans()) ? { ...source, condition: tc.draw(shortTextGen) } : source,
+            ),
+        }),
+        ...(hasRecovers && { recovers: tc.draw(gs.arrays(opRefGen, { minSize: 1, maxSize: 2 })) }),
+        ...(hasPreserves && {
+          preserves: tc.draw(gs.arrays(invRefGen, { minSize: 1, maxSize: 2 })),
+        }),
       };
       const drawing = layoutFlowLine({ spec, graph: minimalGraph() }, charMeasure(scale));
       assertDrawingInvariants(drawing);
@@ -238,11 +232,11 @@ describe('Hegel properties: diagram layouts', () => {
         title: 'Tradeoff',
         statement: 'Statement',
         sides,
-        ...(hasRationale ? { rationale: tc.draw(shortTextGen) } : {}),
-        ...(hasVia ? { via: tc.draw(gs.arrays(compRefGen, { minSize: 1, maxSize: 3 })) } : {}),
-        ...(hasCiting
-          ? { citing_decisions: tc.draw(gs.arrays(decisionRefGen, { minSize: 1, maxSize: 2 })) }
-          : {}),
+        ...(hasRationale && { rationale: tc.draw(shortTextGen) }),
+        ...(hasVia && { via: tc.draw(gs.arrays(compRefGen, { minSize: 1, maxSize: 3 })) }),
+        ...(hasCiting && {
+          citing_decisions: tc.draw(gs.arrays(decisionRefGen, { minSize: 1, maxSize: 2 })),
+        }),
       };
       const drawing = layoutTradeoffBeam({ tradeoff, graph: minimalGraph() }, charMeasure(scale));
       assertDrawingInvariants(drawing);
@@ -294,14 +288,12 @@ describe('Hegel properties: diagram layouts', () => {
             title: `Component ${i}`,
             statement: `Comp ${i}`,
             body: { Component: { external } },
-            ...(hasLoc
-              ? {
-                  loc: {
-                    file: `f${i % 3}.ael`,
-                    line: tc.draw(gs.integers({ minValue: 1, maxValue: 100 })),
-                  },
-                }
-              : {}),
+            ...(hasLoc && {
+              loc: {
+                file: `f${i % 3}.ael`,
+                line: tc.draw(gs.integers({ minValue: 1, maxValue: 100 })),
+              },
+            }),
           },
           outgoing: [],
           incoming: [],

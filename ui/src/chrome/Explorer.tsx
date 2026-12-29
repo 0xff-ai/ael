@@ -10,6 +10,7 @@ import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { CaretRightIcon, PushPinSimpleIcon, XIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { match } from 'ts-pattern';
@@ -222,7 +223,7 @@ function Rows({
         if (node.type === 'group') {
           const isOpen = ctx.open(node.id);
           return (
-            <div key={node.id} className={apart ? 'mt-2 border-resting border-t pt-2' : ''}>
+            <div key={node.id} className={clsx(apart && 'mt-2 border-resting border-t pt-2')}>
               <button
                 type="button"
                 data-glide-item
@@ -236,11 +237,14 @@ function Rows({
                 {node.layer !== undefined && (
                   <span
                     aria-hidden
-                    className={`mr-1.5 size-[7px] shrink-0 ${TONE[node.layer].bg}`}
+                    className={clsx('mr-1.5 size-[7px] shrink-0', TONE[node.layer].bg)}
                   />
                 )}
                 <span
-                  className={`min-w-0 flex-1 truncate ${node.path ? 't-mono-s text-ink' : 't-strong'}`}
+                  className={clsx(
+                    'min-w-0 flex-1 truncate',
+                    node.path ? 't-mono-s text-ink' : 't-strong',
+                  )}
                 >
                   {node.title}
                 </span>
@@ -278,13 +282,16 @@ function Twisty({ open, inverted = false }: { open: boolean; inverted?: boolean 
   return (
     <span
       aria-hidden
-      className={`flex shrink-0 items-center justify-center ${inverted ? 'text-on-invert' : 'text-secondary'}`}
+      className={clsx(
+        'flex shrink-0 items-center justify-center',
+        inverted ? 'text-on-invert' : 'text-secondary',
+      )}
       style={{ width: TWISTY }}
     >
       <CaretRightIcon
         size={11}
         weight="bold"
-        className={`transition-transform duration-100 ${open ? 'rotate-90' : ''}`}
+        className={clsx('transition-transform duration-100', open && 'rotate-90')}
       />
     </span>
   );
@@ -331,13 +338,16 @@ function EntityRows({
           aria-current={isCurrent ? 'page' : undefined}
           title={words.length > 0 ? words.join(', ') : undefined}
           style={{ paddingLeft: indent(depth) + TWISTY }}
-          className={`flex h-6 items-center gap-1.5 whitespace-nowrap pr-3 focus-inset pointer-coarse:h-10 ${isCurrent ? 'bg-invert text-on-invert' : 'text-ink'}`}
+          className={clsx(
+            'flex h-6 items-center gap-1.5 whitespace-nowrap pr-3 focus-inset pointer-coarse:h-10',
+            isCurrent ? 'bg-invert text-on-invert' : 'text-ink',
+          )}
         >
           <KindIcon
             kind={detail.entity.key.kind}
             className={isCurrent ? 'text-on-invert' : undefined}
           />
-          <span className={`min-w-0 flex-1 truncate ${titleType}`}>{title.text}</span>
+          <span className={clsx('min-w-0 flex-1 truncate', titleType)}>{title.text}</span>
           <Glyphs marks={ctx.marks} entityKey={key} current={isCurrent} />
         </Link>
         {folds && (
@@ -378,7 +388,7 @@ function Glyphs({
     return null;
   }
   return (
-    <span className={`flex shrink-0 items-center gap-1 ${current ? 'text-on-invert' : ''}`}>
+    <span className={clsx('flex shrink-0 items-center gap-1', current && 'text-on-invert')}>
       {findings !== undefined && <HazardSwatch />}
       {change !== undefined && <span className="t-mono-s">{DIFF_LETTER[change]}</span>}
       {pinned && <PushPinSimpleIcon size={12} aria-hidden />}

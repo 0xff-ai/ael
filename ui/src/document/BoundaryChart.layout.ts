@@ -94,7 +94,7 @@ export function boundaryEdges(spec: ComponentSpec): BoundaryEdges {
   const once = (edges: BoundaryEdge[]) => [...new Map(edges.map((e) => [e.key, e])).values()];
   const edge = (group: BoundaryGroup, target: EntityKey, notes?: EdgeNotes): BoundaryEdge => {
     const kept = notes === undefined ? undefined : present(notes);
-    return { group, target, key: keyOf(target), ...(kept === undefined ? {} : { notes: kept }) };
+    return { group, target, key: keyOf(target), notes: kept };
   };
   const refs = (group: BoundaryGroup, keys: readonly EntityKey[] | undefined) =>
     once((keys ?? []).map((r) => edge(group, r)));

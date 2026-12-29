@@ -1,0 +1,4 @@
+// A cast on an index access hides the `undefined` that `noUncheckedIndexedAccess` reports.
+`$list[$index] as $type` as $cast where {
+  register_diagnostic(span=$cast, message="Do not cast an index access. Iterate the values, destructure, or handle undefined.")
+}

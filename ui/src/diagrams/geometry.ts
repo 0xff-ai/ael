@@ -13,6 +13,17 @@ export interface Point {
   y: number;
 }
 
+/** Each item with the one after it: `[a, b, c]` yields `[a, b]`, then `[b, c]`. */
+export function* adjacentPairs<Item>(items: Iterable<Item>): Generator<[Item, Item], void> {
+  let previous: { item: Item } | undefined;
+  for (const item of items) {
+    if (previous !== undefined) {
+      yield [previous.item, item];
+    }
+    previous = { item };
+  }
+}
+
 export interface Box {
   x: number;
   y: number;

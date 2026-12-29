@@ -86,12 +86,13 @@ function wrapTitle(text: string, role: TypeRole, measure: Measure, max: number):
   const tokens = text.split(/(?<=[\s_/.:-])/);
   let first = '';
   let i = 0;
-  for (; i < tokens.length; i++) {
-    const next = first + (tokens[i] as string);
+  for (const token of tokens) {
+    const next = first + token;
     if (first !== '' && measure(next.trimEnd(), role) > max) {
       break;
     }
     first = next;
+    i++;
   }
   const rest = tokens.slice(i).join('');
   return rest === '' ? [first.trimEnd()] : [first.trimEnd(), rest];
@@ -125,7 +126,7 @@ const buttonsOf = (node: AtlasNode): number => {
   if (node.open === true) {
     return 1 + (node.interior ? 1 : 0);
   }
-  return node.parts !== undefined ? 1 : 0;
+  return node.parts === undefined ? 0 : 1;
 };
 
 function cardOf(graph: Graph, node: AtlasNode, measure: Measure, mixed: boolean): Card {
@@ -137,8 +138,8 @@ function cardOf(graph: Graph, node: AtlasNode, measure: Measure, mixed: boolean)
     // An open container's header has the room its members give it: one line.
     lines: node.open === true ? [title.text] : wrapTitle(title.text, role, measure, CARD.text),
     mono: title.mono,
-    ...(owner === undefined ? {} : { owner }),
-    ...(kind === undefined ? {} : { kind }),
+    owner,
+    kind,
   };
 }
 
@@ -213,7 +214,7 @@ export async function atlasDrawing(
         id: edge.id,
         src: edge.src,
         dst: edge.dst,
-        ...(edge.upper === undefined ? {} : { upper: edge.upper }),
+        upper: edge.upper,
       })),
     frame: projection.level.kind === 'scope',
   });

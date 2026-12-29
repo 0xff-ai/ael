@@ -3,6 +3,7 @@
 
 import type { Graph } from '../ael/graph';
 import type { Box, Point } from '../diagrams/geometry';
+import { adjacentPairs } from '../diagrams/geometry';
 import { boxesOverlap } from '../diagrams/testing';
 import type { AtlasGeometry } from './elk';
 import type { SystemView } from './projection';
@@ -120,9 +121,7 @@ export function geometryProblems(
     if (!onBorder(last, dst.box)) {
       out.push(`edge ${link.id} ends off ${link.dst}`);
     }
-    for (let i = 1; i < edge.points.length; i++) {
-      const prevPoint = edge.points[i - 1] as Point;
-      const nextPoint = edge.points[i] as Point;
+    for (const [prevPoint, nextPoint] of adjacentPairs(edge.points)) {
       if (Math.abs(prevPoint.x - nextPoint.x) > EPS && Math.abs(prevPoint.y - nextPoint.y) > EPS) {
         out.push(`edge ${link.id} has a diagonal`);
       }

@@ -1,6 +1,7 @@
 import { Toggle } from '@base-ui/react/toggle';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { renderedContextQuery, staticDemo } from '../../ael/api';
 import type { ContextEnvelope, ContextScope } from '../../ael/schema';
@@ -71,7 +72,10 @@ export function ContextPanel({
       <section
         aria-label="Agent context"
         aria-busy={isFetching}
-        className={`flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink ${isPlaceholderData ? 'opacity-60' : ''}`}
+        className={clsx(
+          'flex flex-col gap-3 p-4 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink',
+          isPlaceholderData && 'opacity-60',
+        )}
       >
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
           <CapsLabel>Agent context</CapsLabel>

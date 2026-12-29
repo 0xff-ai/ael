@@ -3,6 +3,7 @@
 // page, files the envelope grounds open their edit contract. Badges are stamps.
 // Unrecognised lines render verbatim.
 import { Link } from '@tanstack/react-router';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { Fragment } from 'react';
 import { parseKey } from '../ael/keys';
@@ -22,12 +23,15 @@ interface MarkdownViewProps {
 export function MarkdownView({ markdown, files }: MarkdownViewProps) {
   const sections = markdownSections(parseMarkdown(markdown));
   return (
-    <div className={`${PAIRS} flex flex-col gap-6`}>
+    <div className={clsx(PAIRS, 'flex flex-col gap-6')}>
       {sections.map((section) => (
         // `##` titles are unique in a report; the untitled head comes first.
         <section
           key={section.title ?? ''}
-          className={`flex flex-col gap-1.5 ${section.title === null ? '' : 'border-resting border-t pt-3'}`}
+          className={clsx(
+            'flex flex-col gap-1.5',
+            section.title !== null && 'border-resting border-t pt-3',
+          )}
         >
           {section.title !== null && <h2 className="t-caps">{section.title}</h2>}
           <Blocks blocks={section.blocks} files={files} />
@@ -67,8 +71,8 @@ function Blocks({
       }
       case 'field':
         out.push(
-          <p key={key} className={`${PAIR} @min-[480px]:items-baseline`}>
-            <span className={`t-label ${PAIR_LABEL}`}>{block.label}</span>
+          <p key={key} className={clsx(PAIR, '@min-[480px]:items-baseline')}>
+            <span className={clsx('t-label', PAIR_LABEL)}>{block.label}</span>
             <span className="t-body min-w-0">
               <Spans text={block.text} files={files} />
             </span>
@@ -95,10 +99,10 @@ function Blocks({
         const lines = block.body.split('\n');
         out.push(
           <div key={key} className="bg-panel px-3 py-2">
-            {snippetAt !== undefined ? (
-              <SourceLines file={snippetAt.file} start={snippetAt.start} lines={lines} />
-            ) : (
+            {snippetAt === undefined ? (
               <pre className="t-mono-s overflow-x-auto whitespace-pre">{block.body}</pre>
+            ) : (
+              <SourceLines file={snippetAt.file} start={snippetAt.start} lines={lines} />
             )}
           </div>,
         );

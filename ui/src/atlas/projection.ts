@@ -193,8 +193,7 @@ function reduceUses(edges: AtlasEdge[]): AtlasEdge[] {
     const stack = (next.get(from) ?? [])
       .filter((edge) => edge.id !== skip && kept.has(edge.id))
       .map((edge) => edge.dst);
-    while (stack.length > 0) {
-      const at = stack.pop() as string;
+    for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
       if (at === to) {
         return true;
       }
@@ -293,11 +292,11 @@ export function systemView(
  */
 export function openParam(graph: Graph, opened: ReadonlySet<string>): string | undefined {
   const fallback = systemView(graph, undefined, false).open;
-  const same = opened.size === fallback.size && [...opened].every((key) => fallback.has(key));
+  const same = opened.size === fallback.size && opened.values().every((key) => fallback.has(key));
   if (same) {
     return undefined;
   }
-  return opened.size === 0 ? 'none' : [...opened].sort().join(',');
+  return opened.size === 0 ? 'none' : Array.from(opened).sort().join(',');
 }
 
 /** Components at the top level: those whose parent is missing from the graph, or none. */
@@ -339,8 +338,8 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
       members: open ? children.map(node) : [],
       stub: false,
       interior: interiorOf(graph, key).length > 0,
-      ...(open ? { open: true } : {}),
-      ...(children.length > 0 && !open ? { parts: descendants(graph, key).length - 1 } : {}),
+      ...(open && { open: true }),
+      ...(children.length > 0 && !open && { parts: descendants(graph, key).length - 1 }),
     };
   };
   const interfaces = graph.byKind('interface');
@@ -455,7 +454,7 @@ function systemLevel(graph: Graph, view: SystemView): Projection {
   const withRolled = (atlasNode: AtlasNode): AtlasNode => ({
     ...atlasNode,
     members: atlasNode.members.map(withRolled),
-    ...(atlasNode.parts !== undefined ? { rolled: rolledOf(atlasNode.key) } : {}),
+    ...(atlasNode.parts !== undefined && { rolled: rolledOf(atlasNode.key) }),
   });
   return {
     level: { kind: 'system' },
@@ -512,14 +511,16 @@ function scopedLevel(graph: Graph, component: string): Projection {
       members: [],
       stub,
       interior: false,
-      ...(owner !== undefined && owner !== component && inside.has(owner) ? { owner } : {}),
+      ...(owner !== undefined && owner !== component && inside.has(owner) && { owner }),
     };
   };
   const order = new Map(graph.all.map((detail, i) => [detailKey(detail), i]));
   const byGraph = (a: string, b: string) => (order.get(a) ?? 0) - (order.get(b) ?? 0);
   const nodes = [
     ...interior.map((key) => node(key, false)),
-    ...[...stubs].sort(byGraph).map((key) => node(key, true)),
+    ...Array.from(stubs)
+      .sort(byGraph)
+      .map((key) => node(key, true)),
   ].filter((atlasNode) => atlasNode !== undefined);
 
   const standsFor = new Map<string, string>();

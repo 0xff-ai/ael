@@ -24,9 +24,20 @@ const artifactSchema = z.discriminatedUnion('status', [
     .strict(),
 ]);
 
+/** The fields of a `workflow_run` event payload that this script reads. */
+const EventPayload = z.object({
+  workflow_run: z
+    .object({
+      head_sha: z.string().optional(),
+      html_url: z.string().optional(),
+      pull_requests: z.array(z.object({ number: z.number() })).optional(),
+    })
+    .optional(),
+});
+
 function readArtifact(file: string): unknown {
   if (!fs.existsSync(file)) {
-    return;
+    return undefined;
   }
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -35,6 +46,7 @@ function readArtifact(file: string): unknown {
       throw error;
     }
   }
+  return undefined;
 }
 
 export function formatDiffComment(
@@ -97,7 +109,8 @@ async function main(): Promise<void> {
     console.log('Missing or invalid AEL review artifact. Skipping comment.');
     return;
   }
-  if (!opts.repo?.includes('/')) {
+  const [owner, repo] = opts.repo?.split('/') ?? [];
+  if (!owner || !repo) {
     throw new Error('Missing --repo (or GITHUB_REPOSITORY) in owner/repo format');
   }
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
@@ -107,18 +120,9 @@ async function main(): Promise<void> {
 
   const run =
     opts.eventPath && fs.existsSync(opts.eventPath)
-      ? (
-          JSON.parse(fs.readFileSync(opts.eventPath, 'utf8')) as {
-            workflow_run?: {
-              head_sha?: string;
-              html_url?: string;
-              pull_requests?: Array<{ number: number }>;
-            };
-          }
-        ).workflow_run
+      ? EventPayload.parse(JSON.parse(fs.readFileSync(opts.eventPath, 'utf8'))).workflow_run
       : undefined;
 
-  const [owner, repo] = opts.repo.split('/');
   const octokit = new Octokit({ auth: token });
   let prNumber = run?.pull_requests?.[0]?.number;
 
