@@ -296,6 +296,15 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that AEL no longer has, such as `constraint.wal_only`. `ael check` warns about them and
   `ael pin` removes and lists them. Before, both stopped with an error, and the
   entries had to be deleted by hand.
+- Workbench GitHub spec loading checks the 5 MiB limit before downloading, caps
+  concurrent file downloads at 8, and reports lost connections and non-JSON
+  responses clearly.
+- Workbench pins exported site themes before first paint, shows "No matches" in
+  Jump, displays duplicate compile errors without mixing them up, reports failed
+  Handoff checks and missing entity histories, sorts Git history by instant,
+  opens files with brackets in their path (such as `app/[id]/page.tsx`), and
+  highlights all KCL keywords and `+=` field assignments in `.ael` source
+  (matching the updated TextMate grammar).
 
 ## [0.3.0] - 2026-12-16
 
