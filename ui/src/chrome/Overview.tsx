@@ -120,7 +120,7 @@ function GraphLink() {
       search={(prev) => ({ ...carried(shellSearch.parse(prev)), view: 'graph' as const })}
       className="t-label underline decoration-accent decoration-[1.5px] underline-offset-[3px]"
     >
-      Graph
+      System map
     </Link>
   );
 }
