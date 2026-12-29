@@ -289,9 +289,13 @@ export function generateSchemas(stdout: string): { json: string; typescript: str
       ? `// Validate entries as tuples so every own map key can be copied as data.
 export function safeRecord<Output>(value: z.ZodType<Output>) {
   return z.preprocess((input) => {
-    if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      return undefined;
+    }
     const prototype = Object.getPrototypeOf(input);
-    if (prototype !== Object.prototype && prototype !== null) return undefined;
+    if (prototype !== Object.prototype && prototype !== null) {
+      return undefined;
+    }
     return Object.entries(input);
   }, z.array(z.tuple([z.string(), value])).transform((entries) => Object.fromEntries<Output>(entries)));
 }

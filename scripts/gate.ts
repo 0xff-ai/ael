@@ -224,8 +224,9 @@ function runCi(root: string, opts: CiOptions): void {
       runInherited(['cargo', 'test', '--workspace'], root);
     }
 
-    console.log('==> scripts typecheck & tests');
+    console.log('==> scripts typecheck, lint & tests');
     runInherited(['bun', 'run', '--cwd', 'scripts', 'typecheck'], root);
+    runInherited(['bun', 'run', '--cwd', 'scripts', 'lint'], root);
     runInherited(['bun', 'run', '--cwd', 'scripts', 'test'], root);
 
     const debugBin = path.join(root, 'target', 'debug', 'ael');
