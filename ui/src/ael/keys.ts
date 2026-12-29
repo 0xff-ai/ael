@@ -26,15 +26,8 @@ export const KIND_ORDER = [
 const KIND_RANK = new Map<EntityKind, number>(KIND_ORDER.map((k, i) => [k, i]));
 
 /** Orders two strings by UTF-16 code unit, the order `<` compares them in. */
-export function compareCodeUnits(left: string, right: string): number {
-  if (left < right) {
-    return -1;
-  }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
-}
+export const compareCodeUnits = (left: string, right: string): number =>
+  Number(left > right) - Number(left < right);
 
 /** Kind order, then id: the order the graph lists entities in. */
 export const byKey = (a: EntityKey, b: EntityKey): number => {

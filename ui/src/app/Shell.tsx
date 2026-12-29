@@ -19,6 +19,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { match, P } from 'ts-pattern';
 import {
   checkQuery,
   gitQuery,
@@ -130,28 +131,24 @@ function useSubject(ws: string, search: ShellSearch, extraIds: ReadonlySet<strin
   const pathname = useLocation({ select: (l) => l.pathname });
   const base = `/w/${encodeURIComponent(ws)}`;
   const rest = pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
-  if (params.key !== undefined && rest.startsWith('/e/')) {
-    return { kind: 'entity', key: params.key };
-  }
-  if (rest.startsWith('/file/')) {
-    return { kind: 'file', path: params._splat ?? '' };
-  }
-  if (rest === '/change') {
-    return { kind: 'change' };
-  }
-  if (rest === '/check') {
-    return { kind: 'check' };
-  }
-  return {
-    kind: 'system',
-    view:
-      search.view === 'read' ||
-      search.view === 'graph' ||
-      search.view === 'spec' ||
-      (search.view !== undefined && extraIds.has(search.view))
-        ? search.view
-        : 'overview',
-  };
+  const isView =
+    search.view === 'read' ||
+    search.view === 'graph' ||
+    search.view === 'spec' ||
+    (search.view !== undefined && extraIds.has(search.view));
+  return match({ rest, key: params.key })
+    .returnType<Subject>()
+    .with({ rest: P.string.startsWith('/e/'), key: P.string }, ({ key }) => ({
+      kind: 'entity',
+      key,
+    }))
+    .with({ rest: P.string.startsWith('/file/') }, () => ({
+      kind: 'file',
+      path: params._splat ?? '',
+    }))
+    .with({ rest: '/change' }, () => ({ kind: 'change' }))
+    .with({ rest: '/check' }, () => ({ kind: 'check' }))
+    .otherwise(() => ({ kind: 'system', view: (isView && search.view) || 'overview' }));
 }
 
 export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {

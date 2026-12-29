@@ -166,23 +166,6 @@ export function overlaysOf(search: Pick<ShellSearch, 'overlays'>): ReadonlySet<O
   return new Set(OVERLAYS.filter((o) => named.has(o)));
 }
 
-/**
- * The `overlays` URL value that names `next`, in `OVERLAYS` order: absent for the default set,
- * `none` for no overlay.
- */
-function overlaysParam(next: readonly Overlay[]): string | undefined {
-  if (
-    next.length === DEFAULT_OVERLAYS.size &&
-    next.every((overlay) => DEFAULT_OVERLAYS.has(overlay))
-  ) {
-    return undefined;
-  }
-  if (next.length === 0) {
-    return 'none';
-  }
-  return next.join(',');
-}
-
 /** `search` with `overlay` switched on or off; the default set leaves the URL bare. */
 export function withOverlay(search: ShellSearch, overlay: Overlay, on: boolean): ShellSearch {
   const set = new Set(overlaysOf(search));
@@ -192,7 +175,9 @@ export function withOverlay(search: ShellSearch, overlay: Overlay, on: boolean):
     set.delete(overlay);
   }
   const next = OVERLAYS.filter((o) => set.has(o));
-  return { ...search, overlays: overlaysParam(next) };
+  const isDefault =
+    next.length === DEFAULT_OVERLAYS.size && next.every((o) => DEFAULT_OVERLAYS.has(o));
+  return { ...search, overlays: isDefault ? undefined : next.join(',') || 'none' };
 }
 
 export {

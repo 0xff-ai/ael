@@ -116,7 +116,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       )}
       <Section label="Leaf owners">
         {owners.length === 0 ? (
-          <p className="t-label">{unownedFileText(contract.ownership)}</p>
+          <p className="t-label">{UNOWNED_TEXT[contract.ownership] ?? 'No matching owner'}</p>
         ) : (
           <ul className="flex flex-col gap-1.5">
             {owners.map((owner) => (
@@ -274,18 +274,12 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
   );
 }
 
-function unownedFileText(ownership: EditContract['ownership']): string {
-  if (ownership === 'unowned_will_fail') {
-    return 'Unbound production file (bind/unbound-file)';
-  }
-  if (ownership === 'ignored') {
-    return 'Excluded from production indexing';
-  }
-  if (ownership === 'irrelevant') {
-    return 'Irrelevant file (outside ownership and checks)';
-  }
-  return 'No matching owner';
-}
+/** Why a file has no owner. An outcome not listed reads "No matching owner". */
+const UNOWNED_TEXT: Partial<Record<EditContract['ownership'], string>> = {
+  unowned_will_fail: 'Unbound production file (bind/unbound-file)',
+  ignored: 'Excluded from production indexing',
+  irrelevant: 'Irrelevant file (outside ownership and checks)',
+};
 
 /** What a leaf owner claims: a glob, the exact file, or named declarations in it. */
 function OwnerClaim({ owner }: { owner: OwnerRef }) {

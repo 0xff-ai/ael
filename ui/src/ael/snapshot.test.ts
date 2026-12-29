@@ -225,67 +225,61 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
-function expectedLoadError(failure: string): { status: number; code: string } {
-  if (failure === 'github') {
-    return { status: 404, code: 'github_not_found' };
-  }
-  if (failure === 'compile') {
-    return { status: 422, code: 'wasm_compile_error' };
-  }
-  return { status: 500, code: 'wasm_worker_error' };
-}
+const LOAD_ERRORS = {
+  messageerror: { status: 500, code: 'wasm_worker_error' },
+  error: { status: 500, code: 'wasm_worker_error' },
+  send: { status: 500, code: 'wasm_worker_error' },
+  compile: { status: 422, code: 'wasm_compile_error' },
+  github: { status: 404, code: 'github_not_found' },
+};
 
-it.each(['messageerror', 'error', 'send', 'compile', 'github'])(
-  'retries after %s',
-  async (failure) => {
-    vi.resetModules();
-    const { loadGithubWasmBundle: load } = await import('./wasm');
-    const ws = formatGithubWorkspace({ owner: 'team', repo: 'demo', sha: 'a'.repeat(40) });
-    const fetch = vi.fn(async (url: string) =>
-      url.includes('/git/trees/')
-        ? Response.json({ truncated: false, tree: [{ path: '.ael/kcl.mod', type: 'blob' }] })
-        : new Response('[package]'),
-    );
-    vi.stubGlobal('fetch', fetch);
-    const terminate = vi.fn();
-    let workers = 0;
-    let fail = true;
-    class Worker extends EventTarget {
-      terminate = terminate;
-      constructor() {
-        super();
-        workers++;
-      }
-      postMessage({ id }: { id: number }) {
-        if (fail && failure === 'send') {
-          throw new DOMException();
-        }
-        if (fail && failure !== 'compile') {
-          return this.dispatchEvent(new Event(failure));
-        }
-        const data = { id, ok: !fail, error: 'syntax', bundle: fixture };
-        this.dispatchEvent(new MessageEvent('message', { data }));
-      }
+it.each(Object.entries(LOAD_ERRORS))('retries after %s', async (failure, expected) => {
+  vi.resetModules();
+  const { loadGithubWasmBundle: load } = await import('./wasm');
+  const ws = formatGithubWorkspace({ owner: 'team', repo: 'demo', sha: 'a'.repeat(40) });
+  const fetch = vi.fn(async (url: string) =>
+    url.includes('/git/trees/')
+      ? Response.json({ truncated: false, tree: [{ path: '.ael/kcl.mod', type: 'blob' }] })
+      : new Response('[package]'),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const terminate = vi.fn();
+  let workers = 0;
+  let fail = true;
+  class Worker extends EventTarget {
+    terminate = terminate;
+    constructor() {
+      super();
+      workers++;
     }
-    vi.stubGlobal('Worker', Worker);
-    await expect(load('self')).rejects.toMatchObject({ status: 400, code: 'invalid_workspace' });
-    if (failure === 'github') {
-      fetch.mockResolvedValueOnce(new Response('', { status: 404 }));
+    postMessage({ id }: { id: number }) {
+      if (fail && failure === 'send') {
+        throw new DOMException();
+      }
+      if (fail && failure !== 'compile') {
+        return this.dispatchEvent(new Event(failure));
+      }
+      const data = { id, ok: !fail, error: 'syntax', bundle: fixture };
+      this.dispatchEvent(new MessageEvent('message', { data }));
     }
-    const expected = expectedLoadError(failure);
-    await expect(load(ws)).rejects.toMatchObject(expected);
-    const retired = Number(['error', 'messageerror'].includes(failure));
-    expect(terminate).toHaveBeenCalledTimes(retired);
-    fail = false;
-    fetch.mockClear();
-    const [first, second] = await Promise.all([load(ws), load(ws)]);
-    expect(first).toEqual(fixture);
-    expect(second).toBe(first);
-    expect(await load(ws)).toBe(first);
-    expect(workers).toBe(1 + retired);
-    expect(fetch).toHaveBeenCalledTimes(2);
-  },
-);
+  }
+  vi.stubGlobal('Worker', Worker);
+  await expect(load('self')).rejects.toMatchObject({ status: 400, code: 'invalid_workspace' });
+  if (failure === 'github') {
+    fetch.mockResolvedValueOnce(new Response('', { status: 404 }));
+  }
+  await expect(load(ws)).rejects.toMatchObject(expected);
+  const retired = Number(['error', 'messageerror'].includes(failure));
+  expect(terminate).toHaveBeenCalledTimes(retired);
+  fail = false;
+  fetch.mockClear();
+  const [first, second] = await Promise.all([load(ws), load(ws)]);
+  expect(first).toEqual(fixture);
+  expect(second).toBe(first);
+  expect(await load(ws)).toBe(first);
+  expect(workers).toBe(1 + retired);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
 
 it('requests snippet-free carried context', async () => {
   const get = vi.fn(async () => context.envelope);

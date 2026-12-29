@@ -57,7 +57,7 @@ function Blocks({
           .flatMap((s) => (s.kind === 'code' ? [locationOf(s.text)] : []))
           .find((l) => l !== null);
         snippetAt = loc === undefined || loc === null ? undefined : loc;
-        const cls = headingClass(block.level);
+        const cls = HEADING_CLASS[block.level];
         out.push(
           <MarkdownHeading key={key} level={block.level} className={cls}>
             <Spans text={block.text} files={files} />
@@ -130,6 +130,15 @@ function Blocks({
   return <>{out}</>;
 }
 
+const HEADING_CLASS = {
+  1: 't-subtitle',
+  2: 't-mono-s pt-1',
+  3: 't-label pt-2',
+  4: 't-mono-s pt-1',
+} as const;
+
+const HEADING_TAG_LEVEL = { 1: 2, 2: 3, 3: 4, 4: 5 } as const;
+
 /** A heading of the payload, one level under the page's own (`#` is an h2 here). */
 function MarkdownHeading({
   level,
@@ -140,26 +149,8 @@ function MarkdownHeading({
   className: string;
   children: ReactNode;
 }) {
-  if (level === 1) {
-    return <h2 className={className}>{children}</h2>;
-  }
-  if (level === 2) {
-    return <h3 className={className}>{children}</h3>;
-  }
-  if (level === 3) {
-    return <h4 className={className}>{children}</h4>;
-  }
-  return <h5 className={className}>{children}</h5>;
-}
-
-function headingClass(level: number): string {
-  if (level === 1) {
-    return 't-subtitle';
-  }
-  if (level === 3) {
-    return 't-label pt-2';
-  }
-  return 't-mono-s pt-1';
+  const Tag = `h${HEADING_TAG_LEVEL[level]}` as const;
+  return <Tag className={className}>{children}</Tag>;
 }
 
 const BADGE_TONE: [RegExp, StampTone][] = [

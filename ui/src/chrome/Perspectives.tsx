@@ -6,6 +6,7 @@ import { CodeIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { useLayoutEffect, useRef } from 'react';
+import { match } from 'ts-pattern';
 import { staticDemo } from '../ael/api';
 import { carried, shellSearch } from '../ael/search';
 import { useScope } from '../atoms';
@@ -28,13 +29,11 @@ const tab = (current: boolean) =>
  * unset.
  */
 function documentCurrent(onDocument: boolean, onEntity: boolean): 'page' | 'true' | undefined {
-  if (onDocument) {
-    return 'page';
-  }
-  if (onEntity) {
-    return 'true';
-  }
-  return undefined;
+  return match({ onDocument, onEntity })
+    .returnType<'page' | 'true' | undefined>()
+    .with({ onDocument: true }, () => 'page')
+    .with({ onEntity: true }, () => 'true')
+    .otherwise(() => undefined);
 }
 
 export function Perspectives({

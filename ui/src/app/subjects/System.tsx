@@ -3,6 +3,7 @@
 // `?view=read` the whole spec as one document (Monograph); `?view=spec` the `.ael` source.
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { Suspense, useState } from 'react';
+import { match } from 'ts-pattern';
 import { mapQuery, scanQuery, useCheckQuery, useGraph } from '../../ael/api';
 import type { ShellSearch } from '../../ael/search';
 import { ErrorMessage } from '../../atoms';
@@ -22,26 +23,21 @@ export function SystemSubject({ ws, search }: { ws: string; search: ShellSearch 
   if (custom !== undefined) {
     return <>{custom.render({ ws, search })}</>;
   }
-  if (search.view === 'read') {
-    return <Monograph ws={ws} search={search} />;
-  }
-  if (search.view === 'graph') {
-    return <GraphView ws={ws} search={search} />;
-  }
-  if (search.view === 'spec') {
-    return <SpecView ws={ws} search={search} />;
-  }
-  return (
-    <Document label="System">
-      <DocumentRow
-        main={
-          <Suspense fallback={<DelayedReading />}>
-            <SystemBody ws={ws} />
-          </Suspense>
-        }
-      />
-    </Document>
-  );
+  return match(search.view)
+    .with('read', () => <Monograph ws={ws} search={search} />)
+    .with('graph', () => <GraphView ws={ws} search={search} />)
+    .with('spec', () => <SpecView ws={ws} search={search} />)
+    .otherwise(() => (
+      <Document label="System">
+        <DocumentRow
+          main={
+            <Suspense fallback={<DelayedReading />}>
+              <SystemBody ws={ws} />
+            </Suspense>
+          }
+        />
+      </Document>
+    ));
 }
 
 function SpecView({ ws, search }: { ws: string; search: ShellSearch }) {

@@ -2,6 +2,7 @@
 // entities are declared, what `impl.Bind` anchors and names as verifiers, what the scan read), each
 // path once and sorted; which of them Git or the diff has changed; how many findings each has.
 import type { GitStatusEntry } from '@pierre/trees';
+import { match, P } from 'ts-pattern';
 import { keyOf } from '../ael/keys';
 import type { DiffMark } from '../ael/marks';
 import { isGlobPattern } from '../ael/paths';
@@ -28,13 +29,12 @@ export function filePath(raw: string): string | null {
 
 /** A file named by a binding target, or none when the target names symbols or packages. */
 function refFiles(target: { kind: string; path?: string; pattern?: string }): string[] {
-  if (target.kind === 'file') {
-    return target.path === undefined ? [] : [target.path];
-  }
-  if (target.kind === 'glob') {
-    return target.pattern === undefined || isGlobPattern(target.pattern) ? [] : [target.pattern];
-  }
-  return [];
+  return match(target)
+    .with({ kind: 'file', path: P.string }, ({ path }) => [path])
+    .with({ kind: 'glob', pattern: P.string }, ({ pattern }) =>
+      isGlobPattern(pattern) ? [] : [pattern],
+    )
+    .otherwise(() => []);
 }
 
 /** The files the graph names: declarations, and the bindings' code and verifiers. */

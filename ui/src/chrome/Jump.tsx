@@ -12,6 +12,7 @@ import {
 } from '@phosphor-icons/react';
 import type { KeyboardEvent } from 'react';
 import { useRef, useState } from 'react';
+import { match } from 'ts-pattern';
 import { ownerOf } from '../ael/body';
 import { titleOf } from '../ael/title';
 import { Glide, KindIcon, kindLabel, layerText, useScope } from '../atoms';
@@ -204,22 +205,16 @@ function Row({ item }: { item: JumpItem }) {
   }
 }
 
-const itemId = (item: JumpItem): string => {
-  if (item.type === 'entity') {
-    return item.key;
-  }
-  if (item.type === 'file') {
-    return `file:${item.path}`;
-  }
-  return `rule:${item.rule}`;
-};
+const itemId = (item: JumpItem): string =>
+  match(item)
+    .with({ type: 'entity' }, ({ key }) => key)
+    .with({ type: 'file' }, ({ path }) => `file:${path}`)
+    .with({ type: 'rule' }, ({ rule }) => `rule:${rule}`)
+    .exhaustive();
 
-const itemText = (item: JumpItem): string => {
-  if (item.type === 'entity') {
-    return titleOf(item.detail.entity).text;
-  }
-  if (item.type === 'file') {
-    return `/${item.path}`;
-  }
-  return item.rule;
-};
+const itemText = (item: JumpItem): string =>
+  match(item)
+    .with({ type: 'entity' }, ({ detail }) => titleOf(detail.entity).text)
+    .with({ type: 'file' }, ({ path }) => `/${path}`)
+    .with({ type: 'rule' }, ({ rule }) => rule)
+    .exhaustive();

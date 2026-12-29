@@ -6,18 +6,10 @@ import { tokenizeAel } from './aelHighlight';
 const repoRoot = join(import.meta.dirname, '../../..');
 const schemaRoot = join(repoRoot, 'schema');
 
-function namespaceForSchemaFile(relPath: string): string {
-  if (relPath.startsWith('ael/change/')) {
-    return 'change';
-  }
-  if (relPath.startsWith('ael/impl/')) {
-    return 'impl';
-  }
-  if (relPath.startsWith('packs/security/')) {
-    return 'security';
-  }
-  return 'ael';
-}
+const NAMESPACE_DIRS = ['ael/change/', 'ael/impl/', 'packs/security/'];
+
+const namespaceForSchemaFile = (relPath: string): string =>
+  NAMESPACE_DIRS.find((dir) => relPath.startsWith(dir))?.split('/')[1] ?? 'ael';
 
 function isHighlighted(sample: string, tokenContent: string): boolean {
   const tokens = tokenizeAel(sample)[0] ?? [];

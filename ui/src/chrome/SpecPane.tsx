@@ -37,6 +37,8 @@ const SPEC_KEY = [
 
 type PaneMode = 'spec' | 'summary';
 
+const LISTED_FIRST: readonly string[] = ['.ael/system.k', '.ael/kcl.mod'];
+
 /** All `.ael/` spec files known to the workspace, with `.ael/system.k` first. */
 function collectSpecFiles(
   graph: Graph,
@@ -65,21 +67,11 @@ function collectSpecFiles(
       files.add(file);
     }
   }
-  return [...files].sort((a, b) => {
-    if (a === '.ael/system.k') {
-      return -1;
-    }
-    if (b === '.ael/system.k') {
-      return 1;
-    }
-    if (a === '.ael/kcl.mod') {
-      return -1;
-    }
-    if (b === '.ael/kcl.mod') {
-      return 1;
-    }
-    return a.localeCompare(b);
-  });
+  const others = [...files].filter((file) => !LISTED_FIRST.includes(file));
+  return [
+    ...LISTED_FIRST.filter((file) => files.has(file)),
+    ...others.sort((a, b) => a.localeCompare(b)),
+  ];
 }
 
 /** 1-based closing line of the KCL block opening at `startLine` (1-based). */

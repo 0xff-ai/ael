@@ -30,15 +30,7 @@ interface DocSectionProps {
 /** Element id of a section heading, for jumps. */
 const sectionId = (id: string): string => `sec-${id}`;
 
-const level = (depth: number): 2 | 3 | 4 => {
-  if (depth === 0) {
-    return 2;
-  }
-  if (depth === 1) {
-    return 3;
-  }
-  return 4;
-};
+const level = (depth: number): 2 | 3 | 4 => ([2, 3] as const)[depth] ?? 4;
 
 /** A jump to a section leaves the breadcrumb and a little air above it. */
 const JUMP_MARGIN = 'scroll-mt-[calc(var(--page-top)+56px)]';

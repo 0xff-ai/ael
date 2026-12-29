@@ -12,6 +12,7 @@ import { CaretRightIcon, PushPinSimpleIcon, XIcon } from '@phosphor-icons/react'
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { match } from 'ts-pattern';
 import type { Graph } from '../ael/graph';
 import type { MarkData } from '../ael/marks';
 import { DIFF_LETTER, marksOn } from '../ael/marks';
@@ -294,13 +295,10 @@ function Twisty({ open, inverted = false }: { open: boolean; inverted?: boolean 
  * top-level row, body otherwise.
  */
 function titleTypeClass(mono: boolean, folds: boolean, depth: number): string {
-  if (mono) {
-    return 't-mono';
-  }
-  if (folds || depth === 0) {
-    return 't-strong';
-  }
-  return 't-body';
+  return match({ mono, strong: folds || depth === 0 })
+    .with({ mono: true }, () => 't-mono')
+    .with({ strong: true }, () => 't-strong')
+    .otherwise(() => 't-body');
 }
 
 function EntityRows({

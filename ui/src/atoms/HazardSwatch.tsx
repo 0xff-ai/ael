@@ -1,12 +1,4 @@
-function hazardFill(onBar: boolean, waived: boolean): string {
-  if (waived) {
-    return 'bg-tertiary';
-  }
-  if (onBar) {
-    return 'hazard-on-bar';
-  }
-  return 'hazard';
-}
+import { match } from 'ts-pattern';
 
 /**
  * The error mark: a 12x12 hazard square, set before a rule code or an error count. `onBar`
@@ -19,6 +11,9 @@ export function HazardSwatch({
   onBar?: boolean;
   waived?: boolean;
 }) {
-  const fill = hazardFill(onBar, waived);
+  const fill = match({ waived, onBar })
+    .with({ waived: true }, () => 'bg-tertiary')
+    .with({ onBar: true }, () => 'hazard-on-bar')
+    .otherwise(() => 'hazard');
   return <span className={`inline-block size-3 shrink-0 ${fill}`} aria-hidden />;
 }

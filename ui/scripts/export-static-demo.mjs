@@ -36,15 +36,7 @@ const entityKey = ({ kind, id }) => `${kind}.${id}`;
  * The workspace file a code binding names: a file binding's path, a symbol binding's file, or
  * `undefined`.
  */
-function bindingFile(ref) {
-  if (ref.kind === 'file') {
-    return ref.path;
-  }
-  if (ref.kind === 'symbol') {
-    return ref.file;
-  }
-  return undefined;
-}
+const bindingFile = (ref) => ({ file: ref.path, symbol: ref.file })[ref.kind];
 const { values } = parseArgs({
   options: { workspace: { type: 'string', multiple: true }, out: { type: 'string' } },
 });

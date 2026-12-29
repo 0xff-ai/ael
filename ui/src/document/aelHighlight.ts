@@ -305,6 +305,29 @@ function matchingBrace(tokens: readonly ThemedToken[], open: number): number {
   return -1;
 }
 
+const NESTING = new Map([
+  ['(', 1],
+  ['[', 1],
+  ['{', 1],
+  [')', -1],
+  [']', -1],
+  ['}', -1],
+]);
+
+/** Indexes in `[from, to)` of the commas that no bracket opened in that range encloses. */
+function topLevelCommas(tokens: readonly ThemedToken[], from: number, to: number): number[] {
+  const commas: number[] = [];
+  let depth = 0;
+  for (let i = from; i < to; i++) {
+    const content = tokens[i]?.content ?? '';
+    depth += NESTING.get(content) ?? 0;
+    if (content === ',' && depth === 0) {
+      commas.push(i);
+    }
+  }
+  return commas;
+}
+
 export function structuralBreaks(
   tokens: readonly ThemedToken[] | undefined,
   line: string,
@@ -331,19 +354,11 @@ export function structuralBreaks(
     if (firstInner < closeBrace) {
       const innerIndent = Math.min(24, baseIndent + 4);
       breaks.set(firstInner, innerIndent);
-      let depth = 0;
-      for (let i = firstInner; i < closeBrace; i++) {
-        const content = tokens[i]?.content;
-        if (content === '[' || content === '(' || content === '{') {
-          depth++;
-        } else if (content === ']' || content === ')' || content === '}') {
-          depth--;
-        } else if (content === ',' && depth === 0) {
-          const after = nextNonSpace(i + 1);
-          const word = tokens[after]?.content;
-          if (word !== undefined && CLAUSE_FIELDS.has(word)) {
-            breaks.set(after, innerIndent);
-          }
+      for (const comma of topLevelCommas(tokens, firstInner, closeBrace)) {
+        const after = nextNonSpace(comma + 1);
+        const word = tokens[after]?.content;
+        if (word !== undefined && CLAUSE_FIELDS.has(word)) {
+          breaks.set(after, innerIndent);
         }
       }
       breaks.set(closeBrace, Math.min(20, baseIndent));
@@ -355,24 +370,16 @@ export function structuralBreaks(
   const openBracket = tokens.findIndex((t) => t.content === '[');
   const closeBracket = tokens.findLastIndex((t) => t.content === ']');
   if (openBracket !== -1 && closeBracket > openBracket + 1) {
-    let depth = 0;
     const isItem = (at: number) => ['ref', 'impl'].includes(tokens[at]?.content ?? '');
     const itemStarts: number[] = [];
     const first = nextNonSpace(openBracket + 1);
     if (first < closeBracket && isItem(first)) {
       itemStarts.push(first);
     }
-    for (let i = first; i < closeBracket; i++) {
-      const content = tokens[i]?.content;
-      if (content === '(' || content === '[' || content === '{') {
-        depth++;
-      } else if (content === ')' || content === ']' || content === '}') {
-        depth--;
-      } else if (content === ',' && depth === 0) {
-        const after = nextNonSpace(i + 1);
-        if (after < closeBracket && isItem(after)) {
-          itemStarts.push(after);
-        }
+    for (const comma of topLevelCommas(tokens, first, closeBracket)) {
+      const after = nextNonSpace(comma + 1);
+      if (after < closeBracket && isItem(after)) {
+        itemStarts.push(after);
       }
     }
     if (itemStarts.length >= 2) {

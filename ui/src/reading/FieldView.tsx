@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { Fragment } from 'react';
+import { match, P } from 'ts-pattern';
 import { z } from 'zod';
 import { historyQuery } from '../ael/api';
 import type { EntityKey } from '../ael/keys';
@@ -325,22 +326,15 @@ function Affected({ detail }: { detail: ShowEntityDetail }) {
 
 /** One implementation anchor: a declared symbol, an unresolved symbol, or a resolved file span. */
 function codeAnchorLine(anchor: CodeAnchor) {
-  if (anchor.state === 'declared') {
-    return <Mono key={anchor.symbol}>{anchor.symbol}</Mono>;
-  }
-  if (anchor.state === 'unresolved') {
-    return <Anchor key={anchor.symbol} state="unresolved" symbol={anchor.symbol} />;
-  }
-  return (
-    <Anchor
-      key={anchor.symbol}
-      state={anchor.state}
-      symbol={anchor.symbol}
-      file={anchor.file}
-      start={anchor.start}
-      end={anchor.end}
-    />
-  );
+  return match(anchor)
+    .with({ state: 'declared' }, ({ symbol }) => <Mono key={symbol}>{symbol}</Mono>)
+    .with({ state: 'unresolved' }, ({ symbol }) => (
+      <Anchor key={symbol} state="unresolved" symbol={symbol} />
+    ))
+    .with({ state: P.union('clean', 'dirty') }, ({ state, symbol, file, start, end }) => (
+      <Anchor key={symbol} state={state} symbol={symbol} file={file} start={start} end={end} />
+    ))
+    .exhaustive();
 }
 
 function Code({ detail }: { detail: ShowEntityDetail }) {

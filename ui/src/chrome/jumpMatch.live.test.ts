@@ -1,3 +1,4 @@
+import { match } from 'ts-pattern';
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
 import { fixtureGraph } from '../testing/live';
@@ -7,15 +8,12 @@ import { JUMP_LIMIT, jumpResults } from './jumpMatch';
 const self = fixtureGraph('self');
 const redis = fixtureGraph('redis');
 
-const label = (item: JumpItem): string => {
-  if (item.type === 'entity') {
-    return item.key;
-  }
-  if (item.type === 'file') {
-    return `file:${item.path}`;
-  }
-  return `rule:${item.rule}`;
-};
+const label = (item: JumpItem): string =>
+  match(item)
+    .with({ type: 'entity' }, ({ key }) => key)
+    .with({ type: 'file' }, ({ path }) => `file:${path}`)
+    .with({ type: 'rule' }, ({ rule }) => `rule:${rule}`)
+    .exhaustive();
 const labels = (graph: typeof self, query: string) => jumpResults(graph, query).map(label);
 
 describe('jumpResults', () => {

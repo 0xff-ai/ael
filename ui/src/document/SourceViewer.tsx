@@ -10,6 +10,7 @@ import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { MouseEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { match } from 'ts-pattern';
 import {
   ApiError,
   anchorsQuery,
@@ -233,16 +234,12 @@ function Loaded({
   const virtualizer = useVirtualizer({
     count: model.rows.length,
     getScrollElement: () => scroller.current,
-    estimateSize: (i) => {
-      const row = model.rows[i];
-      if (row?.type === 'band') {
-        return 28 + row.anchors.length * 40;
-      }
-      if (row?.type === 'finding') {
-        return 32 * row.findings.length;
-      }
-      return LINE;
-    },
+    estimateSize: (i) =>
+      match(model.rows[i])
+        .with({ type: 'band' }, (band) => 28 + band.anchors.length * 40)
+        .with({ type: 'finding' }, (finding) => 32 * finding.findings.length)
+        .otherwise(() => LINE),
+
     overscan: 24,
     getItemKey: (i) => {
       const row = model.rows[i];
@@ -396,13 +393,10 @@ function Loaded({
 
 /** The copy-lines button's label: `Copied` right after a copy, else what a copy takes. */
 function copyLinesLabel(copied: 'link' | 'lines' | undefined, selected: LineRange | null): string {
-  if (copied === 'lines') {
-    return 'Copied';
-  }
-  if (selected === null) {
-    return 'Copy file';
-  }
-  return 'Copy lines';
+  return match({ copied, selected })
+    .with({ copied: 'lines' }, () => 'Copied')
+    .with({ selected: null }, () => 'Copy file')
+    .otherwise(() => 'Copy lines');
 }
 
 function Toolbar({
@@ -480,13 +474,10 @@ interface RowProps {
 
 /** The class of the rail: coral on a `forbids` target, accent inside an anchor, none otherwise. */
 function railClass(on: boolean, forbid: boolean): string {
-  if (forbid) {
-    return 'bg-forbid';
-  }
-  if (on) {
-    return 'bg-accent';
-  }
-  return '';
+  return match({ on, forbid })
+    .with({ forbid: true }, () => 'bg-forbid')
+    .with({ on: true }, () => 'bg-accent')
+    .otherwise(() => '');
 }
 
 /** The extent rule beside the code: inside an anchor, accent; on a `forbids` target, coral. */

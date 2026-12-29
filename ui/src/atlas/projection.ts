@@ -10,6 +10,8 @@
 // Every edge between drawn nodes is kept (a hover lights them all); `route` marks the resting
 // skeleton the layout routes and draws: `uses` reduced transitively (a use another chain of uses
 // already implies is left to the hover), interfaces' edges, and never a forbids.
+
+import { match, P } from 'ts-pattern';
 import { bodyOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import type { EntityKey, EntityKind } from '../ael/keys';
@@ -241,6 +243,25 @@ export const containersOf = (graph: Graph): string[] =>
     .filter((detail) => graph.children(detail.entity.key).length > 0)
     .map(detailKey);
 
+/** Every container while the whole system stays legible, else the roots that hold most of it. */
+function openedByDefault(
+  graph: Graph,
+  containers: readonly string[],
+  roots: ReturnType<typeof rootsOf>,
+): Set<string> {
+  if (countDrawn(graph, roots, new Set(containers)) <= LEGIBLE_NODES) {
+    return new Set(containers);
+  }
+  const internal = graph.byKind('component').filter((detail) => !isExternal(detail)).length;
+  const least = Math.max(PRIMARY.least, internal * PRIMARY.share);
+  return new Set(
+    roots
+      .filter((detail) => graph.children(detail.entity.key).length > 0)
+      .map(detailKey)
+      .filter((root) => descendants(graph, root).length >= least),
+  );
+}
+
 /**
  * The system level the URL asks for: `open` a key list, `all` or `none`. Absent: every container
  * opens while the whole system stays legible, else only a primary root holding most of it.
@@ -252,37 +273,18 @@ export function systemView(
   ports: boolean | undefined,
 ): SystemView {
   const containers = containersOf(graph);
-  const components = graph.byKind('component');
   const roots = rootsOf(graph);
-  let opened: Set<string>;
-  if (open === 'all') {
-    opened = new Set(containers);
-  } else if (open === 'none') {
-    opened = new Set();
-  } else if (open !== undefined) {
-    const named = new Set(open.split(','));
-    opened = new Set(containers.filter((container) => named.has(container)));
-  } else if (countDrawn(graph, roots, new Set(containers)) <= LEGIBLE_NODES) {
-    // The whole system reads at once: nothing to close.
-    opened = new Set(containers);
-  } else {
-    const internal = components.filter((detail) => !isExternal(detail)).length;
-    const least = Math.max(PRIMARY.least, internal * PRIMARY.share);
-    opened = new Set(
-      roots
-        .filter((detail) => graph.children(detail.entity.key).length > 0)
-        .map(detailKey)
-        .filter((root) => descendants(graph, root).length >= least),
-    );
-  }
-  if (ports !== undefined) {
-    return { open: opened, ports };
-  }
-  if (open === 'all') {
-    return { open: opened, ports: true };
-  }
-  const drawn = countDrawn(graph, roots, opened);
-  return { open: opened, ports: drawn + graph.byKind('interface').length <= LEGIBLE_NODES };
+  const opened = match(open)
+    .with('all', () => new Set(containers))
+    .with('none', () => new Set<string>())
+    .with(P.string, (keys) => {
+      const named = new Set(keys.split(','));
+      return new Set(containers.filter((container) => named.has(container)));
+    })
+    .otherwise(() => openedByDefault(graph, containers, roots));
+  const legible = () =>
+    countDrawn(graph, roots, opened) + graph.byKind('interface').length <= LEGIBLE_NODES;
+  return { open: opened, ports: ports ?? (open === 'all' || legible()) };
 }
 
 /**

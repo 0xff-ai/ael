@@ -28,29 +28,17 @@ function rank(detail: ShowEntityDetail, normalisedQuery: string): number | undef
   const { key } = detail.entity;
   const title = normalise(titleOf(detail.entity).text);
   const id = normalise(key.id);
-  if (
-    title === normalisedQuery ||
-    id === normalisedQuery ||
-    normalise(keyOf(key)) === normalisedQuery
-  ) {
-    return 0;
-  }
-  if (title.startsWith(normalisedQuery) || id.startsWith(normalisedQuery)) {
-    return 1;
-  }
-  if (`${title} ${id}`.split(' ').some((w) => w.startsWith(normalisedQuery))) {
-    return 2;
-  }
-  if (title.includes(normalisedQuery) || id.includes(normalisedQuery)) {
-    return 3;
-  }
-  if (normalise(ownerOf(detail.entity.body)?.id ?? '').startsWith(normalisedQuery)) {
-    return 4;
-  }
-  if (key.kind.startsWith(normalisedQuery)) {
-    return 5;
-  }
-  return undefined;
+  const owner = normalise(ownerOf(detail.entity.body)?.id ?? '');
+  const tiers = [
+    [title, id, normalise(keyOf(key))].includes(normalisedQuery),
+    title.startsWith(normalisedQuery) || id.startsWith(normalisedQuery),
+    `${title} ${id}`.split(' ').some((word) => word.startsWith(normalisedQuery)),
+    title.includes(normalisedQuery) || id.includes(normalisedQuery),
+    owner.startsWith(normalisedQuery),
+    key.kind.startsWith(normalisedQuery),
+  ];
+  const best = tiers.indexOf(true);
+  return best === -1 ? undefined : best;
 }
 
 export function jumpResults(

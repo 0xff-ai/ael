@@ -8,6 +8,7 @@
 // Pointer-only: the Explorer's rows are the keyboard path to the same entities.
 import type { PointerEvent, RefObject } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { match } from 'ts-pattern';
 import type { Layer } from '../ael/keys';
 import { keyOf, layerOf } from '../ael/keys';
 import type { MarkData } from '../ael/marks';
@@ -180,21 +181,18 @@ function draw(
   const hazard = hazardPattern(ctx, ink, color('--ael-ground'), dpr);
   const fill = (x: number, y: number, w: number, h: number) =>
     ctx.fillRect(...deviceRect(x, y, w, h, dpr));
-  const barFill = (key: string) => {
-    if (key === hovered) {
-      return ink;
-    }
-    if (here.has(key)) {
-      return accent;
-    }
-    if (marks.diff?.has(key)) {
-      return ink;
-    }
-    if (marks.pinned?.has(key)) {
-      return secondary;
-    }
-    return resting;
-  };
+  const barFill = (key: string) =>
+    match({
+      hovered: key === hovered,
+      here: here.has(key),
+      changed: marks.diff?.has(key),
+      pinned: marks.pinned?.has(key),
+    })
+      .with({ hovered: true }, () => ink)
+      .with({ here: true }, () => accent)
+      .with({ changed: true }, () => ink)
+      .with({ pinned: true }, () => secondary)
+      .otherwise(() => resting);
   const { row: rowH } = layout.rung;
 
   ctx.clearRect(0, 0, el.width, el.height);

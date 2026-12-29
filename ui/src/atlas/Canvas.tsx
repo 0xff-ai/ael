@@ -24,6 +24,7 @@ import {
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { match, P } from 'ts-pattern';
 import type { Graph } from '../ael/graph';
 import type { EntityKind, Layer } from '../ael/keys';
 import { layerOf } from '../ael/keys';
@@ -771,16 +772,11 @@ function cardBorder(
   stub: boolean | undefined,
   spot: SpotClass | undefined,
 ): string {
-  if (forbidden) {
-    return 'border-dashed border-forbid';
-  }
-  if (stub) {
-    return 'border-dashed border-rail';
-  }
-  if (spot === 'related') {
-    return `border-dashed ${LAYER_BORDER[layerOf(kind)]}`;
-  }
-  return LAYER_BORDER[layerOf(kind)];
+  return match({ forbidden, stub, spot })
+    .with({ forbidden: true }, () => 'border-dashed border-forbid')
+    .with({ stub: true }, () => 'border-dashed border-rail')
+    .with({ spot: 'related' }, () => `border-dashed ${LAYER_BORDER[layerOf(kind)]}`)
+    .otherwise(() => LAYER_BORDER[layerOf(kind)]);
 }
 
 /** A card's fill class: its spotlight class, else the forbidden, stub, or plain fill. */
@@ -789,16 +785,11 @@ function cardFill(
   forbidden: boolean,
   stub: boolean | undefined,
 ): string {
-  if (spot !== undefined) {
-    return SPOT_FILL[spot];
-  }
-  if (forbidden) {
-    return 'bg-forbid-tint text-ink';
-  }
-  if (stub) {
-    return 'bg-ground text-secondary';
-  }
-  return 'bg-ground text-ink';
+  return match({ spot, forbidden, stub })
+    .with({ spot: P.string }, (card) => SPOT_FILL[card.spot])
+    .with({ forbidden: true }, () => 'bg-forbid-tint text-ink')
+    .with({ stub: true }, () => 'bg-ground text-secondary')
+    .otherwise(() => 'bg-ground text-ink');
 }
 
 /** A card's `data-lit` state: absent while nothing is highlighted, else lit or faded. */
@@ -1342,43 +1333,34 @@ function drawnEdges(edgeProps: EdgeLayerProps): DrawnEdge[] {
   return out.sort((a, b) => Number(a.lit) - Number(b.lit));
 }
 
-/** A forbid is coral while it is lit or crosses privilege levels, else faded coral. Other edges
- * are ink when crossing, quiet rail when resting, and soft ink when lit (softer still on a bypass). */
-function edgePaint(
-  rel: AtlasRel,
-  lit: boolean,
-  crossing: boolean,
-  bypass: boolean,
-  incoming: boolean,
-): EdgePaint {
-  if (rel === 'forbids') {
-    return lit || crossing ? 'forbid' : 'forbidQuiet';
-  }
-  if (crossing) {
-    return 'ink';
-  }
-  if (!lit) {
-    return 'railQuiet';
-  }
-  if (bypass) {
-    return 'inkSoft';
-  }
-  return incoming ? 'inkMuted' : 'ink';
+interface EdgeState {
+  rel: AtlasRel;
+  crossing: boolean;
+  lit: boolean;
+  bypass: boolean;
+  incoming: boolean;
 }
 
-/** A crossing edge is widest. A lit edge is wider than a resting one, and a bypass is narrower. */
-function edgeWidth(crossing: boolean, lit: boolean, bypass: boolean, incoming: boolean): number {
-  if (crossing) {
-    return STROKE * 2;
-  }
-  if (!lit) {
-    return STROKE;
-  }
-  if (bypass) {
-    return STROKE * 1.1;
-  }
-  return incoming ? STROKE * 1.2 : STROKE * 1.5;
-}
+/** An edge's paint: the first row that matches. A forbid is coral; any other edge is ink or rail. */
+const edgePaint = (edge: EdgeState): EdgePaint =>
+  match(edge)
+    .returnType<EdgePaint>()
+    .with({ rel: 'forbids', crossing: false, lit: false }, () => 'forbidQuiet')
+    .with({ rel: 'forbids' }, () => 'forbid')
+    .with({ crossing: true }, () => 'ink')
+    .with({ lit: false }, () => 'railQuiet')
+    .with({ bypass: true }, () => 'inkSoft')
+    .with({ incoming: true }, () => 'inkMuted')
+    .otherwise(() => 'ink');
+
+/** An edge's stroke width: the first row that matches. */
+const edgeWidth = (edge: EdgeState): number =>
+  match(edge)
+    .with({ crossing: true }, () => STROKE * 2)
+    .with({ lit: false }, () => STROKE)
+    .with({ bypass: true }, () => STROKE * 1.1)
+    .with({ incoming: true }, () => STROKE * 1.2)
+    .otherwise(() => STROKE * 1.5);
 
 function Edges(edgeProps: EdgeLayerProps) {
   const edges = drawnEdges(edgeProps);
@@ -1400,11 +1382,16 @@ function Edges(edgeProps: EdgeLayerProps) {
         const outgoing = edgeProps.anchor !== undefined && edge.src === edgeProps.anchor;
         const incoming =
           edgeProps.anchor !== undefined && edge.dst === edgeProps.anchor && !outgoing;
-        const paint = edgePaint(edge.rel, lit, crossing, bypass, incoming);
-        const width = edgeWidth(crossing, lit, bypass, incoming);
+        const state = { rel: edge.rel, crossing, lit, bypass, incoming };
         return (
           <g key={edge.id} className={faded} data-rel={edge.rel} data-lit={lit ? '' : undefined}>
-            <EdgeLine points={points} curve={curve} rel={edge.rel} paint={paint} width={width} />
+            <EdgeLine
+              points={points}
+              curve={curve}
+              rel={edge.rel}
+              paint={edgePaint(state)}
+              width={edgeWidth(state)}
+            />
           </g>
         );
       })}

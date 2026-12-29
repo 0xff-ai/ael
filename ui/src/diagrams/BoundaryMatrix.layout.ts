@@ -219,7 +219,7 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
       const size = sizes[i] ?? MARK;
       const markBox = square({ x: x + size / 2, y: box.y + CELL / 2 }, size);
       marks.push({ kind, row: rowIndex, col: colIndex, box: markBox });
-      rects.push(markRect(kind, markBox));
+      rects.push({ box: markBox, ...MARK_STYLE[kind] });
       x += size + MARK_GAP;
     });
   }
@@ -229,7 +229,10 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
   const ly = HEAD_H + componentCount * CELL + LEGEND_DY;
   for (const kind of ['uses', 'forbids', 'contains'] as const) {
     const size = kind === 'contains' ? CONTAINS : MARK;
-    rects.push(markRect(kind, square({ x: lx + MARK / 2, y: ly + ROW_LABEL_H / 2 }, size)));
+    rects.push({
+      box: square({ x: lx + MARK / 2, y: ly + ROW_LABEL_H / 2 }, size),
+      ...MARK_STYLE[kind],
+    });
     const note = textLabel(kind, 'note', lx + MARK + NOTE_GAP, ly, measure, { h: ROW_LABEL_H });
     labels.push(note);
     lx = note.box.x + note.box.w + LEGEND_GAP;
@@ -252,12 +255,8 @@ export function layoutBoundaryMatrix(graph: Graph, measure: Measure): BoundaryMa
  * uses: a filled ink square; forbids: a hollow square slashed in the forbid red (the prohibit
  * sign, squared); contains: a small rail square.
  */
-const markRect = (kind: MarkKind, box: Box): Rect => {
-  if (kind === 'uses') {
-    return { box, fill: 'ink' };
-  }
-  if (kind === 'contains') {
-    return { box, fill: 'rail' };
-  }
-  return { box, fill: 'none', outline: 'forbid', slash: true };
+const MARK_STYLE: Record<MarkKind, Omit<Rect, 'box'>> = {
+  uses: { fill: 'ink' },
+  contains: { fill: 'rail' },
+  forbids: { fill: 'none', outline: 'forbid', slash: true },
 };

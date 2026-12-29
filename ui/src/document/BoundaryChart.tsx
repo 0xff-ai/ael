@@ -9,6 +9,7 @@ import { GraphIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
 import type { FocusEvent } from 'react';
 import { useState } from 'react';
+import { match } from 'ts-pattern';
 import { keyOf, kindPlural } from '../ael/keys';
 import type { ComponentSpec, ShowEntityDetail } from '../ael/schema';
 import { bodyOf } from '../ael/schema';
@@ -219,15 +220,12 @@ function Peek({ edge, title }: { edge: BoundaryEdge; title: string }) {
 
 type Lit = 'rest' | 'lit' | 'dim';
 /** A row lights its own tick and its branch's trunk; the hub lights everything. */
-const litOf = (hot: Hot, id: string, group: BoundaryGroup): Lit => {
-  if (hot === undefined) {
-    return 'rest';
-  }
-  if (hot === 'center' || hot === id || hot === `${group}:branch`) {
-    return 'lit';
-  }
-  return 'dim';
-};
+const litOf = (hot: Hot, id: string, group: BoundaryGroup): Lit =>
+  match(hot)
+    .returnType<Lit>()
+    .with(undefined, () => 'rest')
+    .with('center', id, `${group}:branch`, () => 'lit')
+    .otherwise(() => 'dim');
 const groupOf = (hot: Hot): string | undefined => hot?.split(':')[0];
 
 const STROKE: Record<'plain' | 'forbid', Record<Lit, string>> = {

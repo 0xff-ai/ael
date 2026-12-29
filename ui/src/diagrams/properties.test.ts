@@ -1,5 +1,6 @@
 import * as hegel from '@hegeldev/hegel';
 import * as gs from '@hegeldev/hegel/generators';
+import { match } from 'ts-pattern';
 import { describe, expect, it } from 'vitest';
 import type { Graph } from '../ael/graph';
 import { buildGraph } from '../ael/graph';
@@ -123,16 +124,11 @@ function drawStateTransitions(
  * any other value a component.
  */
 function drawRun(tc: hegel.TestCase, runKind: number): FlowStep['run'] {
-  if (runKind === 0) {
-    return undefined;
-  }
-  if (runKind === 1) {
-    return tc.draw(opRefGen);
-  }
-  if (runKind === 2) {
-    return tc.draw(flowRefGen);
-  }
-  return tc.draw(compRefGen);
+  return match(runKind)
+    .with(0, () => undefined)
+    .with(1, () => tc.draw(opRefGen))
+    .with(2, () => tc.draw(flowRefGen))
+    .otherwise(() => tc.draw(compRefGen));
 }
 
 describe('Hegel properties: diagram layouts', () => {

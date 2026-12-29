@@ -41,15 +41,8 @@ const exactJson = JSON as JSON & {
 };
 
 /** Orders two strings by UTF-16 code unit, the order `<` compares them in. */
-function compareCodeUnits(left: string, right: string): number {
-  if (left < right) {
-    return -1;
-  }
-  if (left === right) {
-    return 0;
-  }
-  return 1;
-}
+const compareCodeUnits = (left: string, right: string): number =>
+  Number(left > right) - Number(left < right);
 
 function sortedJson(_key: string, value: unknown): unknown {
   if (

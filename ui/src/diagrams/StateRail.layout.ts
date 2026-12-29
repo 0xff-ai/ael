@@ -469,12 +469,4 @@ function gaps(start: number, end: number, verticals: number[]): [number, number]
   return out;
 }
 
-function distance([lo, hi]: [number, number], x: number): number {
-  if (x < lo) {
-    return lo - x;
-  }
-  if (x > hi) {
-    return x - hi;
-  }
-  return 0;
-}
+const distance = ([lo, hi]: [number, number], x: number): number => Math.max(lo - x, 0, x - hi);
