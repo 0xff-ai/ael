@@ -76,6 +76,8 @@ export interface AelLineMeta {
 }
 
 const TOP_DECL = /^(?:ael|ext)\.[A-Z][A-Za-z0-9_]*(?:\(|\s*\{)/;
+/** What follows a field name: `=` or `+=`, but not the comparison `==`. */
+const ASSIGNMENT = /^\s*\+?=(?!=)/;
 const FORBIDS_FIELD = /^\s*forbids\s*\+?=/;
 // `ref.Component("x", reason = "…")` keeps its link: only `)` or the comma before an argument ends an id.
 const REF = /\bref\.([A-Z][A-Za-z]*)\("([^"]+)"(?=\)|\s*,)/g;
@@ -371,9 +373,9 @@ function tokenizeCodeSlice(
         push(word, baseOffset + i, C.secondary, BOLD);
       } else if (word === 'True' || word === 'False' || word === 'None') {
         push(word, baseOffset + i, C.architecture);
-      } else if (word === 'forbids' && /^\s*=(?!=)/.test(after)) {
+      } else if (word === 'forbids' && ASSIGNMENT.test(after)) {
         push(word, baseOffset + i, C.forbid, BOLD);
-      } else if (/^\s*=(?!=)/.test(after)) {
+      } else if (ASSIGNMENT.test(after)) {
         // Dedicated schema field key color (`title`, `parent`, `statement`, `uses`, `purpose`, ...)
         push(word, baseOffset + i, C.field);
       } else {

@@ -59,6 +59,17 @@ describe('keyword colours', () => {
   });
 });
 
+describe('field colours', () => {
+  it('colors a field the same whether it is assigned or appended to', () => {
+    const color = (line: string) => tokenizeAel(line)[0]?.[0]?.color;
+    for (const field of ['forbids', 'uses']) {
+      expect(color(`${field} += []`)).toBe(color(`${field} = []`));
+    }
+    expect(color('forbids += []')).not.toBe(color('uses += []'));
+    expect(color('uses == []')).not.toBe(color('uses = []'));
+  });
+});
+
 describe('reference colours', () => {
   it('gives a reference the colour of its declaration', () => {
     const color = (line: string, content: string) =>
