@@ -232,6 +232,14 @@ fn compare_declaration_bodies(
         return before_body != after_body;
     }
     if !sig_changed {
+        // Bodyless declarations have no implementation bytes. Layout in their displayed
+        // headers isn't a body change when both token fingerprints are available.
+        if before.as_decl().is_some_and(|d| d.body.is_none())
+            && after.as_decl().is_some_and(|d| d.body.is_none())
+            && let (Some(a), Some(b)) = (before.body_hash(), after.body_hash())
+        {
+            return a != b;
+        }
         return before.body_hash() != after.body_hash()
             || before.signature() != after.signature()
             || before.end_line().saturating_sub(before.start_line())

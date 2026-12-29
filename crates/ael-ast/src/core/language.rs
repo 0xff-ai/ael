@@ -23,6 +23,8 @@ pub struct SyntaxRules {
     pub hidden_literal_kinds: &'static [&'static str],
     pub signature_mode: fn(DeclKind) -> SignatureMode,
     pub hash_contract: Option<fn(tree_sitter::Node<'_>, &[u8]) -> blake3::Hash>,
+    /// For languages where leaf tokens alone lose meaningful separators. Also applies to labels.
+    pub hash_body: Option<fn(tree_sitter::Node<'_>, &[u8]) -> blake3::Hash>,
 }
 
 impl SyntaxRules {
@@ -33,6 +35,7 @@ impl SyntaxRules {
         hidden_literal_kinds: &[],
         signature_mode: |_| SignatureMode::Header,
         hash_contract: None,
+        hash_body: None,
     };
 }
 
@@ -193,6 +196,12 @@ pub trait Language: Send + Sync + 'static {
     /// Receives the repository-relative path so multi-grammar packs (such as TypeScript vs. TSX)
     /// can pick the right grammar by extension.
     fn grammar(&self, path: &Path) -> tree_sitter::Language;
+
+    /// Parse once for declarations, labels and syntax diagnostics. Any grammar recovery
+    /// must preserve byte and line offsets into the original source.
+    fn parse_source(&self, path: &Path, source: &str) -> Option<tree_sitter::Tree> {
+        crate::parse_tree(&self.grammar(path), source)
+    }
 
     /// Pure single-file extraction from an already-parsed Tree-sitter tree.
     ///

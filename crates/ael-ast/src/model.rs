@@ -427,6 +427,12 @@ impl SchemeHashes {
 pub struct NormalizedSignature(String);
 
 impl NormalizedSignature {
+    /// Keep pack-normalized syntax without collapsing whitespace inside literal tokens.
+    #[must_use]
+    pub fn from_normalized(text: String) -> Self {
+        Self(text)
+    }
+
     #[must_use]
     pub fn new(raw: &str) -> Self {
         let collapsed = crate::query::normalize_whitespace(raw);
@@ -508,18 +514,21 @@ impl Signature {
     pub(crate) fn new(
         text: Option<NormalizedSignature>,
         mode: SignatureMode,
+        header_hash: Option<blake3::Hash>,
         contract: impl FnOnce() -> blake3::Hash,
     ) -> Self {
         let contract_override = (mode != SignatureMode::Header).then(contract);
-        Self::from_hash(text, mode, contract_override)
+        Self::from_hash(text, mode, header_hash, contract_override)
     }
 
     fn from_hash(
         text: Option<NormalizedSignature>,
         mode: SignatureMode,
+        header_hash: Option<blake3::Hash>,
         contract_override: Option<blake3::Hash>,
     ) -> Self {
-        let legacy = text.as_ref().map(|text| blake3::hash(text.as_bytes()));
+        let legacy =
+            header_hash.or_else(|| text.as_ref().map(|text| blake3::hash(text.as_bytes())));
         Self {
             text,
             mode,
@@ -533,7 +542,7 @@ impl Signature {
 
 impl DeclDetails {
     pub fn replace_header(&mut self, text: Option<NormalizedSignature>) {
-        self.signature = Signature::from_hash(text, SignatureMode::Header, None);
+        self.signature = Signature::from_hash(text, SignatureMode::Header, None, None);
     }
 }
 
@@ -1111,6 +1120,8 @@ pub struct LabelSpan {
     pub file: RepoPath,
     pub tag: String,
     pub line: usize,
+    /// Bytes covered by the label, which can start after a leading comment.
+    pub scope: ByteSpan,
     /// Deterministic 256-bit BLAKE3 hex digest of non-comment AST tokens in the labeled scope
     /// (enclosing callable, or the immediately following declaration/statement when placed
     /// above a top-level item). Used to detect modifications to labeled critical sections.

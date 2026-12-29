@@ -13,7 +13,7 @@ use crate::core::language::{FilesView, Impact, Language, LanguageDelta, ResolveC
 use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
 use crate::model::SymbolKind;
 use crate::model::{LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan};
-use crate::query::{NodeExt, extract_comment_labels_from_tree, parse_tree};
+use crate::query::{NodeExt, extract_comment_labels_from_tree};
 use crate::resolve::{FileFlags, LowerIssue, ParseRecoverySummary, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
 
@@ -396,7 +396,7 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
         });
     }
     let mut parse_recovery = None;
-    let (mut spans, labels, data) = if let Some(tree) = parse_tree(&lang.grammar(path), &source) {
+    let (mut spans, labels, data) = if let Some(tree) = lang.parse_source(path, &source) {
         let has_error = tree.root_node().has_error();
         let extracted = lang.extract(file, &source, &tree);
         flags.insert(extracted.flags);
