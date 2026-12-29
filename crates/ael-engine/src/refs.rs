@@ -197,29 +197,35 @@ pub struct RefsScanReport {
     pub honesty: RefsHonesty,
 }
 
-fn owners_for(
+fn owners_for<'s>(
     bound: Option<&BoundWorkspace<'_>>,
     file: &str,
-    span: Option<&SymbolSpan>,
+    spans: impl IntoIterator<Item = &'s SymbolSpan>,
 ) -> Vec<String> {
     let Some(bound) = bound else {
         return Vec::new();
     };
-    if let Some(span) = span {
-        let owners: Vec<String> = bound
-            .symbol_owners(span)
-            .into_iter()
-            .map(ToString::to_string)
-            .collect();
-        if !owners.is_empty() {
-            return owners;
+    let mut owners = BTreeSet::new();
+    for span in spans {
+        if span.is_import() {
+            let all = bound.file_components(file);
+            if all.len() > 1 {
+                owners.extend(
+                    bound
+                        .attribute_mixed_import(file, span, &all, &mut Default::default())
+                        .0,
+                );
+            } else {
+                owners.extend(all);
+            }
+        } else {
+            owners.extend(bound.symbol_owners(span));
         }
     }
-    bound
-        .file_components(file)
-        .into_iter()
-        .map(ToString::to_string)
-        .collect()
+    if owners.is_empty() {
+        owners = bound.file_components(file);
+    }
+    owners.into_iter().map(ToString::to_string).collect()
 }
 
 fn lang_meta_for_file(index: &SymbolIndex, file: &str) -> Option<&'static ael_ast::LanguageMeta> {
@@ -839,8 +845,16 @@ pub(crate) fn build_refs_report(
             let imported = imported_name(site.imp);
             let owners = if site.standalone_test {
                 Vec::new()
+            } else if site.is_test && site.imp.uses_canonical_names() {
+                // Inline tests are siblings of the file's production declarations.
+                bound
+                    .into_iter()
+                    .flat_map(|b| b.file_default_owners(site.source_file))
+                    .map(ToString::to_string)
+                    .collect()
             } else {
-                owners_for(bound, site.source_file, None)
+                let caller = site.imp.uses_canonical_names().then_some(site.imp);
+                owners_for(bound, site.source_file, caller)
             };
             rows.push(RefSiteRow {
                 file: site.source_file.to_owned(),
@@ -889,6 +903,19 @@ pub(crate) fn build_refs_report(
                 }
                 let precision =
                     file_precision(imp, &outcome.resolution, route, lang_info.has_transitive);
+                let selected = outcome
+                    .resolution
+                    .names
+                    .get(&dest.file)
+                    .filter(|_| imp.uses_canonical_names())
+                    .into_iter()
+                    .flat_map(|names| {
+                        index.file_all_spans(&dest.file).iter().filter(move |decl| {
+                            decl.as_decl().is_some()
+                                && !decl.is_test_entry()
+                                && names.contains(decl.canonical_name().as_ref())
+                        })
+                    });
                 outgoing.push(RefSiteRow {
                     file: dest.file.clone(),
                     line: imp.start_line(),
@@ -901,7 +928,7 @@ pub(crate) fn build_refs_report(
                     type_only: type_only_flag(index, imp),
                     route_kind: route.into(),
                     precision,
-                    owners: owners_for(bound, &dest.file, None),
+                    owners: owners_for(bound, &dest.file, selected),
                     file_scoped: is_symbol_target,
                 });
             }
@@ -994,7 +1021,7 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
         );
     }
 
-    let write_section = |out: &mut String, title: &str, rows: &Findings<RefSiteRow>| {
+    let mut write_section = |title: &str, rows: &Findings<RefSiteRow>, source: Option<&str>| {
         let _ = writeln!(out, "\n{title} ({})", rows.total);
         if rows.items.is_empty() {
             out.push_str("- None observed.\n");
@@ -1031,10 +1058,13 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
                 .as_ref()
                 .map(|h| format!(" via {}:{}", h.file, h.line))
                 .unwrap_or_default();
+            let destination = source
+                .map(|_| format!(" -> {}", row.file))
+                .unwrap_or_default();
             let _ = writeln!(
                 out,
-                "- {} import `{}`{alias}{hop} [{}]",
-                location(&row.file, row.line, row.column),
+                "- {} import `{}`{alias}{destination}{hop} [{}]",
+                location(source.unwrap_or(&row.file), row.line, row.column),
                 row.imported_name,
                 tags.join(", ")
             );
@@ -1042,22 +1072,22 @@ pub fn render_refs_markdown(report: &RefsScanReport) -> String {
     };
 
     if matches!(report.direction, RefsDirection::In | RefsDirection::Both) {
-        write_section(
-            &mut out,
-            "Production importers",
-            &report.incoming_production,
-        );
-        write_section(&mut out, "Test importers", &report.incoming_tests);
+        write_section("Production importers", &report.incoming_production, None);
+        write_section("Test importers", &report.incoming_tests, None);
         if report.file_leads.total > 0 {
             write_section(
-                &mut out,
                 "Other imports of this file (leads only)",
                 &report.file_leads,
+                None,
             );
         }
     }
     if matches!(report.direction, RefsDirection::Out | RefsDirection::Both) {
-        write_section(&mut out, "Outgoing imports", &report.outgoing);
+        write_section(
+            "Outgoing imports",
+            &report.outgoing,
+            Some(&report.target.file),
+        );
     }
 
     let c = &report.honesty.resolution_counts;

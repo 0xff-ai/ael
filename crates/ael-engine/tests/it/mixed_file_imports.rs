@@ -258,8 +258,13 @@ test "mock" { Mock.go() }"#);
         })
         .unwrap();
     assert_eq!(local.incoming_production.total, 1);
+    assert_eq!(
+        local.incoming_production.items[0].owners,
+        ["component.studio"]
+    );
     assert_eq!(local.incoming_tests.total, 2);
     let uses = &local.incoming_tests.items;
+    assert!(uses.iter().all(|site| site.owners == ["component.studio"]));
     assert_eq!(uses[0].line, uses[1].line);
     assert!(uses[0].column < uses[1].column);
     let mock = engine
@@ -269,6 +274,7 @@ test "mock" { Mock.go() }"#);
         })
         .unwrap();
     assert_eq!(mock.incoming_tests.total, 1);
+    assert!(mock.incoming_tests.items[0].owners.is_empty());
     assert_eq!(mock.incoming_production.total, 0);
     let file = engine
         .scan_refs_report(&RefsScanOptions {
@@ -291,6 +297,12 @@ test "mock" { Mock.go() }"#);
             })
             .unwrap();
         assert_eq!(refs.incoming_production.total, count, "{name}");
+        if name == "light.draw" {
+            assert_eq!(
+                refs.incoming_production.items[0].owners,
+                ["component.timing"]
+            );
+        }
     }
     let scan = engine
         .scan_report(&ScanOptions {
@@ -508,6 +520,23 @@ impl.Bind(ref.component("eval")) { code=[impl.symbol("app.run")] }
     repo.commit("before call");
     repo.write("main.blood", "namespace app; fn run() { Ring.new() }");
     let mut engine = open_engine(&repo);
+    let refs = engine
+        .scan_refs_report(&RefsScanOptions {
+            target: "main.blood#app.run".into(),
+            direction: RefsDirection::Out,
+        })
+        .unwrap();
+    assert_eq!(refs.outgoing.total, 2);
+    assert_eq!(refs.outgoing.items[0].owners, ["component.factory"]);
+    assert_eq!(refs.outgoing.items[1].owners, ["component.ring"]);
+    let markdown = ael_engine::render_refs_markdown(&refs);
+    for provider in ["ctor.blood", "type.blood"] {
+        assert!(
+            markdown
+                .lines()
+                .any(|line| line.contains("main.blood:1:27") && line.contains(provider))
+        );
+    }
     let base = ael_engine::GitRev::head();
     let target = ael_engine::DiffTarget::Worktree;
     let diff = engine.diff(&base, &target).unwrap();
