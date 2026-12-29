@@ -79,6 +79,9 @@ fn forward_owners_and_generic_impls_have_distinct_anchors() {
         impl Hash for [u8; 0x0Cu32] { fn hash(v: Self) -> u64 { 1 } }
         impl<T> Hash for buf // element type
             <T> { fn hash(v: Self) -> u64 { 2 } }
+        impl<T> Hash for lib.buf<T> { fn hash(v: Self) -> u64 { 3 } }
+        impl Hash for lib.buf_T { fn hash(v: Self) -> u64 { 4 } }
+        impl<T> Hash for r#buf<T> { fn hash(v: Self) -> u64 { 5 } }
         impl<T> Codec for Vec<(r#T)> { fn encode() {} }
         impl<r#T> View for r#std.Vec<T> { fn show() {} }
         impl<A, B> Solver<(A
@@ -97,6 +100,9 @@ fn forward_owners_and_generic_impls_have_distinct_anchors() {
         "app.Hash_for_unit.hash",
         "app.Hash_for_array_12_u8.hash",
         "app.Hash_for_buf_T.hash",
+        "app.Hash_for_lib_buf.hash",
+        "app.Hash_for_lib_buf_T.hash",
+        "app.Hash_for_buf.hash",
         "app.Codec_for_Vec.encode",
         "app.View_for_Vec.show",
         "app.Solver_tuple2_A_B_for_Coupled.name",
@@ -996,6 +1002,39 @@ fn standard_namespaces_and_nested_package_boundaries() {
         i.assert_external(uses.next().unwrap(), expected);
     }
     assert!(uses.next().is_none());
+}
+
+#[test]
+fn builtin_type_heads_are_not_packages_but_their_arguments_can_be() {
+    let i = REGISTRY.test_index(&[
+        (
+            "package.blood",
+            r#"Package { name: "app" deps: [Dep { name: "buf" }, Dep { name: "simd" }] }"#,
+        ),
+        (
+            "main.blood",
+            "fn read(a: buf<buf.Token>, b: simd<f32, 4>, c: simd.Pair<u8>) {}",
+        ),
+    ]);
+    let mut uses = i.file_imports("main.blood");
+    i.assert_external(uses.next().unwrap(), "buf.Token");
+    i.assert_external(uses.next().unwrap(), "simd.Pair");
+    assert!(uses.next().is_none());
+}
+
+#[test]
+fn escaped_primitives_only_select_a_declaration_when_qualified() {
+    let i = REGISTRY.test_index(&[
+        ("model.blood", "namespace foo; pub struct r#u64 { x: str }"),
+        (
+            "use.blood",
+            "namespace foo
+             pub fn pick(x: r#u64) -> r#u64 { x }
+             pub fn data(move x: foo.r#u64) -> str { x.x }",
+        ),
+    ]);
+    assert_eq!(i.imports("use.blood"), [vec!["model.blood"]]);
+    assert_eq!(i.file_imports("use.blood").next().unwrap().start_line(), 3);
 }
 
 #[test]

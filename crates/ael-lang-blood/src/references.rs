@@ -475,6 +475,23 @@ pub(super) fn collect(
             }
             "type_path" => {
                 let parts = identifiers(node, src);
+                // Escaping a scalar changes its token kind, not its meaning as a bare type.
+                if let [name] = parts.as_slice()
+                    && [
+                        "bool", "str", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f16",
+                        "f32", "f64", "Self",
+                    ]
+                    .contains(name)
+                {
+                    return true;
+                }
+                if matches!(parts.as_slice(), ["buf" | "simd"])
+                    && node.first_named().is_some_and(|head| {
+                        head.has_child_kind("identifier") && head.has_child_kind("type_arguments")
+                    })
+                {
+                    return true;
+                }
                 if parts.len() > 1 || parts.first().is_some_and(|p| !generic(p)) {
                     record(node, &parts);
                 }

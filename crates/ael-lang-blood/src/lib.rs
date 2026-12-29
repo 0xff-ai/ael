@@ -767,8 +767,9 @@ fn impl_slug(ty: Node<'_>, source: &str) -> String {
             }
             "type_arguments"
                 if n.parent()
+                    .filter(|segment| segment.prev_named_sibling().is_none())
                     .and_then(NodeExt::first_named)
-                    .and_then(|id| identifier(id, source))
+                    .map(|id| id.text(source))
                     != Some("buf")
                     && n.named_child_iter().filter(|t| !t.is_extra()).all(|t| {
                         generics.contains(&ungroup(t).text(source).trim_start_matches("r#"))
