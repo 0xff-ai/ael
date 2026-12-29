@@ -58,9 +58,15 @@ it('draws the fixtures’ hard instances, under every measurer', () => {
   expect(flowCases.some((c) => stepsOf(c.spec).some((s) => s.on_error !== undefined))).toBe(true);
   expect(beamCases.length).toBeGreaterThan(0);
   expect(blastCases.filter((c) => c.footprint !== undefined).length).toBeGreaterThan(1);
-  expect(GRAPH_WORKSPACES).toEqual(
-    expect.arrayContaining(['self', 'redis', 'stripe', 'scenarios/forbidden-dep']),
-  );
+  expect(GRAPH_WORKSPACES).toEqual(expect.arrayContaining([...WORKSPACES]));
+  // A component that uses what it forbids: two marks on one cell of the matrix.
+  const crossed = GRAPH_WORKSPACES.filter((ws) => {
+    const marks = new Set(expectedMarks(componentSpecs(ws)));
+    return [...marks].some(
+      (m) => m.includes(' uses ') && marks.has(m.replace(' uses ', ' forbids ')),
+    );
+  });
+  expect(crossed).not.toEqual([]);
 });
 
 const refs = (labels: readonly Label[]) =>

@@ -182,8 +182,14 @@ const absent = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'missi
 const invalid = [slice(0, 1), slice(5, 4), slice(NaN, 2), slice(1.5, 2), slice(1, Infinity)];
 const rejected: WorkbenchQuery[] = [...invalid, slice(1, 2, 'hidden'), full('hidden')];
 rejected.push({ kind: 'diff' }, { kind: 'renderedDiff' });
+// Every reader looks an absent name up through `entityOf` or `fileOf`: each reader gets one absent
+// name, and one reader per lookup and error gets them all.
+const everyName = new Set<string>(['history', 'contract', 'fullSource']);
+const seen = new Set<string>();
 for (const [query] of queries) {
-  for (const name of absent) {
+  const names = everyName.has(query.kind) && !seen.has(query.kind) ? absent : ['constructor'];
+  seen.add(query.kind);
+  for (const name of names) {
     if ('key' in query) rejected.push({ ...query, key: name });
     if ('file' in query) rejected.push({ ...query, file: name });
   }

@@ -408,7 +408,7 @@
       "verifier_symbols": {
         "ui::src::ael::api.test::workspace_switcher::derives_the_active_workspace_from_the_route_not_the_served_pathname": {
           "file": "ui/src/ael/api.test.ts",
-          "body_hash": "f90d3529c3d792806aa6df2fd2a4346671a77ef8b58d2a88ef4097554980b2e5"
+          "body_hash": "69b9a68f595dea0eb75b7b645e6b28fd11744fb93397b39a961dc356ce172caa"
         }
       }
     },

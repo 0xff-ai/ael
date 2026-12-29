@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { buildGraph, type Graph } from '../ael/graph';
 import type { GraphReport } from '../ael/schema';
@@ -20,13 +21,12 @@ describe('atlas layout', () => {
       expect(geometryProblems(d.geometry, routed(d.projection))).toEqual([]);
     });
 
+    // A system small enough to read whole already opens everything by default.
+    const graph = fixtureGraph(ws);
+    const whole = project(graph, { kind: 'system' }, ALL_OPEN(graph));
+    if (isDeepStrictEqual(whole, project(graph, { kind: 'system' }))) continue;
     it(`${ws}: the whole system, every container open, is sound`, async () => {
-      const graph = fixtureGraph(ws);
-      const d = await atlasDrawing(
-        project(graph, { kind: 'system' }, ALL_OPEN(graph)),
-        graph,
-        normal,
-      );
+      const d = await atlasDrawing(whole, graph, normal);
       expect(geometryProblems(d.geometry, routed(d.projection))).toEqual([]);
     });
   }

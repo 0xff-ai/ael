@@ -44,31 +44,6 @@ test.describe('Workbench journeys', () => {
     });
   });
 
-  test('every system view (graph, overview, read, spec) is reachable via URL without errors', async ({
-    page,
-  }) => {
-    const errors = watchErrors(page);
-    const views: readonly { view: string; mainLabel: string; tabName: string }[] = [
-      { view: 'graph', mainLabel: 'System map', tabName: 'System map' },
-      { view: 'overview', mainLabel: 'System', tabName: 'Overview' },
-      { view: 'read', mainLabel: 'Document', tabName: 'Document' },
-      { view: 'spec', mainLabel: '.ael source', tabName: '.ael' },
-    ];
-
-    for (const { view, mainLabel, tabName } of views) {
-      await page.goto(`/w/self?view=${view}`);
-      await expect(page.getByRole('main', { name: mainLabel })).toBeVisible();
-      const nav = page.getByRole('navigation', { name: 'Perspectives' });
-      await expect(nav.getByRole('link', { name: tabName })).toHaveAttribute(
-        'aria-current',
-        'page',
-      );
-      expect(searchParam(page, 'view')).toBe(view);
-    }
-
-    expect(errors).toEqual([]);
-  });
-
   test('at= selection survives switching between system views', async ({ page }) => {
     const errors = watchErrors(page);
     const targetKey = 'component.ael_engine';
@@ -226,20 +201,26 @@ test.describe('Workbench journeys', () => {
     expect(errors).toEqual([]);
   });
 
-  test('mobile 360px viewport has zero horizontal scroll and accessible drawer close control', async ({
+  test('every system view opens from its URL at 360px without horizontal scroll, and the drawer closes', async ({
     page,
   }) => {
     const errors = watchErrors(page);
     await page.setViewportSize({ width: 360, height: 800 });
 
-    for (const [view, mainLabel] of [
-      ['graph', 'System map'],
-      ['overview', 'System'],
-      ['read', 'Document'],
-      ['spec', '.ael source'],
+    const nav = page.getByRole('navigation', { name: 'Perspectives' });
+    for (const [view, mainLabel, tabName] of [
+      ['graph', 'System map', 'System map'],
+      ['overview', 'System', 'Overview'],
+      ['read', 'Document', 'Document'],
+      ['spec', '.ael source', '.ael'],
     ] as const) {
       await page.goto(`/w/self?view=${view}`);
       await expect(page.getByRole('main', { name: mainLabel })).toBeVisible();
+      await expect(nav.getByRole('link', { name: tabName })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      expect(searchParam(page, 'view')).toBe(view);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
