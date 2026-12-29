@@ -1220,6 +1220,15 @@ fn hook_status_tracks_global_partial_and_stale_settings() {
     assert_eq!(stale["claude_code"]["events"]["Stop"], "missing");
     run(&["hook", "uninstall", "claude-code", "--global"]);
     assert_eq!(status()["claude_code"]["state"], "missing");
+
+    fs::write(&path, "{").unwrap();
+    let invalid = run(&["hook", "status", "--global"]);
+    assert!(
+        invalid
+            .stdout()
+            .contains("Claude Code: invalid configuration ("),
+        "{invalid}"
+    );
 }
 
 #[test]

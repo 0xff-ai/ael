@@ -430,7 +430,12 @@ impl HookStatus {
     }
 
     fn print(&self, out: &mut impl Write, name: &str) -> Result<()> {
-        write!(out, "{name}: {}", self.state.label())?;
+        // A configuration that cannot be read has no known state; JSON reports it as `stale`.
+        let state = match &self.error {
+            Some(_) => "invalid configuration",
+            None => self.state.label(),
+        };
+        write!(out, "{name}: {state}")?;
         if let Some(path) = &self.path {
             write!(out, " ({path})")?;
         }
