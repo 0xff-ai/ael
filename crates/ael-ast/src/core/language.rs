@@ -15,11 +15,9 @@ use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolKind, SymbolSp
 use crate::resolve::{FileChange, FileFlags, ResolutionOutcome, Role};
 use crate::signature_compat::SignatureCompat;
 
-/// Language-owned Tree-sitter comment, label-scope, hidden-literal, and contract-signature rules.
+/// Language-owned Tree-sitter comment, hidden-literal, and contract-signature rules.
 pub struct SyntaxRules {
     pub comment_kinds: &'static [&'static str],
-    pub label_scope_kinds: &'static [&'static str],
-    pub anonymous_scope_kinds: &'static [&'static str],
     pub hidden_literal_kinds: &'static [&'static str],
     pub signature_mode: fn(DeclKind) -> SignatureMode,
     pub hash_contract: Option<fn(tree_sitter::Node<'_>, &[u8]) -> blake3::Hash>,
@@ -28,8 +26,6 @@ pub struct SyntaxRules {
 impl SyntaxRules {
     pub const DEFAULT: Self = Self {
         comment_kinds: &["comment"],
-        label_scope_kinds: &[],
-        anonymous_scope_kinds: &[],
         hidden_literal_kinds: &[],
         signature_mode: |_| SignatureMode::Header,
         hash_contract: None,
@@ -139,9 +135,9 @@ impl<'a, L: Language + ?Sized> ResolveCx<'a, L> {
 /// Language pack contract registered into a [`Registry`](crate::core::Registry).
 ///
 /// The registry owns the single-pass Tree-sitter lowering pipeline: UTF-8 lossy decoding (emitting
-/// a `LowerIssue` on invalid bytes), parsing with [`Self::grammar`], `@ael-label` extraction using
-/// [`Self::syntax`], binding each returned [`SymbolSpan`] to [`Self::meta`], hashing the source
-/// bytes, and caching the typed result across revisions.
+/// a `LowerIssue` on invalid bytes), parsing with [`Self::grammar`], binding each returned
+/// [`SymbolSpan`] to [`Self::meta`], hashing the source bytes, and caching the typed result across
+/// revisions.
 ///
 /// Implementations supply metadata, pure AST extraction, optional lazy per-repo lookup state, and
 /// import resolution hooks.
@@ -180,10 +176,9 @@ pub trait Language: Send + Sync + 'static {
         None
     }
 
-    /// Tree-sitter comment, label-scope, hidden-literal, and contract-signature rules.
+    /// Tree-sitter comment, hidden-literal, and contract-signature rules.
     ///
-    /// Used by the registry for `@ael-label` extraction; packs with custom rules should also pass
-    /// `self.syntax()` to their `SpanBuilder`.
+    /// Packs with custom rules should also pass `self.syntax()` to their `SpanBuilder`.
     fn syntax(&self) -> &'static SyntaxRules {
         &SyntaxRules::DEFAULT
     }
@@ -197,8 +192,7 @@ pub trait Language: Send + Sync + 'static {
     /// Pure single-file extraction from an already-parsed Tree-sitter tree.
     ///
     /// Return symbols, typed [`Self::FileData`], and any language-specific `FileFlags` (such as
-    /// `GENERATED`). The registry extracts `@ael-label` anchors and binds each span's language
-    /// metadata automatically.
+    /// `GENERATED`). The registry binds each span's language metadata automatically.
     fn extract(
         &self,
         file: &RepoPath,

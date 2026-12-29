@@ -42,7 +42,6 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: true,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: false,
-    label_comment_forms: &["# @ael-label <tag>"],
     notes: &[
         "Experimental. Add `experimental = [\"lang:gdscript\"]` under `[ael]` in `.ael/kcl.mod` to enable GDScript.",
         "Named bases resolve through `class_name`. Literal paths in `extends`, `preload` and `load` resolve relative to the script or via a matching `res://` project suffix.",
@@ -185,14 +184,6 @@ impl core::Language for GdScriptLang {
 
     fn meta(&self) -> &'static LanguageMeta {
         &META
-    }
-
-    fn syntax(&self) -> &'static core::SyntaxRules {
-        &core::SyntaxRules {
-            label_scope_kinds: &["function_definition", "constructor_definition"],
-            anonymous_scope_kinds: &["lambda"],
-            ..core::SyntaxRules::DEFAULT
-        }
     }
 
     fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {

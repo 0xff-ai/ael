@@ -352,7 +352,7 @@ pub struct CodeSnippet {
     pub body: String,
 }
 
-/// What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.
+/// What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature or a verifier.
 #[derive(
     Debug,
     Clone,
@@ -374,10 +374,9 @@ pub struct CodeSnippet {
 pub enum AnchorPinKind {
     Signature,
     Verifier,
-    Label,
 }
 
-/// Live code location for a declared component, operation, check, or label anchor.
+/// Live code location for a declared component, operation, check, or symbol anchor.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ResolvedAnchor {

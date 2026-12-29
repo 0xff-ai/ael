@@ -75,39 +75,6 @@ impl fmt::Display for SymbolRef {
     }
 }
 
-/// Reference to an inline `@ael-label <tag>` source marker (`impl.Label("wal-fsync")`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
-pub struct LabelRef {
-    pub tag: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<String>,
-}
-
-impl fmt::Display for LabelRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.tag)
-    }
-}
-
-impl LabelRef {
-    /// Construct a label reference.
-    #[must_use]
-    pub fn new(tag: impl Into<String>) -> Self {
-        Self {
-            tag: tag.into(),
-            purpose: None,
-        }
-    }
-
-    /// Borrow the label tag string.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.tag
-    }
-}
-
 /// Reference to an exact repository-relative file (`impl.File("migrations/001.sql")`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -164,7 +131,7 @@ impl PackageRef {
 }
 
 /// Typed verification anchor inside `impl.Bind.verifiers`
-/// (`impl.Symbol(...) | impl.File(...) | impl.Label(...)`).
+/// (`impl.Symbol(...) | impl.File(...)`).
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display,
 )]
@@ -173,8 +140,6 @@ impl PackageRef {
 pub enum SourceAnchor {
     #[display("symbol:{_0}")]
     Symbol(SymbolRef),
-    #[display("label:{_0}")]
-    Label(LabelRef),
     #[display("file:{_0}")]
     File(FileRef),
 }
@@ -186,7 +151,6 @@ impl SourceAnchor {
         match self {
             Self::Symbol(sym) => sym.purpose.as_deref(),
             Self::File(file) => file.purpose.as_deref(),
-            Self::Label(label) => label.purpose.as_deref(),
         }
     }
 
@@ -195,7 +159,7 @@ impl SourceAnchor {
     pub fn file_path(&self) -> Option<&str> {
         match self {
             Self::File(file) => Some(&file.path),
-            Self::Symbol(_) | Self::Label(_) => None,
+            Self::Symbol(_) => None,
         }
     }
 
@@ -204,7 +168,6 @@ impl SourceAnchor {
     pub const fn kind(&self) -> VerifierKind {
         match self {
             Self::Symbol(_) => VerifierKind::Symbol,
-            Self::Label(_) => VerifierKind::Label,
             Self::File(_) => VerifierKind::File,
         }
     }
@@ -214,7 +177,6 @@ impl SourceAnchor {
     pub fn display_target(&self) -> String {
         match self {
             Self::Symbol(s) => s.to_string(),
-            Self::Label(l) => l.to_string(),
             Self::File(f) => f.to_string(),
         }
     }
@@ -230,7 +192,7 @@ impl SourceAnchor {
 }
 
 /// Typed implementation entry inside `impl.Bind.code`
-/// (`impl.Symbol(...) | impl.Label(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).
+/// (`impl.Symbol(...) | impl.File(...) | impl.Glob(...) | impl.Package(...)`).
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display,
 )]
@@ -239,8 +201,6 @@ impl SourceAnchor {
 pub enum CodeRef {
     #[display("symbol:{_0}")]
     Symbol(SymbolRef),
-    #[display("label:{_0}")]
-    Label(LabelRef),
     #[display("file:{_0}")]
     File(FileRef),
     #[display("glob:{_0}")]
@@ -255,7 +215,6 @@ impl CodeRef {
     pub fn purpose(&self) -> Option<&str> {
         match self {
             Self::Symbol(sym) => sym.purpose.as_deref(),
-            Self::Label(label) => label.purpose.as_deref(),
             Self::File(file) => file.purpose.as_deref(),
             Self::Glob(glob) => glob.purpose.as_deref(),
             Self::Package(package) => package.purpose.as_deref(),
@@ -267,13 +226,13 @@ impl CodeRef {
     pub fn file_path(&self) -> Option<&str> {
         match self {
             Self::File(file) => Some(&file.path),
-            Self::Symbol(_) | Self::Label(_) | Self::Glob(_) | Self::Package(_) => None,
+            Self::Symbol(_) | Self::Glob(_) | Self::Package(_) => None,
         }
     }
 }
 
 /// Typed verification target inside `impl.Bind.verifiers`
-/// (`impl.Symbol(...) | impl.Label(...) | impl.File(...)`).
+/// (`impl.Symbol(...) | impl.File(...)`).
 pub type VerifierRef = SourceAnchor;
 
 /// Authored lines of the anchors in one `impl.Bind`, for diagnostics.

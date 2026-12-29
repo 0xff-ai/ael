@@ -60,7 +60,7 @@
 
 ---
 
-AEL is versioned alongside the code itself, living under `.ael/`. You can think of it as a typed [KCL](https://kcl-lang.io) overlay where components, boundaries, invariants, and design decisions bind directly to code via file globs, AST symbols, `@ael-label` sections, and test verifiers.
+AEL is versioned alongside the code itself, living under `.ael/`. You can think of it as a typed [KCL](https://kcl-lang.io) overlay where components, boundaries, invariants, and design decisions bind directly to code via file globs, AST symbols, and test verifiers.
 
 - **Explore the system.** Open the Workbench (`ael serve`) to see the system map, forbidden dependencies, health checks, and spec side by side. Read decision history with `ael history` and review contract changes with `ael diff`.
 - **Check for drift.** `ael check` compares the spec with syntax trees using zero LLM calls. It reports broken boundaries, changed signatures, missing anchors, and changes to bound tests.
@@ -243,8 +243,8 @@ Layers import strictly downward, keeping the core small while letting any reposi
 ┌───────────────────────┐ ┌───────────────────────┐ ┌────────────────────────┐
 │  Packs                │ │  Bindings             │ │  Change                │
 │  packs.security       │ │  ael.impl             │ │  ael.change            │
-│  Opt-in domain        │ │  Globs, AST symbols,  │ │  Multi-PR migrations,  │
-│  modules in kcl.mod   │ │  labels & verifiers   │ │  deprecations, waivers │
+│  Opt-in domain        │ │  Globs, files, AST    │ │  Multi-PR migrations,  │
+│  modules in kcl.mod   │ │  symbols & verifiers  │ │  deprecations, waivers │
 └───────────────────────┘ └───────────────────────┘ └────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Core   ael                                                                │
@@ -278,13 +278,13 @@ AEL checks only what is declared, bound, and statically observable:
 
 - **Does not run tests.** AEL resolves and hashes bound verifiers; your test runner still executes them.
 - **Does not prove prose.** `statement`, `pre`, and `post` are reviewed by people and agents, not formally proved.
-- **AEL pins function signatures.** Editing the body alone passes unless covered by `@ael-label` or a bound test.
+- **AEL pins function signatures.** Editing the body alone passes unless covered by a bound test.
 - **Static imports only.** Dependencies passed dynamically at runtime are not seen.
 - **Anything unbound is unchecked.** An invariant with no `verifiers` binding is a sentence.
 
 ## Language support
 
-Architecture modeling (`.ael/`), file-level bindings (`impl.File`, `impl.Glob`), `@ael-label` sections, and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature pinning:
+Architecture modeling (`.ael/`), file-level bindings (`impl.File`, `impl.Glob`), and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature pinning:
 
 | Language | Status | Coverage | Notes |
 | --- | --- | --- | --- |

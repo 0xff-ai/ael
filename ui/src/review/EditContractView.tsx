@@ -72,7 +72,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
   const owners = contract.owners.filter((owner) => owner.primary);
   // An owner's purpose is shown once: where its whole-file binding or claimed declaration is.
   const shownElsewhere = (purpose: string) =>
-    contract.code_bindings?.some((site) => !site.label && site.purpose === purpose) ||
+    contract.code_bindings?.some((site) => site.purpose === purpose) ||
     contract.symbol_owners?.some((entry) => entry.purpose === purpose);
   const operations = Object.entries(contract.operations ?? {});
   const codePurpose = (entity: string, purpose?: string | null) =>
@@ -193,17 +193,9 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       {contract.code_bindings && (
         <Section label="Code bindings">
           <ul className="flex flex-col gap-2">
-            {contract.code_bindings.map(({ entity, label, purpose }) => (
-              <li key={JSON.stringify([entity, label, purpose])} className="flex flex-col gap-1">
+            {contract.code_bindings.map(({ entity, purpose }) => (
+              <li key={JSON.stringify([entity, purpose])} className="flex flex-col gap-1">
                 <ContractRefs keys={[entity]} />
-                {label ? (
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
-                    <ContractText>{`@ael-label ${label.tag}`}</ContractText>
-                    <Anchor state="clean" file={file} start={label.line} end={label.line} />
-                  </div>
-                ) : (
-                  <span className="t-label">Whole file</span>
-                )}
                 {codePurpose(entity, purpose)}
               </li>
             ))}

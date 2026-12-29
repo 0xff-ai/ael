@@ -35,7 +35,6 @@ const KEY_FILES: [&str; 5] = [
 struct ApiState {
     forbidden_import: bool,
     mutated_sig: bool,
-    mutated_label: bool,
     has_verifier: bool,
 }
 
@@ -44,7 +43,6 @@ impl Default for ApiState {
         Self {
             forbidden_import: false,
             mutated_sig: false,
-            mutated_label: false,
             has_verifier: true,
         }
     }
@@ -58,18 +56,14 @@ impl ApiState {
             ("", "")
         };
         let param_type = if self.mutated_sig { "i64" } else { "i32" };
-        let label_body = if self.mutated_label {
-            "    if x > 0 {\n        // @ael-label guard_gate\n        let checked = format_ok(x);\n        return checked;\n    }\n    0"
-        } else {
-            "    // @ael-label guard_gate\n    let checked = format_ok(x);\n    checked"
-        };
+        let body = "    let checked = format_ok(x);\n    checked";
         let verifier = if self.has_verifier {
             "\n#[cfg(test)]\nmod tests {\n    use super::handle;\n\n    #[test]\n    fn verifies_guard() {\n        assert_eq!(handle(1), 1);\n    }\n}\n"
         } else {
             ""
         };
         format!(
-            "use public::format_ok;\n{secret_use}\npub fn handle(x: {param_type}) -> i32 {{\n{label_body}{secret_call}\n}}\n{verifier}"
+            "use public::format_ok;\n{secret_use}\npub fn handle(x: {param_type}) -> i32 {{\n{body}{secret_call}\n}}\n{verifier}"
         )
     }
 }
@@ -166,7 +160,6 @@ ael.Invariant("guard") {{
     binds = [
         impl.Bind {{
             verifiers = [
-                impl.Label("guard_gate")
                 impl.Symbol("verifies_guard")
             ]
         }}
@@ -340,7 +333,6 @@ fn draw_step(tc: &TestCase) -> Step {
         0 => Mutation::EditApi(ApiState {
             forbidden_import: draw_bool(tc),
             mutated_sig: draw_bool(tc),
-            mutated_label: draw_bool(tc),
             has_verifier: draw_bool(tc),
         }),
         1 => Mutation::ToggleFile(
@@ -446,7 +438,6 @@ fn shared_engine_cache_stays_in_parity_across_alternating_sessions() {
         (EditSystemSpec(SpecState::default()), true),
         (
             EditApi(ApiState {
-                mutated_label: true,
                 has_verifier: false,
                 ..ApiState::default()
             }),

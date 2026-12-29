@@ -140,7 +140,7 @@ pub fn manifest() -> ManifestReference {
     }
 }
 
-/// Render `ael doc languages` from the built-in registry: extensions, `@ael-label` comment forms,
+/// Render `ael doc languages` from the built-in registry: extensions,
 /// symbol separators and per-language notes.
 #[must_use]
 pub fn render_languages() -> String {
@@ -149,7 +149,6 @@ pub fn render_languages() -> String {
     );
     for meta in ael_langs::builtins().languages() {
         let extensions = code_list(meta.extensions.iter().map(|ext| format!(".{ext}")));
-        let label_forms = code_list(meta.label_comment_forms);
         let separator = if meta.accepts_dot_anchor_separator {
             "`::` or `.`"
         } else {
@@ -157,7 +156,6 @@ pub fn render_languages() -> String {
         };
         let _ = writeln!(out, "\n## {}\n", meta.display_name);
         let _ = writeln!(out, "- Extensions: {extensions}");
-        let _ = writeln!(out, "- Label comments: {label_forms}");
         let _ = writeln!(out, "- Symbol separator: {separator}");
         for note in meta.notes {
             let _ = writeln!(out, "- {note}");
@@ -364,7 +362,7 @@ const fn category_summary(category: RuleCategory) -> &'static str {
             "Static code-to-spec binding rules (`code`, `verifiers`, `gaps`; `bind/unbound-file` is non-waivable)."
         }
         RuleCategory::Drift => {
-            "Blocking changes to signatures, labels or verifiers. Only signature changes allow scoped waivers."
+            "Blocking changes to signatures or verifiers. Only signature changes allow scoped waivers."
         }
         RuleCategory::Pin => "Non-waivable warnings to review bindings and refresh the pins.",
         RuleCategory::Verify => "Warnings to rerun verifiers for affected invariants.",
@@ -416,9 +414,6 @@ mod tests {
             );
             for ext in meta.extensions {
                 assert!(md.contains(&format!("`.{ext}`")), "missing `.{ext}`");
-            }
-            for form in meta.label_comment_forms {
-                assert!(md.contains(&format!("`{form}`")), "missing `{form}`");
             }
             for note in meta.notes {
                 assert!(md.contains(&format!("- {note}\n")), "missing note: {note}");

@@ -1,5 +1,5 @@
 //! Shared Tree-sitter parsing, query compilation, header normalization, span construction,
-//! AST traversal helpers, and `@ael-label` comment scanning.
+//! and AST traversal helpers.
 
 use std::cell::RefCell;
 use std::path::{Component, Path};
@@ -10,7 +10,7 @@ use tree_sitter::{
 };
 
 use crate::model::{
-    ByteSpan, DeclDetails, DeclKind, ImportBinding, ImportDetails, ImportRef, LabelSpan, LineSpan,
+    ByteSpan, DeclDetails, DeclKind, ImportBinding, ImportDetails, ImportRef, LineSpan,
     NormalizedSignature, RepoPath, Signature, SymbolDetails, SymbolSpan,
 };
 use crate::resolve::Role;
@@ -729,83 +729,6 @@ impl<'a> SpanBuilder<'a> {
     pub fn finish(self) -> Vec<SymbolSpan> {
         self.out
     }
-}
-
-/// Extract `@ael-label <tag>` anchors from an already-parsed Tree-sitter root node.
-pub fn extract_comment_labels_from_tree(
-    root: Node<'_>,
-    path: &Path,
-    source: &str,
-    syntax: &crate::core::SyntaxRules,
-) -> Vec<LabelSpan> {
-    if memchr::memmem::find(source.as_bytes(), b"@ael-label").is_none() {
-        return Vec::new();
-    }
-    let mut labels = Vec::new();
-    let file = RepoPath::from_path(path);
-    let kinds = HashKindIds::new(
-        &root.language(),
-        syntax.comment_kinds,
-        syntax.hidden_literal_kinds,
-    );
-
-    root.walk_preorder(|node| {
-        if !kinds.comments.contains(node.kind_id()) {
-            return true;
-        }
-        if let Some(text) = source.get(node.byte_range())
-            && memchr::memmem::find(text.as_bytes(), b"@ael-label").is_some()
-        {
-            let scope_hash = std::cell::LazyCell::new(|| {
-                scope_node(node, syntax)
-                    .map(|scope| hash_ast_tokens_with_ids(scope, source, &kinds))
-            });
-            for (offset, line) in text.lines().enumerate() {
-                for rest in line.split("@ael-label").skip(1) {
-                    let Some(rest) = rest.strip_prefix(char::is_whitespace) else {
-                        continue;
-                    };
-                    let tag = rest
-                        .trim_start()
-                        .split(|ch: char| {
-                            !(ch.is_ascii_alphanumeric()
-                                || matches!(ch, '_' | '.' | ':' | '-' | '#'))
-                        })
-                        .next()
-                        .unwrap();
-                    if !tag.is_empty() {
-                        labels.push(LabelSpan {
-                            file: file.clone(),
-                            tag: tag.to_owned(),
-                            line: node.start_position().row + 1 + offset,
-                            scope_hash: (*scope_hash).clone(),
-                        });
-                    }
-                }
-            }
-        }
-        false
-    });
-    labels
-}
-
-// Prefer a named enclosing callable so guard changes affect the label hash.
-fn scope_node<'a>(comment: Node<'a>, syntax: &crate::core::SyntaxRules) -> Option<Node<'a>> {
-    let mut anonymous_callable = None;
-    for parent in comment.ancestors() {
-        let kind = parent.kind();
-        if syntax.label_scope_kinds.contains(&kind) {
-            return Some(parent);
-        }
-        if anonymous_callable.is_none() && syntax.anonymous_scope_kinds.contains(&kind) {
-            anonymous_callable = Some(parent);
-        }
-    }
-    let mut siblings =
-        std::iter::successors(comment.next_named_sibling(), Node::next_named_sibling);
-    anonymous_callable
-        .or_else(|| siblings.find(|node| !syntax.comment_kinds.contains(&node.kind())))
-        .or_else(|| comment.parent().filter(|parent| parent.parent().is_some()))
 }
 
 /// Frame tokens by byte length so neither whitespace nor adjacent token boundaries

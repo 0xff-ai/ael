@@ -392,7 +392,7 @@ enum Commands {
     },
     /// Compare two snapshots: structural breaks, drift, and review-required deltas.
     ///
-    /// Signatures, verifiers, and labels repinned in `.ael/ael.pins`, and removed or repointed
+    /// Signatures and verifiers repinned in `.ael/ael.pins`, and removed or repointed
     /// base verifiers, are also `review required`; they come from the pin comparison, not the rules
     /// below. `--fail-on=review-required` fails on them. Protect `/.ael/` with `CODEOWNERS`.
     #[command(after_long_help = render_change_rules_help())]
@@ -426,11 +426,11 @@ enum Commands {
     },
     /// Stream live architecture check results as the workspace changes.
     Watch(watch::WatchArgs),
-    /// Record accepted signature, label, and verifier hashes in `.ael/ael.pins`.
+    /// Record accepted signature and verifier hashes in `.ael/ael.pins`.
     ///
-    /// The pinfile holds BLAKE3 hashes of the signatures of anchored code, of bound tests and proofs, and of `@ael-label` sections. It holds no code bodies.
+    /// The pinfile holds BLAKE3 hashes of the signatures of anchored code and of bound tests and proofs. It holds no code bodies.
     ///
-    /// The output lists each signature, verifier, and label that changed since the last pin. Review each one before you commit.
+    /// The output lists each signature and verifier that changed since the last pin. Review each one before you commit.
     ///
     /// `ael pin` refuses to write, and exits 1, while `.ael/` fails to compile or has `bind/broken-anchor` or `bind/missing-verifier` errors; it exits 2 when an unmigrated `.ael/ael.lock` is present.
     ///

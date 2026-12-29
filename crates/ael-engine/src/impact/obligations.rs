@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ael_model::{CodeRef, EdgeRel, EntityKey, EntityKind, Graph, Pinfile, VerifierRef};
+use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, Pinfile};
 
 use super::{
     EvidencePrecision, ImpactObligation, ImpactObligationsSummary, ObligationStatus,
@@ -15,7 +15,6 @@ use crate::bound::{AnchorLoc, BoundWorkspace, ResolvedCodeAnchor, ResolvedVerifi
 enum ObligationVerifierKind {
     TestEntry,
     Helper,
-    Label,
     File,
     Unknown,
 }
@@ -94,34 +93,6 @@ impl SnapshotBindings {
                         },
                         true,
                     ),
-                    (CodeRef::Label(label), ResolvedCodeAnchor::Label { matches }) => {
-                        if matches.is_empty() {
-                            (
-                                CodeAnchorEvidence {
-                                    resolved: false,
-                                    non_callable_type: false,
-                                    pin_state: None,
-                                },
-                                true,
-                            )
-                        } else {
-                            let labels = bound.labels_at(matches);
-                            (
-                                CodeAnchorEvidence {
-                                    resolved: true,
-                                    non_callable_type: false,
-                                    pin_state: (entity.kind != EntityKind::Component)
-                                        .then(|| {
-                                            crate::drift::pin::compare_label_pin(
-                                                pin, entity, &label.tag, &labels,
-                                            )
-                                        })
-                                        .flatten(),
-                                },
-                                false,
-                            )
-                        }
-                    }
                     (_, ResolvedCodeAnchor::File { exists_in_repo }) => (
                         CodeAnchorEvidence {
                             resolved: *exists_in_repo,
@@ -181,27 +152,6 @@ impl SnapshotBindings {
                         resolved: false,
                         pin_state: None,
                     },
-                    (VerifierRef::Label(label), ResolvedVerifier::Label { matches }) => {
-                        if matches.is_empty() {
-                            VerifierEvidence {
-                                kind: ObligationVerifierKind::Label,
-                                resolved: false,
-                                pin_state: None,
-                            }
-                        } else {
-                            let labels = bound.labels_at(matches);
-                            VerifierEvidence {
-                                kind: ObligationVerifierKind::Label,
-                                resolved: true,
-                                pin_state: crate::drift::pin::compare_label_pin(
-                                    pin,
-                                    entity,
-                                    label.as_str(),
-                                    &labels,
-                                ),
-                            }
-                        }
-                    }
                     (
                         _,
                         ResolvedVerifier::File {
@@ -219,11 +169,6 @@ impl SnapshotBindings {
                                 )
                             })
                             .flatten(),
-                    },
-                    _ => VerifierEvidence {
-                        kind: ObligationVerifierKind::Unknown,
-                        resolved: false,
-                        pin_state: None,
                     },
                 };
                 if !entry.resolved {
@@ -362,12 +307,7 @@ fn compute_evidence_precision(
     if verifiers.is_empty() {
         return EvidencePrecision::None;
     }
-    let targeted = |v: &VerifierEvidence| {
-        matches!(
-            v.kind,
-            ObligationVerifierKind::TestEntry | ObligationVerifierKind::Label
-        )
-    };
+    let targeted = |v: &VerifierEvidence| matches!(v.kind, ObligationVerifierKind::TestEntry);
     let has_targeted = verifiers.iter().any(targeted);
     let has_broad = !verifiers.iter().all(targeted);
     let op_code_all_non_callable = kind == EntityKind::Operation

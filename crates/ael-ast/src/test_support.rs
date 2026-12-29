@@ -72,48 +72,6 @@ impl Registry {
         TestIndex(SymbolIndex::build_with_registry(root, &config, self))
     }
 
-    /// Assert that `source` yields exactly the `expected` `(tag, line)` labels in order, each in
-    /// `file` and with a scope hash.
-    #[track_caller]
-    pub fn assert_labels(&self, file: &str, source: &str, expected: &[(&str, usize)]) {
-        let labels = self.extract_labels(Path::new(file), source);
-        let found: Vec<_> = labels
-            .iter()
-            .map(|label| (label.tag.as_str(), label.line))
-            .collect();
-        assert_eq!(found, expected);
-        for label in &labels {
-            assert_eq!(label.file.as_str(), file);
-            assert_blake3_hex(label.scope_hash.as_deref());
-        }
-    }
-
-    /// Assert that the first label's scope hash covers the tokens of its own callable and nothing
-    /// else.
-    ///
-    /// `source(body, n)` renders the labelled callable around `body`, and a sibling that contains
-    /// `n`. `reformatted` differs from `body` only in comments and whitespace; `guarded` adds a
-    /// condition around it.
-    #[track_caller]
-    pub fn assert_label_hash_tracks_tokens(
-        &self,
-        file: &str,
-        source: impl Fn(&str, u32) -> String,
-        body: &str,
-        reformatted: &str,
-        guarded: &str,
-    ) {
-        let hash = |source: String| {
-            self.extract_labels(Path::new(file), &source)
-                .swap_remove(0)
-                .scope_hash
-        };
-        let base = hash(source(body, 1));
-        assert_blake3_hex(base.as_deref());
-        assert_eq!(base, hash(source(reformatted, 2)), "comments or a sibling");
-        assert_ne!(base, hash(source(guarded, 1)), "added condition");
-    }
-
     /// Assert that the body hash of the function `compute` ignores comments and whitespace but
     /// covers its tokens.
     ///
@@ -172,12 +130,6 @@ impl Registry {
             live.spans(),
             cold.spans(),
             "spans mismatch for {}",
-            root.display()
-        );
-        assert_eq!(
-            live.labels(),
-            cold.labels(),
-            "labels mismatch for {}",
             root.display()
         );
         for file in cold_files {

@@ -28,7 +28,7 @@ ael.Decision("isolated_language_packs") {
 
 ael.Decision("neutral_index") {
     title = "Language facts before policy"
-    statement = "ael-ast exposes normalized symbols and labels, opaque language and import handles, and language-neutral capability and resolution queries. ael-engine enforces boundaries without matching language variants."
+    statement = "ael-ast exposes normalized symbols, opaque language and import handles, and language-neutral capability and resolution queries. ael-engine enforces boundaries without matching language variants."
     rationale = "Repository discovery must work independently of KCL and graph rules, before the first declaration exists."
     affects = [ref.Component("ael_ast"), ref.Component("ael_langs"), ref.Component("ael_engine")]
     motivated_by = [ref.Requirement("author_workspace")]
@@ -81,8 +81,8 @@ ael.Decision("immutable_base") {
 
 ael.Decision("selective_pins") {
     title = "Pin reviewable evidence"
-    statement = "Production symbols contribute signatures while verifier bodies and labeled regions contribute hashes of the covered content."
-    rationale = "Routine implementation changes should preserve the contract. Weakening an assertion or changing an explicitly guarded section needs review."
+    statement = "Production symbols contribute signatures while verifier bodies contribute hashes of the covered content."
+    rationale = "Routine implementation changes should preserve the contract. Weakening an assertion needs review."
     affects = [ref.State("pins"), ref.Operation("record_pins")]
     motivated_by = [ref.Requirement("review_changes"), ref.Invariant("static_evidence")]
 }

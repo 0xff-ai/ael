@@ -69,7 +69,7 @@ No file-local bindings.
 
 **Code bindings**
 {%- for binding in contract.code_bindings %}
-- `{{ binding.entity }}`{% if let Some(label) = binding.label %} at `@ael-label {{ label.tag }}` (line {{ label.line }}){% endif %}
+- `{{ binding.entity }}`
   {%- if let Some(purpose) = binding.purpose %}: {{ purpose }}{% endif %}
 {%- endfor %}
 {%- endif %}

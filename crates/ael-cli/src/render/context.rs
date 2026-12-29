@@ -293,9 +293,8 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         let root_rank = u8::from(!root_set.contains(&a.entity));
         let pin_rank = match a.pinned {
             Some(AnchorPinKind::Signature) => 0u8,
-            Some(AnchorPinKind::Label) => 1,
-            None => 2,
-            Some(AnchorPinKind::Verifier) => 3,
+            None => 1,
+            Some(AnchorPinKind::Verifier) => 2,
         };
         (root_rank, pin_rank, &a.file, a.start_line, &a.anchor)
     });
@@ -306,7 +305,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
             let mut parts = Vec::new();
             if shown_has_pinned {
                 parts.push(
-                    "`[PINNED: signature|verifier|label]` = recorded in `.ael/ael.pins`; a change fails `ael check` until a spec owner runs `ael pin`",
+                    "`[PINNED: signature|verifier]` = recorded in `.ael/ael.pins`; a change fails `ael check` until a spec owner runs `ael pin`",
                 );
             }
             if shown_has_dirty {
@@ -740,8 +739,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
 }
 
 fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> Vec<VerifierView> {
-    // Key by (verifier target string, resolved file) so labels resolved in multiple scopes preserve
-    // their distinct file locations.
+    // Key by (verifier target string, resolved file) so resolved anchors keep their file locations.
     struct Acc {
         loc: Option<String>,
         pinned: Option<AnchorPinKind>,
@@ -761,7 +759,7 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
         }
     }
 
-    // Index ALL resolved verifier/label anchors by (entity, anchor) so multi-location labels stay intact.
+    // Index all resolved verifier anchors by (entity, anchor).
     let mut resolved_lookup: BTreeMap<(&EntityKey, &str), Vec<&ResolvedAnchor>> = BTreeMap::new();
     for a in &env.resolved_anchors {
         resolved_lookup
@@ -786,11 +784,7 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
 
         for verifier in &bind.verifiers {
             let target_key = verifier.to_string();
-            let lookup_name = if verifier.kind() == ael_model::VerifierKind::Label {
-                format!("@ael-label {}", verifier.display_target())
-            } else {
-                verifier.display_target()
-            };
+            let lookup_name = verifier.display_target();
 
             if let Some(matches) = resolved_lookup.get(&(&entity.key, lookup_name.as_str())) {
                 for ra in matches {

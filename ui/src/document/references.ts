@@ -79,15 +79,13 @@ export function referencedBy(incoming: Edge[]): RelationGroup[] {
 export const affectedBy = (incoming: Edge[]): EntityKey[] =>
   distinctSources(incoming.filter((e) => e.rel === 'affects'));
 
-/** A binding target as the engine prints it: the name, the path, the tag. */
+/** A binding target as the engine prints it: the name or the path. */
 export function refText(ref: CodeRef | VerifierRef): string {
   switch (ref.kind) {
     case 'symbol':
       return ref.name;
     case 'file':
       return ref.path;
-    case 'label':
-      return ref.tag;
     case 'glob':
       return ref.pattern;
     case 'package':
@@ -118,7 +116,6 @@ export function verifierFile(
   envelope: ContextEnvelope | undefined,
 ): string | undefined {
   if (verifier.kind === 'file') return verifier.path;
-  if (verifier.kind === 'label') return undefined;
   const own = keyOf(entity);
   return envelope?.resolved_anchors.find(
     (a) => keyOf(a.entity) === own && a.anchor === verifier.name && a.pinned !== 'signature',

@@ -90,7 +90,6 @@ fn pin_preview_includes_every_change() {
         entities: 1,
         signatures: 2,
         verifiers: 3,
-        labels: 4,
         delta: Some(Default::default()),
     };
     pin.delta.as_mut().unwrap().items = (0..30).map(|i| format!("op_{i}: added")).collect();

@@ -153,7 +153,7 @@ describe('strictness', () => {
 
     const ctx = fixture('self/context/component.ael_engine.json', ContextEnvelope);
     expect(ctx.resolved_anchors.length).toBeGreaterThan(0);
-    for (const pinned of ['signature', 'verifier', 'label'] as const) {
+    for (const pinned of ['signature', 'verifier'] as const) {
       const extendedCtx = {
         ...ctx,
         resolved_anchors: [

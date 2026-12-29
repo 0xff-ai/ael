@@ -48,14 +48,14 @@ export function clampRange(range: LineRange, count: number): LineRange | null {
 
 // ---------------------------------------------------------------- anchors and findings
 
-/** How an anchor reads in the source view: bound code, a verifier, or a label. */
-type AnchorKind = 'code' | 'verifier' | 'label';
+/** How an anchor reads in the source view: bound code or a verifier. */
+type AnchorKind = 'code' | 'verifier';
 
 /** One entity's anchor on lines `start..end` of the file. */
 export interface SourceAnchor {
   entity: string;
   kind: AnchorKind;
-  /** The anchored symbol (`src::pager::Pager`) or label (`@ael-label tag`). */
+  /** The anchored symbol (`src::pager::Pager`). */
   symbol: string;
   start: number;
   end: number;
@@ -74,17 +74,13 @@ export interface SourceFinding {
   entity?: string;
 }
 
-const LABEL = '@ael-label ';
-
 /** Whether an entity binds `name` as a verifier (`impl.Bind.verifiers`), not as code. */
 function bindsVerifier(
   detail: Pick<ShowEntityDetail, 'impl_binding'> | undefined,
   name: string,
 ): boolean {
   return (detail?.impl_binding?.verifiers ?? []).some(
-    (c) =>
-      (c.kind === 'symbol' && (c.name === name || c.name.endsWith(`::${name}`))) ||
-      (c.kind === 'label' && name === `${LABEL}${c.tag}`),
+    (c) => c.kind === 'symbol' && (c.name === name || c.name.endsWith(`::${name}`)),
   );
 }
 
@@ -93,8 +89,8 @@ const byPlace = (a: SourceAnchor, b: SourceAnchor) =>
 
 /**
  * The anchors bound into `file`: the engine's resolved anchors there, then any symbol the edit
- * contract anchors that they leave out (one per entity). A label anchor is a `label`; a pin, or
- * a binding under `verifiers`, makes a `verifier`; everything else is `code`.
+ * contract anchors that they leave out (one per entity). A pin, or a binding under `verifiers`,
+ * makes a `verifier`; everything else is `code`.
  */
 export function sourceAnchors(
   file: string,
@@ -107,13 +103,8 @@ export function sourceAnchors(
   for (const a of resolved) {
     if (a.file !== file) continue;
     const entity = keyOf(a.entity);
-    const label = a.qualified.startsWith(LABEL) || a.anchor.startsWith(LABEL);
-    const name = label ? a.qualified : a.anchor;
-    const kind: AnchorKind = label
-      ? 'label'
-      : a.pinned === 'verifier' || bindsVerifier(detailOf(entity), name)
-        ? 'verifier'
-        : 'code';
+    const kind: AnchorKind =
+      a.pinned === 'verifier' || bindsVerifier(detailOf(entity), a.anchor) ? 'verifier' : 'code';
     const key = id(entity, a.qualified, a.start_line);
     if (anchors.has(key)) continue;
     anchors.set(key, {

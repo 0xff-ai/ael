@@ -135,19 +135,6 @@ fn near_files<'a>(missing: &str, paths: impl IntoIterator<Item = &'a str>) -> Ne
     )
 }
 
-pub(crate) fn near_labels(
-    index: &SymbolIndex,
-    files: &BTreeSet<String>,
-    missing: &str,
-) -> NearRecipes {
-    let labels = files.iter().flat_map(|file| index.file_labels(file));
-    rank_recipes(
-        missing,
-        labels.map(|label| (label.tag.as_str(), label.tag.as_str())),
-        |tag| Some(label_recipe(tag)),
-    )
-}
-
 /// Up to two binding recipes for a missing anchor, closest first.
 #[derive(Debug, Default)]
 pub(crate) struct NearRecipes {
@@ -222,7 +209,7 @@ pub struct AnchorScanOptions {
     pub internal: bool,
 }
 
-/// Role of an existing spec binding referencing a symbol or label.
+/// Role of an existing spec binding referencing a symbol.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -244,7 +231,7 @@ pub(crate) fn span_visibility(span: &SymbolSpan) -> &'static str {
     }
 }
 
-/// Existing entity binding referencing an indexed declaration or label.
+/// Existing entity binding referencing an indexed declaration.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -288,18 +275,6 @@ pub struct AnchorDeclRow {
     pub bound_by: Vec<BoundByEntry>,
 }
 
-/// One `@ael-label` anchor candidate in scope.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct AnchorLabelRow {
-    pub file: String,
-    pub tag: String,
-    pub line_start: usize,
-    pub line_end: usize,
-    pub recipe: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bound_by: Vec<BoundByEntry>,
-}
-
 /// Test-role file with zero indexed test entries (e.g. macro-generated test suites).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MacroTestSuiteRow {
@@ -312,7 +287,7 @@ impl MacroTestSuiteRow {
     fn new(file: &str) -> Self {
         Self {
             file: file.to_owned(),
-            note: "0 indexed test entries (macro-generated or unindexed suite). Bind in `verifiers` with `impl.File` (never `@ael-label` in test-role files)".to_owned(),
+            note: "0 indexed test entries (macro-generated or unindexed suite). Bind in `verifiers` with `impl.File`".to_owned(),
             recipe: suite_recipe(file),
         }
     }
@@ -362,8 +337,6 @@ pub struct AnchorScanReport {
     pub declarations: Findings<AnchorDeclRow>,
     #[serde(default)]
     pub hidden_internal_declarations: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub labels: Vec<AnchorLabelRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub macro_suites: Vec<MacroTestSuiteRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -639,12 +612,6 @@ pub(crate) fn scoped_report(
         .map(|name| {
             exact_symbol_matches(index, name)
                 .map(|s| s.file.as_str())
-                .chain(
-                    index
-                        .resolve_label(&BTreeSet::new(), name)
-                        .into_iter()
-                        .map(|l| l.file.as_str()),
-                )
                 .collect::<BTreeSet<_>>()
         });
     let target_files = scope
@@ -652,7 +619,6 @@ pub(crate) fn scoped_report(
         .filter(|file| hits.as_ref().is_none_or(|h| h.contains(file.as_str())));
     let mut decls = Vec::new();
     let mut hidden_internal_declarations = 0;
-    let mut labels = Vec::new();
     let mut non_ast = Vec::new();
     let mut file_only_recipes = Vec::new();
     let mut suites = BTreeSet::new();
@@ -682,15 +648,6 @@ pub(crate) fn scoped_report(
                 decls.push(span);
             }
         }
-        labels.extend(index.file_labels(file).iter().filter(|l| {
-            name.is_none_or(|n| {
-                if opts.exact {
-                    l.tag == n
-                } else {
-                    l.tag.contains(n)
-                }
-            })
-        }));
     }
 
     let mut owners = BTreeSet::new();
@@ -714,27 +671,13 @@ pub(crate) fn scoped_report(
         }
     }
     rank_declarations(&mut decls, name);
-    labels.sort_by_key(|l| (l.file.as_str(), l.line, &l.tag));
 
     let non_ast_recipes = non_ast.iter().map(|f| file_recipe(f)).collect();
     let declarations = decls
         .iter()
         .map(|s| AnchorDeclRow::from_span(index, s, bound, pin))
         .collect();
-    let labels: Vec<AnchorLabelRow> = labels
-        .iter()
-        .map(|l| AnchorLabelRow {
-            file: l.file.to_string(),
-            tag: l.tag.clone(),
-            line_start: l.line,
-            line_end: l.line,
-            recipe: label_recipe(&l.tag),
-            bound_by: bound.map_or_else(Vec::new, |b| {
-                b.bound_by_for_label(l.file.as_str(), &l.tag, pin)
-            }),
-        })
-        .collect();
-    let total = non_ast.len() + file_only_recipes.len() + decls.len() + labels.len() + suites.len();
+    let total = non_ast.len() + file_only_recipes.len() + decls.len() + suites.len();
     AnchorScanReport {
         targets: Vec::new(),
         total,
@@ -746,7 +689,6 @@ pub(crate) fn scoped_report(
         file_only_recipes,
         declarations,
         hidden_internal_declarations,
-        labels,
         macro_suites: suites.into_iter().map(MacroTestSuiteRow::new).collect(),
         fidelity: Some(fidelity),
     }
@@ -808,12 +750,7 @@ impl AnchorScanReport {
         for row in &self.declarations.items {
             write_decl_line(&mut out, row, true);
         }
-        for recipe in self
-            .labels
-            .iter()
-            .map(|l| l.recipe.as_str())
-            .chain(self.macro_suites.iter().map(|s| s.recipe.as_str()))
-        {
+        for recipe in self.macro_suites.iter().map(|s| s.recipe.as_str()) {
             let _ = writeln!(out, "{recipe}");
         }
         self.render_targets(&mut out, true);
@@ -870,7 +807,6 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
     let _ = writeln!(out, "owner: {owner}");
     let has_recipe = !report.non_ast_recipes.is_empty()
         || !report.file_only_recipes.is_empty()
-        || !report.labels.is_empty()
         || !report.macro_suites.is_empty()
         || decls.items.iter().any(|row| row.recipe.is_some());
     if has_recipe {
@@ -952,13 +888,6 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         }
     }
 
-    if !report.labels.is_empty() {
-        out.push_str("\n# labels:\n");
-        for lbl in &report.labels {
-            let _ = writeln!(out, "{}  # {}:{}", lbl.recipe, lbl.file, lbl.line_start);
-        }
-    }
-
     if !report.macro_suites.is_empty() {
         out.push_str("\n# macro / unindexed test suites:\n");
         for suite in &report.macro_suites {
@@ -978,10 +907,6 @@ pub(crate) fn suite_recipe(file: &str) -> String {
 
 pub(crate) fn file_recipe(path: &str) -> String {
     format!("impl.File({})", quoted(path))
-}
-
-fn label_recipe(tag: &str) -> String {
-    format!("impl.Label({})", quoted(tag))
 }
 
 fn quoted(value: &str) -> Value {

@@ -350,7 +350,6 @@ fn context_test_file_checks_reverse_lookup_and_pinned_badges() {
                     impl.Bind {
                         verifiers = [
                             impl.Symbol("test_wal_before_balance"),
-                            impl.Label("wal_barrier"),
                             impl.File("proofs/wal.tla"),
                         ]
                     }
@@ -370,7 +369,6 @@ fn context_test_file_checks_reverse_lookup_and_pinned_badges() {
                 concat!(
                     "pub struct Ledger;\n\nimpl Ledger {\n",
                     "    pub fn transfer(&self, amount: u64) -> u64 {\n",
-                    "        // @ael-label wal_barrier\n",
                     "        if amount == 0 {\n            return 0;\n        }\n        amount\n",
                     "    }\n}\n",
                 ),
@@ -385,31 +383,23 @@ fn context_test_file_checks_reverse_lookup_and_pinned_badges() {
     repo.commit("baseline");
     engine.pin().expect("pinfile generation");
 
-    // The invariant's context marks the pinned check, label and code anchors.
+    // The invariant's context marks the pinned check and code anchors.
     let inv_key = key(EntityKind::Invariant, "wal_before_balance");
     let test_env = engine
         .context(&[inv_key.to_string()], &ContextOptions::default())
         .unwrap();
-    for (kind, file) in [
-        (AnchorPinKind::Verifier, "tests/ledger_tests.rs"),
-        (AnchorPinKind::Label, "src/ledger/mod.rs"),
-    ] {
-        assert!(
-            test_env
-                .resolved_anchors
-                .iter()
-                .any(|a| a.entity == inv_key && a.pinned == Some(kind) && a.file == file),
-            "missing {kind:?} anchor at {file}: {:?}",
-            test_env.resolved_anchors
-        );
-    }
+    let (kind, file) = (AnchorPinKind::Verifier, "tests/ledger_tests.rs");
+    assert!(
+        test_env
+            .resolved_anchors
+            .iter()
+            .any(|a| a.entity == inv_key && a.pinned == Some(kind) && a.file == file),
+        "missing {kind:?} anchor at {file}: {:?}",
+        test_env.resolved_anchors
+    );
     assert_md(
         &render::context(&test_env),
-        &[
-            "[PINNED: verifier]",
-            "[PINNED: label]",
-            "[PINNED: signature]",
-        ],
+        &["[PINNED: verifier]", "[PINNED: signature]"],
         &[],
     );
 

@@ -53,7 +53,6 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: false,
     accepts_dot_anchor_separator: true,
     accepts_source_roots: true,
-    label_comment_forms: &["# @ael-label <tag>"],
     notes: &[
         "Imports follow re-exports through `__init__.py`. `import pkg` reaches only the names the file reads as attributes of `pkg`, unless `pkg` is ignored or a test module, which forwards every name it binds.",
         "Imports under a proven `if TYPE_CHECKING:` guard are type-only and do not count as runtime dependencies for `arch/forbidden-dep`.",
@@ -86,14 +85,6 @@ impl core::Language for PythonLang {
     type State = PythonState;
     fn meta(&self) -> &'static LanguageMeta {
         &META
-    }
-
-    fn syntax(&self) -> &'static core::SyntaxRules {
-        &core::SyntaxRules {
-            label_scope_kinds: &["function_definition"],
-            anonymous_scope_kinds: &["lambda"],
-            ..core::SyntaxRules::DEFAULT
-        }
     }
 
     fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {

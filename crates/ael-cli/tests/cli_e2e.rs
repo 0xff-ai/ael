@@ -2467,7 +2467,6 @@ fn bind_anchor_purpose_surfaces_in_edit_contract_and_context() {
         r#"
             //- src/lib.rs
             pub fn tick() {}
-            // @ael-label tick_guard
             pub fn assert_tick() {}
             #[test] fn checks_tick() {}
 

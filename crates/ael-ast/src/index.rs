@@ -1,4 +1,4 @@
-//! Repository-wide symbol, label, import, and decoupled verification indices.
+//! Repository-wide symbol, import, and decoupled verification indices.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,8 +12,8 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::model::{
-    AnchorTarget, ExternalImport, ImportResolution, LabelSpan, LanguageId, NamedImport,
-    SourceRootHint, SymbolSpan, TypeOnlyOrigin,
+    AnchorTarget, ExternalImport, ImportResolution, LanguageId, NamedImport, SourceRootHint,
+    SymbolSpan, TypeOnlyOrigin,
 };
 use crate::paths::{IgnoreFilter, in_repo_scope, normalize_repo_path};
 use crate::signature_compat::SignatureCompat;
@@ -70,12 +70,6 @@ impl IndexedItem for SymbolSpan {
         names
             .into_iter()
             .map(|name| canonicalize_dot_lookup_key(Cow::Owned(name)).into_owned())
-    }
-}
-
-impl IndexedItem for LabelSpan {
-    fn keys(&self) -> impl Iterator<Item = String> {
-        std::iter::once(self.tag.clone())
     }
 }
 
@@ -206,7 +200,7 @@ impl Clone for PendingProbes {
     }
 }
 
-/// Production symbols and labels plus test/verifier symbols across both roles.
+/// Production symbols plus test/verifier symbols across both roles.
 #[derive(Clone)]
 pub struct SymbolIndex {
     enabled_languages: EnabledLanguages,
@@ -230,7 +224,6 @@ pub struct SymbolIndex {
     input_digests: BTreeMap<String, blake3::Hash>,
     verification: FileItems<SymbolSpan>,
     by_basename: OnceLock<std::collections::HashMap<String, Vec<String>>>,
-    labels: FileItems<LabelSpan>,
 }
 
 impl std::fmt::Debug for SymbolIndex {
@@ -294,7 +287,6 @@ impl SymbolIndex {
             spans: Default::default(),
             verification: Default::default(),
             by_basename: Default::default(),
-            labels: Default::default(),
         }
     }
 
@@ -833,7 +825,6 @@ impl SymbolIndex {
                 && self.exclude == before.exclude
                 && self.input_digests == before.input_digests
                 && self.same_model_state(before)
-                && self.labels.by_file == before.labels.by_file
                 && self.sources.iter().all(|(path, item)| {
                     before.sources.get(path).is_some_and(|other| {
                         item.base_role == other.base_role
@@ -1108,7 +1099,6 @@ impl SymbolIndex {
         if self.spans.remove(file).is_some() {
             self.production_files_changed();
         }
-        self.labels.remove(file);
         if self.verification.remove(file).is_some() {
             self.by_basename.take();
         }
@@ -1243,27 +1233,6 @@ impl SymbolIndex {
         self.by_basename.take();
         if role != Role::Test {
             self.spans.insert(&file, spans.clone());
-            let test_ranges: Vec<_> = spans
-                .iter()
-                .filter(|span| span.role() == Role::Test)
-                .map(|span| (span.start_line(), span.end_line()))
-                .collect();
-            let labels = if test_ranges.is_empty() {
-                lowered.labels.clone()
-            } else {
-                lowered
-                    .labels
-                    .iter()
-                    .filter(|label| {
-                        !test_ranges
-                            .iter()
-                            .any(|&(start, end)| label.line >= start && label.line <= end)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .into()
-            };
-            self.labels.insert(&file, labels);
             self.production_files_changed();
         }
         self.sources.insert(file, source);
@@ -1422,27 +1391,6 @@ impl SymbolIndex {
         self.file_verification_spans(path)
             .iter()
             .filter(|span| span.is_test_entry())
-            .collect()
-    }
-
-    pub fn labels(&self) -> &[LabelSpan] {
-        self.labels.all()
-    }
-
-    pub fn file_labels(&self, path: &str) -> &[LabelSpan] {
-        self.labels.file(path)
-    }
-
-    /// Resolve an `impl.Label("<tag>")` target literally (never splitting on `#`), scoped to
-    /// `scoped_files` when non-empty, else repo-wide.
-    pub fn resolve_label(&self, scoped_files: &BTreeSet<String>, tag: &str) -> Vec<&LabelSpan> {
-        if scoped_files.is_empty() {
-            return self.labels.named(tag).collect();
-        }
-        scoped_files
-            .iter()
-            .flat_map(|file| self.file_labels(file))
-            .filter(|label| label.tag == tag)
             .collect()
     }
 

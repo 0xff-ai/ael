@@ -194,7 +194,7 @@ fn advisory(id: &str) -> Option<&'static str> {
             "A verifier binds a file with indexed tests. Adding a test changes the whole-file pin. Use `ael scan --anchors --path <file>` to bind the relevant tests by name."
         }
         "vet/sole-file-evidence" => {
-            "One whole file supplies all evidence for a claim where symbol or label anchors exist, or without a stated purpose. Compare its assertions with `ael vet --section evidence`."
+            "One whole file supplies all evidence for a claim where symbol anchors exist, or without a stated purpose. Compare its assertions with `ael vet --section evidence`."
         }
         _ => {
             return DepthAdvisory::TABLE

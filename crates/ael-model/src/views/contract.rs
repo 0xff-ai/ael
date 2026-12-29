@@ -143,7 +143,7 @@ pub struct EditContract {
     pub dependencies: Vec<DependencyDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<AnchoredSymbolDto>,
-    /// Code attached to the whole file or a labeled section, independent of symbol ownership.
+    /// Code attached to the whole file, independent of symbol ownership.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub code_bindings: Vec<CodeBindingDto>,
     /// One body per operation, keyed by the IDs in `anchors` and `code_bindings`.
@@ -387,22 +387,13 @@ pub struct ForbidRuleDto {
     pub per: Option<String>,
 }
 
-/// A whole-file binding has no label and carries no implied signature or line number.
+/// A whole-file binding carries no implied signature or line number.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CodeBindingDto {
     pub entity: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<CodeLabelDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct CodeLabelDto {
-    pub tag: String,
-    pub line: usize,
 }
 
 /// Keep typed keys for graph traversal alongside the binding sites used by the reader.
@@ -413,16 +404,10 @@ pub struct FileBindings<'a> {
 }
 
 impl<'a> FileBindings<'a> {
-    pub fn bind(
-        &mut self,
-        entity: &'a EntityKey,
-        label: Option<CodeLabelDto>,
-        purpose: Option<&str>,
-    ) {
+    pub fn bind(&mut self, entity: &'a EntityKey, purpose: Option<&str>) {
         self.entities.insert(entity);
         self.sites.push(CodeBindingDto {
             entity: entity.to_string(),
-            label,
             purpose: purpose.map(str::to_owned),
         });
     }
@@ -606,7 +591,7 @@ pub struct ScopedRuleDto {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ScopeLevel {
     Symbol,
-    /// Local code identified by a whole-file or label binding.
+    /// Local code identified by a whole-file binding.
     Binding,
     Component,
     Ancestor,

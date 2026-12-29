@@ -78,7 +78,6 @@ impl Ledger {{
     }}
 
     pub fn guard_wal(&self, n: u64) -> u64 {{
-        // @ael-label wal_barrier
         if n == 0 {{
             return {zero_result};
         }}
@@ -111,7 +110,7 @@ fn ledger_spec() -> String {
                 scope = [ref.Component("ledger")]
                 binds = [
                     impl.Bind {
-                        verifiers = [impl.Symbol("test_wal_before_balance"), impl.Label("wal_barrier")]
+                        verifiers = [impl.Symbol("test_wal_before_balance")]
                     }
                 ]
             }
@@ -174,7 +173,7 @@ fn structural_addition_prompts_granularity_review() {
 }
 
 #[test]
-fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_banner() {
+fn diff_emits_verify_rerun_required_with_source_loc_repinned_signature_and_gate_banner() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("ledger_repo", &[])
         .spec("system.k", &ledger_spec())
@@ -217,12 +216,18 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
     let pass_md = render::diff(&warning_diff, Some(FailOn::Breaking));
     assert!(pass_md.contains("**Gate:** PASS (warnings do not fail the gate)"));
 
-    repo.write("src/ledger/mod.rs", &ledger_source(2, 42));
+    repo.write(
+        "src/ledger/mod.rs",
+        &ledger_source(2, 0).replace(
+            "transfer_count(&self, n: u64) -> u64",
+            "transfer_count(&self, n: u32) -> u32",
+        ),
+    );
     let unpinned_diff = diff_since(&mut engine, &v1);
     assert!(drift_error(
         &unpinned_diff,
-        Rule::DriftLabelModified,
-        "wal_barrier"
+        Rule::DriftSignatureChanged,
+        "transfer_count"
     ));
     let fail_md = render::diff(&unpinned_diff, Some(FailOn::Breaking));
     assert!(unpinned_diff.has_breaking_changes() && fail_md.contains("**Gate:** FAIL"));
@@ -231,7 +236,9 @@ fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_bann
     let pin_txt = render::pin(&pin_report, false);
     assert!(
         pin_txt.contains("delta:     1 changed")
-            && pin_txt.contains("label `wal_barrier` on `invariant.wal_before_balance` (updated)")
+            && pin_txt
+                .contains("signature `crate::ledger::Ledger::transfer_count` on `operation.transfer` (updated)"),
+        "{pin_txt}"
     );
 
     let repinned_diff = diff_since(&mut engine, &v1);

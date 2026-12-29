@@ -223,7 +223,7 @@ fn all_ontology_string_unions_match_ael_model_enums() {
         .iter()
         .find(|m| m.module == "ael.impl")
         .expect("missing `ael.impl` module in ontology reference");
-    let check_kinds: Vec<String> = ["Symbol", "Label", "File"]
+    let check_kinds: Vec<String> = ["Symbol", "File"]
         .into_iter()
         .flat_map(|schema_name| {
             let schema = impl_mod

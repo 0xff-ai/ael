@@ -44,7 +44,6 @@ pub static META: LanguageMeta = LanguageMeta {
     watches_all_files: false,
     accepts_dot_anchor_separator: false,
     accepts_source_roots: true,
-    label_comment_forms: &["// @ael-label <tag>", "/* @ael-label <tag> */"],
     notes: &[
         "Imports follow local `#include` chains through umbrella headers.",
         "Symbols have no namespace. Put the file name before a duplicate name such as `main` or a static helper to choose one: `wal::init` is `init` in `wal.c`, and `b::io::go` is `go` in `b/io.c`.",
@@ -71,13 +70,6 @@ impl core::Language for CLang {
     type State = ();
     fn meta(&self) -> &'static LanguageMeta {
         &META
-    }
-
-    fn syntax(&self) -> &'static core::SyntaxRules {
-        &core::SyntaxRules {
-            label_scope_kinds: &["function_definition"],
-            ..core::SyntaxRules::DEFAULT
-        }
     }
 
     fn classify_path(&self, path: &RepoPath, _models: &ModelStore) -> Role {
