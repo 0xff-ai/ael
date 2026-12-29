@@ -74,7 +74,6 @@ const RAIL_KINDS = [
   'flow',
   'decision',
   'requirement',
-  'measure',
   'tradeoff',
   'assumption',
 ] as const satisfies readonly EntityKind[];

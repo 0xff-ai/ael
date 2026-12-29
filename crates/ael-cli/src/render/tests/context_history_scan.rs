@@ -1140,18 +1140,11 @@ ael.Requirement("fresh_reads") {
     title = "Fresh reads"
     statement = "Reads reflect committed writes."
 }
-ael.Measure("read_latency") {
-    title = "Read latency"
-    statement = "Time spent serving a read."
-    scope = [ref.component("api")]
-    unit = "ms"
-}
 ael.Invariant("bounded_reads") {
     title = "Bounded reads"
-    statement = "Reads stay within budget."
+    statement = "Reads finish within 50 ms on a cold start."
     category = "budget"
     scope = [ref.component("api")]
-    bounds = [ael.Bound { measure = ref.measure("read_latency"), op = "<=", limit = 50, workload = "cold_start" }]
 }
 ael.Tradeoff("cache_vs_freshness") {
     title = "Cache versus freshness"
@@ -1163,7 +1156,6 @@ ael.Tradeoff("cache_vs_freshness") {
             item = ref.requirement("fast_reads")
             direction = "improves"
             explanation = "Avoids disk reads."
-            measures = [ref.measure("read_latency")]
         }
         ael.TradeoffSide {
             item = ref.requirement("fresh_reads")
@@ -1203,13 +1195,10 @@ ael.Tradeoff("cache_vs_freshness") {
             "## Components",
             "## Operations",
             "## Flows",
-            "## Measures",
             "[mode: pipeline]",
-            "[unit: ms]",
             "description: Falls back to disk on a miss.",
             "  - steps:\n    1. Decode request frame.\n    2. `operation.api::fetch` — Resolve record.",
             "## Rationale\n- `tradeoff.cache_vs_freshness`",
-            "    - measures: `measure.read_latency`",
         ],
         &["### Components", "### Operations", "### Flows", "\n\n\n"],
     );
@@ -1229,7 +1218,7 @@ ael.Tradeoff("cache_vs_freshness") {
         &[],
     );
 
-    // Single-root Interface & Invariant: qualified mechanism/category tags, labeled description and workload.
+    // Single-root Interface & Invariant: qualified mechanism/category tags, and labeled description.
     let iface_env = inspect(&mut engine, &["interface.wire"], ContextOptions::default());
     assert_md(
         &render::compact_context(&iface_env),
@@ -1247,8 +1236,7 @@ ael.Tradeoff("cache_vs_freshness") {
     assert_md(
         &render::compact_context(&inv_env),
         &[
-            "# Invariant `invariant.bounded_reads` [category: budget] — Bounded reads",
-            "- bounds: `measure.read_latency` <= 50 ms (workload: cold_start)",
+            "# Invariant `invariant.bounded_reads` [category: budget] — Bounded reads\n\nReads finish within 50 ms on a cold start.",
         ],
         &[],
     );
@@ -1287,7 +1275,7 @@ ael.Tradeoff("cache_vs_freshness") {
     assert_md(
         &trd_compact,
         &[
-            "# Tradeoff `tradeoff.cache_vs_freshness` — Cache versus freshness\n\nCache records in memory at the cost of explicit invalidation.\n\n- rationale: Hot keys dominate traffic.\n- via: `state.store::cache`\n- side `requirement.fast_reads` [improves]: Avoids disk reads.\n  - measures: `measure.read_latency`",
+            "# Tradeoff `tradeoff.cache_vs_freshness` — Cache versus freshness\n\nCache records in memory at the cost of explicit invalidation.\n\n- rationale: Hot keys dominate traffic.\n- via: `state.store::cache`\n- side `requirement.fast_reads` [improves]: Avoids disk reads.",
         ],
         &["## Rationale", "`rationale`:", "`via`:", "`side`"],
     );

@@ -4,7 +4,6 @@
 import type { ReactNode } from 'react';
 import { z } from 'zod';
 import {
-  Bound,
   ComponentForbid,
   ComponentUse,
   EffectSpec,
@@ -12,7 +11,7 @@ import {
   forbidTarget,
   useTarget,
 } from '../ael/schema';
-import { BoundExpr, Prose, Ref } from '../atoms';
+import { Prose, Ref } from '../atoms';
 import { EffectStamps, MonoList, NamedRows, RefList } from './layout';
 
 /** A reference anywhere in engine data; extension values may carry extra keys (`subtype`). */
@@ -80,17 +79,6 @@ const BY_FIELD: Record<string, (value: unknown) => ReactNode | undefined> = {
             </span>
           );
         })}
-      </span>
-    );
-  },
-  bounds: (value) => {
-    const bounds = z.array(Bound).safeParse(value);
-    if (!bounds.success) return undefined;
-    return (
-      <span className="flex flex-col gap-1.5">
-        {bounds.data.map((b) => (
-          <BoundExpr key={`${b.measure.id}${b.op}${b.limit}`} bound={b} />
-        ))}
       </span>
     );
   },

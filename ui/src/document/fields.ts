@@ -14,7 +14,6 @@ import {
   InterfaceSpec,
   InvariantSpec,
   type KindBody,
-  MeasureSpec,
   OperationSpec,
   RequirementSpec,
   StateSpec,
@@ -42,7 +41,6 @@ export const KIND_SPEC = {
   requirement: RequirementSpec,
   constraint: ConstraintSpec,
   invariant: InvariantSpec,
-  measure: MeasureSpec,
   component: ComponentSpec,
   interface: InterfaceSpec,
   state: StateSpec,
@@ -54,21 +52,18 @@ export const KIND_SPEC = {
 } as const satisfies Record<EntityKind, { shape: object }>;
 
 export const PLACEMENT: Placements = {
-  requirement: { bounds: 'table' },
+  requirement: {},
   constraint: {
     category: 'table',
     scope: 'table',
     holds_in: 'heading',
-    bounds: 'table',
   },
   invariant: {
     category: 'table',
     scope: 'table',
     holds_in: 'heading',
-    bounds: 'table',
     assumes: 'table',
   },
-  measure: { scope: 'table', unit: 'table' },
   component: {
     parent: 'table',
     external: 'table',
@@ -155,16 +150,14 @@ type DensityTable = {
  * promise too much.
  */
 export const DENSITY: DensityTable = {
-  requirement: { bounds: 'full' },
-  constraint: { category: 'full', scope: 'full', holds_in: 'headline', bounds: 'full' },
+  requirement: {},
+  constraint: { category: 'full', scope: 'full', holds_in: 'headline' },
   invariant: {
     category: 'full',
     scope: 'full',
     holds_in: 'headline',
-    bounds: 'full',
     assumes: 'full',
   },
-  measure: { scope: 'full', unit: 'full' },
   component: {
     parent: 'full',
     external: 'full',

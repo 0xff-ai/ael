@@ -1,2 +1,0 @@
-rule = "lint/unverified-measure"
-entity = "measure.latency"

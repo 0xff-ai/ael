@@ -31,8 +31,6 @@ pub enum ModelParseError {
     EmptyEntityId,
     #[error("invalid entity key '{input}': {reason}")]
     InvalidEntityKey { input: String, reason: &'static str },
-    #[error("bound limit must be finite, got `{0}`")]
-    NonFiniteFloat(String),
     #[error("regime must set at least one field")]
     EmptyRegime,
     #[error("regime field `{0}` must list at least one value")]
@@ -140,73 +138,6 @@ impl PartialEq<String> for EntityId {
     }
 }
 
-/// Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).
-#[derive(Debug, Clone, Copy, Serialize, derive_more::Display)]
-#[serde(transparent)]
-#[display("{_0}")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct FiniteF64(f64);
-
-impl FiniteF64 {
-    /// Construct a finite float, normalizing `-0.0` to `0.0`.
-    ///
-    /// # Errors
-    /// Returns [`ModelParseError::NonFiniteFloat`] if `value` is `NaN` or infinite.
-    pub fn new(value: f64) -> Result<Self, ModelParseError> {
-        if !value.is_finite() {
-            return Err(ModelParseError::NonFiniteFloat(value.to_string()));
-        }
-        Ok(Self(if value == 0.0 { 0.0 } else { value }))
-    }
-
-    /// Return the underlying finite `f64`.
-    #[must_use]
-    pub const fn get(self) -> f64 {
-        self.0
-    }
-}
-
-impl PartialEq for FiniteF64 {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.to_bits() == other.0.to_bits()
-    }
-}
-
-impl Eq for FiniteF64 {}
-
-impl PartialOrd for FiniteF64 {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for FiniteF64 {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.0.total_cmp(&other.0)
-    }
-}
-
-impl Hash for FiniteF64 {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.to_bits().hash(state);
-    }
-}
-
-impl TryFrom<f64> for FiniteF64 {
-    type Error = ModelParseError;
-
-    fn try_from(value: f64) -> Result<Self, Self::Error> {
-        Self::new(value)
-    }
-}
-
-impl<'de> Deserialize<'de> for FiniteF64 {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = f64::deserialize(deserializer)?;
-        Self::new(value).map_err(de::Error::custom)
-    }
-}
-
 /// Top-level ontology layer owning an [`EntityKind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum EntityLayer {
@@ -231,7 +162,7 @@ macro_rules! define_entities {
             }
         ),+ $(,)?
     ) => {
-        /// The 12 canonical entity kinds in AEL.
+        /// The 11 canonical entity kinds in AEL.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityKind {
@@ -242,12 +173,12 @@ macro_rules! define_entities {
         }
 
         impl EntityKind {
-            /// All 12 canonical entity kinds in display order.
-            pub const ALL: [Self; 12] = [$(Self::$variant),+];
+            /// All 11 canonical entity kinds in display order.
+            pub const ALL: [Self; 11] = [$(Self::$variant),+];
 
             /// Obligations whose last verifier is protected by the semantic diff gate.
             pub const OBLIGATIONS: &'static [Self] = &[
-                Self::Requirement, Self::Invariant, Self::Constraint, Self::Operation, Self::Measure,
+                Self::Requirement, Self::Invariant, Self::Constraint, Self::Operation,
             ];
 
             /// Canonical lowercase entity kind name (e.g. `"requirement"`, `"component"`).
@@ -303,7 +234,7 @@ macro_rules! define_entities {
             }
         }
 
-        /// Discriminated union of all 12 strongly typed core entity specifications.
+        /// Discriminated union of all 11 strongly typed core entity specifications.
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum EntityBody {
@@ -385,7 +316,7 @@ define_entities! {
         spec: RequirementSpec,
         accessor: as_requirement,
         layer: Intent,
-        fields: ["bounds"],
+        fields: [],
     },
     Constraint {
         name: "constraint",
@@ -395,7 +326,7 @@ define_entities! {
         spec: ConstraintSpec,
         accessor: as_constraint,
         layer: Intent,
-        fields: ["category", "scope", "holds_in", "bounds"],
+        fields: ["category", "scope", "holds_in"],
     },
     Invariant {
         name: "invariant",
@@ -405,17 +336,7 @@ define_entities! {
         spec: InvariantSpec,
         accessor: as_invariant,
         layer: Intent,
-        fields: ["category", "scope", "holds_in", "bounds", "assumes"],
-    },
-    Measure {
-        name: "measure",
-        schema: "Measure",
-        ref_alias: MeasureRef,
-        tag: MeasureTag,
-        spec: MeasureSpec,
-        accessor: as_measure,
-        layer: Intent,
-        fields: ["scope", "unit"],
+        fields: ["category", "scope", "holds_in", "assumes"],
     },
     Component {
         name: "component",
@@ -873,53 +794,6 @@ impl TryFrom<BTreeMap<String, Option<BTreeSet<String>>>> for Regime {
     }
 }
 
-/// Quantitative threshold bound to a canonical `Measure`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct Bound {
-    pub measure: MeasureRef,
-    pub op: BoundOp,
-    pub limit: FiniteF64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub workload: Option<String>,
-}
-
-impl Bound {
-    /// True iff `self` guarantees at least as tight a constraint as `before` on the same measure.
-    #[must_use]
-    pub fn is_at_least_as_tight_as(&self, before: &Self) -> bool {
-        if self.measure != before.measure {
-            return false;
-        }
-        // Narrowing workload scope (from global `None` to a specific workload) or switching workloads
-        // loosens the guarantee; widening from a specific workload to global `None` is stricter.
-        let workload_ok = match (&before.workload, &self.workload) {
-            (None, None) | (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (Some(prev_w), Some(next_w)) => prev_w == next_w,
-        };
-        if !workload_ok {
-            return false;
-        }
-
-        let next_lim = self.limit.get();
-        let prev_lim = before.limit.get();
-        match (before.op, self.op) {
-            (BoundOp::Le, BoundOp::Le | BoundOp::Lt | BoundOp::Eq) | (BoundOp::Lt, BoundOp::Lt) => {
-                next_lim <= prev_lim
-            }
-            (BoundOp::Lt, BoundOp::Le | BoundOp::Eq) => next_lim < prev_lim,
-            (BoundOp::Ge, BoundOp::Ge | BoundOp::Gt | BoundOp::Eq) | (BoundOp::Gt, BoundOp::Gt) => {
-                next_lim >= prev_lim
-            }
-            (BoundOp::Gt, BoundOp::Ge | BoundOp::Eq) => next_lim > prev_lim,
-            (BoundOp::Eq, BoundOp::Eq) => self.limit == before.limit,
-            _ => false,
-        }
-    }
-}
-
 /// Typed state-machine transition triggered by one or more `Operation`s.
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1152,20 +1026,12 @@ pub struct TradeoffSide {
     pub item: TradeoffItem,
     pub direction: TradeoffDirection,
     pub explanation: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub measures: Vec<MeasureRef>,
 }
 
 /// Typed body of a `Requirement` entity (`schema/ael/intent.k`).
-#[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct RequirementSpec {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub bounds: Vec<Bound>,
-}
+pub struct RequirementSpec {}
 
 /// Typed body of a `Constraint` entity (`schema/ael/intent.k`).
 #[serde_as]
@@ -1180,9 +1046,6 @@ pub struct ConstraintSpec {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub holds_in: BTreeSet<Regime>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub bounds: Vec<Bound>,
 }
 
 /// Typed body of an `Invariant` entity (`schema/ael/intent.k`).
@@ -1202,23 +1065,7 @@ pub struct InvariantSpec {
     pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub bounds: Vec<Bound>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub assumes: Vec<AssumptionRef>,
-}
-
-/// Typed body of a `Measure` entity (`schema/ael/intent.k`).
-#[serde_as]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MeasureSpec {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub scope: Vec<EntityKey>,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub unit: String,
 }
 
 define_ref_union! {
@@ -2099,17 +1946,6 @@ impl Entity {
         }
     }
 
-    /// Quantitative threshold bounds declared on a `Requirement`, `Constraint`, or `Invariant`.
-    #[must_use]
-    pub fn bounds(&self) -> &[Bound] {
-        match &self.body {
-            EntityBody::Requirement(r) => &r.bounds,
-            EntityBody::Constraint(c) => &c.bounds,
-            EntityBody::Invariant(i) => &i.bounds,
-            _ => &[],
-        }
-    }
-
     /// Collect all outgoing `(relation, target_key)` references from both typed core
     /// fields and repo-local [`Entity::extra`] extension fields.
     #[must_use]
@@ -2131,27 +1967,13 @@ impl Entity {
                 refs.push((rel.clone(), r.key()));
             }
         }
-        let push_bounds = |refs: &mut Vec<(EdgeRel, EntityKey)>, bounds: &[Bound]| {
-            for b in bounds {
-                refs.push((EdgeRel::Bounds, b.measure.key()));
-            }
-        };
-
         match &self.body {
-            EntityBody::Requirement(r) => {
-                push_bounds(&mut refs, &r.bounds);
-            }
             EntityBody::Constraint(c) => {
                 push_keys(&mut refs, EdgeRel::Scope, &c.scope);
-                push_bounds(&mut refs, &c.bounds);
             }
             EntityBody::Invariant(i) => {
                 push_keys(&mut refs, EdgeRel::Scope, &i.scope);
-                push_bounds(&mut refs, &i.bounds);
                 push_typed(&mut refs, EdgeRel::Assumes, &i.assumes);
-            }
-            EntityBody::Measure(m) => {
-                push_keys(&mut refs, EdgeRel::Scope, &m.scope);
             }
             EntityBody::Component(c) => {
                 if let Some(parent) = &c.parent {
@@ -2225,11 +2047,10 @@ impl Entity {
                 push_keys(&mut refs, EdgeRel::Via, &t.via);
                 for side in &t.sides {
                     refs.push((EdgeRel::Sides, side.item.key()));
-                    push_typed(&mut refs, EdgeRel::Sides, &side.measures);
                 }
                 push_typed(&mut refs, EdgeRel::Assumes, &t.assumes);
             }
-            EntityBody::Assumption(_) => {}
+            EntityBody::Requirement(_) | EntityBody::Assumption(_) => {}
         }
 
         for (field, value) in &self.extra {

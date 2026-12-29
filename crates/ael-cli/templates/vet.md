@@ -74,9 +74,6 @@ Clean: {{ clean.join(", ") }}
   - Claimed purpose: {{ purpose }}
 {%- endfor %}
 {{- facts::holds_in(claim.holds_in) }}
-{%- for bound in claim.bounds %}
-  - {{ super::format_bound_inline(bound, false) }}
-{%- endfor %}
 {%- for pre in claim.pre %}
   - Requires: {{ pre }}
 {%- endfor %}

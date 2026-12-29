@@ -9,10 +9,9 @@ use std::str::FromStr;
 
 use ael_kcl::{ONTOLOGY_FILES, PACK_FILES, load_ontology_reference};
 use ael_model::{
-    AssumptionStatus, BoundOp, ConcurrencyModel, Confidentiality, ConstraintCategory,
-    DataIntegrity, Effect, EntityKind, FlowMode, InvariantCategory, Mechanism, Persistence,
-    Privilege, StateAccess, StateForm, TradeoffDirection, VariantArray as _, VerifierKind,
-    Visibility,
+    AssumptionStatus, ConcurrencyModel, Confidentiality, ConstraintCategory, DataIntegrity, Effect,
+    EntityKind, FlowMode, InvariantCategory, Mechanism, Persistence, Privilege, StateAccess,
+    StateForm, TradeoffDirection, VariantArray as _, VerifierKind, Visibility,
 };
 use walkdir::WalkDir;
 
@@ -192,7 +191,6 @@ fn all_ontology_string_unions_match_ael_model_enums() {
     }
 
     check_named!("EntityKind", &EntityKind::ALL);
-    check_named!("BoundOp", BoundOp::VARIANTS);
     check_named!("ConstraintCategory", ConstraintCategory::VARIANTS);
     check_named!("InvariantCategory", InvariantCategory::VARIANTS);
     check_named!("Visibility", Visibility::VARIANTS);

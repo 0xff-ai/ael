@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::reference_ids;
 use crate::entity::{Effect, EntityKey, EntityKind, Regime};
-use crate::graph::{EdgeRel, Graph, ParsedBound};
+use crate::graph::{EdgeRel, Graph};
 use crate::views::dependency::DependencyDto;
 use crate::views::history::HistoryAssumption;
 use crate::views::map::CorpusStatus;
@@ -661,8 +661,6 @@ pub struct ScopedRuleDto {
     pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bounds: Vec<ParsedBound>,
 }
 
 /// Specificity level at which a rule applies to a file.

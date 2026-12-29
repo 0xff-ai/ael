@@ -8,7 +8,7 @@ use crate::entity::{
     ComponentForbid, ComponentUse, Effect, Entity, EntityKey, MergedImplBinding,
     MergedSecurityBinding,
 };
-use crate::graph::{ParsedBound, ParsedTradeoff};
+use crate::graph::ParsedTradeoff;
 use crate::{EdgeRel, EntityKind, ForbiddenOrigin, Graph, OpTransitiveClosure};
 
 /// Which entities to return around the requested roots.
@@ -208,7 +208,7 @@ impl ContextNeighborhood {
                     .map(|edge| &edge.src)
                     .chain(graph.outgoing(key).iter().map(|edge| &edge.dst));
                 for other in neighbors {
-                    if matches!(other.kind, EntityKind::Measure | EntityKind::Tradeoff) {
+                    if other.kind == EntityKind::Tradeoff {
                         non_peer_entities.insert(other.clone());
                         record_dist(&mut entity_distance, other, 2);
                         included.insert(other.clone());
@@ -314,9 +314,7 @@ impl ContextNeighborhood {
             }
             if key.kind == EntityKind::Tradeoff {
                 for edge in graph.outgoing(key) {
-                    if matches!(edge.rel, EdgeRel::Via | EdgeRel::Assumes)
-                        || (edge.rel == EdgeRel::Sides && edge.dst.kind == EntityKind::Measure)
-                    {
+                    if matches!(edge.rel, EdgeRel::Via | EdgeRel::Assumes) {
                         included.insert(edge.dst.clone());
                         record_dist(&mut entity_distance, &edge.dst, 2);
                     }
@@ -466,26 +464,6 @@ pub struct ContextEnvelope {
     pub snippets: Vec<CodeSnippet>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operation_footprints: Vec<OperationFootprint>,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::entity_key_map"
-    )]
-    #[cfg_attr(
-        feature = "schema",
-        schemars(with = "BTreeMap<String, Vec<ParsedBound>>")
-    )]
-    pub entity_bounds: BTreeMap<EntityKey, Vec<ParsedBound>>,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::entity_key_map"
-    )]
-    #[cfg_attr(
-        feature = "schema",
-        schemars(with = "BTreeMap<String, Vec<ParsedBound>>")
-    )]
-    pub measure_bounds: BTreeMap<EntityKey, Vec<ParsedBound>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tradeoffs: Vec<ParsedTradeoff>,
     #[serde(
@@ -543,8 +521,6 @@ impl ContextEnvelope {
         entities: Vec<Entity>,
         scope: ContextScope,
     ) -> Self {
-        let mut entity_bounds = BTreeMap::new();
-        let mut measure_bounds = BTreeMap::new();
         let mut tradeoffs = Vec::new();
         let mut component_deps = BTreeMap::new();
         let mut effective_forbids: BTreeMap<EntityKey, Vec<EffectiveForbid>> = BTreeMap::new();
@@ -559,18 +535,6 @@ impl ContextEnvelope {
                 security_bindings.insert(entity.key.clone(), b.clone());
             }
             match entity.key.kind {
-                EntityKind::Requirement | EntityKind::Invariant | EntityKind::Constraint => {
-                    let bounds = graph.bounds_for_entity(&entity.key);
-                    if !bounds.is_empty() {
-                        entity_bounds.insert(entity.key.clone(), bounds);
-                    }
-                }
-                EntityKind::Measure => {
-                    let bounds = graph.bounds_for_measure(&entity.key);
-                    if !bounds.is_empty() {
-                        measure_bounds.insert(entity.key.clone(), bounds);
-                    }
-                }
                 EntityKind::Tradeoff => {
                     if let Some(trd) = graph.tradeoff(&entity.key) {
                         tradeoffs.push(trd);
@@ -620,8 +584,6 @@ impl ContextEnvelope {
             roots,
             entities,
             scope,
-            entity_bounds,
-            measure_bounds,
             tradeoffs,
             component_deps,
             effective_forbids,

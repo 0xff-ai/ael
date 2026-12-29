@@ -10,7 +10,7 @@ use crate::entity::{
     CodeRef, ComponentSpec, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind,
     EntityLayer, Regime,
 };
-use crate::graph::{Graph, ParsedBound};
+use crate::graph::Graph;
 use crate::workspace::Workspace;
 
 /// Whether all available spec directories compiled successfully.
@@ -88,8 +88,6 @@ pub struct MapRule {
     pub holds_in: BTreeSet<Regime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bounds: Vec<ParsedBound>,
 }
 
 /// Effects an operation or flow forbids.
@@ -336,7 +334,6 @@ impl MapReport {
                 }
                 EntityBody::Constraint(spec) if included => {
                     map.constraints.push(MapRule::from_entity(
-                        graph,
                         entity,
                         spec.category.as_ref(),
                         compact_scope(&spec.scope, &roots),
@@ -351,7 +348,6 @@ impl MapReport {
                         map.local_invariants += 1;
                     } else if included {
                         map.invariants.push(MapRule::from_entity(
-                            graph,
                             entity,
                             spec.category.as_ref(),
                             compact_scope(&spec.scope, &roots),
@@ -415,7 +411,7 @@ impl MapComponent {
 }
 
 impl MapRule {
-    fn from_entity(graph: &Graph, entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
+    fn from_entity(entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
         Self {
             entity: entity.key.to_string(),
             category: category.to_owned(),
@@ -426,7 +422,6 @@ impl MapRule {
                 .as_invariant()
                 .map(|inv| reference_ids(&inv.assumes))
                 .unwrap_or_default(),
-            bounds: graph.bounds_for_entity(&entity.key),
             scope: scope
                 .iter()
                 .map(|key| {

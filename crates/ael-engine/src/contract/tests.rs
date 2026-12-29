@@ -628,17 +628,12 @@ ael.Assumption("storage") {
     title = "Stable medium", statement = "The device honors a sync."
     status = "challenged", if_broken = "A confirmed job can disappear."
 }
-ael.Measure("lag") {
-    title = "Lag", statement = "Time from sync to confirmation.", unit = "ms"
-    scope = [ref.component("tasks")]
-}
 ael.Invariant("durable") {
     title = "Durable", statement = "Confirm only after sync."
     description = "A receipt alone never confirms a job."
     scope = [ref.component("tasks")]
     holds_in = [Regime {confirm = ["synced"], mode = ["remote", "local"]}]
     assumes = [ref.assumption("storage")]
-    bounds = [ael.Bound { measure = ref.measure("lag"), op = "<=", limit = 20, workload = "single job" }]
 }
 ael.Invariant("recoverable") {
     title = "Recovery", statement = "Rebuild the queue on restart."
@@ -689,9 +684,6 @@ fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
             durable["holds_in"],
             serde_json::json!([{ "confirm": ["synced"], "mode": ["local", "remote"] }])
         );
-        assert_eq!(durable["bounds"][0]["measure"]["id"], "lag");
-        assert_eq!(durable["bounds"][0]["limit"], 20.0);
-        assert_eq!(durable["bounds"][0]["unit"], "ms");
         assert_eq!(wire["constraints"][0]["holds_in"][0]["mode"][0], "offline");
         assert_eq!(wire["assumptions"][0]["status"], "challenged");
         if path == "src/tasks.rs" {
@@ -728,20 +720,10 @@ ael.Operation(ref.component("storage"), "list") { title = "List", statement = "L
 impl.Bind(ref.component("storage").operation("put")) { code = [impl.symbol("put")] }
 impl.Bind(ref.component("storage").operation("list")) { code = [impl.symbol("list")] }
 
-ael.Measure("memory_allowance") {
-    title = "Memory allowance", statement = "Reported usage above limit.", unit = "bytes"
-    scope = [ref.component("api")]
-}
 ael.Invariant("bounded_memory") {
     title = "Bounded memory", statement = "Accepted writes stay within one allowance of the limit."
     description = "Applies only while eviction is enabled."
     scope = [ref.component("api")]
-    bounds = [ael.Bound {
-        measure = ref.measure("memory_allowance")
-        op = "<="
-        limit = 4096
-        workload = "fill to limit plus 100 KiB while evicting"
-    }]
 }
 ael.Component("api") {
     title = "API", statement = "Accepts jobs."

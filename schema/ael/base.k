@@ -1,14 +1,13 @@
-"""Core primitives include `Entity`, `Documented`, the `Ref` hierarchy, and `Bound`.
+"""Core primitives include `Entity`, `Documented`, and the `Ref` hierarchy.
 
 Every core entity inherits `Documented` and `Entity`. Use `import ael.ref` to build typed
 references. KCL checks their types and AEL checks that their targets exist.
 
 Write `.ael/` as the system is today. Git keeps the history, so edit or delete an entity once it stops being true.
 """
-import math
 
-# Canonical entity kind discriminator across the 12 core AEL kinds.
-type EntityKind = "requirement" | "constraint" | "invariant" | "measure" | "component" | "interface" | "state" | "operation" | "flow" | "decision" | "tradeoff" | "assumption"
+# Canonical entity kind discriminator across the 11 core AEL kinds.
+type EntityKind = "requirement" | "constraint" | "invariant" | "component" | "interface" | "state" | "operation" | "flow" | "decision" | "tradeoff" | "assumption"
 
 schema Ref:
     """Typed handle referencing an AEL entity by `(kind, id)`. Construct via `import ael.ref`."""
@@ -29,10 +28,6 @@ schema ConstraintRef(Ref):
 schema InvariantRef(Ref):
     """Ref to `Invariant` (`ref.invariant`)."""
     kind = "invariant"
-
-schema MeasureRef(Ref):
-    """Ref to `Measure` (`ref.measure`)."""
-    kind = "measure"
 
 schema InterfaceRef(Ref):
     """Ref to `Interface` (`ref.interface`)."""
@@ -78,23 +73,10 @@ schema ComponentRef(Ref):
         StateRef { id = "${id}::${slug}" }
     }
 
-# Relational comparison operator for `Bound` (`observed <op> limit`).
-type BoundOp = "<=" | "<" | ">=" | ">" | "=="
-
-schema Bound:
-    """Quantitative threshold linking a `Requirement`, `Constraint`, or `Invariant` to a `Measure`."""
-    measure: MeasureRef # Target `Measure` defining the unit (`ref.measure("<slug>")`).
-    op: BoundOp # Comparison operator (`observed <op> limit`).
-    limit: float | int # Finite numeric threshold in `Measure.unit`.
-    workload?: str # Benchmark profile, dataset size, or traffic mix qualifying this limit.
-
-    check:
-        math.isfinite(limit), "Bound limit must be finite"
-
 schema Documented:
     """Shared prose fields for `System`, `Entity`, and `Change`."""
     title: str # Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.
-    statement: str # One present-tense, active-voice sentence of 10 to 25 words. A `Requirement` names the outcome callers depend on, an `Invariant` the property upheld, a `Decision` the architectural choice, a `Component` its responsibility, and an `Operation` its effect and failure behavior. Mechanism belongs in `description`. Read the supporting code or source first.
+    statement: str # One present-tense, active-voice sentence of 10 to 25 words. A `Requirement` names the outcome callers depend on, an `Invariant` the property upheld, a `Decision` the architectural choice, a `Component` its responsibility, and an `Operation` its effect and failure behavior. Write a numeric limit here, with its unit or percentile and the load it applies to. Mechanism belongs in `description`. Read the supporting code or source first.
     description?: str # Ordering, enforcement points, edge cases, or mechanism that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.
     rationale?: str # Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).
 
@@ -103,7 +85,7 @@ schema Documented:
         len(statement) > 0, "statement must be non-empty"
 
 schema Entity(Documented):
-    """Base schema inherited by all 12 core AEL entity kinds (do not instantiate directly)."""
+    """Base schema inherited by all 11 core AEL entity kinds (do not instantiate directly)."""
     id: str # Stable canonical `snake_case` identifier, unique within its `kind`.
     kind: EntityKind # Fixed discriminator set automatically by each concrete entity schema.
     subtype?: str # Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.

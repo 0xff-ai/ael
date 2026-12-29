@@ -414,19 +414,10 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
 }
 
 #[test]
-fn context_projects_bounds_without_dangling_bindings() {
+fn context_projection_drops_bindings_of_excluded_entities() {
     let repo = TestRepo::non_git();
     let mut entities = vec![
         entity(json!({"kind": "component", "id": "root", "statement": "Root component."})),
-        entity(
-            json!({"kind": "measure", "id": "latency_p99", "unit": "ms", "statement": "Tail read latency."}),
-        ),
-        entity(json!({
-            "kind": "requirement",
-            "id": "fast_reads",
-            "statement": "Reads complete within 50ms at p99.",
-            "bounds": [{"measure": {"kind": "measure", "id": "latency_p99"}, "op": "<=", "limit": 50.0}]
-        })),
         entity(json!({
             "kind": "component",
             "id": "api",
@@ -451,40 +442,29 @@ fn context_projects_bounds_without_dangling_bindings() {
         key(EntityKind::Component, "root"),
         Privilege::Privileged,
     )];
-    let measured = |metric: &str, bench: String| ImplBinding {
+    let benchmarked = |req: &str, bench: String| ImplBinding {
         verifiers: vec![VerifierRef::File(FileRef::new(bench))],
-        ..empty_bind(EntityKind::Measure, metric)
+        ..empty_bind(EntityKind::Requirement, req)
     };
 
     for i in 0..12 {
-        let metric = format!("metric_{i:02}");
+        let slo = format!("slo_{i:02}");
         let peer = format!("peer_{i:02}");
         entities.extend([
             entity(json!({
-                "kind": "measure",
-                "id": metric,
-                "unit": "ms",
-                "scope": [{"kind": "component", "id": "root"}],
-                "statement": format!("Performance measure #{i}.")
-            })),
-            entity(json!({
                 "kind": "requirement",
-                "id": format!("req_{i:02}"),
-                "statement": format!("SLO requirement #{i}."),
-                "bounds": [{
-                    "measure": {"kind": "measure", "id": metric},
-                    "op": "<=",
-                    "limit": 100.0
-                }]
+                "id": slo,
+                "statement": format!("Request #{i} completes within 100 ms at p99.")
             })),
             entity(json!({
                 "kind": "component",
                 "id": peer,
                 "statement": format!("Peer component #{i}."),
-                "uses": [{"kind": "component", "id": "root"}]
+                "uses": [{"kind": "component", "id": "root"}],
+                "satisfies": [{"kind": "requirement", "id": slo}]
             })),
         ]);
-        impl_bindings.push(measured(&metric, format!("benches/m_{i:02}.rs")));
+        impl_bindings.push(benchmarked(&slo, format!("benches/slo_{i:02}.rs")));
         impl_bindings.push(bind_code(&peer, &[&format!("src/{peer}.rs")]));
         security_bindings.push(security_bind(
             key(EntityKind::Component, &peer),
@@ -502,14 +482,7 @@ fn context_projects_bounds_without_dangling_bindings() {
     let index = ael_langs::builtins().new_index();
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
 
-    // A targeted Requirement keeps its bounds; a targeted Interface keeps its file anchor.
-    let req = ctx(&bound, "requirement.fast_reads");
-    let bounds = &req.entity_bounds[&key(EntityKind::Requirement, "fast_reads")];
-    assert_eq!(bounds.len(), 1);
-    assert_eq!(
-        bounds[0].bound.measure,
-        key(EntityKind::Measure, "latency_p99")
-    );
+    // A targeted Interface keeps its file anchor.
     let iface = ctx(&bound, "interface.wire_proto");
     let iface_key = key(EntityKind::Interface, "wire_proto");
     assert!(present(&iface).contains(&iface_key));
@@ -532,7 +505,6 @@ fn context_projects_bounds_without_dangling_bindings() {
     let mut dangling: Vec<&EntityKey> = Vec::new();
     dangling.extend(env.impl_bindings.keys().filter(|k| !kept.contains(*k)));
     dangling.extend(env.security_bindings.keys().filter(|k| !kept.contains(*k)));
-    dangling.extend(env.measure_bounds.keys().filter(|k| !kept.contains(*k)));
     assert!(
         dangling.is_empty(),
         "dangling entries for excluded entities: {dangling:?}"

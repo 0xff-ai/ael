@@ -86,22 +86,6 @@ pub fn show(report: &ShowReport) -> String {
                         let _ = writeln!(out, "security.sanitizes: {encoded}");
                     }
                 }
-                if !detail.bounds.is_empty() {
-                    let _ = writeln!(out, "bounds_projection:");
-                    for b in &detail.bounds {
-                        let wl = b
-                            .bound
-                            .workload
-                            .as_deref()
-                            .map(|w| format!(" [workload: {w}]"))
-                            .unwrap_or_default();
-                        let _ = writeln!(
-                            out,
-                            "  - {} -> {} {} {}{}",
-                            b.owner, b.bound.measure, b.bound.op, b.bound.limit, wl
-                        );
-                    }
-                }
                 if !detail.tradeoffs.is_empty() {
                     let _ = writeln!(out, "tradeoffs:");
                     for trd in &detail.tradeoffs {

@@ -20,12 +20,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -94,7 +93,6 @@
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
-          "lint/unverified-measure",
           "lint/challenged-assumption",
           "lint/unused-regime-field",
           "index/manifest-rejected",
@@ -428,12 +426,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -1092,12 +1089,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -1226,7 +1222,6 @@
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
-          "lint/unverified-measure",
           "lint/challenged-assumption",
           "lint/unused-regime-field",
           "index/manifest-rejected",
@@ -1515,31 +1510,6 @@
       "AssumptionStatus": {
         "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
         "enum": ["active", "challenged"],
-        "type": "string"
-      },
-      "Bound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound to a canonical `Measure`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["measure", "op", "limit"],
-        "type": "object"
-      },
-      "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
-        "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
       "CodeRef": {
@@ -1866,12 +1836,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Constraint` entity (`schema/ael/intent.k`).",
         "properties": {
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/Bound"
-            },
-            "type": "array"
-          },
           "category": {
             "$ref": "#/$defs/ConstraintCategory"
           },
@@ -2062,7 +2026,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 12 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 11 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -2092,16 +2056,6 @@
               }
             },
             "required": ["Invariant"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "Measure": {
-                "$ref": "#/$defs/MeasureSpec"
-              }
-            },
-            "required": ["Measure"],
             "type": "object"
           },
           {
@@ -2205,12 +2159,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -2221,11 +2174,6 @@
           "assumption"
         ],
         "type": "string"
-      },
-      "FiniteF64": {
-        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
-        "format": "double",
-        "type": "number"
       },
       "FlowMode": {
         "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
@@ -2395,12 +2343,6 @@
             },
             "type": "array"
           },
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/Bound"
-            },
-            "type": "array"
-          },
           "category": {
             "$ref": "#/$defs/InvariantCategory",
             "default": "safety"
@@ -2421,39 +2363,6 @@
           }
         },
         "required": ["category"],
-        "type": "object"
-      },
-      "MeasureRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["measure"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "MeasureSpec": {
-        "additionalProperties": false,
-        "description": "Typed body of a `Measure` entity (`schema/ael/intent.k`).",
-        "properties": {
-          "scope": {
-            "items": {
-              "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "unit": {
-            "default": "",
-            "type": "string"
-          }
-        },
-        "required": ["unit"],
         "type": "object"
       },
       "Mechanism": {
@@ -2680,33 +2589,6 @@
         "required": ["component"],
         "type": "object"
       },
-      "ParsedBound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "owner": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "unit": {
-            "description": "Unit of the referenced measure, when it resolves in this graph.",
-            "type": ["string", "null"]
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["owner", "measure", "op", "limit"],
-        "type": "object"
-      },
       "ParsedTradeoff": {
         "additionalProperties": false,
         "description": "Structured projection of a timeless `Tradeoff` preserving grouped side bindings and citing decisions.",
@@ -2785,14 +2667,6 @@
       "RequirementSpec": {
         "additionalProperties": false,
         "description": "Typed body of a `Requirement` entity (`schema/ael/intent.k`).",
-        "properties": {
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/Bound"
-            },
-            "type": "array"
-          }
-        },
         "type": "object"
       },
       "ResolvedAnchor": {
@@ -3096,12 +2970,6 @@
           },
           "item": {
             "$ref": "#/$defs/TradeoffItem"
-          },
-          "measures": {
-            "items": {
-              "$ref": "#/$defs/MeasureRef"
-            },
-            "type": "array"
           }
         },
         "required": ["item", "direction", "explanation"],
@@ -3218,27 +3086,9 @@
         },
         "type": "array"
       },
-      "entity_bounds": {
-        "additionalProperties": {
-          "items": {
-            "$ref": "#/$defs/ParsedBound"
-          },
-          "type": "array"
-        },
-        "type": "object"
-      },
       "impl_bindings": {
         "additionalProperties": {
           "$ref": "#/$defs/MergedImplBinding"
-        },
-        "type": "object"
-      },
-      "measure_bounds": {
-        "additionalProperties": {
-          "items": {
-            "$ref": "#/$defs/ParsedBound"
-          },
-          "type": "array"
         },
         "type": "object"
       },
@@ -3386,12 +3236,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -4715,12 +4564,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -4904,7 +4752,6 @@
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
-          "lint/unverified-measure",
           "lint/challenged-assumption",
           "lint/unused-regime-field",
           "index/manifest-rejected",
@@ -5444,11 +5291,6 @@
         "enum": ["active", "challenged"],
         "type": "string"
       },
-      "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
-        "enum": ["<=", "<", ">=", ">", "=="],
-        "type": "string"
-      },
       "BoundVerifierDto": {
         "additionalProperties": false,
         "description": "Bound verifier projected onto a file's edit contract.",
@@ -5880,12 +5722,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -5901,11 +5742,6 @@
         "description": "Classification of a file or directory target in an [`EditContract`].",
         "enum": ["directory", "source", "test", "irrelevant", "other"],
         "type": "string"
-      },
-      "FiniteF64": {
-        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
-        "format": "double",
-        "type": "number"
       },
       "ForbidRuleDto": {
         "additionalProperties": false,
@@ -5985,21 +5821,6 @@
           "workspace_error"
         ],
         "type": "string"
-      },
-      "MeasureRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["measure"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
       },
       "ObservedImportersSummaryDto": {
         "additionalProperties": false,
@@ -6164,33 +5985,6 @@
         ],
         "type": "string"
       },
-      "ParsedBound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "owner": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "unit": {
-            "description": "Unit of the referenced measure, when it resolves in this graph.",
-            "type": ["string", "null"]
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["owner", "measure", "op", "limit"],
-        "type": "object"
-      },
       "PartOrigin": {
         "additionalProperties": false,
         "description": "A part can be named in `Use.parts`, called by an operation, or both.",
@@ -6248,12 +6042,6 @@
           "assumes": {
             "items": {
               "type": "string"
-            },
-            "type": "array"
-          },
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/ParsedBound"
             },
             "type": "array"
           },
@@ -6563,11 +6351,6 @@
         "enum": ["active", "challenged"],
         "type": "string"
       },
-      "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
-        "enum": ["<=", "<", ">=", ">", "=="],
-        "type": "string"
-      },
       "ChangeRelation": {
         "description": "Relationship between an active `Change` envelope and the target entity.",
         "enum": ["deprecated", "motivated_by", "waived"],
@@ -6607,12 +6390,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -6623,11 +6405,6 @@
           "assumption"
         ],
         "type": "string"
-      },
-      "FiniteF64": {
-        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
-        "format": "double",
-        "type": "number"
       },
       "GoverningDecision": {
         "additionalProperties": false,
@@ -6809,12 +6586,6 @@
             },
             "type": "array"
           },
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/ParsedBound"
-            },
-            "type": "array"
-          },
           "compile_errors": {
             "items": {
               "type": "string"
@@ -6942,48 +6713,6 @@
           "workspace_error"
         ],
         "type": "string"
-      },
-      "MeasureRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["measure"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "ParsedBound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "owner": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "unit": {
-            "description": "Unit of the referenced measure, when it resolves in this graph.",
-            "type": ["string", "null"]
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["owner", "measure", "op", "limit"],
-        "type": "object"
       },
       "ParsedTradeoff": {
         "additionalProperties": false,
@@ -7132,12 +6861,6 @@
           },
           "item": {
             "$ref": "#/$defs/TradeoffItem"
-          },
-          "measures": {
-            "items": {
-              "$ref": "#/$defs/MeasureRef"
-            },
-            "type": "array"
           }
         },
         "required": ["item", "direction", "explanation"],
@@ -7181,11 +6904,6 @@
         "enum": ["active", "challenged"],
         "type": "string"
       },
-      "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
-        "enum": ["<=", "<", ">=", ">", "=="],
-        "type": "string"
-      },
       "ChangeRelation": {
         "description": "Relationship between an active `Change` envelope and the target entity.",
         "enum": ["deprecated", "motivated_by", "waived"],
@@ -7225,12 +6943,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -7241,11 +6958,6 @@
           "assumption"
         ],
         "type": "string"
-      },
-      "FiniteF64": {
-        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
-        "format": "double",
-        "type": "number"
       },
       "GoverningDecision": {
         "additionalProperties": false,
@@ -7388,48 +7100,6 @@
         "required": ["kind", "id"],
         "type": "object"
       },
-      "MeasureRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["measure"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "ParsedBound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "owner": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "unit": {
-            "description": "Unit of the referenced measure, when it resolves in this graph.",
-            "type": ["string", "null"]
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["owner", "measure", "op", "limit"],
-        "type": "object"
-      },
       "ParsedTradeoff": {
         "additionalProperties": false,
         "description": "Structured projection of a timeless `Tradeoff` preserving grouped side bindings and citing decisions.",
@@ -7577,12 +7247,6 @@
           },
           "item": {
             "$ref": "#/$defs/TradeoffItem"
-          },
-          "measures": {
-            "items": {
-              "$ref": "#/$defs/MeasureRef"
-            },
-            "type": "array"
           }
         },
         "required": ["item", "direction", "explanation"],
@@ -7602,12 +7266,6 @@
       "assumptions": {
         "items": {
           "$ref": "#/$defs/HistoryAssumption"
-        },
-        "type": "array"
-      },
-      "bounds": {
-        "items": {
-          "$ref": "#/$defs/ParsedBound"
         },
         "type": "array"
       },
@@ -7702,11 +7360,6 @@
   },
   "MapReport": {
     "$defs": {
-      "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
-        "enum": ["<=", "<", ">=", ">", "=="],
-        "type": "string"
-      },
       "CorpusStatus": {
         "description": "Whether all available spec directories compiled successfully.",
         "enum": ["complete", "partial"],
@@ -7717,31 +7370,12 @@
         "enum": ["blocking", "allocates", "io", "unsafe"],
         "type": "string"
       },
-      "EntityId": {
-        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
-        "type": "string"
-      },
-      "EntityKey": {
-        "additionalProperties": false,
-        "description": "Stable canonical identifier for an entity across renames and file moves.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "$ref": "#/$defs/EntityKind"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -7752,11 +7386,6 @@
           "assumption"
         ],
         "type": "string"
-      },
-      "FiniteF64": {
-        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
-        "format": "double",
-        "type": "number"
       },
       "MapComponent": {
         "additionalProperties": false,
@@ -7928,12 +7557,6 @@
             },
             "type": "array"
           },
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/ParsedBound"
-            },
-            "type": "array"
-          },
           "category": {
             "type": "string"
           },
@@ -7965,48 +7588,6 @@
           }
         },
         "required": ["entity", "statement"],
-        "type": "object"
-      },
-      "MeasureRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["measure"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "ParsedBound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "owner": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "unit": {
-            "description": "Unit of the referenced measure, when it resolves in this graph.",
-            "type": ["string", "null"]
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["owner", "measure", "op", "limit"],
         "type": "object"
       },
       "Regime": {
@@ -8608,31 +8189,6 @@
         "enum": ["active", "challenged"],
         "type": "string"
       },
-      "Bound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound to a canonical `Measure`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["measure", "op", "limit"],
-        "type": "object"
-      },
-      "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
-        "enum": ["<=", "<", ">=", ">", "=="],
-        "type": "string"
-      },
       "CodeRef": {
         "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).",
         "oneOf": [
@@ -8957,12 +8513,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Constraint` entity (`schema/ael/intent.k`).",
         "properties": {
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/Bound"
-            },
-            "type": "array"
-          },
           "category": {
             "$ref": "#/$defs/ConstraintCategory"
           },
@@ -9015,27 +8565,9 @@
             },
             "type": "array"
           },
-          "entity_bounds": {
-            "additionalProperties": {
-              "items": {
-                "$ref": "#/$defs/ParsedBound"
-              },
-              "type": "array"
-            },
-            "type": "object"
-          },
           "impl_bindings": {
             "additionalProperties": {
               "$ref": "#/$defs/MergedImplBinding"
-            },
-            "type": "object"
-          },
-          "measure_bounds": {
-            "additionalProperties": {
-              "items": {
-                "$ref": "#/$defs/ParsedBound"
-              },
-              "type": "array"
             },
             "type": "object"
           },
@@ -9257,7 +8789,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 12 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 11 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -9287,16 +8819,6 @@
               }
             },
             "required": ["Invariant"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "Measure": {
-                "$ref": "#/$defs/MeasureSpec"
-              }
-            },
-            "required": ["Measure"],
             "type": "object"
           },
           {
@@ -9400,12 +8922,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -9416,11 +8937,6 @@
           "assumption"
         ],
         "type": "string"
-      },
-      "FiniteF64": {
-        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
-        "format": "double",
-        "type": "number"
       },
       "FlowMode": {
         "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
@@ -9590,12 +9106,6 @@
             },
             "type": "array"
           },
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/Bound"
-            },
-            "type": "array"
-          },
           "category": {
             "$ref": "#/$defs/InvariantCategory",
             "default": "safety"
@@ -9616,39 +9126,6 @@
           }
         },
         "required": ["category"],
-        "type": "object"
-      },
-      "MeasureRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["measure"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "MeasureSpec": {
-        "additionalProperties": false,
-        "description": "Typed body of a `Measure` entity (`schema/ael/intent.k`).",
-        "properties": {
-          "scope": {
-            "items": {
-              "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "unit": {
-            "default": "",
-            "type": "string"
-          }
-        },
-        "required": ["unit"],
         "type": "object"
       },
       "Mechanism": {
@@ -9875,33 +9352,6 @@
         "required": ["component"],
         "type": "object"
       },
-      "ParsedBound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "owner": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "unit": {
-            "description": "Unit of the referenced measure, when it resolves in this graph.",
-            "type": ["string", "null"]
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["owner", "measure", "op", "limit"],
-        "type": "object"
-      },
       "ParsedTradeoff": {
         "additionalProperties": false,
         "description": "Structured projection of a timeless `Tradeoff` preserving grouped side bindings and citing decisions.",
@@ -9980,14 +9430,6 @@
       "RequirementSpec": {
         "additionalProperties": false,
         "description": "Typed body of a `Requirement` entity (`schema/ael/intent.k`).",
-        "properties": {
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/Bound"
-            },
-            "type": "array"
-          }
-        },
         "type": "object"
       },
       "ResolvedAnchor": {
@@ -10291,12 +9733,6 @@
           },
           "item": {
             "$ref": "#/$defs/TradeoffItem"
-          },
-          "measures": {
-            "items": {
-              "$ref": "#/$defs/MeasureRef"
-            },
-            "type": "array"
           }
         },
         "required": ["item", "direction", "explanation"],
@@ -10921,12 +10357,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -11110,7 +10545,6 @@
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
-          "lint/unverified-measure",
           "lint/challenged-assumption",
           "lint/unused-regime-field",
           "index/manifest-rejected",
@@ -12381,31 +11815,6 @@
         "enum": ["active", "challenged"],
         "type": "string"
       },
-      "Bound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound to a canonical `Measure`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["measure", "op", "limit"],
-        "type": "object"
-      },
-      "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
-        "enum": ["<=", "<", ">=", ">", "=="],
-        "type": "string"
-      },
       "CodeRef": {
         "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).",
         "oneOf": [
@@ -12676,12 +12085,6 @@
         "additionalProperties": false,
         "description": "Typed body of a `Constraint` entity (`schema/ael/intent.k`).",
         "properties": {
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/Bound"
-            },
-            "type": "array"
-          },
           "category": {
             "$ref": "#/$defs/ConstraintCategory"
           },
@@ -12770,7 +12173,6 @@
         "anyOf": [
           {
             "enum": [
-              "bounds",
               "scope",
               "assumes",
               "parent",
@@ -12884,7 +12286,7 @@
         "type": "object"
       },
       "EntityBody": {
-        "description": "Discriminated union of all 12 strongly typed core entity specifications.",
+        "description": "Discriminated union of all 11 strongly typed core entity specifications.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -12914,16 +12316,6 @@
               }
             },
             "required": ["Invariant"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "Measure": {
-                "$ref": "#/$defs/MeasureSpec"
-              }
-            },
-            "required": ["Measure"],
             "type": "object"
           },
           {
@@ -13027,12 +12419,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -13043,11 +12434,6 @@
           "assumption"
         ],
         "type": "string"
-      },
-      "FiniteF64": {
-        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
-        "format": "double",
-        "type": "number"
       },
       "FlowMode": {
         "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
@@ -13217,12 +12603,6 @@
             },
             "type": "array"
           },
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/Bound"
-            },
-            "type": "array"
-          },
           "category": {
             "$ref": "#/$defs/InvariantCategory",
             "default": "safety"
@@ -13243,39 +12623,6 @@
           }
         },
         "required": ["category"],
-        "type": "object"
-      },
-      "MeasureRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["measure"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
-        "type": "object"
-      },
-      "MeasureSpec": {
-        "additionalProperties": false,
-        "description": "Typed body of a `Measure` entity (`schema/ael/intent.k`).",
-        "properties": {
-          "scope": {
-            "items": {
-              "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "unit": {
-            "default": "",
-            "type": "string"
-          }
-        },
-        "required": ["unit"],
         "type": "object"
       },
       "Mechanism": {
@@ -13375,33 +12722,6 @@
         "required": ["component"],
         "type": "object"
       },
-      "ParsedBound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "owner": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "unit": {
-            "description": "Unit of the referenced measure, when it resolves in this graph.",
-            "type": ["string", "null"]
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["owner", "measure", "op", "limit"],
-        "type": "object"
-      },
       "ParsedTradeoff": {
         "additionalProperties": false,
         "description": "Structured projection of a timeless `Tradeoff` preserving grouped side bindings and citing decisions.",
@@ -13480,26 +12800,12 @@
       "RequirementSpec": {
         "additionalProperties": false,
         "description": "Typed body of a `Requirement` entity (`schema/ael/intent.k`).",
-        "properties": {
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/Bound"
-            },
-            "type": "array"
-          }
-        },
         "type": "object"
       },
       "ShowEntityDetail": {
         "additionalProperties": false,
         "description": "Detailed entity projection returned inside `ShowReport::Query` and Workbench graph bundles.",
         "properties": {
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/ParsedBound"
-            },
-            "type": "array"
-          },
           "entity": {
             "$ref": "#/$defs/Entity"
           },
@@ -13843,12 +13149,6 @@
           },
           "item": {
             "$ref": "#/$defs/TradeoffItem"
-          },
-          "measures": {
-            "items": {
-              "$ref": "#/$defs/MeasureRef"
-            },
-            "type": "array"
           }
         },
         "required": ["item", "direction", "explanation"],
@@ -14057,11 +13357,6 @@
             "type": "object"
           }
         ]
-      },
-      "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
-        "enum": ["<=", "<", ">=", ">", "=="],
-        "type": "string"
       },
       "ComponentCohesionRow": {
         "additionalProperties": false,
@@ -14285,12 +13580,11 @@
         "type": "object"
       },
       "EntityKind": {
-        "description": "The 12 canonical entity kinds in AEL.",
+        "description": "The 11 canonical entity kinds in AEL.",
         "enum": [
           "requirement",
           "constraint",
           "invariant",
-          "measure",
           "component",
           "interface",
           "state",
@@ -14335,12 +13629,6 @@
           "assumes": {
             "items": {
               "$ref": "#/$defs/EntityKey"
-            },
-            "type": "array"
-          },
-          "bounds": {
-            "items": {
-              "$ref": "#/$defs/ParsedBound"
             },
             "type": "array"
           },
@@ -14399,7 +13687,6 @@
           "scope",
           "holds_in",
           "assumes",
-          "bounds",
           "pre",
           "post",
           "errors",
@@ -14423,11 +13710,6 @@
         "required": ["file", "claims"],
         "type": "object"
       },
-      "FiniteF64": {
-        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
-        "format": "double",
-        "type": "number"
-      },
       "GitHistoryStatus": {
         "additionalProperties": false,
         "description": "Availability and coverage metadata for Git behavioral analysis.",
@@ -14450,21 +13732,6 @@
           }
         },
         "required": ["git_available", "disabled", "shallow", "commits_scanned"],
-        "type": "object"
-      },
-      "MeasureRef": {
-        "additionalProperties": false,
-        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
-        "properties": {
-          "id": {
-            "$ref": "#/$defs/EntityId"
-          },
-          "kind": {
-            "enum": ["measure"],
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id"],
         "type": "object"
       },
       "MultiOwnedFile": {
@@ -14832,33 +14099,6 @@
           }
         },
         "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "ParsedBound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "owner": {
-            "$ref": "#/$defs/EntityKey"
-          },
-          "unit": {
-            "description": "Unit of the referenced measure, when it resolves in this graph.",
-            "type": ["string", "null"]
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["owner", "measure", "op", "limit"],
         "type": "object"
       },
       "ProdTestCoChangeRow": {

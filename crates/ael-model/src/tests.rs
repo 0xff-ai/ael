@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use rstest::rstest;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::entity::{FiniteF64, ModelParseError, UsePart};
+use crate::entity::{ModelParseError, UsePart};
 use crate::rules::RuleRunner;
 use crate::rules::taint::{FlowState, Taint, TaintSolver};
 use crate::*;
@@ -37,9 +37,6 @@ fn rinv(id: &str) -> Value {
 }
 fn rreq(id: &str) -> Value {
     r(K::Requirement, id)
-}
-fn rmsr(id: &str) -> Value {
-    r(K::Measure, id)
 }
 fn rtrd(id: &str) -> Value {
     r(K::Tradeoff, id)
@@ -220,13 +217,6 @@ impl Scn {
     fn req(self, id: &str, raw: Value) -> Self {
         self.entity(K::Requirement, id, raw)
     }
-    fn measure(self, id: &str, scope_cmp: &str, unit: &str) -> Self {
-        self.entity(
-            K::Measure,
-            id,
-            json!({ "statement": id, "scope": [rc(scope_cmp)], "unit": unit }),
-        )
-    }
     fn decision(self, id: &str, raw: Value) -> Self {
         self.entity(K::Decision, id, raw)
     }
@@ -386,20 +376,17 @@ fn sample_entities() -> BTreeMap<K, Entity> {
     let examples: BTreeMap<_, _> = [
         (K::Requirement, "req_durability", json!({
             "statement": "Committed writes survive crash", "description": "Durable writes", "rationale": "Customer SLA",
-            "bounds": [{ "measure": rmsr("p99_write"), "op": "<=", "limit": 10.5, "workload": "steady" }],
             "custom_tier": "gold"
         })),
         (K::Constraint, "con_linux", json!({
             "category": "platform", "statement": "Runs on Linux 6+", "scope": [rc("storage")],
-            "holds_in": [{ "mode": ["safe"] }],
-            "bounds": [{ "measure": rmsr("p99_write"), "op": "<", "limit": 20.0 }]
+            "holds_in": [{ "mode": ["safe"] }]
         })),
         (K::Invariant, "inv_wal", json!({
             "category": "safety", "statement": "WAL flushed before ack", "scope": [rc("storage")],
             "holds_in": [{ "mode": ["safe"] }],
-            "bounds": [{ "measure": rmsr("p99_write"), "op": "<=", "limit": 15.0 }], "assumes": [rasm("asm_fsync")]
+            "assumes": [rasm("asm_fsync")]
         })),
-        (K::Measure, "p99_write", json!({ "statement": "99th percentile write latency", "scope": [rc("storage")], "unit": "ms" })),
         (K::Component, "storage", json!({
             "parent": null, "external": false, "visibility": "public", "runtime": "tokio",
             "uses": [rc("fs")], "forbids": [rc("net")], "implements": [ri("kv_api")],
@@ -433,7 +420,7 @@ fn sample_entities() -> BTreeMap<K, Entity> {
         (K::Tradeoff, "durability_vs_latency", json!({
             "statement": "Stronger fsync per write", "rationale": "Group commit batching", "via": [rc("storage")],
             "sides": [
-                { "item": rinv("inv_wal"), "direction": "improves", "explanation": "Zero committed write loss", "measures": [rmsr("p99_write")] },
+                { "item": rinv("inv_wal"), "direction": "improves", "explanation": "Zero committed write loss" },
                 { "item": rreq("req_durability"), "direction": "degrades", "explanation": "Higher tail latency under burst" }
             ],
             "assumes": [rasm("asm_fsync")]
@@ -474,7 +461,6 @@ fn raw_maps_round_trip_every_kind_and_extension() {
         samples[&K::Requirement].headline(),
         Some("Committed writes survive crash")
     );
-    assert_eq!(samples[&K::Requirement].bounds().len(), 1);
     for kind in K::ALL {
         let conditional = matches!(kind, K::Constraint | K::Invariant);
         assert_eq!(samples[&kind].holds_in().len(), usize::from(conditional));
@@ -663,10 +649,6 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
         assert_eq!(round_trip::<CodeRef>(anchor.clone()), anchor);
     }
 
-    // `-0.0` normalizes to `0.0`.
-    assert_json_bytes(FiniteF64::new(0.125).unwrap(), "0.125");
-    assert_json_bytes(FiniteF64::new(-0.0).unwrap(), "0.0");
-
     // Key maps serialize as `kind.id` strings.
     #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
     struct ByEntity {
@@ -754,9 +736,6 @@ fn domain_types_reject_invalid_values() {
     assert!(Entity::from_raw_map(bad_op.as_object().unwrap().clone()).is_err());
 
     assert!(EntityId::new("").is_err());
-    assert!(FiniteF64::new(f64::NAN).is_err());
-    assert!(FiniteF64::new(f64::INFINITY).is_err());
-    assert_eq!(FiniteF64::new(-0.0).unwrap(), FiniteF64::new(0.0).unwrap());
 
     assert!(Visibility::Internal.is_narrower_than(Visibility::Public));
     assert!(!Visibility::Public.is_narrower_than(Visibility::Internal));
@@ -890,18 +869,17 @@ fn transitive_closure_handles_diamonds_and_cycles() {
 }
 
 #[test]
-fn bounds_tradeoffs_and_graph_queries() {
+fn tradeoffs_and_graph_queries() {
     let g = Scn::new()
         .cmp("engine")
         .cmp_with("worker", json!({ "parent": rc("engine") }))
         .cmp_with("postgres", json!({ "external": true }))
-        .measure("p99", "engine", "ms")
-        .req("low_latency", json!({ "statement": "Fast responses", "bounds": [{ "measure": rmsr("p99"), "op": "<=", "limit": 5.0 }] }))
+        .req("low_latency", json!({ "statement": "Fast responses" }))
         .inv("strict_durability", "consistency", &["engine"])
         .tradeoff("lat_vs_dur", json!({
             "statement": "Batch fsync", "rationale": "Group commit", "via": [rc("engine")],
             "sides": [
-                { "item": rreq("low_latency"), "direction": "improves", "explanation": "Amortizes disk sync", "measures": [rmsr("p99")] },
+                { "item": rreq("low_latency"), "direction": "improves", "explanation": "Amortizes disk sync" },
                 { "item": rinv("strict_durability"), "direction": "degrades", "explanation": "Window before sync" }
             ]
         }))
@@ -918,14 +896,17 @@ fn bounds_tradeoffs_and_graph_queries() {
             .collect::<Vec<_>>(),
         vec!["engine"]
     );
-    assert_eq!(g.bounds_for_measure(&key(K::Measure, "p99")).len(), 1);
     let trd = g
         .tradeoff(&key(K::Tradeoff, "lat_vs_dur"))
         .expect("parsed tradeoff");
     assert_eq!(trd.citing_decisions, vec![key(K::Decision, "dec_batch")]);
     assert_eq!(trd.statement, "Batch fsync");
     assert_eq!(trd.rationale.as_deref(), Some("Group commit"));
-    assert_eq!(g.tradeoffs_involving(&key(K::Measure, "p99")).len(), 1);
+    assert_eq!(
+        g.tradeoffs_involving(&key(K::Requirement, "low_latency"))
+            .len(),
+        1
+    );
     let worker_decs = g.decisions_for(&key(K::Component, "worker"));
     assert_eq!(worker_decs.len(), 1);
     assert_eq!(worker_decs[0].key, key(K::Decision, "dec_batch"));
@@ -1029,38 +1010,6 @@ fn call_state_access_and_lint_checks() {
             .iter()
             .filter(|d| d.rule.category() == RuleCategory::Lint)
             .all(|d| d.severity == Severity::Warning)
-    );
-}
-
-#[test]
-fn lint_unverified_measure_flags_only_bounded_measures_without_verifiers() {
-    let g = Scn::new()
-        .cmp("api")
-        .cmp_with("gateway", json!({ "satisfies": [rreq("slo")] }))
-        .measure("obs_count", "api", "count")
-        .measure("p99_ms", "api", "ms")
-        .measure("qps", "api", "req/s")
-        .req(
-            "slo",
-            json!({
-                "bounds": [
-                    { "measure": rmsr("p99_ms"), "op": "<=", "limit": 200 },
-                    { "measure": rmsr("qps"), "op": ">=", "limit": 1000 }
-                ]
-            }),
-        )
-        .impl_bind(ibind(
-            K::Measure,
-            "qps",
-            &[],
-            vec![],
-            vec![VerifierRef::Symbol(SymbolRef::new("bench_qps"))],
-        ))
-        .build();
-
-    assert_eq!(
-        g.entities_with(Rule::LintUnverifiedMeasure),
-        vec!["measure.p99_ms"]
     );
 }
 
@@ -2062,66 +2011,6 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
     }
 }
 
-#[test]
-fn diff_bounds_loosening_and_tightening() {
-    let build_bounds = |specs: &[&str]| {
-        let bounds: Vec<Value> = specs
-            .iter()
-            .map(|spec| {
-                let (expr, workload) = spec
-                    .split_once('@')
-                    .map_or((*spec, None), |(e, w)| (e, Some(w)));
-                let (op, limit) = expr.split_once(' ').unwrap();
-                let mut obj = Map::new();
-                obj.insert("measure".to_string(), rmsr("p99_latency"));
-                obj.insert("op".to_string(), json!(op));
-                obj.insert("limit".to_string(), json!(limit.parse::<f64>().unwrap()));
-                if let Some(w) = workload {
-                    obj.insert("workload".to_string(), json!(w));
-                }
-                Value::Object(obj)
-            })
-            .collect();
-        Scn::new()
-            .cmp("api")
-            .measure("p99_latency", "api", "ms")
-            .req(
-                "latency_sla",
-                json!({ "statement": "SLA", "bounds": bounds }),
-            )
-            .build()
-    };
-
-    for (name, before, after, want_breaking) in [
-        ("remove_bound", &["<= 300"][..], &[][..], true),
-        ("add_bound", &[], &["<= 300"], false),
-        (
-            "add_second",
-            &["<= 300"],
-            &["<= 300", ">= 99.9@steady"],
-            false,
-        ),
-        ("upper_loosen", &["<= 300"], &["<= 3000"], true),
-        ("upper_tighten", &["<= 300"], &["<= 200"], false),
-        ("upper_op_relax", &["< 300"], &["<= 300"], true),
-        ("upper_op_tighten", &["<= 300"], &["< 300"], false),
-        ("lower_loosen", &[">= 99.9"], &[">= 99.0"], true),
-        ("lower_tighten", &[">= 99.9"], &[">= 99.99"], false),
-        ("lower_op_relax", &["> 100"], &[">= 100"], true),
-        ("eq_op_relax", &["== 1"], &["<= 1"], true),
-        ("workload_narrow", &["<= 300"], &["<= 300@peak"], true),
-        ("workload_widen", &["<= 300@peak"], &["<= 300"], false),
-    ] {
-        let diff = build_bounds(before).diff(&build_bounds(after), &[]);
-        let want = if want_breaking {
-            BTreeSet::from([("requirement.latency_sla".to_string(), "bounds".to_string())])
-        } else {
-            BTreeSet::new()
-        };
-        assert_eq!(breaking_field_set(&diff), want, "{name}");
-    }
-}
-
 #[rstest]
 #[case::no_fields(json!({}), ModelParseError::EmptyRegime)]
 #[case::only_unset_fields(json!({ "mode": null }), ModelParseError::EmptyRegime)]
@@ -2289,7 +2178,7 @@ fn challenged_assumptions_and_apply_waivers() {
     chg.motivated_by = vec![asm_old];
     chg.waivers = vec![
         waiver(WR::Rule(Rule::ArchForbiddenDep), vec![caller.clone()]),
-        waiver(WR::Rule(Rule::LintUnverifiedMeasure), vec![caller.clone()]),
+        waiver(WR::Rule(Rule::LintOrphanRequirement), vec![caller.clone()]),
         waiver(WR::Rule(Rule::SpecUnresolvedRef), vec![caller.clone()]),
     ];
 
@@ -2320,7 +2209,7 @@ fn challenged_assumptions_and_apply_waivers() {
         report
             .unused_waivers
             .iter()
-            .any(|u| u.rule == WR::Rule(Rule::LintUnverifiedMeasure))
+            .any(|u| u.rule == WR::Rule(Rule::LintOrphanRequirement))
     );
 
     // Canonical `Workspace::new` static validation emits unaddressed challenged assumptions and
@@ -3036,20 +2925,18 @@ fn statement_edits_route_to_contract_text_changes_while_structural_weakening_bre
 }
 
 #[test]
-fn declared_gap_leaves_the_bounded_measure_and_verifier_count_independent() {
+fn declared_gap_silences_the_lint_without_counting_as_a_verifier() {
     let mut binding = ibind(K::Invariant, "latency", &[], vec![], vec![]);
     binding.gaps.push(crate::entity::Gap {
         reason: "No tail latency sample".into(),
     });
     let graph = Scn::new()
         .cmp("api")
-        .measure("p99", "api", "ms")
         .entity(
             K::Invariant,
             "latency",
             json!({
-                "category":"safety", "scope":[rc("api")],
-                "bounds":[{"measure":rmsr("p99"),"op":"<=","limit":200}]
+                "category":"safety", "scope":[rc("api")]
             }),
         )
         .impl_bind(binding)
@@ -3061,10 +2948,6 @@ fn declared_gap_leaves_the_bounded_measure_and_verifier_count_independent() {
         graph
             .entities_with(Rule::LintUnverifiedInvariant)
             .is_empty()
-    );
-    assert_eq!(
-        graph.entities_with(Rule::LintUnverifiedMeasure),
-        ["measure.p99"]
     );
 }
 

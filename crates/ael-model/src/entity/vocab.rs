@@ -499,43 +499,6 @@ pub enum VerifierKind {
     File,
 }
 
-/// Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum BoundOp {
-    #[serde(rename = "<=")]
-    #[strum(serialize = "<=")]
-    Le,
-    #[serde(rename = "<")]
-    #[strum(serialize = "<")]
-    Lt,
-    #[serde(rename = ">=")]
-    #[strum(serialize = ">=")]
-    Ge,
-    #[serde(rename = ">")]
-    #[strum(serialize = ">")]
-    Gt,
-    #[serde(rename = "==")]
-    #[strum(serialize = "==")]
-    Eq,
-}
-
 /// Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.
 #[derive(
     Debug,

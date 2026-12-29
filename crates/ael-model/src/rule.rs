@@ -94,7 +94,7 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 34] = [$(Self::$variant),+];
+            pub const ALL: [Self; 33] = [$(Self::$variant),+];
 
             /// Canonical human-readable rule slug (e.g. `"arch/visibility"`).
             #[must_use]
@@ -347,13 +347,6 @@ define_rules! {
         statement: "Fires when a `safety` or `security` invariant has neither `verifiers` nor `gaps` in any `impl.Bind`.",
         fix: "Attach at least one verifier via `impl.Bind(ref.invariant(\"<id>\")) { verifiers = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the safety/security `Invariant`, or document the missing coverage with `gaps = [impl.Gap { reason = \"...\" }]`.",
         escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
-    },
-    LintUnverifiedMeasure => {
-        slug: "lint/unverified-measure",
-        category: Lint,
-        statement: "Fires when a `Measure` that a quantitative bound refers to has no `verifiers` entry in any `impl.Bind`.",
-        fix: "Attach at least one benchmark or other verifier via `impl.Bind(ref.measure(\"<id>\")) { verifiers = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the bounded `Measure`.",
-        escalate: "Escalate if the quantitative bound or measurement strategy should be reconsidered.",
     },
     LintChallengedAssumption => {
         slug: "lint/challenged-assumption",
