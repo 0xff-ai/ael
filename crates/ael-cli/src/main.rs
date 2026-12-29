@@ -647,8 +647,14 @@ fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
     }
     let (root, cwd) = if let Some(root) = cli.root.take() {
         let base = std::path::absolute(&root)?;
-        base.metadata()
+        let meta = base
+            .metadata()
             .with_context(|| format!("reading --root {}", root.display()))?;
+        anyhow::ensure!(
+            meta.is_dir(),
+            "--root {} is not a directory",
+            root.display()
+        );
         (root, base)
     } else {
         let cwd = std::env::current_dir()?;

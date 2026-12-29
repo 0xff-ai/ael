@@ -5349,6 +5349,26 @@ fn check_internal_error_uses_software_exit_code() {
 }
 
 #[test]
+fn root_that_is_a_file_is_a_usage_error() {
+    let repo = portable_repo();
+    let file = repo.path("Cargo.toml");
+    for command in ["check", "map", "scan", "doctor"] {
+        let out = ael!(
+            &repo,
+            "--no-daemon",
+            "--root",
+            file.to_str().unwrap(),
+            command
+        )
+        .exits(2);
+        assert!(
+            out.stderr().contains("is not a directory"),
+            "{command}: {out}"
+        );
+    }
+}
+
+#[test]
 fn root_that_does_not_exist_is_a_usage_error() {
     let repo = portable_repo();
     let missing = repo.path("missing");
