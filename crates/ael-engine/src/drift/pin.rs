@@ -609,6 +609,7 @@ impl<'a> PinVerifier<'a> {
         let mut groups = SignatureGroups::default();
 
         self.report_renamed_entities();
+        self.report_unknown_entities(pin);
         let renamed: BTreeSet<EntityKey> = self.renamed.values().cloned().collect();
         for entity in graph.entities.values() {
             let entity_key = &entity.key;
@@ -703,6 +704,20 @@ impl<'a> PinVerifier<'a> {
             Rule::PinNeedsUpdate,
             format!(
                 "`{PINS_REL_PATH}` has {count} {entries} under the old ID of an operation or state, such as `{old}` for `{new}`. AEL does not compare them with the code. Run `ael pin` to rename them, and review the hashes it lists as updated."
+            ),
+        ));
+    }
+
+    fn report_unknown_entities(&mut self, pin: &Pinfile) {
+        let Some(example) = pin.unknown_entities.first() else {
+            return;
+        };
+        let count = pin.unknown_entities.len();
+        let entries = if count == 1 { "entry" } else { "entries" };
+        self.diagnostics.push(Diagnostic::new(
+            Rule::PinNeedsUpdate,
+            format!(
+                "`{PINS_REL_PATH}` has {count} {entries} for a kind of entity that this version of AEL does not have, such as `{example}`. AEL does not compare them with the code. Run `ael pin` to remove them."
             ),
         ));
     }

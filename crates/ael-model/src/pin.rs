@@ -1,12 +1,12 @@
 //! Pure structural pinfile data model (`.ael/ael.pins`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
 
 use crate::Graph;
-use crate::entity::{EntityKey, SymbolRef};
+use crate::entity::{EntityKey, ModelParseError, SymbolRef};
 
 /// Fingerprint algorithms supported by this reader. The wire retains unknown versions
 /// so callers can diagnose unsupported pinfiles separately from malformed JSON.
@@ -46,12 +46,45 @@ const fn default_pin_scheme() -> u32 {
 /// Canonical `.ael/ael.pins` structural fingerprint snapshot (BLAKE3 digests).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "WirePinfile")]
 pub struct Pinfile {
-    #[serde(default = "default_pin_scheme")]
     pub scheme: u32,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
     pub entities: BTreeMap<EntityKey, PinnedEntity>,
+    /// Keys of the entries that were read and whose entity kind this version of AEL does not have,
+    /// such as `constraint.old`. No spec can declare such an entity, so nothing compares the entry
+    /// with the code, and writing the pinfile drops it.
+    #[serde(skip)]
+    pub unknown_entities: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct WirePinfile {
+    #[serde(default = "default_pin_scheme")]
+    scheme: u32,
+    #[serde(default)]
+    entities: BTreeMap<String, PinnedEntity>,
+}
+
+impl TryFrom<WirePinfile> for Pinfile {
+    type Error = ModelParseError;
+
+    fn try_from(wire: WirePinfile) -> Result<Self, Self::Error> {
+        let mut pin = Self::with_scheme(wire.scheme);
+        for (key, entry) in wire.entities {
+            match key.parse() {
+                Ok(key) => {
+                    pin.entities.insert(key, entry);
+                }
+                Err(ModelParseError::UnknownEnumValue { .. }) => {
+                    pin.unknown_entities.insert(key);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(pin)
+    }
 }
 
 impl Default for Pinfile {
@@ -77,6 +110,7 @@ impl Pinfile {
         Self {
             scheme,
             entities: BTreeMap::new(),
+            unknown_entities: BTreeSet::new(),
         }
     }
 
