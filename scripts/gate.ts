@@ -351,6 +351,7 @@ function runCi(root: string, opts: CiOptions): void {
     ['bun', 'run', '--cwd', 'ui', 'test', '--', '--project', 'live', '--project', 'wasi'],
     root,
   );
+  runInherited(['bun', 'run', '--cwd', 'ui', 'test:browser'], root);
 
   if (opts.e2e) {
     console.log('==> ui playwright e2e');

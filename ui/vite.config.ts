@@ -3,9 +3,15 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { playwright } from '@vitest/browser-playwright';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vite';
-import { LIVE_TESTS, UNIT_TEST_CONFIG, WASI_TESTS } from './scripts/vitestProjects.ts';
+import {
+  BROWSER_TESTS,
+  LIVE_TESTS,
+  UNIT_TEST_CONFIG,
+  WASI_TESTS,
+} from './scripts/vitestProjects.ts';
 
 // Extra allowed hosts for dev/preview (for example, `VITE_ALLOWED_HOSTS=.ts.net`).
 const allowedHosts = (process.env.VITE_ALLOWED_HOSTS ?? '')
@@ -122,6 +128,22 @@ export default defineConfig({
         },
       },
       { extends: true, test: { name: 'wasi', include: [...WASI_TESTS] } },
+      {
+        extends: true,
+        test: {
+          name: 'browser',
+          include: [...BROWSER_TESTS],
+          // A failing `expect.element` retries for this long.
+          testTimeout: 10_000,
+          browser: {
+            enabled: true,
+            headless: true,
+            screenshotFailures: false,
+            provider: playwright(),
+            instances: [{ browser: 'chromium' }],
+          },
+        },
+      },
     ],
   },
 });
