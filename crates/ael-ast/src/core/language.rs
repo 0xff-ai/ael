@@ -58,7 +58,7 @@ pub enum Impact {
     All,
 }
 
-/// Per-language delta passed to [`Language::impact_since`].
+/// Per-language delta passed to [`impact_since`].
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct LanguageDelta {
     pub files: BTreeMap<RepoPath, FileChange>,
