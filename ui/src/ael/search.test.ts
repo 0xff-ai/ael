@@ -28,10 +28,10 @@ describe('shellSearch', () => {
     ['spot', 'not a key'],
   ])('drops an invalid %s instead of failing the route', (field, value) => {
     const parsed = shellSearch.parse({
-      at: 'state.ael_engine::engine_session',
+      at: 'state.engine_session',
       [field]: value,
     });
-    expect(parsed).toEqual(field === 'at' ? {} : { at: 'state.ael_engine::engine_session' });
+    expect(parsed).toEqual(field === 'at' ? {} : { at: 'state.engine_session' });
   });
 });
 

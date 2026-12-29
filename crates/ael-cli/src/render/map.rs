@@ -152,7 +152,7 @@ mod tests {
             entity(json!({
                 "kind": "operation",
                 "id": "match_route",
-                "component": component_ref("router"),
+                "owner": component_ref("router"),
                 "effects": {"forbids": ["io"]}
             })),
             entity(json!({
@@ -191,7 +191,7 @@ mod tests {
         let mut op = entity(json!({
             "kind": "operation",
             "id": "authenticate",
-            "component": component_ref("auth_middleware"),
+            "owner": component_ref("auth_middleware"),
             "statement": "Authenticate incoming requests."
         }));
         op.loc = Some(SourceLoc {

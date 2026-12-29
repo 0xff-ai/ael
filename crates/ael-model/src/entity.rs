@@ -373,7 +373,7 @@ define_entities! {
         accessor: as_state,
         layer: Architecture,
         fields: [
-            "component", "access", "derived_from", "guarantees", "phases",
+            "owner", "access", "derived_from", "guarantees", "phases",
             "transitions", "preserves",
         ],
     },
@@ -386,7 +386,7 @@ define_entities! {
         accessor: as_operation,
         layer: Behavior,
         fields: [
-            "component", "exposed_on", "calls", "effects",
+            "owner", "exposed_on", "calls", "effects",
             "reads", "writes", "pre", "post", "errors",
             "satisfies", "preserves",
         ],
@@ -1305,7 +1305,7 @@ impl StateGuarantees {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StateSpec {
-    pub component: ComponentRef,
+    pub owner: ComponentRef,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub access: StateAccess,
@@ -1329,7 +1329,7 @@ pub struct StateSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OperationSpec {
-    pub component: ComponentRef,
+    pub owner: ComponentRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub exposed_on: Option<InterfaceRef>,
@@ -1823,6 +1823,16 @@ impl Entity {
         (!self.statement.is_empty()).then_some(self.statement.as_str())
     }
 
+    /// Component that owns this `Operation` or `State`. `None` for every other kind.
+    #[must_use]
+    pub const fn owner(&self) -> Option<&ComponentRef> {
+        match &self.body {
+            EntityBody::Operation(operation) => Some(&operation.owner),
+            EntityBody::State(state) => Some(&state.owner),
+            _ => None,
+        }
+    }
+
     /// Regimes in which this `Invariant` holds; any one is enough. Empty if it always holds, and
     /// for every other kind.
     #[must_use]
@@ -1881,7 +1891,7 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Preserves, &i.preserves);
             }
             EntityBody::State(s) => {
-                refs.push((EdgeRel::Component, s.component.key()));
+                refs.push((EdgeRel::Owner, s.owner.key()));
                 if let Some(derived) = &s.derived_from {
                     refs.push((EdgeRel::DerivedFrom, derived.key()));
                 }
@@ -1891,7 +1901,7 @@ impl Entity {
                 push_typed(&mut refs, EdgeRel::Preserves, &s.preserves);
             }
             EntityBody::Operation(o) => {
-                refs.push((EdgeRel::Component, o.component.key()));
+                refs.push((EdgeRel::Owner, o.owner.key()));
                 if let Some(iface) = &o.exposed_on {
                     refs.push((EdgeRel::ExposedOn, iface.key()));
                 }

@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::render::{
     DetailItem, code_fence_lang, code_list, format_component_forbid_inline,
     format_component_use_inline, format_direct_and_transitive, holds_in_detail, kind_label,
-    tradeoff_details,
+    owner_tag, tradeoff_details,
 };
 use ael_engine::{AnchorPinKind, ContextEnvelope, UnresolvedAnchor};
 use ael_model::views::{CodeSnippet, OperationFootprint, ResolvedAnchor};
@@ -189,6 +189,11 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         ));
     }
 
+    // The compact view lists the owner among the direct relations of the root.
+    let owner = |entity: &Entity| match neighborhood {
+        Some(_) => String::new(),
+        None => owner_tag(entity),
+    };
     let row = |entity: &Entity, tag: &str, mut details: Vec<DetailItem>| {
         let is_root = root_set.contains(&entity.key);
         let normalized_title = ael_model::views::one_line(&entity.title);
@@ -525,7 +530,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
             }
             append_security(&st.key, &mut details);
             append_extra_fields(&st.extra, &[], &mut details);
-            row(st, "", details)
+            row(st, &owner(st), details)
         })
         .collect();
 
@@ -614,7 +619,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                 }
             }
             append_extra_fields(&op.extra, &[], &mut details);
-            row(op, "", details)
+            row(op, &owner(op), details)
         })
         .collect();
 

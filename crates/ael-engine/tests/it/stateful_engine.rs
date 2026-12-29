@@ -148,7 +148,8 @@ ael.Component("secret") {{
     title = "Secret"
     statement = "Restricted internal helpers."
 }}
-ael.Operation(ref.Component("api"), "handle") {{
+ael.Operation("handle") {{
+    owner = ref.Component("api")
     title = "Handle"
     statement = "Handles a single request."
     preserves = [ref.Invariant("guard")]
@@ -162,7 +163,7 @@ ael.Invariant("guard") {{
 impl.Bind(ref.Component("api")) {{ code = [impl.Glob("crates/api/**")] }}
 impl.Bind(ref.Component("public")) {{ code = [impl.Glob("{public_glob}")] }}
 impl.Bind(ref.Component("secret")) {{ code = [impl.Glob("crates/secret/**")] }}
-impl.Bind(ref.Component("api").operation("handle")) {{
+impl.Bind(ref.Operation("handle")) {{
     code = [impl.Symbol("handle")]
 }}
 impl.Bind(ref.Invariant("guard")) {{

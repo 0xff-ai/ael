@@ -15,7 +15,7 @@ const detail = (graph: typeof self, key: string) => {
 
 describe('relationGroups', () => {
   it('reads outgoing edges with active verbs and incoming ones with passive phrases', () => {
-    const verbs = relationGroups(detail(redis, 'operation.rdb::bgsave_cmd')).map(
+    const verbs = relationGroups(detail(redis, 'operation.bgsave_cmd')).map(
       (g) => `${g.dir}:${g.verb}:${g.refs.length}`,
     );
     expect(verbs).toContain('out:reads:2');
@@ -24,11 +24,14 @@ describe('relationGroups', () => {
     expect(verbs).toContain('in:affected by:1');
   });
 
-  it('reads the component edge by kind: operations run in it, states are owned', () => {
-    const verbOf = (key: string) =>
-      relationGroups(detail(redis, key)).find((g) => g.id === 'out.component')?.verb;
-    expect(verbOf('operation.rdb::bgsave_cmd')).toBe('runs in');
-    expect(verbOf('state.rdb::rdb_child')).toBe('owned by');
+  it('reads the owner edge from both sides', () => {
+    for (const key of ['operation.bgsave_cmd', 'state.rdb_child']) {
+      const owner = relationGroups(detail(redis, key)).find((g) => g.id === 'out.owner');
+      expect(owner?.verb).toBe('owned by');
+      expect(owner?.refs.map(keyOf)).toEqual(['component.rdb']);
+    }
+    const owned = relationGroups(detail(redis, 'component.rdb')).find((g) => g.id === 'in.owner');
+    expect(owned?.verb).toBe('owns');
   });
 
   it('keeps every edge: refs per group sum to the distinct (dir, rel, other) triples', () => {

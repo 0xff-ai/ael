@@ -457,6 +457,7 @@ function OperationBody({ operation }: { operation: OperationContractDto }) {
             </div>
           </ContractField>
         )}
+        <ReferenceField label="Owner" keys={[`component.${operation.owner}`]} />
         <ReferenceField label="Satisfies" keys={operation.satisfies} />
         <ReferenceField label="Preserves" keys={operation.preserves} />
         {operation.rationale && (

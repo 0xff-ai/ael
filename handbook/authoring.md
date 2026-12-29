@@ -73,7 +73,7 @@ A `parent` does not restrict who may use its children. A component may use any o
 
 Declare an `Extern` for a dependency outside this repository that the spec needs to name: a database a component uses, a kernel an invariant relies on, a library only one component may import. Do not declare one for every third-party package. Refer to `ael.Extern("etcd")` with `ref.Extern("etcd")`, and bind its packages with `impl.Package`.
 
-Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, its lifecycle or what its readers can count on affects a correct edit.
+Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, its lifecycle or what its readers can count on affects a correct edit. Both name the component they belong to in `owner`, which decides what they may call and access, whose waivers and `Change` scopes cover them, and which files their symbols are looked up in first. To move one to another component, change `owner`. Its ID stays the same, and `ael diff` lists the move as breaking.
 
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
@@ -121,7 +121,7 @@ When a `State` goes through a lifecycle, declare its phases in order and the tra
 
     phases = [ael.Phase("open"), ael.Phase("sealed") {statement = "Accepts no more entries."}]
     transitions = [
-        ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Component("store").operation("append")]}
+        ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Operation("append")]}
     ]
 
 - Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it. `sealed` leaves open whether reads still work or writes fail, so it needs one. `open` beside it does not.
@@ -266,7 +266,8 @@ ael.Component("ledger") {
     preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
 }
 
-ael.State(ref.Component("ledger"), "journal") {
+ael.State("journal") {
+    owner = ref.Component("ledger")
     access = "owner_only"
     guarantees = {
         durability = "Acknowledged postings survive a process crash. `durable_before_ack` covers power loss."
@@ -280,13 +281,13 @@ ael.State(ref.Component("ledger"), "journal") {
         ael.Transition {
             from = ref.Phase("open")
             to = ref.Phase("flushing")
-            via = [ref.Component("ledger").operation("post_entry")]
+            via = [ref.Operation("post_entry")]
             condition = "batch debits equal credits"
         }
         ael.Transition {
             from = ref.Phase("flushing")
             to = ref.Phase("open")
-            via = [ref.Component("ledger").operation("post_entry")]
+            via = [ref.Operation("post_entry")]
             condition = "append and optional fsync complete"
         }
     ]
@@ -295,9 +296,10 @@ ael.State(ref.Component("ledger"), "journal") {
     preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
 }
 
-ael.State(ref.Component("accounts"), "balance_cache") {
+ael.State("balance_cache") {
+    owner = ref.Component("accounts")
     access = "owner_only"
-    derived_from = ref.Component("ledger").state("journal")
+    derived_from = ref.State("journal")
     guarantees = {
         durability = "None. Rebuilt from the journal on boot."
         isolation = "A reader sees every leg of a posting or none of them."
@@ -307,22 +309,24 @@ ael.State(ref.Component("accounts"), "balance_cache") {
     statement = "The cache holds account balances derived from committed journal entries."
 }
 
-ael.Operation(ref.Component("accounts"), "apply_posting") {
+ael.Operation("apply_posting") {
+    owner = ref.Component("accounts")
     title = "Apply posting"
     statement = "Applies a committed zero-sum ledger entry's leg deltas to the in-memory balance cache."
-    writes = [ref.Component("accounts").state("balance_cache")]
-    pre = ["Entry has already been appended to ledger::journal."]
+    writes = [ref.State("balance_cache")]
+    pre = ["Entry has already been appended to `journal`."]
     post = ["Cached balances reflect every leg of the committed entry."]
     preserves = [ref.Invariant("balanced_double_entry")]
 }
 
-ael.Operation(ref.Component("ledger"), "post_entry") {
+ael.Operation("post_entry") {
+    owner = ref.Component("ledger")
     exposed_on = ref.Interface("posting_api")
     title = "Post entry"
     statement = "The ledger posts balanced entries and rejects unequal totals before writing."
-    calls = [ref.Component("accounts").operation("apply_posting")]
-    reads = [ref.Component("ledger").state("journal")]
-    writes = [ref.Component("ledger").state("journal")]
+    calls = [ref.Operation("apply_posting")]
+    reads = [ref.State("journal")]
+    writes = [ref.State("journal")]
     effects = ["io"]
     pre = ["Entry contains at least two legs."]
     post = ["Successful confirmation follows publication of the updated balances."]
@@ -333,11 +337,12 @@ ael.Operation(ref.Component("ledger"), "post_entry") {
     preserves = [ref.Invariant("balanced_double_entry"), ref.Invariant("durable_before_ack")]
 }
 
-ael.Operation(ref.Component("accounts"), "read_balance") {
+ael.Operation("read_balance") {
+    owner = ref.Component("accounts")
     exposed_on = ref.Interface("posting_api")
     title = "Read balance"
     statement = "Serves point-in-time account balances from memory without blocking or disk I/O."
-    reads = [ref.Component("accounts").state("balance_cache")]
+    reads = [ref.State("balance_cache")]
     effects = { forbids = ["blocking", "io"] }
 }
 
@@ -362,7 +367,7 @@ impl.Bind(ref.Component("ledger")) {
     code = [impl.Glob("src/ledger/**"), impl.Symbol("Ledger")]
 }
 
-impl.Bind(ref.Component("accounts").operation("read_balance")) {
+impl.Bind(ref.Operation("read_balance")) {
     code = [impl.Symbol("read_balance")]
 }
 
@@ -379,20 +384,19 @@ An anchor takes one argument: a symbol name, glob pattern, file path, label tag 
 
 Write the short name of a symbol, or `Type::method` for a method. When several declarations share it, `ael check` lists a longer name for each, such as `impl.Symbol("posting::Ledger")`; add those qualifiers only then. Two files that differ only in their extension can leave a declaration without a unique name. Bind such a file with `impl.File`, or mark the code with an `@ael-label` and bind `impl.Label`.
 
-Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.ledger::post_entry` to see which claims are bound to code.
+Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.post_entry` to see which claims are bound to code.
 
 ## Repo-local extensions
 
 Use `.ael/ext/*.k` for rules specific to your repository. Subclass a core kind, add typed fields and constrain them with a `check:` block. For example, an idempotent endpoint must name its retry header.
 
-A top-level kind takes `[slug: str]` and sets `id = slug`. A kind owned by a component (`State`, `Operation`) takes `[comp: ael.ComponentRef, slug: str]` and sets both `id` and `component`. Save this schema in `.ael/ext/endpoint.k`.
+The new kind takes its ID as the parameter `_id` and sets `id = _id`, because KCL does not allow a parameter with the name of a field. A subclass of `State` or `Operation` inherits the required field `owner`. Save this schema in `.ael/ext/endpoint.k`.
 
 ```kcl
 import ael
 
-schema Endpoint[comp: ael.ComponentRef, slug: str](ael.Operation):
-    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
-    component: ael.ComponentRef = comp
+schema Endpoint[_id: str](ael.Operation):
+    id = _id
     subtype = "endpoint"
     idempotent: bool = False
     idempotency_header?: str
@@ -408,7 +412,8 @@ Use the new kind in `.ael/api/endpoints.k` alongside the existing `component.api
 import ael.ref
 import ext
 
-ext.Endpoint(ref.Component("api"), "put") {
+ext.Endpoint("put") {
+    owner = ref.Component("api")
     title = "Put"
     statement = "Accepts a client write and identifies retries by their key."
     idempotent = True

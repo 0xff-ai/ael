@@ -95,7 +95,7 @@ impl DependencyDto {
         let calls = graph
             .incoming(owner)
             .iter()
-            .filter(|edge| edge.rel == EdgeRel::Component && edge.src.kind == EntityKind::Operation)
+            .filter(|edge| edge.rel == EdgeRel::Owner && edge.src.kind == EntityKind::Operation)
             .filter(|edge| local.is_none_or(|keys| keys.contains(&edge.src)))
             .flat_map(|edge| graph.outgoing(&edge.src))
             .filter(|edge| edge.rel == EdgeRel::Calls && edge.dst.kind == EntityKind::Operation);

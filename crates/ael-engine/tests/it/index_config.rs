@@ -237,7 +237,7 @@ fn asset_scope() {
 }
 pub(super) fn operation(r: &TestRepo, owner: &str, code: &str) {
     let spec = format!(
-        "ael.Operation(ref.Component('{owner}'),'run') {{title='Run',statement='Run task.'}}\nimpl.Bind(ref.Component('{owner}').operation('run')) {{code=[{code}]}}"
+        "ael.Operation('run') {{owner = ref.Component('{owner}'), title='Run',statement='Run task.'}}\nimpl.Bind(ref.Operation('run')) {{code=[{code}]}}"
     );
     r.spec("op.k", &kcl(&spec));
 }

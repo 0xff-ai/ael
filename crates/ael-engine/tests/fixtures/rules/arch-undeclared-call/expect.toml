@@ -1,2 +1,2 @@
 rule = "arch/undeclared-call"
-entity = "operation.a::run"
+entity = "operation.run"

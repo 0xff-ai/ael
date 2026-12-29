@@ -39,7 +39,7 @@ ael.Invariant("atomic_commit_on_power_loss") {
     category = "safety"
     title = "Atomic commit on power loss"
     statement = "After power loss or process crash, the database recovers either all pages of a committed transaction or none."
-    scope = [ref.Component("pager"), ref.Component("wal"), ref.Component("pager").state("db_file"), ref.Component("wal").state("wal_file")]
+    scope = [ref.Component("pager"), ref.Component("wal"), ref.State("db_file"), ref.State("wal_file")]
     holds_in = [
         ext.Regime {journal_mode = ["WAL"], synchronous = ["NORMAL", "FULL", "EXTRA"]}
         ext.Regime {journal_mode = ["DELETE", "TRUNCATE", "PERSIST"], synchronous = ["FULL", "EXTRA"]}
@@ -51,7 +51,7 @@ ael.Invariant("wal_commit_durable") {
     category = "safety"
     title = "WAL commit durable"
     statement = "A transaction whose commit returned to the caller survives power loss."
-    scope = [ref.Component("wal"), ref.Component("wal").state("wal_file")]
+    scope = [ref.Component("wal"), ref.State("wal_file")]
     holds_in = [ext.Regime {journal_mode = ["WAL"], synchronous = ["FULL", "EXTRA"]}]
     assumes = [ref.Assumption("fsync_is_durable")]
 }
@@ -60,7 +60,7 @@ ael.Invariant("single_writer_serialization") {
     category = "consistency"
     title = "Single writer serialization"
     statement = "At most one connection across all OS processes mutates the database file or WAL at any moment."
-    scope = [ref.Component("pager").state("file_lock"), ref.Component("pager"), ref.Component("wal")]
+    scope = [ref.State("file_lock"), ref.Component("pager"), ref.Component("wal")]
     assumes = [ref.Assumption("posix_locks_honored")]
 }
 
@@ -68,7 +68,7 @@ ael.Invariant("wal_snapshot_isolation") {
     category = "consistency"
     title = "WAL snapshot isolation"
     statement = "A WAL reader sees a consistent point-in-time snapshot pinned at its read-mark frame; checkpoints never overwrite frames needed by active readers."
-    scope = [ref.Component("wal"), ref.Component("wal").state("wal_file")]
+    scope = [ref.Component("wal"), ref.State("wal_file")]
     holds_in = [ext.Regime {journal_mode = ["WAL"]}]
 }
 
@@ -156,7 +156,8 @@ ext.FileFormat("wal_file_v1") {
     compatibility = "Backward-compatible WAL v1 format."
 }
 
-ael.State(ref.Component("compiler"), "vdbe_bytecode") {
+ael.State("vdbe_bytecode") {
+    owner = ref.Component("compiler")
     access = "shared_write"
     title = "VDBE bytecode"
     statement = "Compiled per-statement VDBE opcode program executed by sqlite3_step."
@@ -166,9 +167,10 @@ ael.State(ref.Component("compiler"), "vdbe_bytecode") {
     }
 }
 
-ael.State(ref.Component("pager"), "page_cache") {
+ael.State("page_cache") {
+    owner = ref.Component("pager")
     access = "shared_write"
-    derived_from = ref.Component("pager").state("db_file")
+    derived_from = ref.State("db_file")
     title = "Page cache"
     statement = "Per-connection in-memory cache of clean and dirty database pages."
     description = "A connection drops its cached pages when the change counter in the file shows that another connection has committed."
@@ -179,7 +181,8 @@ ael.State(ref.Component("pager"), "page_cache") {
     }
 }
 
-ael.State(ref.Component("pager"), "db_file") {
+ael.State("db_file") {
+    owner = ref.Component("pager")
     access = "shared_write"
     title = "Db file"
     statement = "Main database file consisting of fixed-size B-tree pages."
@@ -190,7 +193,8 @@ ael.State(ref.Component("pager"), "db_file") {
     preserves = [ref.Invariant("atomic_commit_on_power_loss")]
 }
 
-ael.State(ref.Component("wal"), "wal_file") {
+ael.State("wal_file") {
+    owner = ref.Component("wal")
     access = "shared_write"
     title = "WAL file"
     statement = "Append-only WAL frame file (-wal) + shared-memory hash index (-shm) mapping page -> latest frame."
@@ -201,7 +205,8 @@ ael.State(ref.Component("wal"), "wal_file") {
     preserves = [ref.Invariant("wal_snapshot_isolation"), ref.Invariant("atomic_commit_on_power_loss"), ref.Invariant("wal_commit_durable")]
 }
 
-ael.State(ref.Component("pager"), "file_lock") {
+ael.State("file_lock") {
+    owner = ref.Component("pager")
     title = "File lock"
     statement = "OS advisory lock ladder serializing concurrent multi-process writers in rollback mode."
     guarantees = {
@@ -216,23 +221,24 @@ ael.State(ref.Component("pager"), "file_lock") {
         ael.Phase("EXCLUSIVE") {statement = "All readers have drained."}
     ]
     transitions = [
-        ael.Transition { from = ref.Phase("UNLOCKED"), to = ref.Phase("SHARED"), via = [ref.Component("vdbe").operation("sql_prepare_step")], condition = "begin read" }
-        ael.Transition { from = ref.Phase("SHARED"), to = ref.Phase("RESERVED"), via = [ref.Component("pager").operation("pager_commit")], condition = "begin write" }
-        ael.Transition { from = ref.Phase("RESERVED"), to = ref.Phase("PENDING"), via = [ref.Component("pager").operation("pager_commit")], condition = "ready to commit" }
-        ael.Transition { from = ref.Phase("PENDING"), to = ref.Phase("EXCLUSIVE"), via = [ref.Component("pager").operation("pager_commit")], condition = "readers drained" }
-        ael.Transition { from = ref.Phase("EXCLUSIVE"), to = ref.Phase("UNLOCKED"), via = [ref.Component("pager").operation("pager_commit")], condition = "commit/rollback complete" }
+        ael.Transition { from = ref.Phase("UNLOCKED"), to = ref.Phase("SHARED"), via = [ref.Operation("sql_prepare_step")], condition = "begin read" }
+        ael.Transition { from = ref.Phase("SHARED"), to = ref.Phase("RESERVED"), via = [ref.Operation("pager_commit")], condition = "begin write" }
+        ael.Transition { from = ref.Phase("RESERVED"), to = ref.Phase("PENDING"), via = [ref.Operation("pager_commit")], condition = "ready to commit" }
+        ael.Transition { from = ref.Phase("PENDING"), to = ref.Phase("EXCLUSIVE"), via = [ref.Operation("pager_commit")], condition = "readers drained" }
+        ael.Transition { from = ref.Phase("EXCLUSIVE"), to = ref.Phase("UNLOCKED"), via = [ref.Operation("pager_commit")], condition = "commit/rollback complete" }
     ]
     preserves = [ref.Invariant("single_writer_serialization")]
 }
 
 # --- Operations, Flows & Active Reasoning ---
 
-ael.Operation(ref.Component("vdbe"), "sql_prepare_step") {
+ael.Operation("sql_prepare_step") {
+    owner = ref.Component("vdbe")
     exposed_on = ref.Interface("c_api")
     title = "SQL prepare step"
     statement = "Compile a SQL statement to VDBE bytecode and step through result rows or mutations."
-    reads = [ref.Component("compiler").state("vdbe_bytecode"), ref.Component("pager").state("page_cache"), ref.Component("pager").state("db_file"), ref.Component("wal").state("wal_file")]
-    writes = [ref.Component("compiler").state("vdbe_bytecode"), ref.Component("pager").state("page_cache")]
+    reads = [ref.State("vdbe_bytecode"), ref.State("page_cache"), ref.State("db_file"), ref.State("wal_file")]
+    writes = [ref.State("vdbe_bytecode"), ref.State("page_cache")]
     errors = {
         SQLITE_BUSY = "another connection holds an incompatible lock (caller retries or busy_timeout expires)"
         SQLITE_CONSTRAINT = "constraint violation; statement or transaction rolled back per ON CONFLICT clause"
@@ -241,11 +247,12 @@ ael.Operation(ref.Component("vdbe"), "sql_prepare_step") {
     satisfies = [ref.Requirement("acid_transactions"), ref.Requirement("zero_config_embedded")]
 }
 
-ael.Operation(ref.Component("pager"), "pager_commit") {
+ael.Operation("pager_commit") {
+    owner = ref.Component("pager")
     title = "Pager commit"
     statement = "Atomically persist dirty pages via either rollback journal or WAL append."
-    reads = [ref.Component("pager").state("page_cache"), ref.Component("pager").state("file_lock")]
-    writes = [ref.Component("pager").state("db_file"), ref.Component("wal").state("wal_file"), ref.Component("pager").state("file_lock")]
+    reads = [ref.State("page_cache"), ref.State("file_lock")]
+    writes = [ref.State("db_file"), ref.State("wal_file"), ref.State("file_lock")]
     effects = ["blocking", "io"]
     pre = ["connection holds RESERVED/EXCLUSIVE (rollback) or WAL write lock"]
     post = ["dirty pages written, and synced as synchronous requires, before locks are released"]
@@ -255,11 +262,12 @@ ael.Operation(ref.Component("pager"), "pager_commit") {
     preserves = [ref.Invariant("atomic_commit_on_power_loss"), ref.Invariant("wal_commit_durable"), ref.Invariant("single_writer_serialization")]
 }
 
-ael.Operation(ref.Component("wal"), "wal_checkpoint") {
+ael.Operation("wal_checkpoint") {
+    owner = ref.Component("wal")
     title = "WAL checkpoint"
     statement = "Copy committed WAL frames back into main db_file up to the oldest active reader mark."
-    reads = [ref.Component("wal").state("wal_file")]
-    writes = [ref.Component("pager").state("db_file"), ref.Component("wal").state("wal_file")]
+    reads = [ref.State("wal_file")]
+    writes = [ref.State("db_file"), ref.State("wal_file")]
     effects = ["blocking", "io"]
     pre = ["journal_mode == WAL"]
     post = ["committed frames copied and synced into db_file without disturbing active reader snapshots"]
@@ -273,12 +281,12 @@ ael.Flow("sql_execution_pipeline") {
     mode = "pipeline"
     title = "SQL execution pipeline"
     statement = "Compile SQL into VDBE bytecode, step through B-tree pages, and commit atomically via Pager."
-    trigger = ref.Component("vdbe").operation("sql_prepare_step")
+    trigger = ref.Operation("sql_prepare_step")
     steps = [
         "1. compiler parses SQL, plans index/join strategy, and emits state.vdbe_bytecode"
-        ref.Component("vdbe").operation("sql_prepare_step")
+        ref.Operation("sql_prepare_step")
         "3. btree reads/modifies pages through pager state.page_cache"
-        ref.Component("pager").operation("pager_commit")
+        ref.Operation("pager_commit")
     ]
     preserves = [ref.Invariant("atomic_commit_on_power_loss")]
 }
@@ -288,7 +296,7 @@ ael.Flow("hot_journal_recovery") {
     title = "Hot journal recovery"
     statement = "Crash recovery path replaying an un-deleted rollback journal into db_file under EXCLUSIVE lock."
     trigger = "fault: first reader detects un-deleted rollback journal after crash/power loss"
-    recovers = [ref.Component("pager").state("db_file")]
+    recovers = [ref.State("db_file")]
     steps = [
         "1. pager escalates state.file_lock to EXCLUSIVE"
         "2. pager verifies journal header/checksums and replays original pre-image pages into state.db_file"
@@ -306,7 +314,7 @@ ael.Decision("wal_uses_shared_memory_index") {
         background_coordinator = "Violates invariant.no_daemon_process and requirement.zero_config_embedded."
         linear_wal_scan = "Degrades read latency proportionally to uncheckpointed WAL size."
     }
-    affects = [ref.Component("wal"), ref.Component("wal").state("wal_file")]
+    affects = [ref.Component("wal"), ref.State("wal_file")]
     assumes = [ref.Assumption("posix_locks_honored")]
 }
 
@@ -358,7 +366,7 @@ impl.Bind(ref.Invariant("wal_snapshot_isolation")) {
     ]
 }
 
-impl.Bind(ref.Component("vdbe").operation("sql_prepare_step")) {
+impl.Bind(ref.Operation("sql_prepare_step")) {
     code = [
         impl.Symbol("prepare::sqlite3_prepare_v2")
         impl.Symbol("vdbeapi::sqlite3_step")
@@ -366,14 +374,14 @@ impl.Bind(ref.Component("vdbe").operation("sql_prepare_step")) {
     ]
 }
 
-impl.Bind(ref.Component("pager").operation("pager_commit")) {
+impl.Bind(ref.Operation("pager_commit")) {
     code = [
         impl.Symbol("pager::sqlite3PagerCommitPhaseOne")
         impl.Symbol("pager::sqlite3PagerCommitPhaseTwo")
     ]
 }
 
-impl.Bind(ref.Component("wal").operation("wal_checkpoint")) {
+impl.Bind(ref.Operation("wal_checkpoint")) {
     code = [
         impl.Symbol("wal::sqlite3WalCheckpoint")
         impl.Symbol("wal::walCheckpoint")

@@ -6,11 +6,12 @@ import packs.security as security
 
 ael.Component("edge") { title = "Edge", statement = "Untrusted ingress.", uses = [ref.Component("vault")] }
 ael.Component("vault") { title = "Vault", statement = "Privileged sink." }
-ael.Operation(ref.Component("vault"), "exec") { title = "Exec", statement = "Privileged action." }
-ael.Operation(ref.Component("edge"), "handle") {
+ael.Operation("exec") { owner = ref.Component("vault"), title = "Exec", statement = "Privileged action." }
+ael.Operation("handle") {
+    owner = ref.Component("edge")
     title = "Handle"
     statement = "Forwards untrusted input."
-    calls = [ref.Component("vault").operation("exec")]
+    calls = [ref.Operation("exec")]
 }
 security.Label(ref.Component("edge")) { privilege = "untrusted" }
 security.Label(ref.Component("vault")) { privilege = "privileged" }

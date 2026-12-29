@@ -54,7 +54,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
             "Step",
             &["exec: OperationRef | FlowRef | ComponentRef | ExternRef"][..],
         ),
-        ("ael.arch", "State", &["comp: ComponentRef", "slug: str"]),
+        ("ael.arch", "State", &["_id: str"]),
         ("packs.security", "Label", &["ref: ael.Ref"]),
     ] {
         let item = schema(&reference, module, name);
@@ -69,17 +69,6 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     assert!(has_doc(label.examples.as_deref()));
 
     let component_ref = schema(&reference, "ael.base", "ComponentRef");
-    let operation = component_ref
-        .fields
-        .iter()
-        .find(|item| item.name == "operation")
-        .unwrap();
-    assert_eq!(operation.ty, "(str) -> OperationRef");
-    assert_eq!(operation.requirement, FieldRequirement::Auto);
-    assert_eq!(
-        operation.default.as_deref(),
-        Some("lambda slug: str -> OperationRef { ... }")
-    );
     assert!(component_ref.inherited_fields.iter().any(|item| {
         item.from == "Ref"
             && item.field.name == "id"
@@ -87,8 +76,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     }));
 
     let functions = &module(&reference, "ael.ref").functions;
-    let names =
-        "Requirement Invariant Component Extern Interface Flow Decision Tradeoff Assumption Phase";
+    let names = "Requirement Invariant Component Extern Interface State Operation Flow Decision Tradeoff Assumption Phase";
     let actual = functions.iter().map(|f| f.name.as_str());
     assert!(actual.eq(names.split_whitespace()));
     let decision = functions.iter().find(|f| f.name == "Decision").unwrap();
@@ -116,7 +104,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         (component, "parent", Optional),
         (external, "kind", Auto),
         (external, "runtime", Optional),
-        (state, "component", Auto),
+        (state, "owner", Required),
         (state, "guarantees", Required),
         (state, "access", Defaulted),
         (glob, "kind", Auto),
@@ -188,9 +176,6 @@ fn signature_parts(signature: &str) -> (Vec<&str>, &str) {
 
 #[test]
 fn every_reference_constructor_mirrors_its_declaration() {
-    // Still built with `ref.Component("c").operation("op")` and `.state("st")`.
-    const BUILT_FROM_COMPONENT: [&str; 2] = ["Operation", "State"];
-
     let reference = load_ontology_reference();
     let schemas: Vec<&SchemaDoc> = reference
         .modules
@@ -215,7 +200,6 @@ fn every_reference_constructor_mirrors_its_declaration() {
     let mut expected: Vec<&str> = referable
         .iter()
         .map(|schema| schema.name.as_str())
-        .filter(|name| !BUILT_FROM_COMPONENT.contains(name))
         .collect();
     let mut actual: Vec<&str> = constructors.iter().map(|f| f.name.as_str()).collect();
     expected.sort_unstable();
@@ -229,9 +213,15 @@ fn every_reference_constructor_mirrors_its_declaration() {
             .find(|schema| schema.name == constructor.name)
             .unwrap();
         let (parameters, result) = signature_parts(&constructor.signature);
+        // A schema whose field is `id` cannot name its parameter `id`, so it takes `_id`.
+        let arguments: Vec<&str> = declaration
+            .args
+            .iter()
+            .map(|arg| arg.strip_prefix('_').unwrap_or(arg))
+            .collect();
         assert_eq!(
-            parameters[..declaration.args.len()],
-            declaration.args,
+            parameters[..arguments.len()],
+            arguments,
             "ref.{} identifies its target like ael.{}",
             constructor.name,
             declaration.name
@@ -293,7 +283,7 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
     let change = reference.filter("change").unwrap();
     assert!(change.modules[0].schemas.iter().any(|s| s.name == "Waiver"));
     let constructors = reference.filter("ref").unwrap();
-    assert_eq!(module(&constructors, "ael.ref").functions.len(), 10);
+    assert_eq!(module(&constructors, "ael.ref").functions.len(), 12);
     for path in ["arch", "impl"] {
         let result = reference.filter(path).unwrap();
         assert_eq!(result.modules[0].module, format!("ael.{path}"));

@@ -13,8 +13,8 @@ describe('field placement', () => {
   });
 
   it('takes the fields a section owns out of the table', () => {
-    const bgsave = fixtureGraph('redis').get('operation.rdb::bgsave_cmd')?.entity;
-    if (bgsave === undefined) throw new Error('fixture lacks operation.rdb::bgsave_cmd');
+    const bgsave = fixtureGraph('redis').get('operation.bgsave_cmd')?.entity;
+    if (bgsave === undefined) throw new Error('fixture lacks operation.bgsave_cmd');
     const tableFields = (owns?: readonly string[]) =>
       classifyFields(bgsave, owns).table.map((r) => r.field);
     expect(tableFields()).toEqual(expect.arrayContaining(['reads', 'writes']));
@@ -31,7 +31,7 @@ describe('field placement', () => {
     // `owns_resources` is empty for the scheduler; `watches` holds one ref.
     expect(extra.map((r) => r.field)).toEqual(['watches']);
 
-    const bgsave = fixtureGraph('redis').get('operation.rdb::bgsave_cmd')?.entity;
+    const bgsave = fixtureGraph('redis').get('operation.bgsave_cmd')?.entity;
     const rows = bgsave === undefined ? [] : classifyFields(bgsave).extra;
     // false and negative numbers are values, not absences.
     expect(rows.map((r) => [r.field, r.value])).toContainEqual(['propagates', false]);

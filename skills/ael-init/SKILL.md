@@ -71,6 +71,7 @@ In `.ael/<subsystem>.k` (or a second file), model the mechanisms identified in S
 
   Declare the phases of a lifecycle with `ael.Phase("<name>")` and connect them with `ael.Transition`, whose `from` and `to` are `ref.Phase("<name>")`. Give a phase a `statement` when its name does not tell a reader what is allowed or guaranteed in it, such as `ael.Phase("sealed") {statement = "Accepts no more entries."}`. Leave it out when the name is enough, and never restate the name.
 - **Behavior:** `Operation` (only where ordering, side effects, or failure semantics matter: `reads`, `writes`, `calls`, `pre`, `post`, `errors`, `effects`), `Flow` (multi-step sequences or crash recovery).
+  Every `Operation` and `State` names its component in `owner`. Its ID is unique within its kind across the whole spec, so pick a name that says what it acts on: `append_entry`, not `append`.
 - **Reasoning:** `Decision` (`rationale`, `affects`, `rejected_alternatives`), `Tradeoff` (competing commitments), `Assumption` (`if_broken` stating what fails if the premise breaks).
 
 Follow five rules while reading the code:
@@ -159,7 +160,8 @@ ael.Component("ledger") {
     forbids = [ref.Component("api", per = ref.Decision("validate_in_ledger"))]
 }
 
-ael.State(ref.Component("ledger"), "entry_log") {
+ael.State("entry_log") {
+    owner = ref.Component("ledger")
     title = "Append-only entry log"
     statement = "Persists accepted postings in commit order until sealed."
     access = "owner_only"
@@ -171,15 +173,16 @@ ael.State(ref.Component("ledger"), "entry_log") {
         ael.Phase("open")
         ael.Phase("sealed") {statement = "Accepts no more postings."}
     ]
-    transitions = [ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Component("ledger").operation("seal_log")]}]
+    transitions = [ael.Transition {from = ref.Phase("open"), to = ref.Phase("sealed"), via = [ref.Operation("seal_log")]}]
     preserves = [ref.Invariant("log_is_balanced")]
 }
 
-ael.Operation(ref.Component("ledger"), "post_entry") {
+ael.Operation("post_entry") {
+    owner = ref.Component("ledger")
     title = "Post entry"
     statement = "Appends one balanced posting to an open log, or rejects it and writes nothing."
     description = "Sums debit and credit sides before writing. Unbalanced postings and writes to a sealed log fail without mutating the log."
-    writes = [ref.Component("ledger").state("entry_log")]
+    writes = [ref.State("entry_log")]
     effects = ael.EffectSpec {has = ["io"], forbids = ["unsafe"]}
     errors = {
         unbalanced = "Writes nothing; caller may correct and retry."
@@ -189,21 +192,22 @@ ael.Operation(ref.Component("ledger"), "post_entry") {
     preserves = [ref.Invariant("log_is_balanced")]
 }
 
-ael.Operation(ref.Component("ledger"), "seal_log") {
+ael.Operation("seal_log") {
+    owner = ref.Component("ledger")
     title = "Seal log"
     statement = "Closes the active log epoch so later postings are rejected."
-    writes = [ref.Component("ledger").state("entry_log")]
+    writes = [ref.State("entry_log")]
 }
 
 impl.Bind(ref.Component("api")) {code = [impl.Glob("src/api/**")]}
 impl.Bind(ref.Component("ledger")) {code = [impl.Glob("src/ledger/**")]}
-impl.Bind(ref.Component("ledger").state("entry_log")) {code = [impl.Symbol("EntryLog")]}
-impl.Bind(ref.Component("ledger").operation("post_entry")) {
+impl.Bind(ref.State("entry_log")) {code = [impl.Symbol("EntryLog")]}
+impl.Bind(ref.Operation("post_entry")) {
     code = [impl.Symbol("post_entry")]
     verifiers = [impl.Symbol("rejects_unbalanced_entry") {purpose = "Returns unbalanced error when debits differ from credits."}]
     gaps = [impl.Gap {reason = "No test reads the log after rejection, so a partial write would still pass."}]
 }
-impl.Bind(ref.Component("ledger").operation("seal_log")) {
+impl.Bind(ref.Operation("seal_log")) {
     code = [impl.Symbol("seal_log")]
     gaps = [impl.Gap {reason = "No test verifies postings fail after sealing."}]
 }

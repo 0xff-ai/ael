@@ -657,23 +657,25 @@ import ael.ref
 
 core = ref.Component("core")
 ael.Component("core") { title = "Core", statement = "Reads data." }
-ael.State(core, "index") { title = "Index", statement = "Lookup keys.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
-ael.State(core, "data") { title = "Data", statement = "Records.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
-ael.Operation(core, "lookup") {
+ael.State("index") { owner = core, title = "Index", statement = "Lookup keys.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
+ael.State("data") { owner = core, title = "Data", statement = "Records.", guarantees = { durability = "None.", isolation = "Readers see whole entries." } }
+ael.Operation("lookup") {
+    owner = core
     title = "Lookup", statement = "Find a record."
-    reads = [core.state("index")]
-    calls = [core.operation("fetch")]
+    reads = [ref.State("index")]
+    calls = [ref.Operation("fetch")]
 }
-ael.Operation(core, "fetch") {
+ael.Operation("fetch") {
+    owner = core
     title = "Fetch", statement = "Read storage."
-    reads = [core.state("data")]
+    reads = [ref.State("data")]
 }
-ael.Operation(core, "idle") { title = "Idle", statement = "Wait." }
+ael.Operation("idle") { owner = core, title = "Idle", statement = "Wait." }
 "#,
         );
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-        for query in ["operation.core::lookup", "operation.core::idle"] {
+        for query in ["operation.lookup", "operation.idle"] {
             let native = engine
                 .context(&[query.into()], &ContextOptions::default())
                 .unwrap();
@@ -681,7 +683,7 @@ ael.Operation(core, "idle") { title = "Idle", statement = "Wait." }
                 .context
                 .envelope;
             let root = &native.operation_footprints[0];
-            if query == "operation.core::lookup" {
+            if query == "operation.lookup" {
                 assert_eq!(root.direct_reads.len(), 1);
                 assert_eq!(root.transitive_reads.len(), 2);
                 assert!(root.direct_reads.is_subset(&root.transitive_reads));
@@ -787,7 +789,8 @@ import ael.ref
 
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", uses = [ref.Component("store")] }
 ael.Component("store") { title = "Store", statement = "Store jobs." }
-ael.Operation(ref.Component("store"), "put") {
+ael.Operation("put") {
+    owner = ref.Component("store")
     title = "Put", statement = "Save a job.", effects = ["io"]
 }
 ael.Requirement("receipt") { title = "Receipt", statement = "Every submission gets a ticket." }
@@ -802,7 +805,7 @@ ael.Assumption("storage") {
 }
 ael.Invariant("durable") {
     title = "Durable", statement = "Wait for sync."
-    scope = [ref.Component("queue").operation("enqueue")]
+    scope = [ref.Operation("enqueue")]
     assumes = [ref.Assumption("storage")]
     holds_in = [Regime {mode = ["stable"]}]
 }
@@ -818,33 +821,35 @@ ael.Decision("confirm_after_sync") {
 ael.Decision("memory_only") {
     title = "Counters", statement = "Read counters from memory."
     rationale = "Polling must work when the disk is unavailable."
-    affects = [ref.Component("queue").operation("unrelated")]
+    affects = [ref.Operation("unrelated")]
 }
-ael.Operation(ref.Component("queue"), "enqueue") {
+ael.Operation("enqueue") {
+    owner = ref.Component("queue")
     title = "Enqueue", statement = "Queue a job."
     preserves = [ref.Invariant("durable")]
     satisfies = [ref.Requirement("receipt")]
     effects = ["blocking"]
-    calls = [ref.Component("store").operation("put")]
+    calls = [ref.Operation("put")]
 }
 ael.Flow("submit") {
     title = "Submit", statement = "Submit a job.", mode = "pipeline"
-    steps = [ref.Component("queue").operation("enqueue")]
+    steps = [ref.Operation("enqueue")]
     effects = { forbids = ["unsafe"] }
 }
-ael.Operation(ref.Component("queue"), "unrelated") {
+ael.Operation("unrelated") {
+    owner = ref.Component("queue")
     title = "Poll", statement = "Check an in-memory counter."
     effects = { forbids = ["io"] }
 }
-impl.Bind(ref.Component("queue").operation("unrelated")) {
+impl.Bind(ref.Operation("unrelated")) {
     code = [impl.File("src/poll.rs") {purpose = "Reads job counters."}, impl.Label("counter")]
     verifiers = [impl.File("tests/poll.rs")]
 }
-ael.Operation(ref.Component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
-impl.Bind(ref.Component("queue").operation("enqueue")) {
+ael.Operation("inspect") { owner = ref.Component("queue"), title = "Inspect", statement = "Look up a job." }
+impl.Bind(ref.Operation("enqueue")) {
     code = [impl.Symbol("route") {purpose = "Read the job."}, impl.Symbol("store")]
 }
-impl.Bind(ref.Component("queue").operation("inspect")) {
+impl.Bind(ref.Operation("inspect")) {
     code = [impl.Symbol("route") {purpose = "Read the ticket."}]
 }
 "#,
@@ -854,8 +859,8 @@ impl.Bind(ref.Component("queue").operation("inspect")) {
             r#"{
   "scheme": 2,
   "entities": {
-    "operation.queue::enqueue": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } },
-    "operation.queue::inspect": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } }
+    "operation.enqueue": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } },
+    "operation.inspect": { "signatures": { "crate::queue::route": { "file": "src/queue.rs" } } }
   }
 }"#,
         );
@@ -879,7 +884,7 @@ impl.Bind(ref.Component("queue").operation("inspect")) {
         let sites = poll_wire["code_bindings"].as_array().unwrap();
         assert_eq!(sites.len(), 1, "a label needs an index");
         assert_eq!(sites[0]["purpose"], "Reads job counters.");
-        assert_eq!(sites[0]["entity"], "operation.queue::unrelated");
+        assert_eq!(sites[0]["entity"], "operation.unrelated");
         assert_eq!(contract.verifiers[0].target, "tests/poll.rs");
         let test = &bundle.files[bundle.index.files["tests/poll.rs"].index].contract;
         let [EditContractItem::Ok { contract, .. }] = test.items.as_slice() else {
@@ -906,24 +911,21 @@ impl.Bind(ref.Component("queue").operation("inspect")) {
         assert_eq!(anchor.lines, [0, 0]);
         assert!(anchor.signature.is_none());
         assert_eq!(anchor.pin_state, ael_model::PinState::Unavailable);
-        assert_eq!(
-            anchor.entities,
-            ["operation.queue::enqueue", "operation.queue::inspect"]
-        );
+        assert_eq!(anchor.entities, ["operation.enqueue", "operation.inspect"]);
         let wire = serde_json::to_value(contract).unwrap();
         let [forbid] = contract.forbidden_effects.as_slice() else {
             panic!("only the calling flow restricts this file");
         };
         assert_eq!(forbid.entity, "flow.submit");
         assert_eq!(forbid.effects, [Effect::Unsafe]);
-        let enqueue = &wire["operations"]["operation.queue::enqueue"];
+        let enqueue = &wire["operations"]["operation.enqueue"];
         assert_eq!(enqueue["direct_effects"], serde_json::json!(["blocking"]));
         assert_eq!(enqueue["satisfies"][0], "requirement.receipt");
         let store = &wire["dependencies"][0];
         assert_eq!(store["to"], "component.store");
         assert_eq!(
-            store["parts"]["operation.store::put"]["declared_callers"][0],
-            "operation.queue::enqueue"
+            store["parts"]["operation.put"]["declared_callers"][0],
+            "operation.enqueue"
         );
         assert!(store.get("observed_import_lines").is_none());
         assert!(store.get("via").is_none());
@@ -937,7 +939,7 @@ impl.Bind(ref.Component("queue").operation("inspect")) {
         assert_eq!(decision.via, "invariant.durable");
         let related = &contract.also_in_scope;
         assert_eq!(related.decisions, ["decision.memory_only"]);
-        assert_eq!(related.operations, ["operation.queue::unrelated"]);
+        assert_eq!(related.operations, ["operation.unrelated"]);
         assert!(related.invariants.is_empty());
         let [verifier] = contract.verifiers.as_slice() else {
             panic!("expected a declared verifier");
@@ -951,15 +953,12 @@ impl.Bind(ref.Component("queue").operation("inspect")) {
         assert!(verifier.line.is_none());
         assert_eq!(bundle.check.resolved_verifiers, 0);
         assert_eq!(
-            wire["operations"]["operation.queue::enqueue"]["preserves"][0],
+            wire["operations"]["operation.enqueue"]["preserves"][0],
             "invariant.durable"
         );
+        assert_eq!(wire["operations"]["operation.inspect"]["title"], "Inspect");
         assert_eq!(
-            wire["operations"]["operation.queue::inspect"]["title"],
-            "Inspect"
-        );
-        assert_eq!(
-            wire["anchors"][0]["purposes"]["operation.queue::enqueue"][0],
+            wire["anchors"][0]["purposes"]["operation.enqueue"][0],
             "Read the job."
         );
     }
@@ -974,9 +973,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
-ael.Operation(ref.Component("queue"), "send") { title = "Send", statement = "Send a job." }
+ael.Operation("send") { owner = ref.Component("queue"), title = "Send", statement = "Send a job." }
 impl.Bind(ref.Component("queue")) { code = [impl.Symbol("Queue")] }
-impl.Bind(ref.Component("queue").operation("send")) {
+impl.Bind(ref.Operation("send")) {
     code = [impl.Symbol("Queue.send"), impl.Symbol("flush"), impl.Symbol("unpinned")]
     verifiers = [impl.Symbol("sends_once")]
 }
@@ -995,7 +994,7 @@ impl.Bind(ref.Component("queue").operation("send")) {
                 r#"{{
   "scheme": {scheme},
   "entities": {{
-    "operation.queue::send": {{
+    "operation.send": {{
       "signatures": {{
         "crate::queue::Queue::send": {{ "file": "src/queue.rs" }},
         "crate::disk::flush": {{ "file": "src/disk.rs" }},
@@ -1027,7 +1026,7 @@ impl.Bind(ref.Component("queue").operation("send")) {
         let source = contract("src/queue.rs");
         assert_eq!(source.anchors.len(), 1);
         assert_eq!(source.anchors[0].symbol, "Queue.send");
-        assert_eq!(source.anchors[0].entities, ["operation.queue::send"]);
+        assert_eq!(source.anchors[0].entities, ["operation.send"]);
         for file in ["src/queue.rs", "tests/queue.rs"] {
             let [verifier] = contract(file).verifiers.as_slice() else {
                 panic!("expected the verifier in {file}");

@@ -287,13 +287,13 @@ mod tests {
     #[test]
     fn deduplicates_direct_and_component_obligations_and_groups_unanchored_symbols() {
         let direct = ImpactEvidenceChain {
-            target: "operation.core::run".into(),
+            target: "operation.run".into(),
             title: None,
             statement: None,
             edges: vec![
                 ImpactEvidenceEdge::new(
                     ImpactEdgeOrigin::DeclaredCode,
-                    "operation.core::run",
+                    "operation.run",
                     Some("code anchor".into()),
                 ),
                 ImpactEvidenceEdge::new(
@@ -303,7 +303,7 @@ mod tests {
                 ),
                 ImpactEvidenceEdge::new(
                     ImpactEdgeOrigin::DeclaredGap,
-                    "operation.core::run",
+                    "operation.run",
                     Some("Long gap essay omitted.".into()),
                 ),
             ],
@@ -386,10 +386,9 @@ mod tests {
             md.contains("## Component scope obligations (1 unique)"),
             "{md}"
         );
-        assert_eq!(md.matches("- `operation.core::run`:").count(), 1, "{md}");
+        assert_eq!(md.matches("- `operation.run`:").count(), 1, "{md}");
         assert_eq!(
-            md.matches("- Direct obligations: `operation.core::run`")
-                .count(),
+            md.matches("- Direct obligations: `operation.run`").count(),
             3,
             "{md}"
         );

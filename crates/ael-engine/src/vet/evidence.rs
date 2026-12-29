@@ -198,7 +198,7 @@ fn unconnected(graph: &Graph, key: &EntityKey) -> bool {
         graph
             .incoming(&owner)
             .iter()
-            .any(|e| e.rel == EdgeRel::Component && e.src.kind == EntityKind::Operation)
+            .any(|e| e.rel == EdgeRel::Owner && e.src.kind == EntityKind::Operation)
     }) && !graph
         .incoming(key)
         .iter()

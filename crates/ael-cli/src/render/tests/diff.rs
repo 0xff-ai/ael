@@ -105,9 +105,9 @@ fn ledger_spec() -> String {
     kcl(
         r#"ael.Component("ledger") { title = "Fixture", statement = "Ledger component." }
 ael.Invariant("wal_before_balance") { category = "safety", title = "Fixture", statement = "WAL must flush before balance update.", scope = [ref.Component("ledger")] }
-ael.Operation(ref.Component("ledger"), "transfer") { title = "Fixture", statement = "Transfer funds.", preserves = [ref.Invariant("wal_before_balance")] }
+ael.Operation("transfer") { owner = ref.Component("ledger"), title = "Fixture", statement = "Transfer funds.", preserves = [ref.Invariant("wal_before_balance")] }
 impl.Bind(ref.Component("ledger")) { code = [impl.Glob("src/ledger/**")] }
-impl.Bind(ref.Component("ledger").operation("transfer")) { code = [impl.Symbol("Ledger::transfer_count")] }
+impl.Bind(ref.Operation("transfer")) { code = [impl.Symbol("Ledger::transfer_count")] }
 impl.Bind(ref.Invariant("wal_before_balance")) { verifiers = [impl.Symbol("test_wal_before_balance"), impl.Label("wal_barrier")] }"#,
     )
 }

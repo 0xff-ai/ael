@@ -8,7 +8,6 @@ import {
   fixtureWorkspaceArgs,
   repoRoot,
 } from '../../scripts/engine.ts';
-import { fixtureName } from '../../scripts/fixture-name.ts';
 import { runAllScenarios } from '../../scripts/scenarios.ts';
 
 /** The workspaces whose live captures every test reads. */
@@ -16,15 +15,15 @@ export const WORKSPACES = ['self', ...FIXTURE_WORKSPACES] as const;
 
 const REASONED: Record<string, readonly string[]> = {
   self: [
-    'operation.ael_engine::run_check',
+    'operation.run_check',
     'component.ael_engine',
-    'state.ael_engine::engine_session',
+    'state.engine_session',
     'decision.layered_workspace',
     'tradeoff.in_memory_rebuild_vs_incremental_cache',
   ],
   redis: [
-    'operation.rdb::bgsave_cmd',
-    'state.rdb::rdb_child',
+    'operation.bgsave_cmd',
+    'state.rdb_child',
     'flow.command_lifecycle',
     'invariant.aof_always_durable',
   ],
@@ -125,24 +124,22 @@ export default async function setup() {
     }
     for (const [ws, keys] of Object.entries(REASONED)) {
       for (const key of keys) {
-        const name = fixtureName(key);
         const encoded = encodeURIComponent(key);
         endpoints.push(
-          { endpoint: `/api/w/${ws}/history/${encoded}`, out: `${ws}/history/${name}.json` },
-          { endpoint: `/api/w/${ws}/context/${encoded}`, out: `${ws}/context/${name}.json` },
+          { endpoint: `/api/w/${ws}/history/${encoded}`, out: `${ws}/history/${key}.json` },
+          { endpoint: `/api/w/${ws}/context/${encoded}`, out: `${ws}/context/${key}.json` },
         );
       }
     }
     endpoints.push(
       // The context and the diff as the CLI prints them (`review/markdown.live.test.ts`).
       {
-        endpoint:
-          '/api/w/self/context/operation.ael_engine%3A%3Arun_check?scope=essential&format=markdown',
+        endpoint: '/api/w/self/context/operation.run_check?scope=essential&format=markdown',
         out: 'self/rendered/inspect.json',
       },
       {
         endpoint:
-          '/api/w/self/context/operation.ael_engine%3A%3Arun_check?scope=full&snippets=false&format=markdown',
+          '/api/w/self/context/operation.run_check?scope=full&snippets=false&format=markdown',
         out: 'self/rendered/inspect-full.json',
       },
       { endpoint: '/api/w/self/diff?format=markdown', out: 'self/rendered/diff.json' },

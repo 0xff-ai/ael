@@ -138,7 +138,8 @@ ael.Interface("module_api") {
     compatibility = "Additive C ABI stability across minor releases."
 }
 
-ael.State(ref.Component("keyspace"), "keyspace") {
+ael.State("keyspace") {
+    owner = ref.Component("keyspace")
     access = "shared_write"
     title = "Keyspace"
     statement = "Per-DB key dict + expires dict storing robj values with adaptive internal encodings."
@@ -149,7 +150,8 @@ ael.State(ref.Component("keyspace"), "keyspace") {
     preserves = [ref.Invariant("no_expired_key_visible")]
 }
 
-ael.State(ref.Component("networking"), "client_conn") {
+ael.State("client_conn") {
+    owner = ref.Component("networking")
     access = "shared_write"
     title = "Client conn"
     statement = "Per-client query buffer, reply buffer, ACL user, MULTI queue, and WATCHed keys."
@@ -165,12 +167,13 @@ ael.State(ref.Component("networking"), "client_conn") {
         ael.Phase("Closing")
     ]
     transitions = [
-        ael.Transition { from = ref.Phase("Connected"), to = ref.Phase("InMulti"), via = [ref.Component("command_table").operation("key_write_cmd")], condition = "MULTI" }
-        ael.Transition { from = ref.Phase("InMulti"), to = ref.Phase("Connected"), via = [ref.Component("multi").operation("exec_cmd")], condition = "EXEC | DISCARD" }
+        ael.Transition { from = ref.Phase("Connected"), to = ref.Phase("InMulti"), via = [ref.Operation("key_write_cmd")], condition = "MULTI" }
+        ael.Transition { from = ref.Phase("InMulti"), to = ref.Phase("Connected"), via = [ref.Operation("exec_cmd")], condition = "EXEC | DISCARD" }
     ]
 }
 
-ael.State(ref.Component("aof"), "aof_buf") {
+ael.State("aof_buf") {
+    owner = ref.Component("aof")
     access = "shared_write"
     title = "AOF buf"
     statement = "In-memory command buffer flushed to disk in beforeSleep and fsynced per appendfsync policy."
@@ -181,9 +184,10 @@ ael.State(ref.Component("aof"), "aof_buf") {
     preserves = [ref.Invariant("aof_always_durable")]
 }
 
-ael.State(ref.Component("replication"), "repl_backlog") {
+ael.State("repl_backlog") {
+    owner = ref.Component("replication")
     access = "shared_write"
-    derived_from = ref.Component("keyspace").state("keyspace")
+    derived_from = ref.State("keyspace")
     title = "Repl backlog"
     statement = "Fixed-size circular buffer of recent replication stream bytes for partial resync."
     guarantees = {
@@ -193,7 +197,8 @@ ael.State(ref.Component("replication"), "repl_backlog") {
     }
 }
 
-ael.State(ref.Component("rdb"), "rdb_child") {
+ael.State("rdb_child") {
+    owner = ref.Component("rdb")
     access = "shared_write"
     title = "RDB child"
     statement = "Lifecycle state of background COW snapshot child process."
@@ -208,9 +213,9 @@ ael.State(ref.Component("rdb"), "rdb_child") {
         ael.Phase("Renaming") {statement = "The temporary RDB file is fsynced, and the atomic rename has not finished."}
     ]
     transitions = [
-        ael.Transition { from = ref.Phase("Idle"), to = ref.Phase("Forked"), via = [ref.Component("rdb").operation("bgsave_cmd"), ref.Component("replication").operation("psync_cmd")], condition = "no active child" }
-        ael.Transition { from = ref.Phase("Forked"), to = ref.Phase("Writing"), via = [ref.Component("rdb").operation("bgsave_cmd")] }
-        ael.Transition { from = ref.Phase("Writing"), to = ref.Phase("Renaming"), via = [ref.Component("rdb").operation("bgsave_cmd")], condition = "temp RDB fsynced" }
-        ael.Transition { from = ref.Phase("Renaming"), to = ref.Phase("Idle"), via = [ref.Component("rdb").operation("bgsave_cmd")], condition = "atomic rename + SIGCHLD reaped" }
+        ael.Transition { from = ref.Phase("Idle"), to = ref.Phase("Forked"), via = [ref.Operation("bgsave_cmd"), ref.Operation("psync_cmd")], condition = "no active child" }
+        ael.Transition { from = ref.Phase("Forked"), to = ref.Phase("Writing"), via = [ref.Operation("bgsave_cmd")] }
+        ael.Transition { from = ref.Phase("Writing"), to = ref.Phase("Renaming"), via = [ref.Operation("bgsave_cmd")], condition = "temp RDB fsynced" }
+        ael.Transition { from = ref.Phase("Renaming"), to = ref.Phase("Idle"), via = [ref.Operation("bgsave_cmd")], condition = "atomic rename + SIGCHLD reaped" }
     ]
 }

@@ -37,7 +37,7 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::path::Path;
 
-use ael_model::{ComponentForbid, ComponentUse, EntityKind, ParsedTradeoff, Regime};
+use ael_model::{ComponentForbid, ComponentUse, Entity, EntityKind, ParsedTradeoff, Regime};
 use askama::Template;
 use itertools::Itertools as _;
 
@@ -264,6 +264,14 @@ pub(super) fn render_tradeoff_heading(out: &mut String, trd: &ParsedTradeoff) {
     let _ = writeln!(out, "### `{}` — {}\n", trd.key, trd.statement);
     render_tradeoff_body(out, trd, true);
     out.push('\n');
+}
+
+/// ` [owner: <component>]` for an operation or state, and nothing for every other kind.
+fn owner_tag(entity: &Entity) -> String {
+    entity
+        .owner()
+        .map(|owner| format!(" [owner: {}]", owner.key().id))
+        .unwrap_or_default()
 }
 
 /// Format a [`ComponentUse`] dependency context suffix (`— purpose`).

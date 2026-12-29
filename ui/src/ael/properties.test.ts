@@ -164,12 +164,12 @@ function stubBody(kind: EntityKind): EntityBody {
       return {
         State: {
           access: 'owner_only',
-          component: dummyComp,
+          owner: dummyComp,
           guarantees: { durability: 'Lost on exit.', isolation: 'Whole updates.' },
         },
       };
     case 'operation':
-      return { Operation: { component: dummyComp } };
+      return { Operation: { owner: dummyComp } };
     case 'flow':
       return { Flow: { mode: 'pipeline' } };
     case 'decision':
@@ -260,17 +260,17 @@ function syntheticGraphGen(allowCycles: boolean) {
       }
     }
 
-    // Owned entity `component` edges (state, operation) to known or dangling component.
+    // `owner` edges (state, operation) to known or dangling component.
     for (const d of details) {
       const { kind } = d.entity.key;
       if (kind === 'state' || kind === 'operation') {
         const mode = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
         if (mode === 1) {
-          addEdge({ src: d.entity.key, dst: danglingComp, rel: 'component' });
+          addEdge({ src: d.entity.key, dst: danglingComp, rel: 'owner' });
         } else if (mode === 2 && components.length > 0) {
           const target =
             components[tc.draw(gs.integers({ minValue: 0, maxValue: components.length - 1 }))];
-          if (target !== undefined) addEdge({ src: d.entity.key, dst: target, rel: 'component' });
+          if (target !== undefined) addEdge({ src: d.entity.key, dst: target, rel: 'owner' });
         }
       }
     }
@@ -440,7 +440,7 @@ describe('Hegel properties: orderDocument', () => {
         switch (key.kind) {
           case 'state':
           case 'operation':
-            return graph.outgoing(key, 'component')[0]?.dst;
+            return graph.outgoing(key, 'owner')[0]?.dst;
           case 'interface':
             return components.find((c) =>
               graph.outgoing(c.entity.key, 'implements').some((e) => keyOf(e.dst) === keyOf(key)),
@@ -538,7 +538,7 @@ describe('Hegel properties: orderDocument', () => {
 });
 
 describe('Hegel properties: moves between subjects', () => {
-  const target = 'state.ael_engine::engine_session';
+  const target = 'state.engine_session';
   /** A control of the map or the check, which no move may carry to another subject. */
   const foreign = [
     'base',

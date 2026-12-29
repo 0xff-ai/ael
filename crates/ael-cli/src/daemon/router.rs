@@ -881,15 +881,10 @@ fn validate_entity_key(value: &str) -> Result<(), ApiRejection> {
     let ok = value.split_once('.').is_some_and(|(kind, rest)| {
         !kind.is_empty()
             && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-            && match rest.split_once("::") {
-                Some((owner, slug)) => !slug.contains("::") && valid_seg(owner) && valid_seg(slug),
-                None => valid_seg(rest),
-            }
+            && valid_seg(rest)
     });
     if !ok {
-        return Err(ApiRejection::bad_request(
-            "key must be `<kind>.<id>` or `<kind>.<component>::<id>`",
-        ));
+        return Err(ApiRejection::bad_request("key must be `<kind>.<id>`"));
     }
     Ok(())
 }
@@ -1172,7 +1167,7 @@ mod tests {
         repo.with_kcl_mod("fixture", &[])
             .spec(
                 "system.k",
-                "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"fixture\") { title = \"Fixture\", statement = \"Fixture.\" }\nael.Operation(ref.Component(\"fixture\"), \"tick\") { title = \"Fixture\", statement = \"Tick.\" }\nimpl.Bind(ref.Component(\"fixture\")) { code = [impl.Glob(\"src/**\")] }\nimpl.Bind(ref.Component(\"fixture\").operation(\"tick\")) { code = [impl.Symbol(\"tick\")] }\n",
+                "import ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"fixture\") { title = \"Fixture\", statement = \"Fixture.\" }\nael.Operation(\"tick\") { owner = ref.Component(\"fixture\"), title = \"Fixture\", statement = \"Tick.\" }\nimpl.Bind(ref.Component(\"fixture\")) { code = [impl.Glob(\"src/**\")] }\nimpl.Bind(ref.Operation(\"tick\")) { code = [impl.Symbol(\"tick\")] }\n",
             )
             .write("src/lib.rs", "pub fn tick() {}\n");
         repo.commit("init");
@@ -1542,9 +1537,7 @@ mod tests {
 
         let several: Value = server
             .client
-            .get_json(
-                "/api/w/self/context?key=component.fixture&key=operation.fixture::tick&snippets=false",
-            )
+            .get_json("/api/w/self/context?key=component.fixture&key=operation.tick&snippets=false")
             .await
             .unwrap();
         assert_eq!(several["roots"].as_array().map(Vec::len), Some(2));

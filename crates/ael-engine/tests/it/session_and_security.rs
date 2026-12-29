@@ -196,9 +196,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("core") { title = "Fixture", statement = "Core service updated." }
-ael.Operation(ref.Component("core"), "run") { title = "Fixture", statement = "Run primary logic." }
+ael.Operation("run") { owner = ref.Component("core"), title = "Fixture", statement = "Run primary logic." }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("core").operation("run")) {
+impl.Bind(ref.Operation("run")) {
     code = [
         impl.Symbol("alpha")
         impl.Symbol("beta")
@@ -517,12 +517,13 @@ ael.Invariant("wal_durability") {
     title = "Fixture", statement = "Committed batches must write and sync the WAL before returning."
     scope = [ref.Component("wal")]
 }
-ael.Operation(ref.Component("wal"), "commit") {
+ael.Operation("commit") {
+    owner = ref.Component("wal")
     preserves = [ref.Invariant("wal_durability")]
     title = "Fixture", statement = "Commit a write batch."
 }
 impl.Bind(ref.Component("wal")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("wal").operation("commit")) {
+impl.Bind(ref.Operation("commit")) {
     code = [impl.Symbol("commit")]
 }
 impl.Bind(ref.Invariant("wal_durability")) {
@@ -616,9 +617,9 @@ import ael.impl
 import ael.ref
 
 ael.Component("core") { title = "Fixture", statement = "Core service v2." }
-ael.Operation(ref.Component("core"), "run") { title = "Fixture", statement = "Run primary logic." }
+ael.Operation("run") { owner = ref.Component("core"), title = "Fixture", statement = "Run primary logic." }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-impl.Bind(ref.Component("core").operation("run")) {
+impl.Bind(ref.Operation("run")) {
     code = [impl.Symbol("alpha")]
 }
 "#,
@@ -666,9 +667,9 @@ fn first_query_honors_ignore_and_graph_only_queries_skip_the_index() {
             "system.k",
             &kcl(r#"
 ael.Component("core") { title = "Fixture", statement = "Core service." }
-ael.Operation(ref.Component("core"), "run") { title = "Fixture", statement = "Run primary logic." }
+ael.Operation("run") { owner = ref.Component("core"), title = "Fixture", statement = "Run primary logic." }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**"), impl.Glob("generated/**")] }
-impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("alpha")] }
+impl.Bind(ref.Operation("run")) { code = [impl.Symbol("alpha")] }
 "#),
         )
         .write("generated/gen.rs", "pub fn generated_fn() -> i32 { 9 }\n");
@@ -1233,7 +1234,8 @@ impl.Bind(ref.Component("api")) { code = [impl.Glob("src/api/**")] }
 /// Host entities that the `workflow.md` migration block names, including its `main` base.
 const WORKFLOW_HOSTS_SPEC: &str = r#"
 ael.Component("legacy_signer") { title = "Fixture", statement = "Legacy static signing key component." }
-ael.State(ref.Component("legacy_signer"), "signing_key") {
+ael.State("signing_key") {
+    owner = ref.Component("legacy_signer")
     title = "Fixture", statement = "Legacy static signing key material."
     access = "shared_read"
     guarantees = { durability = "None. Lost when the process exits.", isolation = "Readers see only complete updates." }
@@ -1242,9 +1244,10 @@ ael.Component("gateway") {
     title = "Fixture", statement = "Payment gateway handling refunds."
     forbids = [ref.Component("legacy_signer", reason = "Static signing keys are being retired.")]
 }
-ael.Operation(ref.Component("gateway"), "refund") {
+ael.Operation("refund") {
+    owner = ref.Component("gateway")
     title = "Fixture", statement = "Processes a refund request."
-    reads = [ref.Component("legacy_signer").state("signing_key")]
+    reads = [ref.State("signing_key")]
 }
 impl.Bind(ref.Component("legacy_signer")) { code = [impl.Glob("src/legacy_signer.rs")] }
 impl.Bind(ref.Component("gateway")) { code = [impl.Glob("src/gateway.rs")] }
@@ -1296,7 +1299,8 @@ fn authoring_examples_pass_strict_check_and_enforce_endpoint_constraints() {
             r#"import ael.ref
 import ext
 
-ext.Endpoint(ref.Component("api"), "bad_put") {
+ext.Endpoint("bad_put") {
+    owner = ref.Component("api")
     title = "Fixture", statement = "Missing idempotency header.", idempotent = True
 }
 "#,
@@ -1483,17 +1487,17 @@ fn check_reports_one_pin_finding_per_shared_symbol_with_operation_decisions() {
     let repo = kcl_repo(
         r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation(ref.Component("core"), "run") { title = "Fixture", statement = "Run." }
+ael.Operation("run") { owner = ref.Component("core"), title = "Fixture", statement = "Run." }
 ael.Decision("component_storage") {
     title = "Fixture", statement = "Choose storage.", rationale = "Keep it simple."
     affects = [ref.Component("core")]
 }
 ael.Decision("operation_contract") {
     title = "Fixture", statement = "Return the count.", rationale = "Callers need the count."
-    affects = [ref.Component("core").operation("run")]
+    affects = [ref.Operation("run")]
 }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**"), impl.Symbol("run")] }
-impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("run")] }
+impl.Bind(ref.Operation("run")) { code = [impl.Symbol("run")] }
 "#,
     );
     repo.write("src/lib.rs", "pub fn run() -> u32 { 1 }\n");

@@ -1,9 +1,9 @@
 """Redis-specific AEL extensions and compile-time checks."""
 import ael
 
-schema RedisCommand[comp: ael.ComponentRef, slug: str](ael.Operation):
+schema RedisCommand[_id: str](ael.Operation):
     """A Redis command or command family executed on the main event loop."""
-    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
+    id = _id
     subtype: str = "redis_command"
     arity: int
     flags: [str] = []

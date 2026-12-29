@@ -99,9 +99,9 @@ export interface Projection {
 
 const k = (d: ShowEntityDetail): string => keyOf(d.entity.key);
 
-/** The component owning an operation or state (`component` edge), if any. */
+/** The component owning an operation or state (`owner` edge), if any. */
 function ownerOf(graph: Graph, key: string): string | undefined {
-  const edge = graph.outgoing(key, 'component')[0];
+  const edge = graph.outgoing(key, 'owner')[0];
   return edge === undefined ? undefined : keyOf(edge.dst);
 }
 

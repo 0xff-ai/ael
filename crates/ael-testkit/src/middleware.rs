@@ -60,20 +60,21 @@ forbids = [ref.Component("jsx"), ref.Component("client")]
 impl.Bind(ref.Component("auth_middleware")) {
 code = [impl.Glob("src/middleware/bearer-auth/**"), impl.Symbol("authorize")]
 }
-ael.Operation(ref.Component("auth_middleware"), "authorize") {
+ael.Operation("authorize") {
+owner = ref.Component("auth_middleware")
 title = "Fixture", statement = "Validate the token."
 pre = ["A token was supplied."]
 post = ["Only valid tokens are accepted."]
 errors = { invalid = "Invalid token." }
 preserves = [ref.Invariant("valid_token")]
 }
-impl.Bind(ref.Component("auth_middleware").operation("authorize")) {
+impl.Bind(ref.Operation("authorize")) {
 code = [impl.Symbol("authorize")]
 verifiers = [impl.File("src/middleware/bearer-auth/index.test.ts")]
 }
 ael.Invariant("valid_token") {
 title = "Fixture", statement = "Reject invalid tokens."
-scope = [ref.Component("auth_middleware").operation("authorize")]
+scope = [ref.Operation("authorize")]
 }
 impl.Bind(ref.Invariant("valid_token")) {
 verifiers = [impl.File("src/middleware/bearer-auth/invariant.test.ts")]
@@ -96,7 +97,7 @@ ael.Decision("auth_tokens") {
 title = "Token validation"
 statement = "Use token validation."
 rationale = "Authentication needs an explicit validation step."
-affects = [ref.Component("auth_middleware").operation("authorize")]
+affects = [ref.Operation("authorize")]
 motivated_by = [ref.Invariant("valid_token")]
 }
 ael.Decision("parent_only") {
@@ -107,7 +108,7 @@ affects = [ref.Component("middleware")]
 ael.Flow("validate") {
 mode = "pipeline"
 title = "Fixture", statement = "Validate."
-steps = [ref.Component("auth_middleware").operation("authorize")]
+steps = [ref.Operation("authorize")]
 }
 ael.Flow("request") {
 mode = "pipeline"
@@ -139,8 +140,8 @@ parent = ref.Component("middleware")
 title = "Fixture", statement = "Sibling middleware."
 }}
 impl.Bind(ref.Component("{id}")) {{ code = [impl.Glob("src/middleware/{id}/**")] }}
-ael.Operation(ref.Component("{id}"), "{id}") {{ title = "Fixture", statement = "Run middleware." }}
-impl.Bind(ref.Component("{id}").operation("{id}")) {{
+ael.Operation("{id}") {{ owner = ref.Component("{id}"), title = "Fixture", statement = "Run middleware." }}
+impl.Bind(ref.Operation("{id}")) {{
 code = [impl.Symbol("{id}")]
 verifiers = [impl.File("src/middleware/{id}/index.test.ts")]
 }}
@@ -165,12 +166,13 @@ pub fn scope_repo() -> TestRepo {
             &kcl(r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/**")] }
-ael.Operation(ref.Component("core"), "run") {
+ael.Operation("run") {
+owner = ref.Component("core")
 title = "Fixture", statement = "Run."
 satisfies = [ref.Requirement("run_limit")]
 preserves = [ref.Invariant("run_rule")]
 }
-impl.Bind(ref.Component("core").operation("run")) {
+impl.Bind(ref.Operation("run")) {
 code = [impl.Symbol("run")]
 verifiers = [impl.File("tests/run.rs")]
 }
@@ -181,7 +183,7 @@ scope = [ref.Component("core")]
 impl.Bind(ref.Invariant("core_rule")) { verifiers = [impl.File("tests/core_rule.rs")] }
 ael.Invariant("run_rule") {
 title = "Fixture", statement = "Run is idempotent."
-scope = [ref.Component("core").operation("run")]
+scope = [ref.Operation("run")]
 }
 ael.Requirement("run_limit") {
 title = "Fixture", statement = "Users see a result within a second."
@@ -189,7 +191,7 @@ title = "Fixture", statement = "Users see a result within a second."
 ael.Decision("run_design") {
 title = "Fixture", statement = "Run in one pass."
 rationale = "Simpler."
-affects = [ref.Component("core").operation("run")]
+affects = [ref.Operation("run")]
 }
 "#),
         );

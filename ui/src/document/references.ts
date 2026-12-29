@@ -11,7 +11,7 @@ import {
   type VerifierRef,
 } from '../ael/schema';
 
-/** A relation read from its target's side, as a heading over the sources: "called by", "hosts". */
+/** A relation read from its target's side, as a heading over the sources: "called by", "owns". */
 const PHRASE: Record<CoreEdgeRel, string> = {
   scope: 'in scope of',
   assumes: 'assumed by',
@@ -24,7 +24,7 @@ const PHRASE: Record<CoreEdgeRel, string> = {
   preserves: 'preserved by',
   derived_from: 'derived into',
   transitions: 'drives',
-  component: 'hosts',
+  owner: 'owns',
   exposed_on: 'exposes',
   calls: 'called by',
   reads: 'read by',

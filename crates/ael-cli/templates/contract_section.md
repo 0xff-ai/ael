@@ -3,7 +3,7 @@
 
 **Operations**
 {%- for (id, operation) in section.operations.iter() %}
-- `{{ id }}`{{ self.cue(id) }} — {% if full %}{{ operation.title }} — {% endif %}{{ operation.statement }}
+- `{{ id }}` [{{ operation.owner }}]{{ self.cue(id) }} — {% if full %}{{ operation.title }} — {% endif %}{{ operation.statement }}
     {%- if !operation.direct_effects.is_empty() %}
   - effects {{ operation.direct_effects|join(", ") }}
     {%- endif %}

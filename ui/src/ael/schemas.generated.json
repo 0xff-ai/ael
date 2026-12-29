@@ -2442,9 +2442,6 @@
             },
             "type": "array"
           },
-          "component": {
-            "$ref": "#/$defs/ComponentRef"
-          },
           "effects": {
             "$ref": "#/$defs/EffectSpec"
           },
@@ -2468,6 +2465,9 @@
             },
             "required": ["kind", "id"],
             "type": "object"
+          },
+          "owner": {
+            "$ref": "#/$defs/ComponentRef"
           },
           "post": {
             "items": {
@@ -2506,7 +2506,7 @@
             "type": "array"
           }
         },
-        "required": ["component"],
+        "required": ["owner"],
         "type": "object"
       },
       "ParsedTradeoff": {
@@ -2784,9 +2784,6 @@
             "$ref": "#/$defs/StateAccess",
             "default": "owner_only"
           },
-          "component": {
-            "$ref": "#/$defs/ComponentRef"
-          },
           "derived_from": {
             "additionalProperties": false,
             "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -2804,6 +2801,9 @@
           },
           "guarantees": {
             "$ref": "#/$defs/StateGuarantees"
+          },
+          "owner": {
+            "$ref": "#/$defs/ComponentRef"
           },
           "phases": {
             "items": {
@@ -2824,7 +2824,7 @@
             "type": "array"
           }
         },
-        "required": ["component", "access", "guarantees"],
+        "required": ["owner", "access", "guarantees"],
         "type": "object"
       },
       "Step": {
@@ -4360,6 +4360,21 @@
               "key": {
                 "$ref": "#/$defs/EntityKey"
               },
+              "owner": {
+                "additionalProperties": false,
+                "description": "Component that owns the operation or state.",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/EntityId"
+                  },
+                  "kind": {
+                    "enum": ["component"],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind", "id"],
+                "type": "object"
+              },
               "subtype": {
                 "type": "string"
               },
@@ -4382,6 +4397,21 @@
               },
               "key": {
                 "$ref": "#/$defs/EntityKey"
+              },
+              "owner": {
+                "additionalProperties": false,
+                "description": "Component that owns the operation or state.",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/EntityId"
+                  },
+                  "kind": {
+                    "enum": ["component"],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind", "id"],
+                "type": "object"
               },
               "subtype": {
                 "type": "string"
@@ -5771,6 +5801,10 @@
             "additionalProperties": true,
             "type": "object"
           },
+          "owner": {
+            "description": "Id of the component that owns the operation.",
+            "type": "string"
+          },
           "post": {
             "items": {
               "type": "string"
@@ -5805,7 +5839,7 @@
             "type": "string"
           }
         },
-        "required": ["title", "statement", "pre", "post", "errors"],
+        "required": ["title", "owner", "statement", "pre", "post", "errors"],
         "type": "object"
       },
       "OwnerClaim": {
@@ -9033,9 +9067,6 @@
             },
             "type": "array"
           },
-          "component": {
-            "$ref": "#/$defs/ComponentRef"
-          },
           "effects": {
             "$ref": "#/$defs/EffectSpec"
           },
@@ -9059,6 +9090,9 @@
             },
             "required": ["kind", "id"],
             "type": "object"
+          },
+          "owner": {
+            "$ref": "#/$defs/ComponentRef"
           },
           "post": {
             "items": {
@@ -9097,7 +9131,7 @@
             "type": "array"
           }
         },
-        "required": ["component"],
+        "required": ["owner"],
         "type": "object"
       },
       "ParsedTradeoff": {
@@ -9375,9 +9409,6 @@
             "$ref": "#/$defs/StateAccess",
             "default": "owner_only"
           },
-          "component": {
-            "$ref": "#/$defs/ComponentRef"
-          },
           "derived_from": {
             "additionalProperties": false,
             "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -9395,6 +9426,9 @@
           },
           "guarantees": {
             "$ref": "#/$defs/StateGuarantees"
+          },
+          "owner": {
+            "$ref": "#/$defs/ComponentRef"
           },
           "phases": {
             "items": {
@@ -9415,7 +9449,7 @@
             "type": "array"
           }
         },
-        "required": ["component", "access", "guarantees"],
+        "required": ["owner", "access", "guarantees"],
         "type": "object"
       },
       "Step": {
@@ -9982,6 +10016,21 @@
               "key": {
                 "$ref": "#/$defs/EntityKey"
               },
+              "owner": {
+                "additionalProperties": false,
+                "description": "Component that owns the operation or state.",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/EntityId"
+                  },
+                  "kind": {
+                    "enum": ["component"],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind", "id"],
+                "type": "object"
+              },
               "subtype": {
                 "type": "string"
               },
@@ -10004,6 +10053,21 @@
               },
               "key": {
                 "$ref": "#/$defs/EntityKey"
+              },
+              "owner": {
+                "additionalProperties": false,
+                "description": "Component that owns the operation or state.",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/EntityId"
+                  },
+                  "kind": {
+                    "enum": ["component"],
+                    "type": "string"
+                  }
+                },
+                "required": ["kind", "id"],
+                "type": "object"
               },
               "subtype": {
                 "type": "string"
@@ -11869,7 +11933,7 @@
               "preserves",
               "derived_from",
               "transitions",
-              "component",
+              "owner",
               "exposed_on",
               "calls",
               "reads",
@@ -12313,9 +12377,6 @@
             },
             "type": "array"
           },
-          "component": {
-            "$ref": "#/$defs/ComponentRef"
-          },
           "effects": {
             "$ref": "#/$defs/EffectSpec"
           },
@@ -12339,6 +12400,9 @@
             },
             "required": ["kind", "id"],
             "type": "object"
+          },
+          "owner": {
+            "$ref": "#/$defs/ComponentRef"
           },
           "post": {
             "items": {
@@ -12377,7 +12441,7 @@
             "type": "array"
           }
         },
-        "required": ["component"],
+        "required": ["owner"],
         "type": "object"
       },
       "ParsedTradeoff": {
@@ -12694,9 +12758,6 @@
             "$ref": "#/$defs/StateAccess",
             "default": "owner_only"
           },
-          "component": {
-            "$ref": "#/$defs/ComponentRef"
-          },
           "derived_from": {
             "additionalProperties": false,
             "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -12714,6 +12775,9 @@
           },
           "guarantees": {
             "$ref": "#/$defs/StateGuarantees"
+          },
+          "owner": {
+            "$ref": "#/$defs/ComponentRef"
           },
           "phases": {
             "items": {
@@ -12734,7 +12798,7 @@
             "type": "array"
           }
         },
-        "required": ["component", "access", "guarantees"],
+        "required": ["owner", "access", "guarantees"],
         "type": "object"
       },
       "Step": {

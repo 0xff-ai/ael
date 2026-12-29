@@ -439,7 +439,6 @@ impl OntologyReference {
                     let qualified = format!("{prefix}.{}{}", func.name, func.signature);
                     let _ = writeln!(out, "- {}", inline_code(&qualified));
                 }
-                module.render_component_builders(&mut out);
             }
         }
 
@@ -482,7 +481,6 @@ impl OntologyReference {
                     let desc = md_text_cell(func.doc.as_deref());
                     let _ = writeln!(out, "| {name} | {sig} | {desc} |");
                 }
-                module.render_component_builders(&mut out);
             }
 
             if !module.schemas.is_empty() {
@@ -786,21 +784,6 @@ impl OntologyReference {
         }
 
         out
-    }
-}
-
-impl ModuleDoc {
-    fn render_component_builders(&self, out: &mut String) {
-        if self.module == "ael.ref" && self.functions.iter().any(|f| f.name == "Component") {
-            out.push_str("\n**Component-scoped references:**\n");
-            for kind in ["Operation", "State"] {
-                let method = kind.to_ascii_lowercase();
-                let _ = writeln!(
-                    out,
-                    "- `ref.Component(slug).{method}(slug) -> ael.{kind}Ref`"
-                );
-            }
-        }
     }
 }
 

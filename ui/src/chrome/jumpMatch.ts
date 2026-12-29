@@ -1,9 +1,9 @@
 // Jump's matcher: runs on every keystroke over the in-memory graph, so it is a pure function
-// with no index to build. Entities rank by how well the query names them; rule codes follow;
+// with no index to build. Entities rank by how well the query names them, then their owner or kind; rule codes follow;
 // a leading `/` switches to files.
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
-import { Rule, type ShowEntityDetail } from '../ael/schema';
+import { ownerOf, Rule, type ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 
 export type JumpItem =
@@ -31,7 +31,8 @@ function rank(d: ShowEntityDetail, q: string): number | undefined {
   if (title.startsWith(q) || id.startsWith(q)) return 1;
   if (`${title} ${id}`.split(' ').some((w) => w.startsWith(q))) return 2;
   if (title.includes(q) || id.includes(q)) return 3;
-  if (key.kind.startsWith(q)) return 4;
+  if (normalise(ownerOf(d.entity.body)?.id ?? '').startsWith(q)) return 4;
+  if (key.kind.startsWith(q)) return 5;
   return undefined;
 }
 

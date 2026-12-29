@@ -76,7 +76,7 @@ describe('atlas projection', () => {
   it('rolls an operation up to its component at the system level', () => {
     const graph = fixtureGraph('self');
     const system = project(graph, { kind: 'system' });
-    expect(system.standsFor.get('operation.ael_engine::run_check')).toBe('component.ael_engine');
+    expect(system.standsFor.get('operation.run_check')).toBe('component.ael_engine');
   });
 
   it('draws the use of an interface to the interface, and never to its implementer', () => {
@@ -121,7 +121,7 @@ describe('atlas projection', () => {
       kind: 'scope',
       component: 'component.ael_engine',
     });
-    expect(levelOf(graph, 'operation.ael_engine::run_check')).toEqual({ kind: 'system' });
+    expect(levelOf(graph, 'operation.run_check')).toEqual({ kind: 'system' });
     expect(levelOf(graph, 'component.nope')).toEqual({ kind: 'system' });
     // Nothing inside to draw.
     expect(interiorOf(graph, 'component.gix')).toEqual([]);

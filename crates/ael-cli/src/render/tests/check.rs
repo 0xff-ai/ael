@@ -38,9 +38,9 @@ fn check_reports_resolved_verifiers_and_actionable_guidance() {
             &kcl(r#"
 ael.Component("core") { title = "Fixture", statement = "Core service." }
 ael.Invariant("safe") { category = "safety", title = "Fixture", statement = "Safety invariant.", scope = [ref.Component("core")] }
-ael.Operation(ref.Component("core"), "run") { title = "Fixture", statement = "Run work.", preserves = [ref.Invariant("safe")] }
+ael.Operation("run") { owner = ref.Component("core"), title = "Fixture", statement = "Run work.", preserves = [ref.Invariant("safe")] }
 impl.Bind(ref.Component("core")) { code = [impl.Glob("src/core/**")] }
-impl.Bind(ref.Component("core").operation("run")) { code = [impl.Symbol("run_work")] }
+impl.Bind(ref.Operation("run")) { code = [impl.Symbol("run_work")] }
 impl.Bind(ref.Invariant("safe")) { verifiers = [impl.Symbol("test_present"), impl.Symbol("test_missing")] }
 "#),
         )
