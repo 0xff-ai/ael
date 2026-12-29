@@ -753,15 +753,26 @@ pub(super) fn resolve(
             let (head, _) = raw.split_once('.')?;
             matches!(head, "std" | "bind" | "cli" | "ws").then_some(head)
         });
+    // Only top-level items participate in head lookup. Dotted declarations have
+    // a lexical scope recorded at extraction; nested operations do not.
+    let item = |decl: &SymbolSpan| {
+        decl.language() == Some(ID)
+            && decl.is_production()
+            && (!decl.qualified.contains("::")
+                || cx
+                    .file_data(&decl.file)
+                    .is_some_and(|data| data.lexical.contains_key(&decl.bytes.start)))
+    };
     // A declaration's own full name wins even over a binding in the lexical namespace.
     let own = |decl: &SymbolSpan| {
-        decl.file == span.file && decl.is_public() && decl.bytes.contains(span.bytes)
+        decl.file == span.file && decl.is_public() && decl.bytes.contains(span.bytes) && item(decl)
     };
-    // Try the longest head first, relative then absolute. Only then drop fields or variants.
+    // Exhaust complete definitions before resolving operations, fields and variants.
     let mut head = path.as_str();
     let mut suffix = None;
     loop {
-        let recursive = head.contains("::") && cx.files.declarations(head, test).any(own);
+        let bare = !head.contains("::");
+        let recursive = !bare && cx.files.declarations(head, test).any(own);
         let relative = !raw.starts_with("std.") && !recursive;
         let local =
             (relative && !span.module_path.is_empty()).then(|| qualify(&span.module_path, head));
@@ -776,11 +787,19 @@ pub(super) fn resolve(
         {
             let mut preferred = false;
             for decl in cx.files.declarations(candidate, test).filter(|s| {
-                s.language() == Some(ID)
-                    && s.is_production()
-                    && (!recursive || own(s))
+                (if recursive { own(s) } else { item(s) })
                     && (head == path || !s.kind().is_callable())
             }) {
+                let operation = if head != path
+                    && matches!(decl.kind(), SymbolKind::Interface | SymbolKind::Trait)
+                {
+                    let name = qualify(candidate, &path[head.len() + 2..]);
+                    cx.files
+                        .declarations(&name, test)
+                        .find(|s| decl.contains_member(s))
+                } else {
+                    None
+                };
                 if head != path && decl.kind() == SymbolKind::Const {
                     if type_path
                         || cx
@@ -790,7 +809,8 @@ pub(super) fn resolve(
                     {
                         continue;
                     }
-                } else if let Some(name) = suffix
+                } else if operation.is_none()
+                    && let Some(name) = suffix
                     && (decl.kind() != SymbolKind::Enum
                         || !cx
                             .file_data(&decl.file)
@@ -800,36 +820,30 @@ pub(super) fn resolve(
                     continue;
                 }
                 let target = nearest_ancestor(&projects.packages, &decl.file);
-                let owner = owner_of(cx, decl, test);
-                let service = owner.filter(|s| {
-                    matches!(s.kind(), SymbolKind::Interface | SymbolKind::Trait)
-                        && s.contains_member(decl)
-                });
+                let provider = operation.unwrap_or(decl);
                 let visible = match (origin, target) {
                     (Some((from, pkg)), Some((to, other))) if from != to => {
                         let same_workspace = projects
                             .workspace(from)
                             .is_some_and(|root| projects.workspace(to) == Some(root));
-                        decl.is_public()
+                        provider.is_public()
                             && ((other.name == "std" && same_workspace)
                                 || pkg.depends_on(to, other, test, same_workspace))
                     }
                     (Some(_), None) | (None, Some(_)) => false,
                     _ => {
-                        decl.is_public()
+                        provider.is_public()
                             || decl.file == span.file
-                            || (decl.is_restricted()
+                            || (provider.is_restricted()
                                 && decl.module_path == span.module_path
-                                && ((!head.contains("::") && decl.qualified == head)
-                                    || service
-                                        .is_some_and(|s| s.is_public() || head == decl.qualified)))
+                                && ((bare && decl.qualified == head)
+                                    || (operation.is_some() && decl.is_public())))
                     }
                 };
                 if !visible {
                     continue;
                 }
-                // Clock.now selects the bare Clock first, unlike app.Clock.now.
-                let bare = !head.contains("::") || (service.is_some() && head == decl.qualified);
+                // Bare names prefer private siblings, unlike fully qualified names.
                 if decl.is_public() != bare {
                     if !preferred {
                         resolution = ImportResolution::default();
@@ -838,7 +852,10 @@ pub(super) fn resolve(
                 } else if preferred {
                     continue;
                 }
-                for provider in std::iter::once(decl).chain(owner) {
+                for provider in std::iter::once(decl)
+                    .chain(operation)
+                    .chain(owner_of(cx, decl, test))
+                {
                     let file = provider.file.to_string();
                     if !resolution.names.contains_key(&file) {
                         resolution.add(ImportDestination::File(file.clone()), None);

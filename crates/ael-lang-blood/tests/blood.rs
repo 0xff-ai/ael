@@ -1117,6 +1117,51 @@ fn bare_names_prefer_private_siblings_over_public_dependencies() {
 }
 
 #[test]
+fn full_item_paths_win_before_lookup_through_a_service() {
+    let i = REGISTRY.test_index(&[
+        ("api.blood", "namespace api; pub fn read() -> u64 { 7 }"),
+        (
+            "service.blood",
+            "namespace p; pub service api { fn read() -> u64; fn write() }",
+        ),
+        (
+            "caller.blood",
+            "namespace p; pub fn run() { api.read(); api.write() }",
+        ),
+    ]);
+    assert_eq!(
+        i.imports("caller.blood"),
+        [vec!["api.blood"], vec!["service.blood"]]
+    );
+}
+
+#[test]
+fn member_lookup_starts_from_the_winning_item_not_a_nested_operation() {
+    let i = REGISTRY.test_index(&[
+        (
+            "items.blood",
+            "namespace api; pub fn read() -> u64 { 7 }
+            namespace p; pub struct Config { port: u64 }
+            priv const meter: Config = Config { port: 7 }",
+        ),
+        (
+            "ops.blood",
+            "pub service meter { fn port() -> u64 }
+            namespace p; pub service Source { fn read() -> u64 }
+            pub layer api: Source { fn read() -> u64 { 9 } }",
+        ),
+        (
+            "caller.blood",
+            "namespace p; fn run() { api.read(); meter.port }",
+        ),
+    ]);
+    let names = i.import_names("caller.blood");
+    assert_eq!(names[0]["items.blood"].as_deref().unwrap(), ["api::read"]);
+    assert_eq!(names[1]["items.blood"].as_deref().unwrap(), ["p::meter"]);
+    assert_eq!(i.imports("caller.blood"), vec![vec!["items.blood"]; 2]);
+}
+
+#[test]
 fn service_assignments_use_item_scope_and_operations_capture_all_layer_state() {
     let i = REGISTRY.test_index(&[
         (
