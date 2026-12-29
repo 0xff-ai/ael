@@ -189,6 +189,10 @@ pub(crate) fn pin_file(bytes: &[u8]) -> PinnedFile {
 /// A pinned symbol entry that records the file it was found in.
 pub(crate) trait PinnedInFile {
     fn pinned_file(&self) -> &str;
+
+    fn source_symbol<'k>(&self, key: &'k str) -> Option<&'k str> {
+        key.strip_prefix(self.pinned_file())?.strip_prefix('#')
+    }
 }
 
 impl PinnedInFile for PinnedSymbol {
@@ -301,7 +305,9 @@ pub(super) fn find_bound_pin<'p, 's, V: PinnedInFile>(
     if !span.uses_canonical_names() {
         return pins
             .iter()
-            .filter(|(key, pin)| span.is_relocated_from(key, pin.pinned_file()))
+            .filter(|(key, pin)| {
+                pin.source_symbol(key).is_none() && span.is_relocated_from(key, pin.pinned_file())
+            })
             .exactly_one()
             .ok();
     }
@@ -312,11 +318,7 @@ pub(super) fn find_bound_pin<'p, 's, V: PinnedInFile>(
         .collect();
     let saved: BTreeSet<_> = pins
         .iter()
-        .filter(|(key, pin)| {
-            key.strip_prefix(pin.pinned_file())
-                .and_then(|s| s.strip_prefix('#'))
-                == Some(canonical.as_ref())
-        })
+        .filter(|(key, pin)| pin.source_symbol(key) == Some(canonical.as_ref()))
         .map(|(_, pin)| pin.pinned_file())
         .collect();
     if *live.difference(&saved).exactly_one().ok()? != span.file.as_str() {

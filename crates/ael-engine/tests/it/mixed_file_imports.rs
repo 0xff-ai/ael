@@ -388,6 +388,35 @@ fn blood_inline_tests_do_not_collide_with_production_anchor_recipes() {
 }
 
 #[test]
+fn adding_a_rust_verifier_does_not_move_a_blood_pin() {
+    let repo = TestRepo::from_fixture(
+        r#"
+        //- app.blood
+        namespace app; fn run() {} test "smoke" { run() }
+        //- .ael/system.k
+        ael.Component("app") { **_doc, binds = [impl.Bind {code = [impl.File("app.blood")]}] }
+        ael.Operation("run") {
+            **_doc, owner = ref.Component("app")
+            binds = [impl.Bind {code = [impl.Symbol("run")], verifiers = [impl.Symbol("app.smoke")]}]
+        }
+    "#,
+    );
+    configure(&repo, "experimental=['lang:blood']");
+    open_engine(&repo).pin().unwrap();
+    let spec = std::fs::read_to_string(repo.path(".ael/system.k")).unwrap();
+    repo.write("tests/other.rs", "#[test] fn smoke() {}").spec(
+        "system.k",
+        &spec.replace(
+            r#"impl.Symbol("app.smoke")"#,
+            r#"impl.Symbol("app.smoke"), impl.Symbol("other::smoke")"#,
+        ),
+    );
+    let check = open_engine(&repo).check(&CheckOptions::default()).unwrap();
+    let rules: Vec<_> = check.diagnostics().iter().map(|d| d.rule).collect();
+    assert_eq!(rules, [Rule::PinNeedsUpdate]);
+}
+
+#[test]
 fn blood_namespace_suffix_beats_a_source_alias_in_lookups() {
     let repo = TestRepo::from_fixture(
         r#"
