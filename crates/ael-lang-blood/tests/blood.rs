@@ -59,6 +59,43 @@ fn namespace_sections_and_member_owners() {
 }
 
 #[test]
+fn layer_and_impl_operations_do_not_take_the_anchor_of_an_ordinary_item() {
+    let file = "app.blood";
+    let i = REGISTRY.test_index(&[(
+        file,
+        "namespace q
+        pub service Source { fn read() -> u64 }
+        pub layer api: Source { fn read() -> u64 { 9 } }
+        namespace q.api
+        pub fn read() -> u64 { 7 }
+        namespace q
+        pub trait Show { fn read(x: Self) -> u64 }
+        pub struct Cell {}
+        impl Show for Cell { fn read(x: Cell) -> u64 { 9 } }
+        namespace q.Show_for_Cell
+        pub fn read() -> u64 { 7 }
+        namespace q
+        pub fn run() -> u64 { api.read() }",
+    )]);
+    for (anchor, kind) in [
+        ("q.api.read", Function),
+        ("q.api.layer.read", Method),
+        ("q.Show_for_Cell.read", Function),
+        ("q.Show_for_Cell.impl.read", Method),
+    ] {
+        let hits = i.resolve(anchor).collect::<Vec<_>>();
+        assert_eq!(hits.len(), 1, "{anchor}");
+        assert_eq!(hits[0].kind(), kind);
+    }
+    assert_eq!(
+        i.import_names(file).last().unwrap()[file]
+            .as_deref()
+            .unwrap(),
+        ["q::api::read"]
+    );
+}
+
+#[test]
 fn forward_owners_and_generic_impls_have_distinct_anchors() {
     let i = REGISTRY.test_index(&[(
         "model.blood",

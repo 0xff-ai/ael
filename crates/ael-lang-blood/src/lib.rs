@@ -35,6 +35,7 @@ pub static META: LanguageMeta = LanguageMeta {
         "Experimental. Add `experimental = [\"lang:blood\"]` under `[ael]` in `.ael/kcl.mod`.",
         "Use the active namespace and owner: `shop.cart.Line.total` or `shop::cart::Line::total`. Bind `test \"empty cart\"` as `shop.cart.empty_cart`, or `shop.cart.test.empty_cart` if the file already declares that name.",
         "Trait implementations have their own owner: `impl Show<u64> for Line` exposes `Show_u64_for_Line.show`.",
+        "If a layer or impl operation shares a path with a declaration in its file, add `layer` or `impl` before the operation: `api.layer.read`.",
         "Colliding test names use the `test.` prefix and then `_2`, `_3`, etc. Titles without words use `test`.",
         "A workspace discovers sources under packages. Explicit batches follow the compiler's first match: only batches marked `.Test` or `Test` are test-only. Unclaimed and unloaded paths are excluded. Without batches AEL infers test files by name. Inline `test` and `prop` blocks are always tests.",
         "Blood has no import statements. AEL follows static paths and same-namespace calls to declarations, and matches external paths against package dependencies and the standard namespaces `std`, `bind`, `cli` and `ws`.",
@@ -695,6 +696,7 @@ impl BloodLang {
             facts.implicit = Some((default, source.into()));
         }
         let local = local_companions(root, source, default, &mut facts);
+        let mut implementations = BTreeMap::new();
         let mut tests = Vec::new();
         for item in root.named_child_iter().filter(|n| !n.is_extra()) {
             if item.kind() == "namespace_item" {
@@ -730,6 +732,10 @@ impl BloodLang {
                     .filter(|n| matches!(n.kind(), "fn_item" | "const_item"))
                 {
                     let member_name = identifiers(member, source).join("::");
+                    if !name.is_empty() && matches!(item.kind(), "layer_item" | "impl_item") {
+                        implementations
+                            .insert(member.start_byte(), item.kind().trim_end_matches("_item"));
+                    }
                     push_declaration(
                         &mut out,
                         member,
@@ -740,16 +746,33 @@ impl BloodLang {
                 }
             }
         }
-        // A title can have the same slug as the function it verifies, in either order.
-        if tests.is_empty() {
+        if tests.is_empty() && implementations.is_empty() {
             return Extracted::new(out.finish(), facts);
         }
+        // Blood reserves service and trait paths, but not implementation or test names.
         let mut names: BTreeSet<_> = out
             .spans_mut()
             .iter()
-            .filter(|s| !s.is_import())
+            .filter(|s| !s.is_import() && !implementations.contains_key(&s.bytes.start))
             .map(|s| s.canonical_name().into_owned())
             .collect();
+        for op in out.spans_mut() {
+            let Some(kind) = implementations.get(&op.bytes.start) else {
+                continue;
+            };
+            if op.is_import() || names.insert(op.canonical_name().into_owned()) {
+                continue;
+            }
+            let (owner, leaf) = op.qualified.rsplit_once("::").unwrap();
+            let mut name = format!("{owner}::{kind}::{leaf}");
+            let mut n = 2;
+            while !names.insert(qualify(&op.module_path, &name)) {
+                name = format!("{owner}::{kind}_{n}::{leaf}");
+                n += 1;
+            }
+            op.as_decl_mut().unwrap().canonical = qualify(&op.module_path, &name);
+            op.qualified = name;
+        }
         for (test, module, slug) in tests {
             let mut name = slug.clone();
             let mut n = 1;
