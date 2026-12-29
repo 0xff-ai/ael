@@ -350,7 +350,7 @@ define_entities! {
         accessor: as_component,
         layer: Architecture,
         fields: [
-            "parent", "external", "runtime",
+            "parent", "external",
             "uses", "forbids", "implements", "satisfies", "preserves",
         ],
     },
@@ -1141,9 +1141,6 @@ pub struct ComponentSpec {
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub external: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub runtime: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub uses: Vec<ComponentUse>,

@@ -3,7 +3,6 @@ import ael
 import ael.ref
 
 ael.Extern("os_kernel") {
-    runtime = "linux_posix"
     title = "OS kernel"
     statement = "OS kernel providing epoll/kqueue, copy-on-write fork(), and fsync()."
 }
@@ -11,7 +10,6 @@ ael.Extern("os_kernel") {
 ael.Component("event_loop") {
     title = "Event loop"
     statement = "Single-threaded aeMain event loop driving file events, beforeSleep hooks, and serverCron."
-    runtime = "main_event_loop"
     uses = [
         ref.Component("networking")
         ref.Component("command_table")
@@ -25,7 +23,6 @@ ael.Component("event_loop") {
 ael.Component("networking") {
     title = "Networking"
     statement = "Client socket I/O, RESP2/RESP3 parsing, and reply buffering (optionally offloaded to I/O threads)."
-    runtime = "main_event_loop + io_threads"
     uses = [ref.Component("command_table")]
     forbids = [ref.Component("keyspace")]
     implements = [ref.Interface("resp3")]
@@ -35,7 +32,6 @@ ael.Component("networking") {
 ael.Component("command_table") {
     title = "Command table"
     statement = "Command lookup, ACL/arity validation, dispatch, and replication/AOF propagation."
-    runtime = "main_event_loop"
     uses = [
         ref.Component("keyspace")
         ref.Component("expire")
@@ -50,7 +46,6 @@ ael.Component("command_table") {
 ael.Component("keyspace") {
     title = "Keyspace"
     statement = "Per-DB hash tables and adaptive data-type encodings (listpack, hashtable, skiplist)."
-    runtime = "main_event_loop"
     forbids = [ref.Component("networking")]
     implements = [ref.Interface("module_api")]
     preserves = [ref.Invariant("memory_bounded"), ref.Invariant("no_expired_key_visible"), ref.Invariant("no_gc_pauses"), ref.Invariant("single_threaded_keyspace")]
@@ -59,7 +54,6 @@ ael.Component("keyspace") {
 ael.Component("expire") {
     title = "Expire"
     statement = "Lazy read-time TTL checks and probabilistic active expiration in serverCron."
-    runtime = "main_event_loop"
     uses = [ref.Component("keyspace"), ref.Component("aof"), ref.Component("replication")]
     preserves = [ref.Invariant("no_expired_key_visible"), ref.Invariant("deterministic_propagation")]
 }
@@ -67,7 +61,6 @@ ael.Component("expire") {
 ael.Component("multi") {
     title = "Multi"
     statement = "MULTI/EXEC command queueing and optimistic WATCH key invalidation."
-    runtime = "main_event_loop"
     uses = [ref.Component("keyspace"), ref.Component("command_table")]
     satisfies = [ref.Requirement("atomic_commands")]
     preserves = [ref.Invariant("watched_key_aborts_exec")]
@@ -83,7 +76,6 @@ ael.Component("rdb") {
     parent = ref.Component("persistence")
     title = "RDB"
     statement = "Point-in-time binary snapshot writer and loader using forked COW children."
-    runtime = "main_event_loop + forked_child"
     uses = [ref.Component("keyspace"), ref.Extern("os_kernel")]
     forbids = [ref.Component("networking")]
     implements = [ref.Interface("rdb_format")]
@@ -93,7 +85,6 @@ ael.Component("aof") {
     parent = ref.Component("persistence")
     title = "AOF"
     statement = "Append-only command log, beforeSleep flush, bio async fsync, and forked rewrite."
-    runtime = "main_event_loop + bio_fsync_thread + forked_child"
     uses = [ref.Component("keyspace"), ref.Extern("os_kernel")]
     forbids = [ref.Component("networking")]
     preserves = [ref.Invariant("aof_always_durable"), ref.Invariant("deterministic_propagation")]
@@ -102,7 +93,6 @@ ael.Component("aof") {
 ael.Component("replication") {
     title = "Replication"
     statement = "Asynchronous primary-to-replica streaming, PSYNC2 partial resync, and replication backlog."
-    runtime = "main_event_loop"
     uses = [ref.Component("keyspace"), ref.Component("rdb"), ref.Component("networking")]
     implements = [ref.Interface("psync2")]
     satisfies = [ref.Requirement("async_replication")]

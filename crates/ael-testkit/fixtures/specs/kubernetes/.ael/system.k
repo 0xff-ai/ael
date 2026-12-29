@@ -73,14 +73,12 @@ ael.Invariant("pod_sandbox_isolation") {
 # --- Components, Interfaces & State ---
 
 ael.Extern("etcd") {
-    runtime = "distributed_raft_cluster"
     title = "etcd"
     statement = "External Raft-backed MVCC key-value store serving as the sole durable backing store for cluster objects."
     binds = [security.Bind {privilege = "privileged"}]
 }
 
 ael.Extern("container_runtime") {
-    runtime = "sandboxed_node_runtime"
     title = "Container runtime"
     statement = "External OCI/CRI runtime (e.g. containerd, CRI-O) executing untrusted workload containers."
     implements = [ref.Interface("cri")]
@@ -90,7 +88,6 @@ ael.Extern("container_runtime") {
 ael.Component("apiserver") {
     title = "kube-apiserver"
     statement = "Stateless REST/Watch front door enforcing AuthN, AuthZ (RBAC), admission, schema validation, and etcd persistence."
-    runtime = "control_plane_process"
     uses = [ref.Extern("etcd"), ref.Interface("admission_webhook")]
     implements = [ref.Interface("k8s_api")]
     satisfies = [ref.Requirement("multi_tenant_isolation")]
@@ -101,7 +98,6 @@ ael.Component("apiserver") {
 ael.Component("controller_manager") {
     title = "kube-controller-manager"
     statement = "Host binary running built-in control loops over shared informers."
-    runtime = "control_plane_process"
     uses = [ref.Component("apiserver"), ref.Interface("k8s_api")]
     forbids = [ref.Extern("etcd")]
 }
@@ -110,7 +106,6 @@ ext.Controller("deployment_controller") {
     parent = ref.Component("controller_manager")
     title = "Deployment controller"
     statement = "Reconciles Deployment specs into ReplicaSets and Pods via level-triggered control loops."
-    runtime = "control_plane_goroutine"
     uses = [ref.Component("apiserver")]
     forbids = [ref.Extern("etcd")]
     watches = [ref.State("deployments"), ref.State("pods")]
@@ -122,7 +117,6 @@ ext.Controller("deployment_controller") {
 ext.Controller("scheduler") {
     title = "Scheduler"
     statement = "Assigns unscheduled Pods to feasible Nodes using Filter and Score plugins."
-    runtime = "control_plane_process"
     uses = [ref.Component("apiserver")]
     forbids = [ref.Extern("etcd")]
     watches = [ref.State("pods")]
@@ -133,7 +127,6 @@ ext.Controller("scheduler") {
 ael.Component("kubelet") {
     title = "kubelet"
     statement = "Per-node agent reconciling assigned Pod specs into running containers via CRI and CNI."
-    runtime = "node_agent_process"
     uses = [
         ref.Component("apiserver", purpose = "Watches assigned Pod specs and posts Node/Pod status updates.")
         ref.Extern("container_runtime", purpose = "Creates sandboxes, pulls images, and runs containers on the node.")

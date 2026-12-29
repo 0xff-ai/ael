@@ -7,7 +7,7 @@
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { GraphIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
-import { type FocusEvent, type ReactNode, useState } from 'react';
+import { type FocusEvent, useState } from 'react';
 import { keyOf, kindPlural } from '../ael/keys';
 import { bodyOf, type ComponentSpec, type ShowEntityDetail } from '../ael/schema';
 import { carried, shellSearch } from '../ael/search';
@@ -74,17 +74,7 @@ function Boundaries({ detail, spec }: { detail: ShowEntityDetail; spec: Componen
 
 // ---------------------------------------------------------------- standing
 
-function Badge({ children, mono = false }: { children: ReactNode; mono?: boolean }) {
-  return (
-    <span
-      className={`inline-flex min-h-5 items-center border border-resting px-1.5 text-secondary ${mono ? 't-mono-s break-all' : 't-label'}`}
-    >
-      {children}
-    </span>
-  );
-}
-
-/** `external` when it is, the runtime, the parent; then the way into the graph. */
+/** `external` when it is, the parent; then the way into the graph. */
 function Standing({
   detail,
   spec,
@@ -106,8 +96,11 @@ function Standing({
     't-label ml-auto inline-flex h-5 shrink-0 items-center gap-1 text-secondary hover:text-ink';
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
-      {spec.external && <Badge>external</Badge>}
-      {spec.runtime !== undefined && <Badge mono>{spec.runtime}</Badge>}
+      {spec.external && (
+        <span className="t-label inline-flex min-h-5 items-center border border-resting px-1.5 text-secondary">
+          external
+        </span>
+      )}
       {spec.parent !== undefined && (
         <span className="ml-1 inline-flex min-w-0 items-center gap-1.5">
           <span className="t-label text-secondary">in</span>

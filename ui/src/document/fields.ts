@@ -60,7 +60,6 @@ export const PLACEMENT: Placements = {
   component: {
     parent: 'table',
     external: 'table',
-    runtime: 'table',
     uses: 'table',
     forbids: 'table',
     implements: 'table',
@@ -145,7 +144,6 @@ export const DENSITY: DensityTable = {
   component: {
     parent: 'full',
     external: 'full',
-    runtime: 'full',
     uses: 'full',
     forbids: 'full',
     implements: 'full',

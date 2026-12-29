@@ -49,7 +49,6 @@ schema Component[_id: str](Entity):
     id = _id
     kind = "component"
     parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids`. Does not restrict who may use the children.
-    runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
     uses?: [ComponentRef | ExternRef | InterfaceRef] # Direct dependencies: each `Component` or `Extern` this one may call or import, and each `Interface` it depends on. Say why with `ref.Component("x", purpose = "...")` or `ref.Interface("x", purpose = "...")`.
     forbids?: [ComponentRef | ExternRef] # Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`). Explain an entry with `ref.Component("x", per = ref.Decision("y"))` when the boundary follows from a recorded `Requirement`, `Invariant` or `Decision`, or with `reason = "..."` when only a local explanation exists.
     implements?: [InterfaceRef] # `Interface`s provided or served by this component.
@@ -69,13 +68,11 @@ schema Extern[_id: str](Entity):
     ael.Extern("etcd") {
         title = "etcd"
         statement = "Stores every cluster object in a Raft-replicated key-value store."
-        runtime = "distributed_raft_cluster"
     }
     ```
     """
     id = _id
     kind = "component"
-    runtime?: str # Execution environment or integration form (e.g. `"os_kernel"`, `"distributed_raft_cluster"`).
     implements?: [InterfaceRef] # `Interface`s this dependency provides or serves.
 
 schema Interface[_id: str](Entity):

@@ -279,7 +279,6 @@ ael.Component("ael_cli") {
 ael.Component("ael_wasm") {
     title = "WASI compiler"
     statement = "Projects a spec into a Workbench bundle in environments without native indexing and Git support."
-    runtime = "wasm32-wasip1"
     implements = [ref.Interface("workbench_reports")]
     satisfies = [ref.Requirement("portable_compilation")]
     preserves = [ref.Invariant("static_evidence")]
