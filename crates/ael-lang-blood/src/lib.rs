@@ -1,5 +1,6 @@
 //! Blood declarations and test blocks across namespace sections.
 
+mod manifest;
 mod references;
 
 use std::borrow::Cow;
@@ -9,8 +10,8 @@ use std::path::Path;
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, hash_token, qualify, strip_quotes};
 use ael_ast::{
     DeclKind, Extracted, ImportSupport, Language, LanguageCapabilities, LanguageId,
-    LanguageMaturity, LanguageMeta, NormalizedSignature, RegistryBuilder, RepoPath, SignatureMode,
-    SyntaxRules, TestDetection, parse_tree,
+    LanguageMaturity, LanguageMeta, ModelStore, NormalizedSignature, RegistryBuilder, RepoPath,
+    Role, SignatureMode, SyntaxRules, TestDetection, parse_tree,
 };
 use tree_sitter::{Node, Tree};
 
@@ -22,7 +23,7 @@ pub static META: LanguageMeta = LanguageMeta {
     extensions: &["blood", "🩸"],
     exact_filenames: &[],
     dir_entry_suffixes: &[],
-    models: &[],
+    models: &[manifest::ID],
     suggests_ignores: false,
     watches_all_files: false,
     accepts_dot_anchor_separator: true,
@@ -34,6 +35,7 @@ pub static META: LanguageMeta = LanguageMeta {
         "Use the active namespace and owner: `shop.cart.Line.total` or `shop::cart::Line::total`. Bind `test \"empty cart\"` as `shop.cart.empty_cart`, or `shop.cart.test.empty_cart` if the file already declares that name.",
         "Trait implementations have their own owner: `impl Show<u64> for Line` exposes `Show_u64_for_Line.show`.",
         "Colliding test names use the `test.` prefix and then `_2`, `_3`, etc. Titles without words use `test`.",
+        "A workspace discovers sources under packages. Explicit batches follow the compiler's first match: only batches marked `.Test` or `Test` are test-only. Unclaimed and unloaded paths are excluded. Without batches AEL infers test files by name. Inline `test` and `prop` blocks are always tests.",
     ],
     capabilities: LanguageCapabilities {
         imports: ImportSupport::None,
@@ -50,6 +52,7 @@ pub static META: LanguageMeta = LanguageMeta {
 };
 
 pub fn register(b: &mut RegistryBuilder) {
+    b.model(manifest::BloodModel);
     b.language(BloodLang);
 }
 
@@ -121,8 +124,14 @@ fn parse_input<'s>(
     }
 }
 
+#[derive(Default, PartialEq)]
+struct FileFacts {
+    // Only files with an implicit opening namespace can change scope on a batch edit.
+    implicit: Option<(&'static str, Box<str>)>,
+}
+
 impl Language for BloodLang {
-    type FileData = ();
+    type FileData = FileFacts;
     type State = ();
 
     fn meta(&self) -> &'static LanguageMeta {
@@ -246,9 +255,35 @@ impl Language for BloodLang {
         }
     }
 
-    fn extract(&self, file: &RepoPath, source: &str, tree: &Tree) -> Extracted<()> {
+    fn classify_path(&self, path: &RepoPath, models: &ModelStore) -> Role {
+        models
+            .get::<manifest::BloodModel>()
+            .data
+            .classify(path, models.checkout_root())
+            .0
+    }
+
+    fn extract(&self, file: &RepoPath, source: &str, tree: &Tree) -> Extracted<FileFacts> {
         let default = if file.starts_with("std/") { "std" } else { "" };
         self.extract_in(file, source, tree, default)
+    }
+
+    fn rebind(
+        &self,
+        file: &RepoPath,
+        models: &ModelStore,
+        data: &FileFacts,
+    ) -> Option<Extracted<FileFacts>> {
+        let (current, source) = data.implicit.as_ref()?;
+        let (_, default) = models
+            .get::<manifest::BloodModel>()
+            .data
+            .classify(file, models.checkout_root());
+        if *current == default {
+            return None;
+        }
+        let tree = self.parse_source(Path::new(file.as_str()), source)?;
+        Some(self.extract_in(file, source, &tree, default))
     }
 }
 
@@ -259,11 +294,18 @@ impl BloodLang {
         source: &str,
         tree: &Tree,
         default: &'static str,
-    ) -> Extracted<()> {
+    ) -> Extracted<FileFacts> {
         let path = Path::new(file.as_str());
         let mut out = SpanBuilder::new(self.syntax(), path, String::new(), source);
         let root = tree.root_node();
         let mut namespace = default.to_owned();
+        let mut facts = FileFacts::default();
+        if root
+            .first_named()
+            .is_some_and(|n| n.kind() != "namespace_item")
+        {
+            facts.implicit = Some((default, source.into()));
+        }
         let local = local_companions(root, source, default);
         let mut tests = Vec::new();
         for item in root.named_child_iter().filter(|n| !n.is_extra()) {
@@ -301,7 +343,7 @@ impl BloodLang {
         }
         // A title can have the same slug as the function it verifies, in either order.
         if tests.is_empty() {
-            return Extracted::new(out.finish(), ());
+            return Extracted::new(out.finish(), facts);
         }
         let mut names: BTreeSet<_> = out
             .spans_mut()
@@ -322,7 +364,7 @@ impl BloodLang {
             }
             push_declaration(&mut out, test, &module, &name, true);
         }
-        Extracted::new(out.finish(), ())
+        Extracted::new(out.finish(), facts)
     }
 }
 

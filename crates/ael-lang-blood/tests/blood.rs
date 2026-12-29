@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use ael_ast::test_support::contract_hash;
-use ael_ast::{Registry, SymbolKind::*};
+use ael_ast::{FileUpdate, FileUpdateMode, Registry, Role, SymbolKind::*};
 
 static REGISTRY: LazyLock<Registry> =
     LazyLock::new(|| Registry::from_pack(ael_lang_blood::register));
@@ -385,4 +385,151 @@ fn literal_titles_and_colliding_slugs_produce_independent_verifiers() {
         assert_eq!(hits.len(), 1, "{name}");
         assert!(hits[0].is_test_entry());
     }
+}
+
+#[test]
+fn block_titles_preserve_escaped_delimiters_and_carriage_return_lines() {
+    let file = "checks.blood";
+    let i = REGISTRY.test_index(&[
+        (
+            file,
+            "test \"\"\"\r  before \\\"\"\" after\r  \"\"\" { assert true }",
+        ),
+        (
+            "package.blood",
+            "Package { name: \"app\" unloaded: [\"\"\"\r  old.blood\r  \"\"\"] }",
+        ),
+        ("old.blood", "fn old() {}"),
+    ]);
+    assert_eq!(i.role("old.blood"), Some(Role::Irrelevant));
+    assert_eq!(
+        i.resolve_verification_target_in(Some(file), "before_after")
+            .len(),
+        1
+    );
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+}
+
+#[test]
+fn inherited_std_namespace_follows_paths_and_batch_edits_until_an_explicit_namespace() {
+    let mut i = REGISTRY.test_index(&[
+        (
+            "std/a.blood",
+            "fn f() {} namespace ws; struct Diagnostic {}",
+        ),
+        ("b.blood", "fn g() { f() } fn item.new() {} struct item {}"),
+        (
+            "caller.blood",
+            "namespace app; fn run() { std.f(); std.g() }",
+        ),
+    ]);
+    assert_eq!(i.resolve("std.f").count(), 1);
+    assert_eq!(i.resolve("ws.Diagnostic").count(), 1);
+    assert_eq!(i.resolve("std.g").count(), 0);
+    let package = r#"Package { name: "app" batches: [
+        Batch { name: "std", include: ["b.blood"] }
+        Batch { name: "app", include: ["*.blood"] }
+    ] }"#;
+    i.replace_file("package.blood", package);
+    assert_eq!(i.resolve("std.g").count(), 1);
+    assert_eq!(i.resolve("std.item.new").count(), 1);
+    i.replace_file("package.blood", &package.replace("std", "lib"));
+    assert_eq!(i.resolve("std.g").count(), 0);
+    assert_eq!(i.resolve("std.item.new").count(), 0);
+    assert_eq!(i.resolve("std.f").count(), 1);
+    i.replace_file("package.blood", r#"Package { name: "std" }"#);
+    assert_eq!(i.resolve("std.g").count(), 1);
+}
+
+#[test]
+fn last_replacement_decides_if_a_workspace_file_is_a_module() {
+    let path = "tools/workspace.blood";
+    let edit = |src: &str| FileUpdate {
+        path: path.into(),
+        mode: FileUpdateMode::Replace,
+        bytes: src.into(),
+    };
+    let module = "fn helper() {}";
+    let manifest = r#"Workspace { members: ["app"] }"#;
+    let mut i = REGISTRY.test_index(&[("tools/main.blood", "fn run() {}")]);
+    i.apply_batch(&[edit(module), edit(manifest)]);
+    assert_eq!(i.role(path), None);
+    assert_eq!(i.role("tools/main.blood"), Some(Role::Irrelevant));
+    i.apply_batch(&[edit(manifest), edit(module)]);
+    assert_eq!(i.resolve("helper").count(), 1);
+    assert_eq!(i.role("tools/main.blood"), Some(Role::Production));
+}
+
+#[test]
+fn workspace_batches_override_inferred_test_roles_on_manifest_edits() {
+    let file = "src/host/tests/render.blood";
+    let mut i = REGISTRY.test_index(&[
+        ("workspace.blood", r#"Workspace { members: ["src"] }"#),
+        (
+            "src/package.blood",
+            r#"Package { name: "studio" batches: [
+            Batch { name: "host" include: ["src/host/*.blood"] }
+            Batch { name: "suite" marks: ([(Test)]) include: ["src/suite.blood"] }
+            Batch { name: "verify" marks: [. Test] include: ["src"] exclude: ["src/workspace.blood", "src/v[1].blood"] }
+        ] }"#,
+        ),
+        (file, "fn draw() {}"),
+        ("skills/example.blood", "fn draw() {}"),
+        ("src/suite.blood", "fn setup() {}"),
+        ("src/check.blood", r#"test "draw" { draw() }"#),
+        ("src/v[1].blood", "fn old() {}"),
+        ("src/v1.blood", "fn current() {}"),
+        ("src/workspace.blood", "fn switch() {}"),
+        ("tools/package.blood", r#"Package { name: "tools" }"#),
+        ("tools/workspace.blood", r#"Workspace { members: ["."] }"#),
+        ("tools/tests.blood", r#"test "tool" { assert true }"#),
+    ]);
+    assert_eq!(i.build_units().len(), 2);
+    assert_eq!(i.role("src/workspace.blood"), Some(Role::Irrelevant));
+    assert_eq!(i.role("src/v[1].blood"), Some(Role::Irrelevant));
+    assert_eq!(i.role("src/v1.blood"), Some(Role::Test));
+    assert_eq!(i.role("tools/workspace.blood"), None);
+    assert_eq!(i.role("skills/example.blood"), Some(Role::Irrelevant));
+    assert_eq!(i.resolve("draw").count(), 1);
+    assert_eq!(i.role(file), Some(Role::Production));
+    assert_eq!(i.role("src/suite.blood"), Some(Role::Test));
+    assert_eq!(i.role("src/check.blood"), Some(Role::Test));
+    i.replace_file("src/package.blood", r#"Package { name: "studio" }"#);
+    assert_eq!(i.role("src/workspace.blood"), Some(Role::Production));
+    assert_eq!(i.role(file), Some(Role::Test));
+    assert_eq!(i.role("src/check.blood"), Some(Role::Production));
+}
+
+#[test]
+fn standalone_selectors_strip_checkout_prefixes_once_and_omit_unloaded_parse_errors() {
+    let manifest = r#"Package { name: "http"
+        batches: [Batch { include: ["pkg/http/*.blood"] exclude: ["http/disabled.blood", "./http/inner.blood"] }]
+        unloaded: ["pkg/http/old.blood"]
+    }"#;
+    let config = REGISTRY.config_from_exclude_patterns(&[]).with_languages(
+        REGISTRY
+            .select_languages([ael_lang_blood::ID].into())
+            .unwrap(),
+    );
+    let mut root =
+        ael_ast::SymbolIndex::for_checkout(std::path::Path::new("pkg/http"), &config, &REGISTRY);
+    root.insert("package.blood", manifest);
+    assert_eq!(root.classify_path("http.blood"), Role::Production);
+    assert_eq!(root.classify_path("disabled.blood"), Role::Irrelevant);
+    assert_eq!(root.classify_path("old.blood"), Role::Irrelevant);
+    let mut i = REGISTRY.test_index(&[
+        ("pkg/http/package.blood", manifest),
+        ("pkg/http/http.blood", "fn fetch() {}"),
+        ("pkg/http/disabled.blood", "fn fetch() {}"),
+        ("pkg/http/http/inner.blood", "fn fetch() {}"),
+        ("pkg/http/old.blood", "fn incomplete("),
+    ]);
+    assert_eq!(i.resolve("fetch").count(), 1);
+    assert_eq!(i.role("pkg/http/http.blood"), Some(Role::Production));
+    assert_eq!(i.parse_recovery_summaries().count(), 0);
+    i.replace_file(
+        "pkg/http/package.blood",
+        &manifest.replace("old.blood", "other.blood"),
+    );
+    assert_eq!(i.parse_recovery_summaries().count(), 1);
 }
