@@ -1017,6 +1017,7 @@ export const ResolvedAnchor = z.strictObject({
   entity: EntityKey,
   file: z.string(),
   foreign_owners: z.array(EntityKey).optional(),
+  kind: AnchorBindingKind,
   pinned: z.enum(['signature', 'verifier']).optional(),
   purpose: z.string().nullable().optional(),
   qualified: z.string(),
@@ -1051,7 +1052,11 @@ export const ParsedTradeoff = z.strictObject({
 });
 export type ParsedTradeoff = z.infer<typeof ParsedTradeoff>;
 
-export const UnresolvedAnchor = z.strictObject({ anchor: z.string(), entity: EntityKey });
+export const UnresolvedAnchor = z.strictObject({
+  anchor: z.string(),
+  entity: EntityKey,
+  kind: AnchorBindingKind,
+});
 export type UnresolvedAnchor = z.infer<typeof UnresolvedAnchor>;
 
 export const ContextEnvelope = z.strictObject({
@@ -2388,6 +2393,7 @@ export const PagedSection_ComponentCohesionRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2409,6 +2415,7 @@ export const PagedSection_CrossBoundaryCoChangeRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2432,6 +2439,7 @@ export const PagedSection_DeclaredEdgeRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2453,6 +2461,7 @@ export const PagedSection_FailingForbidRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2474,6 +2483,7 @@ export const PagedSection_FileEvidence = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2495,6 +2505,7 @@ export const PagedSection_MultiOwnedFile = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2539,6 +2550,7 @@ export const PagedSection_Question = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2571,6 +2583,7 @@ export const PagedSection_UnownedPrefixRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2592,6 +2605,7 @@ export const PagedSection_UnverifiedGap = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2631,6 +2645,7 @@ export const PagedSection_VetEdgeRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  past_end: z.boolean().optional(),
   total: z
     .number()
     .min(0)
@@ -2737,6 +2752,7 @@ export const RepoScan = z.strictObject({
   languages: z.array(z.string()),
   manifests: ManifestFacts,
   one_way_edges: Findings_NeutralOneWayEdge,
+  path_missing: z.boolean().optional(),
   path_prefix: z.string().nullable().optional(),
   public_fn_count: z
     .number()

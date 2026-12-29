@@ -5,12 +5,12 @@
 import { keyOf } from '../ael/keys';
 import type {
   AgentDiagnostic,
+  AnchorBindingKind,
   AnchoredSymbolDto,
   AnchorPinKind,
   ResolvedAnchor,
   Rule,
   Severity,
-  ShowEntityDetail,
 } from '../ael/schema';
 
 // ---------------------------------------------------------------- the `#L` range
@@ -74,42 +74,32 @@ export interface SourceFinding {
   entity?: string;
 }
 
-/** Whether an entity binds `name` as a verifier (`impl.Bind.verifiers`), not as code. */
-function bindsVerifier(
-  detail: Pick<ShowEntityDetail, 'impl_binding'> | undefined,
-  name: string,
-): boolean {
-  return (detail?.impl_binding?.verifiers ?? []).some(
-    (c) => c.kind === 'symbol' && (c.name === name || c.name.endsWith(`::${name}`)),
-  );
-}
-
 const byPlace = (a: SourceAnchor, b: SourceAnchor) =>
-  a.start - b.start || b.end - a.end || a.entity.localeCompare(b.entity);
+  a.start - b.start ||
+  b.end - a.end ||
+  a.entity.localeCompare(b.entity) ||
+  a.kind.localeCompare(b.kind);
 
 /**
- * The anchors bound into `file`: the engine's resolved anchors there, then any symbol the edit
- * contract anchors that they leave out (one per entity). A pin, or a binding under `verifiers`,
- * makes a `verifier`; everything else is `code`.
+ * The anchors bound into `file`: the engine's resolved anchors there (with their explicit
+ * `code` or `verifier` kind), then any code symbol the edit contract anchors that they leave out.
  */
 export function sourceAnchors(
   file: string,
   resolved: readonly ResolvedAnchor[],
   contract: readonly AnchoredSymbolDto[],
-  detailOf: (key: string) => Pick<ShowEntityDetail, 'impl_binding'> | undefined,
 ): SourceAnchor[] {
   const anchors = new Map<string, SourceAnchor>();
-  const id = (entity: string, symbol: string, start: number) => `${entity} ${symbol} ${start}`;
+  const id = (entity: string, kind: AnchorBindingKind, symbol: string, start: number) =>
+    `${entity} ${kind} ${symbol} ${start}`;
   for (const a of resolved) {
     if (a.file !== file) continue;
     const entity = keyOf(a.entity);
-    const kind: AnchorKind =
-      a.pinned === 'verifier' || bindsVerifier(detailOf(entity), a.anchor) ? 'verifier' : 'code';
-    const key = id(entity, a.qualified, a.start_line);
+    const key = id(entity, a.kind, a.qualified, a.start_line);
     if (anchors.has(key)) continue;
     anchors.set(key, {
       entity,
-      kind,
+      kind: a.kind,
       symbol: a.qualified,
       start: a.start_line,
       end: Math.max(a.start_line, a.end_line),
@@ -120,18 +110,17 @@ export function sourceAnchors(
   }
   for (const s of contract) {
     const [start = 0, end = start] = s.lines;
-    const name = s.symbol.slice(s.symbol.lastIndexOf('::') + 2);
     for (const entity of s.entities) {
-      const key = id(entity, s.symbol, start);
+      const key = id(entity, 'code', s.symbol, start);
       const purpose = s.purposes?.[entity]?.join(' ');
       const existing = anchors.get(key);
       if (existing) {
-        if (existing.kind === 'code' && purpose !== undefined) existing.purpose = purpose;
+        if (purpose !== undefined) existing.purpose = purpose;
         continue;
       }
       anchors.set(key, {
         entity,
-        kind: bindsVerifier(detailOf(entity), name) ? 'verifier' : 'code',
+        kind: 'code',
         symbol: s.symbol,
         start,
         end: Math.max(start, end),

@@ -17,10 +17,10 @@ export function rewriteReadme(content, version) {
   const rawAssetsBase = `https://raw.githubusercontent.com/0xff-ai/ael/v${version}/assets/`;
   const blobBase = `https://github.com/0xff-ai/ael/blob/v${version}/`;
   return content
-    .replaceAll(/(src(?:set)?=")assets\//g, `$1${rawAssetsBase}`)
+    .replaceAll(/(src(?:set)?="|href=")assets\//g, `$1${rawAssetsBase}`)
     .replaceAll(/\]\((?!https?:|#|mailto:)([^)]+)\)/g, (_, rel) => `](${blobBase}${rel.replace(/^\.\//, '')})`)
     .replaceAll(
-      /(href=")(?!https?:|#|mailto:|assets\/)([^"]+)(")/g,
+      /(href=")(?!https?:|#|mailto:)([^"]+)(")/g,
       (_, pre, rel, post) => `${pre}${blobBase}${rel.replace(/^\.\//, '')}${post}`,
     );
 }

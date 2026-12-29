@@ -214,15 +214,7 @@ pub struct AnchorScanOptions {
     pub internal: bool,
 }
 
-/// Role of an existing spec binding referencing a symbol.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum AnchorBindingKind {
-    Code,
-    Verifier,
-}
+pub use ael_model::AnchorBindingKind;
 
 pub(crate) fn span_visibility(span: &SymbolSpan) -> &'static str {
     if span.is_test() {

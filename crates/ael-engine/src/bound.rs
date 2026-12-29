@@ -457,8 +457,7 @@ impl<'a> BoundWorkspace<'a> {
         self.pins
             .get_or_init(|| self.spec_dir()?.read_pins().ok().flatten())
             .as_ref()?
-            .entities
-            .get(key)
+            .entry_for(key, self.graph)
     }
 
     /// File where the `code` anchor `sym` of `key` was last pinned.

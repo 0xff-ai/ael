@@ -19,7 +19,6 @@ dependencies = [
  "derive_more",
  "globset",
  "itertools 0.15.0",
- "memchr",
  "parking_lot 0.12.5",
  "rayon",
  "rustc-hash 2.1.4",
@@ -28,7 +27,6 @@ dependencies = [
  "serde",
  "serde_json",
  "smol_str",
- "tempfile",
  "thiserror 2.0.21",
  "tree-sitter",
  "typed-path",
@@ -151,7 +149,6 @@ name = "ael-lang-csharp"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "rstest",
  "tree-sitter",
  "tree-sitter-c-sharp",
 ]
@@ -183,7 +180,6 @@ dependencies = [
  "ael-ast",
  "ael-testkit",
  "gomod-parser",
- "rstest",
  "serde",
  "serde_json",
  "tree-sitter",
@@ -296,7 +292,6 @@ dependencies = [
  "itertools 0.15.0",
  "libtest-mimic",
  "rstest",
- "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "tree-sitter",
  "tree-sitter-rust",
@@ -326,8 +321,6 @@ name = "ael-project-npm"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "blake3",
- "globset",
  "json-strip-comments",
  "serde",
  "serde-saphyr",

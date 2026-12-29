@@ -2252,7 +2252,8 @@ fn phase_and_change_id_cannot_be_overridden() {
             .diagnostics
             .iter()
             .any(|d| d.rule == Rule::SpecSchema
-                && d.message.contains("Phase name must equal `open`, got `closed`")),
+                && d.message
+                    .contains("Phase name must equal `open`, got `closed`")),
         "{:?}",
         ws.graph.diagnostics
     );
@@ -2288,7 +2289,8 @@ fn id_overrides_and_reserved_prefixes_are_rejected() {
     assert!(
         ws.graph.diagnostics.iter().any(|d| {
             d.rule == Rule::SpecSchema
-                && d.message.contains("`id` must equal constructor id `x`, got `y`")
+                && d.message
+                    .contains("`id` must equal constructor id `x`, got `y`")
         }),
         "config-union id spoof must be rejected: {:?}",
         ws.graph.diagnostics
@@ -2441,17 +2443,50 @@ fn generated_entities_always_get_exact_file_and_line_provenance() {
             .expect("entity has exact runtime loc");
         (loc.file.to_string_lossy().into_owned(), loc.line)
     };
-    assert_eq!(loc_of(EntityKind::Component, "api"), (".ael/system.k".into(), 4));
-    assert_eq!(loc_of(EntityKind::Component, "a"), (".ael/system.k".into(), 6));
-    assert_eq!(loc_of(EntityKind::Component, "b"), (".ael/system.k".into(), 6));
-    assert_eq!(loc_of(EntityKind::Component, "c"), (".ael/system.k".into(), 10));
-    assert_eq!(loc_of(EntityKind::Component, "d"), (".ael/system.k".into(), 10));
-    assert_eq!(loc_of(EntityKind::Component, "s1"), (".ael/sibling.k".into(), 4));
-    assert_eq!(loc_of(EntityKind::Component, "s2"), (".ael/sibling.k".into(), 4));
-    assert_eq!(loc_of(EntityKind::Requirement, "x"), (".ael/system.k".into(), 14));
-    assert_eq!(loc_of(EntityKind::Requirement, "y"), (".ael/system.k".into(), 14));
-    assert_eq!(loc_of(EntityKind::Requirement, "p"), (".ael/ext/make.k".into(), 4));
-    assert_eq!(loc_of(EntityKind::Requirement, "q"), (".ael/mixed/mixed.k".into(), 5));
+    assert_eq!(
+        loc_of(EntityKind::Component, "api"),
+        (".ael/system.k".into(), 4)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Component, "a"),
+        (".ael/system.k".into(), 6)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Component, "b"),
+        (".ael/system.k".into(), 6)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Component, "c"),
+        (".ael/system.k".into(), 10)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Component, "d"),
+        (".ael/system.k".into(), 10)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Component, "s1"),
+        (".ael/sibling.k".into(), 4)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Component, "s2"),
+        (".ael/sibling.k".into(), 4)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Requirement, "x"),
+        (".ael/system.k".into(), 14)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Requirement, "y"),
+        (".ael/system.k".into(), 14)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Requirement, "p"),
+        (".ael/ext/make.k".into(), 4)
+    );
+    assert_eq!(
+        loc_of(EntityKind::Requirement, "q"),
+        (".ael/mixed/mixed.k".into(), 5)
+    );
 
     // Verify private `__ael_*` fields never leak into serialized entity JSON.
     for entity in ws.graph.entities.values() {

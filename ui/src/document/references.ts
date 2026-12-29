@@ -117,7 +117,7 @@ export function verifierFile(
   if (verifier.kind === 'file') return verifier.path;
   const own = keyOf(entity);
   return envelope?.resolved_anchors.find(
-    (a) => keyOf(a.entity) === own && a.anchor === verifier.name && a.pinned !== 'signature',
+    (a) => keyOf(a.entity) === own && a.kind === 'verifier' && a.anchor === verifier.name,
   )?.file;
 }
 
@@ -127,8 +127,10 @@ export function codeAnchors(
   envelope: ContextEnvelope | undefined,
 ): CodeAnchor[] {
   const own = keyOf(entity);
-  const resolved = envelope?.resolved_anchors.filter((a) => keyOf(a.entity) === own) ?? [];
-  const unresolved = envelope?.unresolved_anchors.filter((a) => keyOf(a.entity) === own) ?? [];
+  const resolved =
+    envelope?.resolved_anchors.filter((a) => keyOf(a.entity) === own && a.kind === 'code') ?? [];
+  const unresolved =
+    envelope?.unresolved_anchors.filter((a) => keyOf(a.entity) === own && a.kind === 'code') ?? [];
   const symbols = code.flatMap((ref) => (ref.kind === 'symbol' ? [refText(ref)] : []));
   return symbols.map((symbol): CodeAnchor => {
     const hit = resolved.find((a) => a.anchor === symbol);

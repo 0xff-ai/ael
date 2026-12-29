@@ -64,6 +64,14 @@ impl VetTemplate<'_> {
         clean
     }
 
+    fn past_end_notice(&self) -> Option<String> {
+        let (_section, _offset, total) = self.report.selected_section_past_end()?;
+        Some(format!(
+            "The offset is past the end of this section ({} total).",
+            super::plural(total, "item", "items")
+        ))
+    }
+
     // Depth findings also appear in the paged questions. Render them once
     // from the complete advisory list unless a questions page was requested.
     fn questions(&self) -> Vec<&Question> {

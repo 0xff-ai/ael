@@ -256,14 +256,12 @@ async function readBytesCapped(
  */
 export async function fetchGithubSpecFiles(
   commit: GithubCommit,
-  signal?: AbortSignal,
 ): Promise<Record<string, Uint8Array>> {
   const treeUrl = `https://api.github.com/repos/${commit.owner}/${commit.repo}/git/trees/${commit.sha}?recursive=1`;
   const tree = await requestGithubApi(
     treeUrl,
     `listing ${commit.owner}/${commit.repo}`,
     `Public repository ${commit.owner}/${commit.repo} at ${commit.sha.slice(0, 7)} was not found.`,
-    signal,
   );
   const parsedTree = GithubTreeResponse.safeParse(tree);
   if (!parsedTree.success) {
@@ -311,39 +309,34 @@ export async function fetchGithubSpecFiles(
     checkTotalBytes(totalBytes);
   };
   const files: Record<string, Uint8Array> = {};
-  await mapBounded(
-    entries,
-    DOWNLOAD_CONCURRENCY,
-    async (entry, itemSignal) => {
-      const encodedPath = entry.path.split('/').map(encodeURIComponent).join('/');
-      const rawUrl = `https://raw.githubusercontent.com/${commit.owner}/${commit.repo}/${commit.sha}/${encodedPath}`;
-      const res = await fetch(rawUrl, { signal: itemSignal }).catch(unreachable);
-      if (res.status === 404) {
-        throw new GithubFetchError(
-          404,
-          'github_not_found',
-          `File ${entry.path} was not found in ${commit.owner}/${commit.repo}@${commit.sha.slice(0, 7)}.`,
-        );
-      }
-      if (isRateLimited(res)) {
-        throw rateLimitError();
-      }
-      if (!res.ok) {
-        throw new GithubFetchError(
-          res.status,
-          'github_error',
-          `Failed to fetch ${entry.path} from GitHub (${res.status}).`,
-        );
-      }
-      files[entry.path] = await readBytesCapped(
-        res,
-        addBytes,
-        () => MAX_TOTAL_BYTES - totalBytes,
-        itemSignal,
+  await mapBounded(entries, DOWNLOAD_CONCURRENCY, async (entry, itemSignal) => {
+    const encodedPath = entry.path.split('/').map(encodeURIComponent).join('/');
+    const rawUrl = `https://raw.githubusercontent.com/${commit.owner}/${commit.repo}/${commit.sha}/${encodedPath}`;
+    const res = await fetch(rawUrl, { signal: itemSignal }).catch(unreachable);
+    if (res.status === 404) {
+      throw new GithubFetchError(
+        404,
+        'github_not_found',
+        `File ${entry.path} was not found in ${commit.owner}/${commit.repo}@${commit.sha.slice(0, 7)}.`,
       );
-    },
-    signal,
-  );
+    }
+    if (isRateLimited(res)) {
+      throw rateLimitError();
+    }
+    if (!res.ok) {
+      throw new GithubFetchError(
+        res.status,
+        'github_error',
+        `Failed to fetch ${entry.path} from GitHub (${res.status}).`,
+      );
+    }
+    files[entry.path] = await readBytesCapped(
+      res,
+      addBytes,
+      () => MAX_TOTAL_BYTES - totalBytes,
+      itemSignal,
+    );
+  });
 
   return files;
 }

@@ -45,13 +45,13 @@ pub use pin::{
 pub use rule::{Rule, RuleCategory};
 pub use strum::VariantArray;
 pub use views::{
-    AlsoInScopeDto, AnchorBindingKind, AnchorPinKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
-    CheckPhases, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, ContractNoteCode,
-    ContractNoteDto, CorpusStatus, CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DecisionRefDto,
-    EditContract, EditContractBatch, EditContractItem, EffectiveForbid, FileKind, ForbidRuleDto,
-    GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions, GitState, HistoryAssumption,
-    HistoryBatch, HistoryBatchItem, HistoryChange, HistoryGitProvenance, HistoryReport,
-    ImportAvailability, ItemError, ItemErrorCode, MIN_SHALLOW_COMMITS, MapComponent,
+    AlsoInScopeDto, AnchorBindingKind, AnchorPinKind, AnchoredSymbolDto, BoundVerifierDto,
+    ChangeRelation, CheckPhases, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope,
+    ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT,
+    DecisionRefDto, EditContract, EditContractBatch, EditContractItem, EffectiveForbid, FileKind,
+    ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions, GitState,
+    HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange, HistoryGitProvenance,
+    HistoryReport, ImportAvailability, ItemError, ItemErrorCode, MIN_SHALLOW_COMMITS, MapComponent,
     MapMatchedEntity, MapPinStatus, MapReport, MapRule, ObservedImportersSummaryDto,
     OperationContractDto, OperationFootprint, OwnerClaim, OwnerRef, OwnershipOutcome, PhaseState,
     PinState, ProvenanceCommit, ProvenanceEvent, RenderedContext, ResolvedAnchor, ScopeLevel,

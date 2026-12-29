@@ -338,13 +338,10 @@ fn module_imports(module: &Module) -> BTreeMap<String, String> {
     for stmt in &module.body {
         if let Stmt::Import(import) = &stmt.node {
             let path = import.path.node.clone();
-            let alias = import
-                .asname
-                .as_ref()
-                .map_or_else(
-                    || path.rsplit('.').next().unwrap_or(&path).to_owned(),
-                    |name| name.node.clone(),
-                );
+            let alias = import.asname.as_ref().map_or_else(
+                || path.rsplit('.').next().unwrap_or(&path).to_owned(),
+                |name| name.node.clone(),
+            );
             map.insert(alias, path);
         }
     }

@@ -261,7 +261,11 @@ fn vet_excludes_erased_imports_from_cycles_cohesion_one_way_divergence_and_focus
             stats(&report, "b"),
             stats(&report, "c")
         ),
-        ((0, 1, 0, 1, false), (0, 0, 1, 0, false), (0, 0, 0, 0, false))
+        (
+            (0, 1, 0, 1, false),
+            (0, 0, 1, 0, false),
+            (0, 0, 0, 0, false)
+        )
     );
 
     // Focusing on `b` must not pull `c` into cohesion through an erased-only edge.

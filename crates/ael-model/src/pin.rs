@@ -494,9 +494,12 @@ mod tests {
         let old = EntityKey::new(EntityKind::Operation, "core::run");
         let new = EntityKey::new(EntityKind::Operation, "run");
         let mut entry = PinnedEntity::default();
-        entry
-            .verifier_files
-            .insert("proof.txt".into(), PinnedFile { content_hash: "aa".into() });
+        entry.verifier_files.insert(
+            "proof.txt".into(),
+            PinnedFile {
+                content_hash: "aa".into(),
+            },
+        );
         let mut pin = Pinfile::new();
         pin.entities.insert(old.clone(), entry.clone());
 
@@ -507,6 +510,9 @@ mod tests {
             .map(|(old, new)| (new.clone(), old.clone()))
             .collect();
         assert_eq!(pin.resolved_entry(&new, &renamed_from), Some(&entry));
-        assert_eq!(pin.entry_for(&EntityKey::new(EntityKind::Operation, "other"), &graph), None);
+        assert_eq!(
+            pin.entry_for(&EntityKey::new(EntityKind::Operation, "other"), &graph),
+            None
+        );
     }
 }

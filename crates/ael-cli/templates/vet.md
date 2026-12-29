@@ -21,6 +21,10 @@ _Continue: `{{ cmd }}`_
 
 Clean: {{ clean.join(", ") }}
 {%- endif %}
+{%- if let Some(notice) = self.past_end_notice() %}
+
+{{ notice }}
+{%- endif %}
 {%- endif %}
 {%- if report.selected_section.is_none() %}
 {%- if !report.advisories.is_empty() || !report.binding_advisories.is_empty() %}
@@ -46,7 +50,7 @@ Clean: {{ clean.join(", ") }}
 {%- endfor %}
 {{- brief_continuation(report.questions) }}
 {%- endif %}
-{%- if self.show("gaps") && report.gaps.total > 0 %}
+{%- if self.show("gaps") && report.gaps.total > 0 && !report.gaps.items.is_empty() %}
 
 ## Declared unverified gaps ({{ report.gaps.total }})
 {% for gap in report.gaps.items %}
@@ -54,9 +58,9 @@ Clean: {{ clean.join(", ") }}
 {%- endfor %}
 {{- brief_continuation(report.gaps) }}
 {%- endif %}
-{%- if report.selected_section.as_deref() == Some("evidence") && report.evidence.total > 0 %}
+{%- if report.selected_section.as_deref() == Some("evidence") && !report.evidence.items.is_empty() %}
 
-## Sole whole-file evidence ({{ report.evidence.total }} {% if report.evidence.total == 1 %}file{% else %}files{% endif %})
+## Sole whole-file evidence ({{ report.evidence.total|plural("file", "files") }})
 {% for row in report.evidence.items %}
 ### `{{ row.file }}`
 {% for claim in row.claims %}
@@ -99,7 +103,7 @@ _Workspace has no declared components yet. Add components and `code` globs in `.
 ### Unowned files ({{ report.unowned_files }} total)
 
 {%- for row in report.unowned_prefixes.items %}
-- `{{ row.prefix }}` ({{ row.file_count }} {% if row.file_count == 1 %}file{% else %}files{% endif %}) — {{ row.samples.join(", ") }}
+- `{{ row.prefix }}` ({{ row.file_count|plural("file", "files") }}) — {{ row.samples.join(", ") }}
 {%- endfor %}
 {{- pages::continuation(report.unowned_prefixes) }}
 {% endif %}
@@ -113,7 +117,7 @@ _Workspace has no declared components yet. Add components and `code` globs in `.
 {%- endif %}
 
 {%- if report.component_count > 0 %}
-{%- if self.show("agreements") && report.agreements.total > 0 %}
+{%- if self.show("agreements") && report.agreements.total > 0 && (report.selected_section.is_none() || !report.agreements.items.is_empty()) %}
 
 ## Agreements ({{ report.agreements.total }})
 {%- if report.selected_section.is_none() %}
@@ -123,13 +127,13 @@ List matching imports with `{{ self.section_command("agreements") }}`.
 {%- endif %}
 {%- endif %}
 
-{%- if self.show("divergences") && report.divergences.total > 0 %}
+{%- if self.show("divergences") && !report.divergences.items.is_empty() %}
 
 ## Divergences ({{ report.divergences.total }})
 {{- edges(report.divergences, report.has_c_files, true) }}
 {%- endif %}
 
-{%- if self.show("absences") && report.absences.total > 0 %}
+{%- if self.show("absences") && !report.absences.items.is_empty() %}
 
 ## Absences ({{ report.absences.total }})
 {%- for row in report.absences.items %}
@@ -139,7 +143,7 @@ List matching imports with `{{ self.section_command("agreements") }}`.
 {{- pages::continuation(report.absences) }}
 {%- endif %}
 
-{%- if self.show("failing-forbids") && report.failing_forbids.total > 0 %}
+{%- if self.show("failing-forbids") && !report.failing_forbids.items.is_empty() %}
 
 ## Failing `forbids` ({{ report.failing_forbids.total }})
 {%- for row in report.failing_forbids.items %}
@@ -148,14 +152,14 @@ List matching imports with `{{ self.section_command("agreements") }}`.
 {{- pages::continuation(report.failing_forbids) }}
 {%- endif %}
 
-{%- if self.show("one-way") && report.one_way_edges.total > 0 %}
+{%- if self.show("one-way") && !report.one_way_edges.items.is_empty() %}
 
 ## Neutral one-way edges ({{ report.one_way_edges.total }})
 {{- edges(report.one_way_edges, report.has_c_files, false) }}
 {%- endif %}
 
 {%- if self.show("cochange") && report.git.has_usable_history() %}
-{%- if report.cross_boundary_cochange.total > 0 %}
+{%- if report.cross_boundary_cochange.total > 0 && (report.selected_section.is_none() || !report.cross_boundary_cochange.items.is_empty()) %}
 
 ## Cross-boundary Git co-change ({{ report.cross_boundary_cochange.total }})
 {%- if report.selected_section.is_none() %}
@@ -179,7 +183,7 @@ List file pairs with `{{ self.section_command("cochange") }}`.
 {%- endif %}
 {%- endif %}
 
-{%- if self.show("cohesion") && report.cohesion.total > 0 %}
+{%- if self.show("cohesion") && report.cohesion.total > 0 && (report.selected_section.is_none() || !report.cohesion.items.is_empty()) %}
 
 ## Component cohesion ({{ report.cohesion.total }})
 {%- if report.selected_section.is_none() %}

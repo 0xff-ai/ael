@@ -1,4 +1,7 @@
 # AEL scan ({{ report.file_count|plural("file", "files") }}, {{ report.total_lines }} LOC, grouped by `{{ report.group_by }}`{% if let Some(p) = report.path_prefix %}, path `{{ p }}`{% endif %})
+{% if let Some(notice) = self.path_notice() %}
+{{ notice }}
+{% endif %}
 {% if let Some(fidelity) = report.fidelity %}{% if let Some(banner) = fidelity.warning_banner() %}
 {{ banner }}
 {% endif %}{% endif %}

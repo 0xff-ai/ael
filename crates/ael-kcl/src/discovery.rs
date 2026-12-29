@@ -150,10 +150,7 @@ impl SchemaHierarchy {
                     } else {
                         pkg_path.clone()
                     };
-                    let target_file = self
-                        .pkg_schemas
-                        .get(&(pkg_dir, leaf.to_owned()))
-                        .cloned()?;
+                    let target_file = self.pkg_schemas.get(&(pkg_dir, leaf.to_owned())).cloned()?;
                     Some(SchemaTarget::Local {
                         file: target_file,
                         name: leaf.to_owned(),
@@ -364,7 +361,8 @@ impl SchemaHierarchy {
                 let Some(parent) = &schema.parent_name else {
                     continue;
                 };
-                let Some(parent_target) = self.resolve_target(&parsed.path, &parent.node.get_name())
+                let Some(parent_target) =
+                    self.resolve_target(&parsed.path, &parent.node.get_name())
                 else {
                     continue;
                 };

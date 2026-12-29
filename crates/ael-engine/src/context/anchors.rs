@@ -33,7 +33,9 @@ impl ContextBuilder<'_> {
             ) else {
                 continue;
             };
-            let pinned_entity = self.pinfile.and_then(|pin| pin.entry_for(&entity.key, graph));
+            let pinned_entity = self
+                .pinfile
+                .and_then(|pin| pin.entry_for(&entity.key, graph));
 
             if entity.key.kind.is_anchorable() {
                 for (raw, item) in bind.code.iter().zip(&entity_bindings.code) {

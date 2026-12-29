@@ -153,7 +153,10 @@ pub fn scan_summary(root: &Path) -> anyhow::Result<ScanSummary> {
     let mut edge_count = 0;
     let mut destinations = BTreeSet::new();
     for (&source, files) in &directories {
-        for span in files.iter().flat_map(|file| index.file_runtime_imports(file)) {
+        for span in files
+            .iter()
+            .flat_map(|file| index.file_runtime_imports(file))
+        {
             for target in index.resolve_import(span).direct_files(span) {
                 let target = normalize_repo_path(&target.file);
                 let destination = dir_of(&target);
@@ -1387,7 +1390,11 @@ mod nested {
         let index = ael_langs::builtins().build_index(repo.root(), &[]);
         let scan = RepoScan::from_index(&index);
         assert!(scan.cycles.is_empty(), "{:?}", scan.cycles);
-        assert!(scan.one_way_edges.items.is_empty(), "{:?}", scan.one_way_edges);
+        assert!(
+            scan.one_way_edges.items.is_empty(),
+            "{:?}",
+            scan.one_way_edges
+        );
         assert!(
             scan.external_imports.items.is_empty(),
             "{:?}",

@@ -3107,10 +3107,16 @@ fn external_component_cannot_be_parent_or_owner_and_internal_cannot_trigger_flow
     let flow_diag = g
         .diagnostics
         .iter()
-        .find(|d| d.entity.as_ref().is_some_and(|k| k == &key(K::Flow, "from_internal")))
+        .find(|d| {
+            d.entity
+                .as_ref()
+                .is_some_and(|k| k == &key(K::Flow, "from_internal"))
+        })
         .unwrap();
     assert!(
-        flow_diag.message.contains("`triggered_by` accepts only an `ael.Operation`, `ael.State`, or `ael.Extern`"),
+        flow_diag.message.contains(
+            "`triggered_by` accepts only an `ael.Operation`, `ael.State`, or `ael.Extern`"
+        ),
         "{}",
         flow_diag.message
     );

@@ -1836,7 +1836,8 @@ impl Engine {
                 }),
         );
         if mode == PinMode::Migrate
-            && (prior != Some(snapshot) || prior.is_some_and(ael_model::Pinfile::has_legacy_entries))
+            && (prior != Some(snapshot)
+                || prior.is_some_and(ael_model::Pinfile::has_legacy_entries))
         {
             if delta.items.is_empty() {
                 delta.items.push("pinfile contains empty entries".into());

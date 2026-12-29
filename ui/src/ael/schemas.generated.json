@@ -198,7 +198,7 @@
         "type": "object"
       },
       "AnchorBindingKind": {
-        "description": "Role of an existing spec binding referencing a symbol.",
+        "description": "Whether an anchor comes from `impl.Bind.code` or `impl.Bind.verifiers`.",
         "enum": ["code", "verifier"],
         "type": "string"
       },
@@ -1426,6 +1426,11 @@
   },
   "ContextEnvelope": {
     "$defs": {
+      "AnchorBindingKind": {
+        "description": "Whether an anchor comes from `impl.Bind.code` or `impl.Bind.verifiers`.",
+        "enum": ["code", "verifier"],
+        "type": "string"
+      },
       "AssumptionRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -2554,6 +2559,9 @@
             },
             "type": "array"
           },
+          "kind": {
+            "$ref": "#/$defs/AnchorBindingKind"
+          },
           "pinned": {
             "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature or a verifier.",
             "enum": ["signature", "verifier"],
@@ -2572,7 +2580,16 @@
             "type": "integer"
           }
         },
-        "required": ["entity", "anchor", "file", "start_line", "end_line", "qualified", "dirty"],
+        "required": [
+          "entity",
+          "anchor",
+          "kind",
+          "file",
+          "start_line",
+          "end_line",
+          "qualified",
+          "dirty"
+        ],
         "type": "object"
       },
       "SourceAnchor": {
@@ -2760,7 +2777,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -2850,9 +2867,12 @@
           },
           "entity": {
             "$ref": "#/$defs/EntityKey"
+          },
+          "kind": {
+            "$ref": "#/$defs/AnchorBindingKind"
           }
         },
-        "required": ["entity", "anchor"],
+        "required": ["entity", "anchor", "kind"],
         "type": "object"
       }
     },
@@ -6529,7 +6549,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -6888,7 +6908,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -7774,6 +7794,11 @@
   },
   "RenderedContext": {
     "$defs": {
+      "AnchorBindingKind": {
+        "description": "Whether an anchor comes from `impl.Bind.code` or `impl.Bind.verifiers`.",
+        "enum": ["code", "verifier"],
+        "type": "string"
+      },
       "AssumptionRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -8988,6 +9013,9 @@
             },
             "type": "array"
           },
+          "kind": {
+            "$ref": "#/$defs/AnchorBindingKind"
+          },
           "pinned": {
             "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature or a verifier.",
             "enum": ["signature", "verifier"],
@@ -9006,7 +9034,16 @@
             "type": "integer"
           }
         },
-        "required": ["entity", "anchor", "file", "start_line", "end_line", "qualified", "dirty"],
+        "required": [
+          "entity",
+          "anchor",
+          "kind",
+          "file",
+          "start_line",
+          "end_line",
+          "qualified",
+          "dirty"
+        ],
         "type": "object"
       },
       "SourceAnchor": {
@@ -9194,7 +9231,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -9284,9 +9321,12 @@
           },
           "entity": {
             "$ref": "#/$defs/EntityKey"
+          },
+          "kind": {
+            "$ref": "#/$defs/AnchorBindingKind"
           }
         },
-        "required": ["entity", "anchor"],
+        "required": ["entity", "anchor", "kind"],
         "type": "object"
       }
     },
@@ -11153,6 +11193,9 @@
       "one_way_edges": {
         "$ref": "#/$defs/Findings_NeutralOneWayEdge"
       },
+      "path_missing": {
+        "type": "boolean"
+      },
       "path_prefix": {
         "type": ["string", "null"]
       },
@@ -12482,7 +12525,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`crate::TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -13119,6 +13162,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "past_end": {
+            "type": "boolean"
+          },
           "total": {
             "format": "uint",
             "maximum": 18446744073709551615,
@@ -13153,6 +13199,9 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "past_end": {
+            "type": "boolean"
           },
           "total": {
             "format": "uint",
@@ -13189,6 +13238,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "past_end": {
+            "type": "boolean"
+          },
           "total": {
             "format": "uint",
             "maximum": 18446744073709551615,
@@ -13223,6 +13275,9 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "past_end": {
+            "type": "boolean"
           },
           "total": {
             "format": "uint",
@@ -13259,6 +13314,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "past_end": {
+            "type": "boolean"
+          },
           "total": {
             "format": "uint",
             "maximum": 18446744073709551615,
@@ -13293,6 +13351,9 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "past_end": {
+            "type": "boolean"
           },
           "total": {
             "format": "uint",
@@ -13329,6 +13390,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "past_end": {
+            "type": "boolean"
+          },
           "total": {
             "format": "uint",
             "maximum": 18446744073709551615,
@@ -13363,6 +13427,9 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "past_end": {
+            "type": "boolean"
           },
           "total": {
             "format": "uint",
@@ -13399,6 +13466,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "past_end": {
+            "type": "boolean"
+          },
           "total": {
             "format": "uint",
             "maximum": 18446744073709551615,
@@ -13433,6 +13503,9 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "past_end": {
+            "type": "boolean"
           },
           "total": {
             "format": "uint",

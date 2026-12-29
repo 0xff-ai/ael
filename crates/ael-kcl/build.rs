@@ -104,6 +104,9 @@ fn main() -> io::Result<()> {
         }
     }
 
-    println!("cargo:rustc-env=AEL_KCL_COMPILER_HASH={}", hasher.finish_hex());
+    println!(
+        "cargo:rustc-env=AEL_KCL_COMPILER_HASH={}",
+        hasher.finish_hex()
+    );
     Ok(())
 }

@@ -91,16 +91,12 @@ impl FlowWalker<'_> {
                 if !self.is_ael_step(&schema.name.node.names) {
                     return;
                 }
-                let argument = schema
-                    .args
-                    .first()
-                    .map(|arg| &arg.node)
-                    .or_else(|| {
-                        schema
-                            .kwargs
-                            .first()
-                            .and_then(|kw| kw.node.value.as_ref().map(|v| &v.node))
-                    });
+                let argument = schema.args.first().map(|arg| &arg.node).or_else(|| {
+                    schema
+                        .kwargs
+                        .first()
+                        .and_then(|kw| kw.node.value.as_ref().map(|v| &v.node))
+                });
                 if schema.args.is_empty() && schema.kwargs.is_empty() {
                     return;
                 }
@@ -113,15 +109,11 @@ impl FlowWalker<'_> {
                     if call.args.is_empty() && call.keywords.is_empty() {
                         return;
                     }
-                    let argument = call
-                        .args
-                        .first()
-                        .map(|arg| &arg.node)
-                        .or_else(|| {
-                            call.keywords
-                                .first()
-                                .and_then(|kw| kw.node.value.as_ref().map(|v| &v.node))
-                        });
+                    let argument = call.args.first().map(|arg| &arg.node).or_else(|| {
+                        call.keywords
+                            .first()
+                            .and_then(|kw| kw.node.value.as_ref().map(|v| &v.node))
+                    });
                     self.step_arg_hint(argument)
                 } else {
                     let Some(run) = self.reference(expr) else {

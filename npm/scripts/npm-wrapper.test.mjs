@@ -99,7 +99,7 @@ exit "$2"
   assert.doesNotMatch(stagedReadme, /src(?:set)?="assets\//);
   // npm has no repository to resolve relative links against.
   assert.deepEqual(stagedReadme.match(/\]\((?!https?:|#|mailto:)[^)]+\)/g), null);
-  assert.deepEqual(stagedReadme.match(/href="(?!https?:|#|mailto:|assets\/)[^"]+"/g), null);
+  assert.deepEqual(stagedReadme.match(/href="(?!https?:|#|mailto:)[^"]+"/g), null);
   assert.ok(
     stagedReadme.includes('https://github.com/0xff-ai/ael/blob/v2.3.4/EVOLUTION.md'),
     'staged README should rewrite relative Markdown links to tag-pinned GitHub blob URLs',
@@ -110,7 +110,7 @@ exit "$2"
   );
 
   // Fixture check: any new relative Markdown link or HTML href is rewritten automatically,
-  // while absolute URLs, fragments, mailto:, and assets/ hrefs stay intact.
+  // while absolute URLs, fragments, and mailto: stay intact.
   const fixture = [
     '[Guide](docs/NEW_GUIDE.md#intro)',
     '[DotRel](./CONTRIBUTING.md)',
@@ -141,7 +141,7 @@ exit "$2"
       '<a href="https://ael.sh/docs">Docs</a>',
       '<a href="#top">Top</a>',
       '<a href="mailto:hi@example.com">Mail</a>',
-      '<a href="assets/diagram.png">Asset</a>',
+      '<a href="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/diagram.png">Asset</a>',
       '<img src="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/og.png" srcset="https://raw.githubusercontent.com/0xff-ai/ael/v9.8.7/assets/og-dark.png">',
     ].join('\n'),
   );

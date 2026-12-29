@@ -436,7 +436,12 @@ impl WorkspaceLayout {
             prepared.evaluate_live(&entity_by_loc, &mut failed_live_dirs, &mut diagnostics)?;
 
         bundle.validate_ctor_ids(&prepared.layout.ael_dir, &mut diagnostics);
-        bundle.split_binds(&bind_index, &discovered, &prepared.layout.ael_dir, &mut diagnostics);
+        bundle.split_binds(
+            &bind_index,
+            &discovered,
+            &prepared.layout.ael_dir,
+            &mut diagnostics,
+        );
 
         let references = ReferenceIndex::from_modules(
             &prepared.layout.ael_dir,
