@@ -511,7 +511,8 @@ fn identifier<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
     if node.is_missing() || !matches!(node.kind(), "identifier" | "raw_identifier") {
         return None;
     }
-    Some(node.text(source).trim_start_matches("r#"))
+    let text = node.text(source);
+    (text != "_").then(|| text.trim_start_matches("r#"))
 }
 
 fn skip_trivia(mut src: &str) -> &str {

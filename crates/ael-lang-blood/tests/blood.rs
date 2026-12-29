@@ -325,6 +325,21 @@ fn verifier_hashes_follow_blood_line_boundaries() {
 }
 
 #[test]
+fn discards_do_not_bind_an_escaped_underscore() {
+    let file = "caller.blood";
+    let i = REGISTRY.test_index(&[
+        ("value.blood", "pub const r#_: u64 = 7"),
+        (
+            file,
+            "fn read(_: u64) -> u64 { let _ = 4; r#_ }
+                fn local(r#_: u64) -> u64 { r#_ }",
+        ),
+    ]);
+    assert_eq!(i.imports(file), [vec!["value.blood"]]);
+    assert_eq!(i.file_imports(file).next().unwrap().start_line(), 1);
+}
+
+#[test]
 fn line_ending_contextual_names_do_not_consume_the_next_statement() {
     let file = "read.blood";
     let i = REGISTRY.test_index(&[
