@@ -782,12 +782,6 @@ fn main() -> ExitCode {
             status: false,
             ..
         } => {
-            if uds_only && tailscale {
-                eprintln!(
-                    "error: --tailscale requires an HTTP listener (cannot be combined with --uds-only)"
-                );
-                return ExitCode::from(INTERNAL_ERROR_EXIT_CODE);
-            }
             let mode = if uds_only {
                 ServerMode::UdsOnly
             } else {

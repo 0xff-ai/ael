@@ -4612,6 +4612,7 @@ fn serve_static_serves_spa_assets_and_returns_404_for_missing_assets() {
 #[test]
 fn serve_tailscale_rejects_explicit_host_and_uds_only_refuses_duplicate_live_server() {
     let repo = portable_repo();
+    ael!(&repo, "serve", "--uds-only", "--tailscale").exits(2);
     let conflict = ael!(&repo, "serve", "--host", "0.0.0.0", "--tailscale").exits(2);
     let stderr = conflict.stderr();
     assert!(
