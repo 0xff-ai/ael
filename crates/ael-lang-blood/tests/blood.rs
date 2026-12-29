@@ -502,6 +502,56 @@ fn self_references_name_the_enclosing_function_unless_shadowed() {
 }
 
 #[test]
+fn dotted_self_uses_the_complete_path_before_recursion() {
+    let i = REGISTRY.test_index(&[
+        (
+            "values.blood",
+            "namespace p.r#self; pub const PORT: u64 = 7",
+        ),
+        (
+            "read.blood",
+            "namespace p; pub fn read() -> u64 { self.PORT }",
+        ),
+    ]);
+    assert_eq!(i.imports("read.blood"), [vec!["values.blood"]]);
+    assert_eq!(
+        i.import_names("read.blood")[0]["values.blood"]
+            .as_deref()
+            .unwrap(),
+        ["p::self::PORT"]
+    );
+}
+
+#[test]
+fn constants_and_tests_look_up_names_without_a_recursive_self_binding() {
+    let file = "alias.blood";
+    let i = REGISTRY.test_index(&[
+        (
+            "values.blood",
+            "namespace p.p; pub const PORT: u64 = 7
+            namespace p; pub const r#self: u64 = 7",
+        ),
+        (
+            file,
+            r#"namespace p
+            pub const PORT: u64 = p.PORT
+            pub const NAMED: u64 = r#self
+            type Positive = u64 where r#self > 0
+            test "seven" { assert self == 7; assert r#self == 7 }"#,
+        ),
+    ]);
+    let names = i.import_names(file);
+    assert_eq!(names[0]["values.blood"].as_deref().unwrap(), ["p::p::PORT"]);
+    assert_eq!(names[1]["values.blood"].as_deref().unwrap(), ["p::self"]);
+    assert_eq!(names.len(), 2);
+    let tests: Vec<_> = i
+        .file_inline_test_imports(file)
+        .map(|s| i.resolve_import_targets(s))
+        .collect();
+    assert_eq!(tests, vec![vec!["values.blood"]; 2]);
+}
+
+#[test]
 fn grouped_namespace_prefixes_do_not_capture_constructor_fields() {
     let source = "namespace demo; pub fn read(model: u64) -> u64 {
         let packet = (model).Packet { value: model }

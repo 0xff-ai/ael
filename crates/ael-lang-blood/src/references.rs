@@ -244,6 +244,12 @@ pub(super) fn collect(
         .flatten()
         .map(|brace| ByteSpan::new(brace.start_byte(), item.end_byte()));
     let mut locals = Vec::new();
+    // In a refinement predicate self is the value being checked, not a recursive item.
+    if item.kind() == "type_item"
+        && let Some(rule) = item.child_iter().find(|n| n.kind() == "where")
+    {
+        locals.push(("self", rule.end_byte()..item.end_byte(), None));
+    }
     let mut type_params = Vec::new();
     let mut has_quote = false;
     let mut record = |node: Node<'_>, parts: &[&str]| {
@@ -282,8 +288,8 @@ pub(super) fn collect(
                     && p.parent()
                         .is_some_and(|attr| identifiers(attr, src) == ["deriver"])
             });
-        if parts == ["self"] && matches!(ungroup(node).kind(), "self" | "path") {
-            if item.kind() != "fn_item" || quote_scope(node).is_some() {
+        if parts == ["self"] && item.kind() == "fn_item" && import.mode != LookupMode::Type {
+            if quote_scope(node).is_some() {
                 return;
             }
             import = import.with_named_symbols([qualify(module, name)]);
@@ -417,11 +423,9 @@ pub(super) fn collect(
             "is" if is_call(node, src.as_bytes()) && !local("is", quote_scope(node)) => {
                 record(node, &["is"]);
             }
-            "self" if !local("self", None) => {
-                record(node, &["self"]);
-            }
-            "path" | "interpolation_name" | "field_initializer" => {
+            "self" | "path" | "interpolation_name" | "field_initializer" => {
                 let mut parts = match node.kind() {
+                    "self" => vec!["self"],
                     "interpolation_name" => vec![node.text(src).trim_start_matches('$')],
                     "field_initializer" if node.child_by_field_name("value").is_some() => {
                         return true;
@@ -758,9 +762,20 @@ pub(super) fn resolve(
                     .file_data(&decl.file)
                     .is_some_and(|data| data.lexical.contains_key(&decl.bytes.start)))
     };
-    // A declaration's own full name wins even over a binding in the lexical namespace.
+    // Only a recursive item can take priority over its lexical namespace.
     let own = |decl: &SymbolSpan| {
-        decl.file == span.file && decl.is_public() && decl.bytes.contains(span.bytes) && item(decl)
+        decl.file == span.file
+            && decl.is_public()
+            && decl.bytes.contains(span.bytes)
+            && matches!(
+                decl.kind(),
+                SymbolKind::Function
+                    | SymbolKind::Method
+                    | SymbolKind::Struct
+                    | SymbolKind::Enum
+                    | SymbolKind::Trait
+            )
+            && item(decl)
     };
     // Exhaust complete definitions before resolving operations, fields and variants.
     let mut head = path.as_str();
