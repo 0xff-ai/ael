@@ -259,12 +259,12 @@ pub(super) fn collect(
             return;
         };
         let path = parts.join(".");
-        let module = match prefix {
+        let display = match prefix {
             [] => path.clone(),
             _ => prefix.join("."),
         };
         let mut import = ImportRef::simple(ID, path.as_str())
-            .with_display_module(module)
+            .with_display_module(display)
             .with_flags(ImportFlags::INLINE)
             .with_flags(ImportFlags::DYNAMIC_NAMES);
         // Effect rows and bundles name whole items, never fields of a constant.
@@ -287,7 +287,12 @@ pub(super) fn collect(
                     && p.parent()
                         .is_some_and(|attr| identifiers(attr, src) == ["deriver"])
             });
-        if use_binding && !lexical_only {
+        if parts == ["self"] && matches!(ungroup(node).kind(), "self" | "path") {
+            if item.kind() != "fn_item" || quote_scope(node).is_some() {
+                return;
+            }
+            import = import.with_named_symbols([qualify(module, name)]);
+        } else if use_binding && !lexical_only {
             import = import.with_data(BindingNamespace(binding.clone()));
         }
         out.push_import_in(node, namespace.to_owned(), path, import, None, role);
@@ -412,6 +417,9 @@ pub(super) fn collect(
             }
             "is" if is_call(node, src.as_bytes()) && !local("is", quote_scope(node)) => {
                 record(node, &["is"]);
+            }
+            "self" if !local("self", None) => {
+                record(node, &["self"]);
             }
             "path" | "interpolation_name" | "field_initializer" => {
                 let mut parts = match node.kind() {
@@ -689,6 +697,16 @@ pub(super) fn resolve(
     span: &SymbolSpan,
     import: &ImportRef,
 ) -> ResolutionOutcome {
+    let mut resolution = ImportResolution::default();
+    // Recursive self refers to this function, not to a same-named sibling or its owner.
+    if let [name] = import.named_symbols.as_ref() {
+        let file = span.file.to_string();
+        resolution.add(ImportDestination::File(file.clone()), None);
+        resolution
+            .names
+            .insert(file, BTreeSet::from([name.to_string()]));
+        return resolution.into();
+    }
     let projects = &cx.models.get::<BloodModel>().data;
     let origin = nearest_ancestor(&projects.packages, &span.file);
     let test = span.is_test() || cx.files.role(&span.file) == Some(Role::Test);
@@ -701,7 +719,6 @@ pub(super) fn resolve(
             let (head, _) = raw.split_once('.')?;
             matches!(head, "std" | "bind" | "cli" | "ws").then_some(head)
         });
-    let mut resolution = ImportResolution::default();
     // A declaration's own full name wins even over a binding in the lexical namespace.
     let own = |decl: &SymbolSpan| {
         decl.file == span.file && decl.is_public() && decl.bytes.contains(span.bytes)

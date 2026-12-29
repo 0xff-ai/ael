@@ -418,6 +418,27 @@ fn verifier_hashes_follow_blood_line_boundaries() {
 }
 
 #[test]
+fn self_references_name_the_enclosing_function_unless_shadowed() {
+    let file = "rec.blood";
+    let i = REGISTRY.test_index(&[(
+        file,
+        "namespace p
+        pub fn sum(n: u64) -> u64 { if n == 0 { 0 } else { n + self(n - 1) } }
+        priv fn api.count(n: u64) -> u64 { if n == 0 { 0 } else { r#self(n - 1) } }
+        pub fn ordinary() -> u64 { let r#self = 7u64; self }
+        pub fn escaped() -> u64 { let r#self = 8u64; r#self }
+        type Positive = u64 where self > 0",
+    )]);
+    assert_eq!(i.imports(file), vec![vec![file]; 2]);
+    let names: Vec<_> = i
+        .file_named_imports(file)
+        .into_iter()
+        .map(|s| s.symbol)
+        .collect();
+    assert_eq!(names, ["p::sum", "api::count"]);
+}
+
+#[test]
 fn constructor_heads_use_item_scope_only_on_the_same_line() {
     let file = "run.blood";
     let i = REGISTRY.test_index(&[
