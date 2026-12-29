@@ -152,8 +152,7 @@ fn duplicate_change_id_across_files() {
             change.Change("dup") {**_doc, rationale = "R."}
 
             //- .ael/changes/b.k
-            import ael.change # error: spec/duplicate-id duplicate active Change id
-            change.Change("dup") {title = "Fixture", statement = "S.", rationale = "R."}
+            change.Change("dup") {**_doc, rationale = "R."} # error: spec/duplicate-id duplicate active Change id
         "#,
     );
 }
@@ -180,7 +179,7 @@ fn waiver_rule_is_not_a_reference() {
 
 #[test]
 fn waivers_name_one_waivable_rule() {
-    let repo = TestRepo::from_fixture(
+    check(
         r#"
             //- .ael/system.k
             ael.Component("core") {**_doc}
@@ -191,22 +190,13 @@ fn waivers_name_one_waivable_rule() {
                 **_doc
                 rationale = "R."
                 waivers = [
-                    change.Waiver {rule = "arch/deprecated-caller", scope = _core, reason = "Not waivable."}
-                    change.Waiver {rule = "spec/*", scope = _core, reason = "Model category."}
-                    change.Waiver {rule = "drift", scope = _core, reason = "Bare category."}
-                    change.Waiver {rule = "bogus/not-a-rule", scope = _core, reason = "Unknown rule."}
+                    change.Waiver {rule = "arch/deprecated-caller", scope = _core, reason = "Not waivable."} # error: spec/invalid-waiver non-waivable rule
+                    change.Waiver {rule = "spec/*", scope = _core, reason = "Model category."} # error: spec/invalid-waiver `spec/*`
+                    change.Waiver {rule = "drift", scope = _core, reason = "Bare category."} # error: spec/invalid-waiver `drift`
+                    change.Waiver {rule = "bogus/not-a-rule", scope = _core, reason = "Unknown rule."} # error: spec/invalid-waiver `bogus/not-a-rule`
                 ]
             }
         "#,
-    );
-    // All four errors point to line 1 of the file, and a line announces only one error.
-    let workspace = load_workspace(repo.root()).unwrap();
-    let errors: Vec<_> = workspace.graph.diagnostics.iter().map(|d| d.rule).collect();
-    assert_eq!(
-        errors,
-        [Rule::SpecInvalidWaiver; 4],
-        "{:#?}",
-        workspace.graph.diagnostics
     );
 }
 
@@ -508,10 +498,24 @@ fn symlinked_gen_dir_and_gen_subdirs_are_rejected_without_writing_outside() {
 #[case::effect_spec_overlap(
     r#"
         //- .ael/system.k
-        import ael # error: spec/schema EffectSpec cannot both declare and forbid the same effect
-        import ael.ref
-        ael.Component("c") { title = "Fixture", statement = "C." }
-        ael.Operation("op1") { owner = ref.Component("c"), title = "Fixture", statement = "Op1.", effects = { has = ["blocking"], forbids = ["blocking"] } }
+        ael.Component("c") {**_doc}
+        ael.Operation("op1") { # error: spec/schema EffectSpec cannot both declare and forbid the same effect
+            **_doc
+            owner = ref.Component("c")
+            effects = {has = ["blocking"], forbids = ["blocking"]}
+        }
+    "#
+)]
+#[case::flow_effect_spec_overlap(
+    r#"
+        //- .ael/system.k
+        ael.Component("c") {**_doc}
+        ael.Flow("f") { # error: spec/schema EffectSpec cannot both declare and forbid the same effect
+            **_doc
+            mode = "pipeline"
+            steps = [ref.Component("c")]
+            effects = ael.EffectSpec {has = ["io"], forbids = ["io"]}
+        }
     "#
 )]
 #[case::tradeoff_missing_rationale(

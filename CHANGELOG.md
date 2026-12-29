@@ -254,6 +254,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Python standard library import such as `import io` no longer gets a
   `source_roots` warning when a first-party module shares its name
   ([#210](https://github.com/0xff-ai/ael/issues/210)).
+- `ael check` reports a reference to an entity that does not exist at the line of
+  the reference, not at the start of the declaration. Errors in a `change.Change`
+  point to the reference, the waiver or the Change, and an effect that is both
+  declared and forbidden points to its operation or flow, instead of line 1 of the file.
 
 ## [0.3.0] - 2026-12-16
 

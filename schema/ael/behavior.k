@@ -14,10 +14,10 @@ schema EffectSpec:
     has?: [Effect] # Runtime hazards directly performed here (propagates upward to callers).
     forbids?: [Effect] # Hazards prohibited anywhere in the transitive call graph (including `Step.on_error`).
 
-    check:
-        all e in has {
-            e not in forbids
-        } if (has and forbids), "EffectSpec cannot both declare and forbid the same effect"
+# Checked by the entities and not by `EffectSpec`: KCL gives no authored line for a failed check of a block written as `effects = {...}`.
+_effects_are_consistent = lambda effects: [str] | EffectSpec -> bool {
+    typeof(effects) == "list" or len([e for e in effects.has or [] if e in (effects.forbids or [])]) == 0
+}
 
 schema Operation[_id: str](Entity):
     """Coarse boundary entry point or operation family that a `Component` owns.
@@ -41,6 +41,9 @@ schema Operation[_id: str](Entity):
     errors?: {str: str} # Map of error names/codes to failure conditions and caller semantics.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this operation.
     preserves?: [InvariantRef] # `Invariant`s actively upheld by this operation.
+
+    check:
+        _effects_are_consistent(effects) if effects, "EffectSpec cannot both declare and forbid the same effect"
 
 schema Step[exec: OperationRef | FlowRef | ComponentRef | ExternRef]:
     """Qualified `Flow.steps` entry attaching an `action` summary and/or `on_error` recovery target.
@@ -76,5 +79,6 @@ schema Flow[_id: str](Entity):
     preserves?: [InvariantRef] # `Invariant`s upheld by this flow's ordering or recovery semantics.
 
     check:
+        _effects_are_consistent(effects) if effects, "EffectSpec cannot both declare and forbid the same effect"
         len(steps) > 0, "Flows must declare at least one step"
         (recovers and len(recovers) > 0) if mode == "recovery", "Recovery flows must declare recovered targets"

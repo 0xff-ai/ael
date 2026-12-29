@@ -1,7 +1,7 @@
 //! Active `Change` migration rules: Git-backed `arch/deprecated-caller` base-revision loading paired
 //! with [`ael_model::Workspace`] waiver evaluation.
 
-use ael_model::{ChangeReport, Diagnostic, Graph, Rule, SourceLoc, Workspace};
+use ael_model::{ChangeReport, Diagnostic, Graph, Rule, Workspace};
 
 use crate::git::GitRev;
 
@@ -36,10 +36,7 @@ where
                             chg.id, chg.base, err_msg
                         ),
                     )
-                    .with_loc(chg.source_file.as_ref().map(|file| SourceLoc {
-                        file: file.clone(),
-                        line: 1,
-                    })),
+                    .with_loc(chg.locs.declaration.clone()),
                 );
             }
         }

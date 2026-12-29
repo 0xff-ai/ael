@@ -11,6 +11,7 @@ mod extern_refs;
 mod isolation;
 mod layout;
 mod phases;
+mod references;
 mod schema_doc;
 mod timeout;
 

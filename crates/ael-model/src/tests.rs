@@ -134,7 +134,7 @@ fn make_change(id: &str) -> Change {
         motivated_by: vec![],
         deprecates: vec![],
         waivers: vec![],
-        source_file: None,
+        locs: ChangeLocs::default(),
     }
 }
 
